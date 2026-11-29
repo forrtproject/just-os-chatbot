@@ -17,9 +17,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # Rewrites follow-ups and is the topic check's fallback. Gemma 4 31B since 25 Nov 2026: Llama 3.1 8B copied the
     # previous answer into rewrites (docs/evaluation.md 3.25); web-prod uses the same model on uniGPT
     "GENERAL_MODEL": "google/gemma-4-31b-it",
-    # Models that reason by default and must not (their reasoning used up MAX_ANSWER_TOKENS, so the
-    # answer came back empty): OpenRouter's reasoning is switched off for these only
-    "NO_REASONING_MODELS": "qwen/qwen3.7-flash",
+    # Models that reason by default and can spend the whole MAX_ANSWER_TOKENS cap on hidden thinking
+    # (Qwen 3.7 Flash on OpenRouter gave 172 empty answers, eval 13 Nov; DeepSeek-V4-Flash on uniGPT
+    # spent all 2,000 tokens on reasoning on 7/10 sample questions). Only listed models get reasoning
+    # switched off (OpenRouter: reasoning.enabled=False; vLLM/LiteLLM: chat_template_kwargs.enable_thinking=False).
+    "NO_REASONING_MODELS": "qwen/qwen3.7-flash,DeepSeek-V4-Flash",
     # A failed model call (provider error, time-out or an empty answer) is tried this many more times,
     # with a short pause, before the user sees an error and its Try again button. Not for OpenScholar,
     # whose answers take minutes. All tries share LLM_DEADLINE. With MAX_CONCURRENT_LLM_CALLS a try may first

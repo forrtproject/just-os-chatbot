@@ -966,11 +966,20 @@ class OpenAIClientManager:
             logger.error(f"Failed to initialize OpenAI client: {str(e)}")
             return None
 
-    def no_reasoning(self, model: str) -> Dict[str, Any]:
-        """NO_REASONING_MODELS reason by default and spent the whole answer cap on it: Qwen 3.7 Flash gave
-        172 empty answers of 2,000 tokens (eval 13 Nov). Only these get the field; others may refuse it."""
+    def _is_openrouter(self, client: Optional[OpenAI] = None) -> bool:
+        base = str(getattr(client, "base_url", "") or self.config.get("BASE_URL") or DEFAULT_BASE_URL)
+        return "openrouter.ai" in base
+
+    def no_reasoning(self, model: str, client: Optional[OpenAI] = None) -> Dict[str, Any]:
+        """NO_REASONING_MODELS reason by default and can spend the whole answer cap on hidden thinking.
+        OpenRouter uses reasoning.enabled=False; vLLM/LiteLLM servers (e.g. uniGPT) ignore that field
+        and honor chat_template_kwargs.enable_thinking=False instead."""
         listed = {m.strip() for m in self.config.get("NO_REASONING_MODELS", "").split(",") if m.strip()}
-        return {"extra_body": {"reasoning": {"enabled": False}}} if model in listed else {}
+        if model not in listed:
+            return {}
+        if self._is_openrouter(client):
+            return {"extra_body": {"reasoning": {"enabled": False}}}
+        return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
 
     def create_chat_completion(
         self,
@@ -1004,7 +1013,7 @@ class OpenAIClientManager:
             logger.error("OpenAI client not initialized")
             return None
 
-        kwargs = {"model": model, "messages": messages, "temperature": temperature, **self.no_reasoning(model)}
+        kwargs = {"model": model, "messages": messages, "temperature": temperature, **self.no_reasoning(model, client)}
         if max_tokens:
             kwargs["max_tokens"] = max_tokens
         if tools:
@@ -1065,10 +1074,15 @@ class OpenAIClientManager:
                     trace.llm_call(model, started, getattr(response, "usage", None), attempts=attempts)
                 return response
             logger.warning(f"Empty answer from {model} (try {attempt + 1} of {retries + 1})")
-            if choice and choice.finish_reason == "length" and "reasoning" not in kwargs.get("extra_body", {}):
-                # a reasoning model (gpt-oss) used the whole token cap on reasoning and wrote no answer
-                # (19 of 172 FORRT-page answers, eval 13 Nov): the next tries reason less
-                kwargs["extra_body"] = {**kwargs.get("extra_body", {}), "reasoning": {"effort": "low"}}
+            if choice and choice.finish_reason == "length":
+                extra = kwargs.get("extra_body", {})
+                if self._is_openrouter(client) and "reasoning" not in extra:
+                    # a reasoning model (gpt-oss) used the whole token cap on reasoning and wrote no answer
+                    # (19 of 172 FORRT-page answers, eval 13 Nov): the next tries reason less
+                    kwargs["extra_body"] = {**extra, "reasoning": {"effort": "low"}}
+                elif not self._is_openrouter(client) and "chat_template_kwargs" not in extra:
+                    # vLLM/LiteLLM (uniGPT) ignores OpenRouter's reasoning field; disable thinking on retry
+                    kwargs["extra_body"] = {**extra, "chat_template_kwargs": {"enable_thinking": False}}
         if traced:
             trace.llm_call(model, started, getattr(response, "usage", None), attempts=attempts,
                            error=None if response else "no answer after all tries")
@@ -1096,7 +1110,7 @@ class OpenAIClientManager:
         per_try, total = self.budget(model)
         if deadline is None:
             deadline = time.monotonic() + total
-        options = {**({"max_tokens": max_tokens} if max_tokens else {}), **self.no_reasoning(model)}
+        options = {**({"max_tokens": max_tokens} if max_tokens else {}), **self.no_reasoning(model, client)}
         traced = trace.active() is not None
         if traced:  # debug trace: the last chunk then carries the token counts (and the cost on OpenRouter)
             body = {**options.get("extra_body", {}), **self.usage_request(client)}

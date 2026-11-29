@@ -1089,3 +1089,36 @@ def test_prod_mode_redacts_raw_sdk_error_body(caplog):
         assert manager.create_chat_completion("m", [{"role": "user", "content": "q"}]) is None
     assert "SECRET_USER_QUESTION" not in caplog.text
     assert "FakeApiError" in caplog.text and "400" in caplog.text
+
+
+def test_no_reasoning_uses_enable_thinking_false_on_non_openrouter_servers():
+    from types import SimpleNamespace
+
+    unigpt = qualle.OpenAIClientManager({
+        "LLM_API_KEY": "k", "BASE_URL": "https://gpt.uni-muenster.de/v1", "OPENSCHOLAR_BASE_URL": "",
+        "NO_REASONING_MODELS": "qwen/qwen3.7-flash,DeepSeek-V4-Flash", "LLM_RETRIES": 1,
+    })
+    assert unigpt.no_reasoning("DeepSeek-V4-Flash") == {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
+    assert unigpt.no_reasoning("gemma-4-31B-it") == {}
+
+    openrouter = qualle.OpenAIClientManager({
+        "LLM_API_KEY": "k", "BASE_URL": "https://openrouter.ai/api/v1", "OPENSCHOLAR_BASE_URL": "",
+        "NO_REASONING_MODELS": "qwen/qwen3.7-flash",
+    })
+    assert openrouter.no_reasoning("qwen/qwen3.7-flash") == {"extra_body": {"reasoning": {"enabled": False}}}
+
+    # Unlisted reasoning model hitting finish_reason='length' with empty content retries with enable_thinking=False on uniGPT
+    seen = []
+
+    def fake_create(**kwargs):
+        seen.append(kwargs.get("extra_body"))
+        if len(seen) == 1:
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=""), finish_reason="length")])
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="Answer [0]."), finish_reason="stop")])
+
+    unigpt._client_for = lambda model: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)), base_url="https://gpt.uni-muenster.de/v1"
+    )
+    resp = unigpt.create_chat_completion("unlisted-thinker", [{"role": "user", "content": "q"}])
+    assert resp is not None and resp.choices[0].message.content == "Answer [0]."
+    assert seen == [None, {"chat_template_kwargs": {"enable_thinking": False}}]
