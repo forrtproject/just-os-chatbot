@@ -243,7 +243,7 @@ An index folder (`data/processed/vs_latest_<model>/`) is a llama-index storage f
 
 ### FORRT page index (`vector_data/forrt_pages/`, `FORRT_PAGES`)
 
-**The index holds links and short descriptions, not page content.** It tells the router *which* forrt.org pages to read; the text of those pages is always fetched live from forrt.org when a question comes in (`ForrtPages.fetch`, in-memory cache `FORRT_CACHE_TTL`). No page text is stored in the index, in `vector_data/` or anywhere on disk, so answers always use the current version of a page.
+**The index holds links and short descriptions, not page content.** It tells the router *which* forrt.org pages to read; the text of those pages is fetched from forrt.org (`ForrtPages.fetch`) and cached in memory with conditional HTTP (`ETag` / `Last-Modified` -> `304 Not Modified`): daily (`FORRT_CACHE_TTL`, default 24 h) for static pages and hourly (`FORRT_DYNAMIC_CACHE_TTL`, default 1 h) for listing / `changes_often` pages, serving expired cached pages immediately while refreshing in the background (`FORRT_STALE_WHILE_REVALIDATE`). No page text is stored in the index or in `vector_data/`.
 
 | File | Content |
 |---|---|

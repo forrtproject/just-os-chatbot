@@ -17,6 +17,7 @@ import json
 import logging
 import re
 from collections import Counter
+from contextvars import ContextVar
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -35,6 +36,13 @@ from just_os.decisions import DecisionClient
 from just_os import trace
 
 logger = logging.getLogger(__name__)
+_stream_summary: ContextVar[Dict[str, Any]] = ContextVar("forrt_stream_summary", default={})
+
+
+def _pop_stream_summary(_result=None, *a, **k) -> Dict[str, Any]:
+    val = _stream_summary.get()
+    _stream_summary.set({})
+    return val
 
 STOP = set("""the and for with that this what which who how are was were can could should would does did have has had
 you your our from about into there their they them where when why will not but any all some more most other such
@@ -293,7 +301,7 @@ class ForrtPages:
         if not static_ttl:
             return 0.0
         if url in self.listing_urls or self._freshness.get(url) == "changes_often":
-            return float(self.config.get("FORRT_DYNAMIC_CACHE_TTL", min(3600, static_ttl)))
+            return float(min(self.config.get("FORRT_DYNAMIC_CACHE_TTL", 3600), static_ttl))
         return float(static_ttl)
 
     def _http_get(self, url: str, headers: Optional[Dict[str, str]] = None):
@@ -381,17 +389,19 @@ class ForrtPages:
         """Conditionally refresh uncached or expired FORRT pages (e.g., from a daily cron or warm-up)."""
         targets = list(urls) if urls is not None else [r["url"] for r in self.records]
         now = time.time()
+        accepted = 0
         todo = []
         for u in targets:
             host = urlparse(u).netloc
             if not any(host == d or host.endswith("." + d) for d in self.allowed_domains):
                 continue
+            accepted += 1
             with self.lock:
                 hit = self.cache.get(u)
             ttl = self._ttl_for(u)
             if hit is None or ttl == 0 or (now - hit["ts"] >= ttl):
                 todo.append((u, host, hit))
-        counts: Dict[str, int] = {"live": 0, "not_modified": 0, "failed": 0, "fresh": len(targets) - len(todo)}
+        counts: Dict[str, int] = {"live": 0, "not_modified": 0, "failed": 0, "fresh": accepted - len(todo)}
         if not todo:
             return counts
         with ThreadPoolExecutor(max(1, min(max_workers, len(todo)))) as pool:
@@ -407,7 +417,8 @@ class ForrtPages:
 
     # 4. answer (shared prompt, max_tokens, streaming, history & checks aligned with ResponseGenerator)
     def _max_answer_tokens(self) -> int:
-        return int(self.config.get("FORRT_MAX_ANSWER_TOKENS") or self.config.get("MAX_ANSWER_TOKENS", 2000))
+        val = self.config.get("FORRT_MAX_ANSWER_TOKENS")
+        return int(self.config.get("MAX_ANSWER_TOKENS", 2000) if val is None else val)
 
     @staticmethod
     def _messages(system: str, user: str, history: Optional[List[Dict[str, str]]] = None) -> List[Dict[str, str]]:
@@ -480,7 +491,8 @@ class ForrtPages:
     @trace.step("FORRT pages", lambda result, *a, **k: {k2: v for k2, v in (result.get("trace") or {}).items()
                                                          if k2 in ("fetched", "language", "rewrite", "removed_links")})
     def answer(self, question: str, model: Optional[str] = None, language_text: Optional[str] = None,
-               history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+               history: Optional[List[Dict[str, str]]] = None,
+               answer_question: Optional[str] = None) -> Dict[str, Any]:
         """{"text": Markdown answer citing [n], "sources": [{n, title, url}], "trace": {...}}; text is None on error.
         language_text: what the user typed (a rephrased follow-up may be in another language)."""
         start = time.perf_counter()
@@ -488,18 +500,22 @@ class ForrtPages:
         if not pages:
             return {"text": msg.message("no_sources", language_text or question), "sources": [], "found": False, "trace": page_trace}
         today = date.today()
-        system, user = self._build_prompts(question, pages, language, today)
+        system, user = self._build_prompts(answer_question or question, pages, language, today)
         model = model or self.config.get("FORRT_ANSWER_MODEL") or self.config["CITATION_MODEL"]
         text = self._chat(model, system, user, history=history)
         if not text:
             return {"text": None, "sources": [], "found": False, "trace": page_trace}
         return self._finalize(text, pages, model, system, user, language_code, language, today, page_trace, start)
 
+    @trace.step("FORRT pages", _pop_stream_summary)
     def stream_answer(self, question: str, model: Optional[str] = None, language_text: Optional[str] = None,
-                      history: Optional[List[Dict[str, str]]] = None) -> Iterator[Dict[str, Any]]:
+                      history: Optional[List[Dict[str, str]]] = None,
+                      answer_question: Optional[str] = None) -> Iterator[Dict[str, Any]]:
         """Stream partial deltas while generating, then yield {"status": "complete", "result": ...} after checks."""
         start = time.perf_counter()
+        _stream_summary.set({})
         language_code, language, pages, page_trace = self._prepare_pages(question, language_text)
+        _stream_summary.set({k2: v for k2, v in page_trace.items() if k2 in ("fetched", "language")})
         if not pages:
             yield {"status": "complete", "result": {
                 "text": msg.message("no_sources", language_text or question),
@@ -507,9 +523,10 @@ class ForrtPages:
             }}
             return
         today = date.today()
-        system, user = self._build_prompts(question, pages, language, today)
+        system, user = self._build_prompts(answer_question or question, pages, language, today)
         model = model or self.config.get("FORRT_ANSWER_MODEL") or self.config["CITATION_MODEL"]
         raw = ""
+        stream_failed = False
         if hasattr(self.client_manager, "stream_chat_completion"):
             for piece in self.client_manager.stream_chat_completion(
                 model=model, messages=self._messages(system, user, history),
@@ -517,11 +534,14 @@ class ForrtPages:
             ):
                 raw += piece
                 yield {"status": "partial", "delta": piece}
-        text = raw.strip() or self._chat(model, system, user, history=history)
+            stream_failed = bool(getattr(self.client_manager, "last_stream_error", None))
+        text = ("" if stream_failed else raw.strip()) or self._chat(model, system, user, history=history)
         if not text:
             yield {"status": "complete", "result": {"text": None, "sources": [], "found": False, "trace": page_trace}}
             return
         result = self._finalize(text, pages, model, system, user, language_code, language, today, page_trace, start)
+        _stream_summary.set({k2: v for k2, v in (result.get("trace") or {}).items()
+                             if k2 in ("fetched", "language", "rewrite", "removed_links")})
         yield {"status": "complete", "result": result}
 
     def links(self, question: str, limit: int = 3) -> List[Dict[str, str]]:

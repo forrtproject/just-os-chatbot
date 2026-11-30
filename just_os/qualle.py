@@ -936,6 +936,7 @@ class OpenAIClientManager:
             body = {**options.get("extra_body", {}), **self.usage_request(client)}
             options.update(stream_options={"include_usage": True}, **({"extra_body": body} if body else {}))
         started, usage, error = time.perf_counter(), None, None
+        self.last_stream_error = None
         try:
             for chunk in client.chat.completions.create(
                 model=model, messages=messages, temperature=temperature, stream=True, **options,
@@ -947,6 +948,7 @@ class OpenAIClientManager:
         except Exception as e:
             logger.error(f"OpenAI API error (stream): {str(e)}")
             error = str(e)
+            self.last_stream_error = error
         finally:
             if traced:
                 trace.llm_call(model, started, usage, error=error, stream=True)
@@ -1468,7 +1470,8 @@ class Qualle:
                 result = None
                 if stream and hasattr(self.forrt_pages, "stream_answer"):
                     for event in self.forrt_pages.stream_answer(
-                        query, model=model, language_text=user_query, history=history_for_answer
+                        query, model=model, language_text=user_query, history=history_for_answer,
+                        answer_question=answer_query,
                     ):
                         if event["status"] == "partial":
                             yield event
@@ -1476,7 +1479,8 @@ class Qualle:
                             result = event["result"]
                 if result is None:
                     result = self.forrt_pages.answer(
-                        query, model=model, language_text=user_query, history=history_for_answer
+                        query, model=model, language_text=user_query, history=history_for_answer,
+                        answer_question=answer_query,
                     )
                 timings["forrt_pages_s"] = time.time() - step  # page search, live fetch and answer
                 if result["text"] is None:

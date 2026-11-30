@@ -403,12 +403,23 @@ def test_forrt_pages_conditional_304_freshness_ttl_and_refresh_stale(tmp_path):
     assert seen_headers[-1]["If-None-Match"] == 'W/"v1"'
     assert seen_headers[-1]["If-Modified-Since"] == "Mon, 30 Nov 2026 00:00:00 GMT"
 
-    # Stale-while-revalidate serves cached content immediately without blocking
+    # Stale-while-revalidate serves cached content immediately without blocking and refreshes in background
+    import time as _time
     pages.config = {**pages.config, "FORRT_STALE_WHILE_REVALIDATE": True}
+    before_calls = pages.http.n
     pages.cache[url]["ts"] -= 90000
     assert pages.fetch(url)["status"] == "cache (revalidating)"
+    deadline = _time.time() + 2.0
+    while url in pages._revalidating and _time.time() < deadline:
+        _time.sleep(0.01)
+    assert url not in pages._revalidating and pages.http.n == before_calls + 1
 
-    # refresh_stale() conditionally refreshes expired/uncached URLs in batch
+    # refresh_stale() conditionally refreshes expired/uncached URLs and ignores rejected domains in 'fresh'
     pages.cache[url]["ts"] -= 90000
-    stats = pages.refresh_stale([url, "https://forrt.org/post/2026-10-presentations/"])
-    assert stats["not_modified"] == 1 and stats["live"] == 1 and stats["failed"] == 0
+    stats = pages.refresh_stale([url, "https://forrt.org/post/2026-10-presentations/", "https://example.org/bad/"])
+    assert stats["not_modified"] == 1 and stats["live"] == 1 and stats["failed"] == 0 and stats["fresh"] == 0
+
+    # Explicit FORRT_MAX_ANSWER_TOKENS=0 preserved; dynamic TTL capped by FORRT_CACHE_TTL
+    pages.config = {**pages.config, "FORRT_MAX_ANSWER_TOKENS": 0, "FORRT_CACHE_TTL": 600, "FORRT_DYNAMIC_CACHE_TTL": 3600}
+    assert pages._max_answer_tokens() == 0
+    assert pages._ttl_for("https://forrt.org/post/2026-10-presentations/") == 600.0
