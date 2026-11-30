@@ -96,6 +96,15 @@ def classifier_runs(folder: str) -> List[Dict]:
     return out
 
 
+def _parse_gold(gold: str) -> Tuple[str, ...]:
+    return tuple(label.strip() for label in (gold or "").split("|") if label.strip())
+
+
+def _is_refuse_gold(gold: str) -> bool:
+    labels = _parse_gold(gold)
+    return bool(labels) and all(label in REFUSE_LABELS for label in labels)
+
+
 def classifier_runs_of(path: Path) -> List[Dict]:
     """The rows of one eval/classify.py run, best accuracy first."""
     by_model: Dict[str, List[Dict[str, str]]] = {}
@@ -111,10 +120,10 @@ def classifier_runs_of(path: Path) -> List[Dict]:
             "run": path.stem.removeprefix("classify_"),
             "model": model,
             "n": len(items),
-            "accuracy": round(sum(r["gold"] == r["predicted"] for r in items) / len(items), 2) if items else None,
+            "accuracy": round(sum(r["predicted"] in _parse_gold(r["gold"]) for r in items) / len(items), 2) if items else None,
             "tasks_let_through": f"{sum(r['predicted'] not in REFUSE_LABELS for r in tasks)}/{len(tasks)}" if tasks else "",
-            "false_refusals": sum(r["gold"] not in REFUSE_LABELS and r["predicted"] in REFUSE_LABELS for r in done),
-            "false_answers": sum(r["gold"] in REFUSE_LABELS and r["predicted"] not in REFUSE_LABELS for r in done),
+            "false_refusals": sum(not _is_refuse_gold(r["gold"]) and r["predicted"] in REFUSE_LABELS for r in done),
+            "false_answers": sum(_is_refuse_gold(r["gold"]) and r["predicted"] not in REFUSE_LABELS for r in done),
             "errors": sum(not r["predicted"] for r in timed),
             "mean_s": _mean((r["seconds"] for r in timed), 1),
             "usd_per_1k": round(mean(float(r["usd"] or 0) for r in timed) * 1000, 3),
