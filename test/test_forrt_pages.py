@@ -368,6 +368,58 @@ def test_forrt_pages_stream_answer_max_tokens_history_and_cache(tmp_path):
     assert client.calls[-1]["messages"][1:3] == history
 
 
+def test_forrt_pages_stream_error_fallback_and_concurrency_isolation(tmp_path):
+    pages, _ = make_pages(tmp_path, [], [0.95, 0.1])
+    fallback_calls = []
+
+    def _chunk(text):
+        return SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=text))])
+
+    def _failing_stream():
+        yield _chunk("Truncated start ")
+        raise RuntimeError("stream interrupted")
+
+    def _good_stream():
+        yield _chunk("Good start ")
+        yield _chunk("and finish [1].")
+
+    streams = iter([_failing_stream(), _good_stream(), _failing_stream()])
+
+    def fake_create(**kwargs):
+        if kwargs.get("stream"):
+            return next(streams)
+        fallback_calls.append(kwargs)
+        return completion(content="Complete fallback answer [1].")
+
+    manager = qualle.OpenAIClientManager.__new__(qualle.OpenAIClientManager)
+    manager.config = {**CONFIG, "LLM_RETRIES": 0}
+    manager.openscholar_client = None
+    manager.client = SimpleNamespace(
+        base_url="https://example.test",
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)),
+    )
+    pages.client_manager = manager
+
+    # 1. Mid-stream exception discards partial output and falls back to non-streamed _chat
+    ev_fail = list(pages.stream_answer("Which teams can I join?"))
+    assert [e["delta"] for e in ev_fail if e["status"] == "partial"] == ["Truncated start "]
+    assert ev_fail[-1]["result"]["text"] == "Complete fallback answer [1]."
+    assert len(fallback_calls) == 1
+
+    # 2. Interleaved streams on one shared OpenAIClientManager keep per-invocation error state isolated
+    gen_ok = pages.stream_answer("Which teams can I join?")
+    gen_err = pages.stream_answer("Which teams can I join?")
+    assert next(gen_ok) == {"status": "partial", "delta": "Good start "}
+    err_events = list(gen_err)
+    assert err_events[-1]["result"]["text"] == "Complete fallback answer [1]."
+    assert len(fallback_calls) == 2
+
+    ok_rest = list(gen_ok)
+    assert [e["delta"] for e in ok_rest if e["status"] == "partial"] == ["and finish [1]."]
+    assert ok_rest[-1]["result"]["text"] == "Good start and finish [1]."
+    assert len(fallback_calls) == 2  # the healthy stream did not spuriously fall back
+
+
 def test_forrt_pages_conditional_304_freshness_ttl_and_refresh_stale(tmp_path):
     pages, _ = make_pages(tmp_path, [], [0.95, 0.1])
     pages._freshness["https://forrt.org/post/2026-10-presentations/"] = "changes_often"

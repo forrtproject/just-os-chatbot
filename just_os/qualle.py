@@ -920,15 +920,20 @@ class OpenAIClientManager:
 
     def stream_chat_completion(
         self, model: str, messages: List[Dict[str, str]], temperature: float = 0.3,
-        max_tokens: Optional[int] = None,
+        max_tokens: Optional[int] = None, stream_state: Optional[Dict[str, Any]] = None,
     ) -> Iterator[str]:
-        """The answer text in pieces as the model writes it. An error ends the stream; the
-        caller treats an empty answer like a failed call.
+        """The answer text in pieces as the model writes it. An error ends the stream and
+        records stream_state["error"] when stream_state is supplied; the caller treats an
+        empty or errored stream like a failed call.
         shortcut: LLM_TIMEOUT limits each wait for a piece, not the whole answer; add a
         deadline if a model ever trickles text for minutes (PR #40 has one)."""
+        if stream_state is not None:
+            stream_state["error"] = None
         client = self._client_for(model)
         if not client:
             logger.error("OpenAI client not initialized")
+            if stream_state is not None:
+                stream_state["error"] = "OpenAI client not initialized"
             return
         options = {**({"max_tokens": max_tokens} if max_tokens else {}), **self.no_reasoning(model)}
         traced = trace.active() is not None
@@ -936,7 +941,6 @@ class OpenAIClientManager:
             body = {**options.get("extra_body", {}), **self.usage_request(client)}
             options.update(stream_options={"include_usage": True}, **({"extra_body": body} if body else {}))
         started, usage, error = time.perf_counter(), None, None
-        self.last_stream_error = None
         try:
             for chunk in client.chat.completions.create(
                 model=model, messages=messages, temperature=temperature, stream=True, **options,
@@ -948,7 +952,8 @@ class OpenAIClientManager:
         except Exception as e:
             logger.error(f"OpenAI API error (stream): {str(e)}")
             error = str(e)
-            self.last_stream_error = error
+            if stream_state is not None:
+                stream_state["error"] = error
         finally:
             if traced:
                 trace.llm_call(model, started, usage, error=error, stream=True)

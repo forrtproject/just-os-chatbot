@@ -528,13 +528,25 @@ class ForrtPages:
         raw = ""
         stream_failed = False
         if hasattr(self.client_manager, "stream_chat_completion"):
-            for piece in self.client_manager.stream_chat_completion(
-                model=model, messages=self._messages(system, user, history),
-                temperature=0, max_tokens=self._max_answer_tokens(),
-            ):
+            stream_state: Dict[str, Any] = {}
+            stream_kwargs: Dict[str, Any] = {
+                "model": model,
+                "messages": self._messages(system, user, history),
+                "temperature": 0,
+                "max_tokens": self._max_answer_tokens(),
+                "stream_state": stream_state,
+            }
+            try:
+                stream = self.client_manager.stream_chat_completion(**stream_kwargs)
+            except TypeError as exc:
+                if "stream_state" not in str(exc):
+                    raise
+                stream_kwargs.pop("stream_state", None)
+                stream = self.client_manager.stream_chat_completion(**stream_kwargs)
+            for piece in stream:
                 raw += piece
                 yield {"status": "partial", "delta": piece}
-            stream_failed = bool(getattr(self.client_manager, "last_stream_error", None))
+            stream_failed = bool(stream_state.get("error"))
         text = ("" if stream_failed else raw.strip()) or self._chat(model, system, user, history=history)
         if not text:
             yield {"status": "complete", "result": {"text": None, "sources": [], "found": False, "trace": page_trace}}
