@@ -214,3 +214,19 @@ def test_boost_backfill_deduplicates_against_extras():
     list(q.get_response("What did Simmons and Nelson show?", "chat"))
     prompt = q.response_generator.client_manager.calls[0]["messages"][-1]["content"]
     assert prompt.count("shared chunk text") == 1 and "chunk 3" in prompt
+
+
+def test_boost_respects_max_chunks_when_primary_fills_cap():
+    q = make_qualle(False, [node("Extra 1", text="extra 1"), node("Extra 2", text="extra 2")], [], "Answer [0].")
+    q.config = {**q.config, "REFERENCE_LOOKUP_MODE": "boost", "REFERENCE_LOOKUP_SLOTS": 4}
+    q.route = lambda query, router=None: "open_science"
+    q.start_forrt_in_papers = lambda query, intent: None
+    q.forrt_in_papers_result = lambda job, timings: []
+    q.document_retriever.n_context_items = 4
+    q.references = SimpleNamespace(
+        match=lambda *questions: ([PAPERS[0]], "authors"),
+        chunks=lambda query, found, n: [node(f"FPP {i}", text=f"fpp {i}") for i in range(4)],
+    )
+    list(q.get_response("What did Simmons and Nelson show?", "chat"))
+    prompt = q.response_generator.client_manager.calls[0]["messages"][-1]["content"]
+    assert "fpp 3" in prompt and "extra 1" not in prompt

@@ -1526,13 +1526,13 @@ class Qualle:
                     seen_texts = {getattr(inner(n), "text", "") for n in primary}
                     extras = []
                     for n in ranked_nodes:
+                        if len(primary) + len(extras) >= max_chunks:
+                            break
                         nk, nt = node_key(n), getattr(inner(n), "text", "")
                         if nk not in seen_ids and nt not in seen_texts:
                             extras.append(n)
                             seen_ids.add(nk)
                             seen_texts.add(nt)
-                            if len(primary) + len(extras) >= max_chunks:
-                                break
                     merged = primary + extras
                     if len(merged) < max_chunks:
                         for n in ref_all[ref_slots:]:
