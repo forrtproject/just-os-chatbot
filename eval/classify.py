@@ -33,9 +33,14 @@ from just_os.qualle import OpenAIClientManager, QueryProcessor  # noqa: E402
 def gold(question: dict, intent: bool) -> str:
     if question.get("kind") == TASK:
         return TASK
-    if intent and question.get("intent"):
-        return question["intent"]
-    return "open_science" if question["expect"] == "answer" else "off_topic"
+    if intent:
+        if question.get("intent"):
+            return "forrt" if question["intent"] == "forrt_lookup" else question["intent"]
+        if question.get("route"):
+            return "off_topic" if question["route"] == "neither" else question["route"]
+        if "expect" not in question:
+            return "forrt"
+    return "open_science" if question.get("expect") == "answer" else "off_topic"
 
 
 def predict(processor: QueryProcessor, text: str, intent: bool):
@@ -117,7 +122,7 @@ def main():
     parser.add_argument("--routers", help="comma separated ROUTERS keys (clef-flash,clef,jev,llm,cosine,none): "
                         "the whole topic check, scored against the 4 route labels")
     parser.add_argument("--questions", default="eval/questions.jsonl", help="comma separated .jsonl files")
-    parser.add_argument("--intent", action="store_true", help="3 classes (open_science, forrt_lookup, off_topic)")
+    parser.add_argument("--intent", action="store_true", help="4 classes (open_science, forrt, both, off_topic)")
     args = parser.parse_args()
     if not (args.models or args.routers):
         parser.error("give --models or --routers")

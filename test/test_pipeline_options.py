@@ -130,21 +130,39 @@ def test_unverified_source_is_marked():
 
 
 def test_classify_intent():
-    processor = qualle.QueryProcessor(FakeClient(completion(tool_arguments='{"category": "forrt_lookup"}')), CONFIG, FakeChatManager())
-    assert processor.classify_intent("Where is the FORRT glossary?") == "forrt_lookup"
+    for label in ("open_science", "forrt", "both", "off_topic"):
+        processor = qualle.QueryProcessor(FakeClient(completion(tool_arguments=f'{{"category": "{label}"}}')), CONFIG, FakeChatManager())
+        assert processor.classify_intent("Where is the FORRT glossary?") == label
+    # Legacy label normalizes to "forrt"
+    legacy = qualle.QueryProcessor(FakeClient(completion(tool_arguments='{"category": "forrt_lookup"}')), CONFIG, FakeChatManager())
+    assert legacy.classify_intent("Where is the FORRT glossary?") == "forrt"
+    # Prompt shares the 4-way ROUTES taxonomy from just_os.decisions
+    client = FakeClient(completion(tool_arguments='{"category": "both"}'))
+    qualle.QueryProcessor(client, CONFIG, FakeChatManager()).classify_intent("Has anchoring been replicated?")
+    prompt = client.calls[0]["messages"][0]["content"]
+    assert '"both":' in prompt and '"forrt":' in prompt and '"off_topic":' in prompt
+    # Unknown category returns None
     processor = qualle.QueryProcessor(FakeClient(completion(tool_arguments='{"category": "weather"}')), CONFIG, FakeChatManager())
     assert processor.classify_intent("q") is None
 
 
+def test_answer_style_highlights_forrt_tools_and_scopes_bespoke_requests():
+    from just_os import forrt_pages
+    assert "forrt.org" in qualle.ANSWER_STYLE
+    assert "bespoke work" in qualle.ANSWER_STYLE and "general guidance" in qualle.ANSWER_STYLE
+    assert "bespoke work" in forrt_pages.ANSWER_SYSTEM
+
+
 def test_lookup_question_gets_links_not_a_summary():
-    q = make_qualle(True, [], [], "unused")
-    q.config = {**CONFIG, "FORRT_LOOKUP": True}
-    q.query_processor.classify_intent = lambda query: "forrt_lookup"
-    q.forrt_lookup = SimpleNamespace(answer=lambda query: "Here are FORRT resources:\n\n- [Glossary](https://forrt.org/glossary)")
-    final = list(q.get_response("Where is the glossary?", "chat"))[-1]
-    assert final["status"] == "complete"
-    assert 'href="https://forrt.org/glossary"' in final["message"]
-    assert q.response_generator.client_manager.calls == []  # no answer-model call
+    for label in ("forrt", "forrt_lookup"):
+        q = make_qualle(True, [], [], "unused")
+        q.config = {**CONFIG, "FORRT_LOOKUP": True}
+        q.query_processor.classify_intent = lambda query, label=label: label
+        q.forrt_lookup = SimpleNamespace(answer=lambda query: "Here are FORRT resources:\n\n- [Glossary](https://forrt.org/glossary)")
+        final = list(q.get_response("Where is the glossary?", "chat"))[-1]
+        assert final["status"] == "complete"
+        assert 'href="https://forrt.org/glossary"' in final["message"]
+        assert q.response_generator.client_manager.calls == []  # no answer-model call
 
 
 def test_forrt_lookup_search_and_escaping(tmp_path):

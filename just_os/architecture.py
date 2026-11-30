@@ -32,7 +32,7 @@ ROUTER_TEXT = {
                   "LLM classifier decides.",
     "clef": "The same with Cloudflare Clef.",
     "jev": "The same with TypeSafe Jev (also the middle band of 'banded').",
-    "llm": "Asks GENERAL_MODEL with the classification prompt below (open_science / forrt_lookup / off_topic); no "
+    "llm": "Asks GENERAL_MODEL with the classification prompt below (open_science / forrt / both / off_topic); no "
            "decision model.",
     "cosine": "No model call: the question's similarity to the nearest paper chunk and to the nearest FORRT page "
               "description, against COSINE_PAPER_MIN and COSINE_PAGE_MIN.",

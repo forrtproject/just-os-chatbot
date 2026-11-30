@@ -21,7 +21,7 @@ from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
-from just_os.decisions import DECISION_ROUTERS, DecisionClient
+from just_os.decisions import DECISION_ROUTERS, ROUTES, DecisionClient
 from just_os.forrt_lookup import ForrtLookup
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
@@ -121,7 +121,7 @@ Example: after "What is a data paper?", "where can I publish one in ecology?" be
 
 # CONTEXT_METHOD=history: number of earlier messages passed to the answer model
 HISTORY_TURNS = 4
-INTENTS = ("open_science", "forrt_lookup", "off_topic")
+INTENTS = ("open_science", "forrt", "both", "off_topic")
 
 # Greetings, thanks and questions about the bot itself get a short self-introduction (the "about"
 # message) instead of a refusal or a search: "Hello" was refused, "Who are you?" answered from FORRT pages
@@ -208,6 +208,12 @@ MARKDOWN_EXTENSIONS = ["tables"]
 ANSWER_STYLE = (
     "Speak to the person who asked: answer their question directly as advice to them, "
     "using \"you\", not as a general overview or literature review. "
+    "When a forrt.org tool, guide, or page is among the sources and directly helps answer the "
+    "question, highlight it concretely with its citation. "
+    "If the user asks you to draft, edit, or peer-review their own manuscript, preregistration, "
+    "or code, briefly state (without citing sources for that caveat) that you cannot draft or "
+    "review bespoke work, then summarize the relevant general guidance or templates from the "
+    "sources. "
     "Your answer is shown as Markdown: use short paragraphs, bullet or numbered lists and "
     "**bold**; use a table only to compare several items, as a standard Markdown table with a "
     "header row and one row per line. Do not use HTML or headings."
@@ -344,23 +350,26 @@ Return your answer as a valid JSON object with a single boolean entry "concerns_
 
     def classify_intent(self, query: str) -> Optional[str]:
         """
-        Route a query (FORRT_LOOKUP=true): "open_science" (explained answer with sources),
-        "forrt_lookup" (find a FORRT resource or a way to take part) or "off_topic".
+        Route a query using the same four-way taxonomy as the decision router:
+        "open_science", "forrt", "both", or "off_topic".
 
         Returns:
             One of INTENTS, or None if the model could not be reached or parsed
         """
         prompt = f"""You route questions for JUST-OS, the chatbot of FORRT (Framework for Open and Reproducible Research Training).
 Classify the query into one category:
-- "open_science": a question about open science or research practice that needs an explained answer
-- "forrt_lookup": the user wants to find a FORRT resource, course, reading or page, or asks how to get involved with FORRT
-- "off_topic": anything else
+- "open_science": {ROUTES["open_science"]}
+- "forrt": {ROUTES["forrt"]}
+- "both": {ROUTES["both"]}
+- "off_topic": {ROUTES["neither"]}
 {OPEN_SCIENCE_SCOPE}
 Query: "{query}"
 Return your answer as a valid JSON object with a single string entry "category"
 """
         result = self._structured_output(prompt, "category", "string")
         result = result.strip().lower() if isinstance(result, str) else None
+        if result == "forrt_lookup":
+            result = "forrt"
         if result not in INTENTS:
             logger.error(f"Failed to classify intent, got: {result!r}")
             return None

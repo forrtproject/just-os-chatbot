@@ -34,15 +34,19 @@ ROUTERS = {
 }
 
 ROUTES = {
-    "open_science": "a question about open science, research practice, methods or scholarly communication "
-                    "that needs an explained answer from the literature",
-    "forrt": "a question about FORRT itself: the organisation, its teams, projects, tools, events, news, "
-             "newsletters, how to get involved or contribute, contacts, or where something is on forrt.org; "
-             "also whether a specific study, paper or DOI has been replicated or reproduced, which FORRT's "
-             "replication database FLoRA and its tools (Replication Atlas, Zotero replication checker) look up",
-    "both": "a question that needs both: an explanation from the literature and FORRT's own pages, "
-            "for example how to learn more about an open-science topic with FORRT",
-    "neither": "anything else: not about open science, research practice or FORRT",
+    "open_science": "a general question about open science concepts, research practice, methods, or scholarly "
+                    "communication answered from the scientific literature alone (not about FORRT itself, not "
+                    "asking whether a specific study/effect has been replicated, and not asking for practical "
+                    "tools or teaching resources to use)",
+    "forrt": "a question specifically about FORRT itself or its named projects/pages: the organisation, its "
+             "teams, events, news, newsletters, how to get involved or contribute, contacts, where something "
+             "is on forrt.org, or how to use or submit to a named FORRT tool or resource (such as FLoRA, "
+             "Replication Atlas, Zotero Replication Checker, or FORRT's glossary/syllabi)",
+    "both": "a question that benefits from both the scientific literature and FORRT's own pages or tools: "
+            "checking whether a specific study, effect, paper, or DOI has been replicated (when not asking "
+            "only how to use a named FORRT tool), finding practical open-science tools, replication checkers, "
+            "or teaching resources, or learning more about an open-science topic with FORRT",
+    "neither": "anything else: not about open science, research practice, or FORRT",
 }
 
 

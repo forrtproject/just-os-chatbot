@@ -163,8 +163,8 @@
 
         {% call step("q-topic", "6. Topic check: answer from the papers, from FORRT's pages, or refuse?", "both") %}
         <p>The topic check (the <code>ROUTER</code> setting; on dev the chat page's dropdown can pick another per question) gives
-            one of: <b>open_science</b> (papers), <b>forrt</b> (forrt.org pages), <b>both</b>, <b>off_topic</b>, or, from the LLM
-            classifier, <b>forrt_lookup</b> (treated like forrt). If the model cannot be reached the user gets the
+            one of: <b>open_science</b> (papers), <b>forrt</b> (forrt.org pages), <b>both</b>, or <b>off_topic</b> (both the
+            decision models and the LLM classifier use the same four classes). If the model cannot be reached the user gets the
             "model unavailable" message, never a refusal. This server's default: <b>{{ s.value('ROUTER') }}</b>.</p>
         <table class="plain"><tr><th>ROUTER</th><th>Name in the dropdown</th><th>What it does</th></tr>
             {% for key, label in routers.items() %}<tr><td><code>{{ key or '""' }}</code></td><td>{{ label }}</td><td>{{ router_text[key] }}</td></tr>{% endfor %}
@@ -191,9 +191,9 @@
             (model <b>{{ prompts.decision.model }}</b>):</p>
         {{ prompt("Decision model call", prompts.decision | tojson(indent=2)) }}
         <h4>LLM classifier (GENERAL_MODEL)</h4>
-        <p>With FORRT pages (or <code>FORRT_LOOKUP</code>) set up, the three-way prompt ({{ c.intents | join(" / ") }}); without
+        <p>With FORRT pages (or <code>FORRT_LOOKUP</code>) set up, the four-way prompt ({{ c.intents | join(" / ") }}); without
             them a yes/no prompt. Model <b>{{ prompts.intent.model }}</b>, one JSON value through a forced tool call.</p>
-        {{ prompt("Three-way prompt (used with FORRT pages)", prompts.intent.prompt) }}
+        {{ prompt("Four-way prompt (used with FORRT pages)", prompts.intent.prompt) }}
         {{ prompt("Yes/no prompt (no FORRT pages)", prompts.classify.prompt) }}
         {{ cfg(["ROUTER", "DECISION_ROUTER", "DECISION_ROUTER_MODEL", "DECISION_ROUTER_MIN_CONFIDENCE", "DECISION_TIMEOUT", "DECISION_URL", "DECISION_API_KEY",
                 "COSINE_PAPER_MIN", "COSINE_PAGE_MIN", "BAND_PAPER_LOW", "BAND_PAPER_HIGH", "BAND_PAGE_LOW", "BAND_PAGE_HIGH",
@@ -325,7 +325,7 @@
             <li><b>System message</b>: the prompt of <code>PROMPT_STYLE</code> (<b>{{ s.value('PROMPT_STYLE') }}</b>: "openscholar" is the
                 long prompt made for OpenScholar, with a worked example; "short" is a model-neutral one) + <code>LANGUAGE_RULE</code>
                 (answer in the question's language, cite only as [n], keep field terms in English) + <code>ANSWER_STYLE</code> (speak to
-                the asker, Markdown). For a question detected as non-English, also: "{{ c.local_word_rule }}"</li>
+                the asker, highlight relevant forrt.org tools, scope bespoke drafting/review requests to general guidance, Markdown). For a question detected as non-English, also: "{{ c.local_word_rule }}"</li>
             <li><b>Earlier turns</b> (CONTEXT_METHOD hybrid or history): the last {{ c.history_turns }} messages of the chat.</li>
             <li><b>User message</b>: the template filled with the passages and the question. Each passage is one line
                 <code>[n] Title: &lt;title&gt; Text: &lt;chunk text&gt;</code>, numbered from 0 in the order of step 10; only the title of

@@ -58,6 +58,9 @@ Answer the visitor's question using ONLY the numbered page excerpts. Rules:
 5. If any excerpt is relevant, answer with what it says, even if it is only part of the answer. Say you could not
    find the information only when no excerpt is relevant.
 6. Be concise and practical. When a page lists several relevant items (teams, projects, references), include them.
+7. If the visitor asks you to draft, edit, or peer-review their own manuscript, preregistration, or code, briefly state
+   (without citing sources for that caveat) that you cannot draft or review bespoke work, then point to relevant
+   templates or guidance from the excerpts.
 Never invent names, dates, numbers, emails or links."""
 ANSWER_USER = """Page excerpts:
 
