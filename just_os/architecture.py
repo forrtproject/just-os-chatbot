@@ -143,9 +143,16 @@ class Capture:
         """A forced tool call answered with a sample value of the asked type (so nothing logs an error)."""
         self.calls.append(kwargs)
         schema = kwargs["tools"][0]["function"]["parameters"]
-        key = schema["required"][0]
-        value = True if schema["properties"][key]["type"] == "boolean" else "open_science"
-        call = SimpleNamespace(function=SimpleNamespace(arguments=json.dumps({key: value})))
+        payload = {}
+        for key in schema["required"]:
+            prop = schema["properties"][key]
+            if "enum" in prop:
+                payload[key] = prop["enum"][0]
+            elif prop["type"] == "boolean":
+                payload[key] = True
+            else:
+                payload[key] = "open_science"
+        call = SimpleNamespace(function=SimpleNamespace(arguments=json.dumps(payload)))
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(tool_calls=[call]))])
 
     def decide(self, model, state, questions):
@@ -163,8 +170,9 @@ def prompts(config: Dict[str, Any], rag=None) -> Dict[str, Any]:
 
     def llm(call: Capture) -> Dict[str, Any]:
         first = call.calls[0]
+        required = first["tools"][0]["function"]["parameters"]["required"]
         return {"model": first["model"], "prompt": first["messages"][0]["content"],
-                "temperature": first["temperature"], "key": first["tools"][0]["function"]["parameters"]["required"][0]}
+                "temperature": first["temperature"], "key": ", ".join(required)}
 
     out: Dict[str, Any] = {}
     c = Capture(EXAMPLE_HISTORY)

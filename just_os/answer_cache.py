@@ -80,13 +80,17 @@ class AnswerCache:
             logger.error(f"Answer cache lookup failed: {e}")
             return None
 
-    def store(self, query: str, response: Dict[str, Any], text: str, model: Optional[str] = None) -> None:
+    def store(
+        self, query: str, response: Dict[str, Any], text: str, model: Optional[str] = None,
+        citations: Optional[Dict[str, Any]] = None,
+    ) -> None:
         try:
             entry = {
                 "time": time.time(),
                 "vector": np.round(self._vector(query), 4).tolist(),
                 "response": response,
                 "text": text,
+                **({"citations": citations} if citations is not None else {}),
             }
             key = self.key_for(model)
             self.redis.lpush(key, json.dumps(entry))

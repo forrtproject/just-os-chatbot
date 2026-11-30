@@ -48,8 +48,9 @@ def write_csv(path, rows):
 
 def test_bad_row_is_skipped(tmp_path, caplog):
     path = tmp_path / "refusals.csv"
-    full = ["a", "b", "c", "d", "e", "f"]
-    write_csv(path, [["en", *full], ["xx", *full], ["tr", "a", "", "c", "d", "e", "f"], ["it", *full]])
+    full = [f"m{i}" for i in range(len(messages.MESSAGE_KEYS))]
+    missing = [full[0], "", *full[2:]]
+    write_csv(path, [["en", *full], ["xx", *full], ["tr", *missing], ["it", *full]])
     with caplog.at_level(logging.ERROR):
         loaded = messages.load_messages(path)
     assert set(loaded) == {"en", "it"}
@@ -59,7 +60,8 @@ def test_bad_row_is_skipped(tmp_path, caplog):
 def test_row_with_an_unquoted_comma_is_skipped(tmp_path, caplog):
     # An unquoted comma splits a text in two, so every later text moves one column
     path = tmp_path / "refusals.csv"
-    write_csv(path, [["en", "a", "b", "c", "d", "e", "f"], ["it", "Mi dispiace", " posso", "b", "c", "d", "e", "f"]])
+    full = [f"m{i}" for i in range(len(messages.MESSAGE_KEYS))]
+    write_csv(path, [["en", *full], ["it", "Mi dispiace", " posso", *full[1:]]])
     with caplog.at_level(logging.ERROR):
         loaded = messages.load_messages(path)
     assert set(loaded) == {"en"}
@@ -68,16 +70,18 @@ def test_row_with_an_unquoted_comma_is_skipped(tmp_path, caplog):
 
 def test_second_row_for_a_language_is_skipped(tmp_path, caplog):
     path = tmp_path / "refusals.csv"
-    write_csv(path, [["en", "a", "b", "c", "d", "e", "f"], ["EN", "x", "b", "c", "d", "e", "f"]])
+    full = [f"m{i}" for i in range(len(messages.MESSAGE_KEYS))]
+    write_csv(path, [["en", *full], ["EN", "x", *full[1:]]])
     with caplog.at_level(logging.ERROR):
         loaded = messages.load_messages(path)
-    assert loaded["en"]["off_topic"] == "a"
+    assert loaded["en"]["off_topic"] == full[0]
     assert "line 3" in caplog.text and "second row" in caplog.text
 
 
 def test_english_row_is_required(tmp_path):
     path = tmp_path / "refusals.csv"
-    write_csv(path, [["it", "a", "b", "c", "d", "e", "f"]])
+    full = [f"m{i}" for i in range(len(messages.MESSAGE_KEYS))]
+    write_csv(path, [["it", *full]])
     with pytest.raises(ValueError):
         messages.load_messages(path)
 

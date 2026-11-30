@@ -185,7 +185,7 @@ flowchart LR
     W[forrt.org widget / built-in page] -->|POST /chat| A[app.py: validate, rate limit]
     A --> H[(Redis: chat history)]
     A --> Q[Qualle.get_response]
-    Q -->|history| RP[1 Rephrase - GENERAL_MODEL; CONTEXT_METHOD=hybrid (default) also puts the history in the answer prompt, history skips the rephrase]
+    Q -->|history| RP[1 Rephrase - GENERAL_MODEL; returns mode=retrieve or transform_only; transform_only skips routing/search and edits prior answer with saved citations]
     RP --> C{2 Classify - decision model if DECISION_ROUTER and confident, else GENERAL_MODEL}
     C -->|forrt, if FORRT_PAGES| FP[FORRT page router: page index → decision model picks pages → live fetch → answer → checks]
     C -->|forrt_lookup, if FORRT_LOOKUP| L[FORRT sheet search → list of links]
