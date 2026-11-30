@@ -1,16 +1,18 @@
-"""just_os/reference_lookup.py: a question naming one paper is answered from that paper alone."""
+"""just_os/reference_lookup.py: questions naming library paper(s) boost or isolate those papers."""
 
 from types import SimpleNamespace
 
 import numpy as np
 
-from just_os.reference_lookup import STOP, Paper, ReferenceLookup, authors, match, name_words, short_title, words
+from just_os.reference_lookup import (
+    STOP, Paper, ReferenceLookup, authors, match, name_words, org_phrases, short_title, words,
+)
 from test_qualle import make_qualle, node
 
 
 def paper(key, title, doi="", year="", creators=""):
     return Paper(key, title, doi, year, names=name_words(creators), authors=authors(creators),
-                 title_words=words(title) - STOP, short_title=short_title(title))
+                 title_words=words(title) - STOP, short_title=short_title(title), orgs=org_phrases(creators))
 
 
 PAPERS = [
@@ -42,6 +44,10 @@ def test_most_of_a_title_names_its_paper():
     assert short_title("A manifesto for reproducible science") == "manifesto for reproducible science"
     generic = [paper("q", "Is it time to share qualitative research data?")]
     assert match("How do I ethically share and anonymize interview data for qualitative research?", generic) == ([], "")
+    # Short (<6 word) generic titles require an explicit work cue so they cannot hijack topic or FORRT queries
+    short_generic = [paper("qual", "Qualitative Open Science Practices")]
+    assert match("Does FORRT have resources on open science practices for qualitative research?", short_generic) == ([], "")
+    assert [p.key for p in match("What does the 'Qualitative Open Science Practices' paper say?", short_generic)[0]] == ["qual"]
     rr_survey = [paper("rs", "Registered report: Survey on attitudes and experiences")]
     assert match("What is a registered report?", rr_survey) == ([], "")  # a topic term, not a reference
     assert [p.key for p in match("What did the registered report survey paper find?", rr_survey)[0]] == ["rs"]
@@ -58,9 +64,37 @@ def test_two_authors_or_one_author_and_the_year_name_a_paper():
     assert match("What is the registration fee for the 2025 conference on psychology?", org) == ([], "")
 
 
+def test_parentheticals_roles_and_lowercase_org_words_do_not_false_match():
+    # Regression for d03: parenthetical '(company-authored research)' and role word 'author' must not match solo-authored queries
+    dirty = [paper("ofac", "AI sanctions screening study", "", "",
+                   "SanctionsKit (company-authored research); Nick, research author")]
+    assert authors("SanctionsKit (company-authored research); Nick, research author") == ["sanctionskit", "nick"]
+    assert match("In a solo-authored paper, can a single author hold all CRediT roles?", dirty) == ([], "")
+    # Corporate author phrase 'Open Science Collaboration' matches case-sensitively + year, not lowercase prose
+    osc = [paper("osc", "Estimating the reproducibility of psychological science", "10.1126/science.aac4716", "2015",
+                 "Open Science Collaboration")]
+    assert match("How do open science collaboration and data sharing work in 2015?", osc) == ([], "")
+    assert [p.key for p in match("What did the Open Science Collaboration (2015) find?", osc)[0]] == ["osc"]
+
+
+def test_comparative_multi_paper_author_year_matches_both_papers():
+    catalog = [
+        paper("nosek18", "The preregistration revolution", "", "2018", "Brian A. Nosek, Charles R. Ebersole"),
+        paper("lakens19", "The value of preregistration for psychological science", "", "2019", "Daniel Lakens"),
+        paper("ioan05", "Why most published research findings are false", "", "2005", "John P. A. Ioannidis"),
+        paper("nosek15", "Promoting an open research culture", "", "2015", "Brian A. Nosek"),
+        paper("coauth", "Power failure", "", "2013", "John P. A. Ioannidis, Brian A. Nosek"),
+    ]
+    hit, why = match("How does preregistration in Nosek 2018 compare with Lakens 2019?", catalog)
+    assert (sorted(p.key for p in hit), why) == (["lakens19", "nosek18"], "authors")
+    hit2, why2 = match("Compare Ioannidis 2005 and Nosek 2015", catalog)
+    assert (sorted(p.key for p in hit2), why2) == (["ioan05", "nosek15"], "authors")
+
+
 def test_one_person_named_in_full_is_not_a_reference():
     assert authors("Simmons, J. P., Nelson, L. D., & Simonsohn, U.") == ["simmons", "nelson", "simonsohn"]
-    assert authors("Joseph P. Simmons and Anna van der Berg; Open Science Collaboration") == ["simmons", "berg", "collaboration"]
+    assert authors("Joseph P. Simmons and Anna van der Berg; Open Science Collaboration") == ["simmons", "berg"]
+    assert org_phrases("Joseph P. Simmons; Open Science Collaboration") == ["Open Science Collaboration"]
     people = [paper("f", "Increasing the transparency of systematic reviews", creators="Gilad Feldman, Jane Doe")]
     assert match("Who is Gilad Feldman and how does he teach open science?", people) == ([], "")
     assert [p.key for p in match("What did Feldman and Doe propose?", people)[0]] == ["f"]
@@ -79,40 +113,68 @@ class FakeFaiss:
         return self.vectors[row]
 
 
-def test_chunks_come_from_the_matched_papers_only_best_first_without_a_cap():
+def test_chunks_round_robin_across_matched_papers_and_closest_first():
     from llama_index.core.schema import TextNode
 
-    chunks = {k: [TextNode(text="t", metadata={"title": t}) for t in titles]
-              for k, titles in {"fpp": ["FPP 1", "FPP 2", "FPP 3"], "other": ["Other"]}.items()}
-    vectors = np.array([[1, 0], [0.6, 0.8], [0, 1], [1, 0]], dtype=np.float32)
-    lookup = ReferenceLookup(PAPERS, chunks, {"fpp": [0, 1, 2], "other": [3]}, FakeFaiss(vectors),
+    chunks = {k: [TextNode(text=t, metadata={"title": t}) for t in titles]
+              for k, titles in {"fpp": ["FPP 1", "FPP 2", "FPP 3"], "other": ["Other 1", "Other 2"]}.items()}
+    vectors = np.array([[1, 0], [0.6, 0.8], [0, 1], [0.1, 0.99], [0.5, 0.5]], dtype=np.float32)
+    lookup = ReferenceLookup(PAPERS, chunks, {"fpp": [0, 1, 2], "other": [3, 4]}, FakeFaiss(vectors),
                              SimpleNamespace(get_query_embedding=lambda q: [0.0, 1.0]))
     got = lookup.chunks("question", [PAPERS[0]], 7)
-    assert [n.node.metadata["title"] for n in got] == ["FPP 3", "FPP 2", "FPP 1"]  # all three, closest first
-    assert round(1 - got[0].score / 2, 3) == 1.0  # the score is an L2 distance, like the vector search's
+    assert [n.node.metadata["title"] for n in got] == ["FPP 3", "FPP 2", "FPP 1"]  # single paper: closest first
+    assert round(1 - got[0].score / 2, 3) == 1.0
+    # Multi-paper comparison: round-robin ensures both papers get top slots
+    both = lookup.chunks("compare", [PAPERS[0], PAPERS[3]], 4)
+    assert [n.node.metadata["title"] for n in both] == ["FPP 3", "Other 1", "FPP 2", "Other 2"]
 
 
-def test_a_named_paper_skips_the_topic_check_and_the_search():
+def test_only_doi_skips_topic_check_and_boost_mode_merges_with_search():
+    # DOI match skips router; default boost mode merges matched paper chunks ahead of normal search
+    q = make_qualle(False, [node("Critic Paper", text="critic text")], [], "Summary [0] and criticism [1].")
+    q.route = lambda query, router=None: (_ for _ in ()).throw(AssertionError("no topic check after a DOI match"))
+    q.start_forrt_in_papers = lambda query, intent: None
+    q.forrt_in_papers_result = lambda job, timings: []
+    q.document_retriever.n_context_items = 7
+    q.references = SimpleNamespace(
+        match=lambda *questions: ([PAPERS[0]], "DOI"),
+        chunks=lambda query, found, n: [node("False-Positive Psychology", text="fpp text")],
+    )
+    final = list(q.get_response("Have criticisms of 10.1177/0956797611417632 been addressed?", "chat"))[-1]
+    assert final["status"] == "complete"
+    assert "False-Positive Psychology" in final["metadata"]["sources"]
+    assert "Critic Paper" in final["metadata"]["sources"]  # critics stay visible in boost mode!
+
+
+def test_exclusive_mode_reads_only_matched_paper_chunks():
     q = make_qualle(False, [], [], "They showed flexible analyses inflate false positives [0].")
-    q.route = lambda query, router=None: (_ for _ in ()).throw(AssertionError("no topic check after a title match"))
+    q.config = {**q.config, "REFERENCE_LOOKUP_MODE": "exclusive"}
+    q.route = lambda query, router=None: (_ for _ in ()).throw(AssertionError("no topic check after a DOI match"))
     q.document_retriever.retrieve_and_rerank = lambda *a: (_ for _ in ()).throw(AssertionError("no search"))
     q.document_retriever.n_context_items = 7
-    q.references = SimpleNamespace(match=lambda *questions: ([PAPERS[0]], "title"),
+    q.references = SimpleNamespace(match=lambda *questions: ([PAPERS[0]], "DOI"),
                                    chunks=lambda query, found, n: [node("False-Positive Psychology")])
-    final = list(q.get_response("Why did Simmons, Nelson and Simonsohn kick off the crisis?", "chat"))[-1]
+    final = list(q.get_response("Summarize 10.1177/0956797611417632", "chat"))[-1]
     assert final["status"] == "complete" and "False-Positive Psychology" in final["metadata"]["sources"]
 
 
-def test_after_an_author_match_the_topic_check_still_sends_people_to_forrt_and_overrules_only_off_topic():
-    def ask(intent):
-        q = make_qualle(False, [node("Ordinary search")], [], "Answer [0].")
+def test_title_and_author_matches_run_router_and_forrt_wins_over_paper_match():
+    def ask(matched_by, intent, answer="Answer [0] and [1]."):
+        q = make_qualle(False, [node("Ordinary search", text="ordinary")], [], answer)
         q.route = lambda query, router=None: intent
         q.start_forrt_in_papers = lambda query, intent: None
         q.forrt_in_papers_result = lambda job, timings: []
         q.document_retriever.n_context_items = 7
-        q.references = SimpleNamespace(match=lambda *questions: ([PAPERS[0]], "authors"),
-                                       chunks=lambda query, found, n: [node("False-Positive Psychology")])
+        q.references = SimpleNamespace(
+            match=lambda *questions: ([PAPERS[0]], matched_by),
+            chunks=lambda query, found, n: [node("False-Positive Psychology", text="fpp")],
+        )
         return list(q.get_response("What did Simmons and Nelson show?", "chat"))[-1]
 
-    assert "False-Positive Psychology" in ask("off_topic")["metadata"]["sources"]  # overruled
-    assert "False-Positive Psychology" in ask("open_science")["metadata"]["sources"]
+    assert "False-Positive Psychology" in ask("authors", "off_topic")["metadata"]["sources"]  # overruled
+    assert "False-Positive Psychology" in ask("authors", "open_science")["metadata"]["sources"]
+    assert "False-Positive Psychology" in ask("title", "open_science")["metadata"]["sources"]
+    assert "Ordinary search" in ask("authors", "open_science")["metadata"]["sources"]  # boost mode keeps search too
+    # When router sends a title/author hit to 'both', paper match is dropped and normal search runs
+    both_res = ask("title", "both", answer="Answer [0].")
+    assert "Ordinary search" in both_res["metadata"]["sources"] and "False-Positive Psychology" not in both_res["metadata"]["sources"]

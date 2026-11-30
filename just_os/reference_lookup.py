@@ -1,23 +1,21 @@
-"""Questions about one specific reference: find the paper by DOI, title or authors, and answer from it alone.
+"""Questions naming specific reference(s): find library paper(s) by DOI, title or authors.
 
 Only the chunk text is embedded and searched; titles, authors and DOIs are metadata (just_os/rag_service.py). So
 "Why did Simmons, Nelson and Simonsohn start the replication crisis?" matched the ~1,800 chunks of other papers that
 cite them, not their paper. This lookup runs before the search (REFERENCE_LOOKUP), on the question as typed and on
 its rewrite, and matches:
   1. a DOI in the question;
-  2. a title: all of its content words (titles of at least MIN_TITLE_WORDS), or TITLE_COVERAGE of them when the
-     question refers to a work (paper, article, et al., a year, quotes), are in the question,
-     or its short title (before the colon, at least two uncommon words) as a phrase ("the False-Positive Psychology
-     paper");
-  3. authors: the surnames of two of the same paper's authors, or one surname and the paper's publication year (a
-     person's own name, "Who is Gilad Feldman?", is one author: no match); between papers
-     with as many names, the one with more of its title words in the question.
-More than MAX_MATCHES papers is too vague (a common surname): the normal search runs instead. An author team often
-has several papers in the library (Simmons, Nelson and Simonsohn: 8); the answer then reads the closest chunks of all. On a match, the
-answer comes from the matched papers' chunks only, ranked by cosine to the question, without the per-paper cap and
-the similarity floor. A DOI or title match skips the topic check (a question naming a paper of the library is in
-scope); after an author match the topic check still runs, so a question about a person or a FORRT course still goes
-to FORRT's pages, and only "off topic" is overruled (two of the paper's authors were named).
+  2. a title: all of its content words (for distinctive titles of at least MIN_UNCUE_TITLE_WORDS), or TITLE_COVERAGE
+     of them when the question explicitly refers to a work (paper, article, et al., a year, quotes), or its short
+     title (before the colon, at least two uncommon words) as a phrase ("the False-Positive Psychology paper");
+  3. authors: two surnames of the same paper, one surname + publication year, or a capitalized corporate author
+     phrase + year ("Open Science Collaboration 2015"). Comparative queries citing multiple distinct (author, year)
+     pairs ("Compare Nosek 2018 and Lakens 2019") retain the top paper(s) for each pair.
+
+In the default "boost" mode (REFERENCE_LOOKUP_MODE="boost"), up to REFERENCE_LOOKUP_SLOTS chunks from the matched
+paper(s) (selected round-robin across matched papers) are merged ahead of normal search results + FORRT_IN_PAPERS,
+so criticisms, comparisons, and later replications are not excluded. Only an explicit DOI skips the topic check;
+title and author matches still run the router so FORRT-org questions cannot be hijacked by short paper titles.
 """
 
 import csv
@@ -31,10 +29,17 @@ from just_os.references import DOI_PATTERN, GLOSSARY_TYPE, normalize_doi, plain_
 
 TITLE_COVERAGE = 0.8
 MIN_TITLE_WORDS = 4
+MIN_UNCUE_TITLE_WORDS = 6
 MAX_MATCHES = 10
 WORD = re.compile(r"[^\W\d_]{3,}", re.U)
 YEAR = re.compile(r"\b(19[5-9]\d|20[0-4]\d)\b")
-# words that are the name of some author but mostly ordinary words in a question
+PAREN = re.compile(r"\([^)]*\)")
+ORG_SUFFIX = re.compile(
+    r"\b(collaboration|consortium|committee|accelerator|alliance|coalition|initiative|project|network|"
+    r"society|association|foundation|council|board|team|group|labs?)\b",
+    re.I,
+)
+# words that appear in creator strings (roles, institutions, or ordinary English) and must not act as surnames
 COMMON = set("""the and for with from that this what which when where who why how does did are was were has have had
 about into over under after before between their there these those than then them they your you our out not but all any
 can could would should will may might must also more most many much such some other open science research data study
@@ -42,7 +47,11 @@ studies paper papers article review reviews new young brown green white black wo
 good less fair free well hall bell page center centre university institute psychology psychological registration
 association society foundation conference european american international journal network team project committee
 group department school college science sciences council office forrt training framework teaching education
-reproducible reproducibility replication replicability slack community initiative lab laboratory""".split())
+reproducible reproducibility replication replicability slack community initiative lab laboratory
+author authored authors editor editors funder funders consortium collaboration board blog social health grant
+researcher researchers member members staff working forum alliance coalition partnership commission publishing
+publishers library libraries academy organization organisation program programme series press unknown anonymous
+various company""".split())
 # function words, left out of titles (COMMON is for author names: "science" or "reproducible" are real title words)
 STOP = set("""the and for with from that this what which when where who why how does are was were has have had about
 into over under after before between their there these those than then them they your you our not but all any can
@@ -58,15 +67,26 @@ def words(text: str) -> set:
 
 
 def authors(creators: str) -> List[str]:
-    """The surname of each author of a list: the last name word of each part ("Joseph P. Simmons" -> simmons, "Anna van
-    der Berg" -> berg, "Open Science Collaboration" -> collaboration). APA's "Simmons, J. P., Nelson, L. D." works too:
-    its parts with initials only are dropped. First names and particles (van, der) are left out on purpose: they are
-    ordinary words in questions."""
+    """The surname of each person in a creator string: the last non-common word of each part
+    ("Joseph P. Simmons" -> simmons, "Anna van der Berg" -> berg). Parenthetical notes like
+    "(company-authored research)" and role/institutional words ("author", "collaboration") are ignored."""
+    cleaned = PAREN.sub("", creators or "")
     out = []
-    for part in re.split(r"\s*(?:;|,|&|\band\b)\s*", creators or ""):
+    for part in re.split(r"\s*(?:;|,|&|\band\b)\s*", cleaned):
         names = [w for w in WORD.findall(part.lower()) if w not in COMMON]
         if names:
             out.append(names[-1])
+    return out
+
+
+def org_phrases(creators: str) -> List[str]:
+    """Multi-word corporate/collective author phrases (e.g. 'Open Science Collaboration'), matched case-sensitively."""
+    cleaned = PAREN.sub("", creators or "")
+    out = []
+    for part in re.split(r"\s*(?:;|,|&)\s*", cleaned):
+        text = " ".join(part.split()).strip()
+        if len(WORD.findall(text)) >= 3 and ORG_SUFFIX.search(text):
+            out.append(text)
     return out
 
 
@@ -93,6 +113,30 @@ class Paper:
     authors: List[str] = field(default_factory=list)
     title_words: set = field(default_factory=set)
     short_title: str = ""  # the words before the colon, as a phrase ("false positive psychology")
+    orgs: List[str] = field(default_factory=list)
+
+
+def _author_year_pairs(question: str) -> List[Tuple[str, str]]:
+    """Find (surname, year) citation pairs appearing close together (e.g. 'Nosek 2018', 'Ioannidis (2005)')."""
+    pairs: List[Tuple[str, str]] = []
+    seen = set()
+    for ym in YEAR.finditer(question or ""):
+        yr = ym.group(1)
+        window = (question or "")[max(0, ym.start() - 35): ym.start()]
+        wds = [w.lower() for w in WORD.findall(window) if w.lower() not in COMMON]
+        if wds:
+            # Prefer the last non-common word before the year (skipping 'et', 'al')
+            cands = [w for w in wds if w not in ("et", "al")]
+            if cands:
+                key = (cands[-1], yr)
+                if key not in seen:
+                    seen.add(key)
+                    pairs.append(key)
+    return pairs
+
+
+def _org_matches(question: str, p: Paper) -> bool:
+    return any(re.search(r"\b" + re.escape(org) + r"\b", question or "") for org in p.orgs)
 
 
 def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
@@ -108,22 +152,45 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
     cue = bool(WORK.search(question or "")) or bool(years)
     scored = [(len(p.title_words & asked) / len(p.title_words), p) for p in papers
               if len(p.title_words) >= MIN_TITLE_WORDS]
-    best = max((s for s, _ in scored), default=0)
-    # all of a title's words, or most of them in a question that refers to a work: titles of generic words
-    # ("Is it time to share qualitative research data?") would otherwise catch topic questions
-    if best == 1 or (best >= TITLE_COVERAGE and cue):
-        hit = [p for s, p in scored if s == best]
+    # Short generic titles (<6 words, e.g. "Qualitative Open Science Practices") require an explicit work cue
+    # even at 100% overlap so topic and FORRT questions are not hijacked.
+    eligible = [(s, p) for s, p in scored
+                if (s == 1 and len(p.title_words) >= MIN_UNCUE_TITLE_WORDS) or (s >= TITLE_COVERAGE and cue)]
+    if eligible:
+        best = max(s for s, _ in eligible)
+        hit = [p for s, p in eligible if s == best]
         if len(hit) <= MAX_MATCHES:
             return hit, "title"
     phrase = " " + " ".join(WORD.findall((question or "").lower())) + " "
     hit = [p for p in papers if p.short_title and f" {p.short_title} " in phrase and (cue or p.names & asked)]
     if hit and len(hit) <= MAX_MATCHES:
         return hit, "title"
+
+    # Comparative multi-paper citations: e.g. "Compare Nosek 2018 and Lakens 2019" or "Ioannidis 2005 and Nosek 2015".
+    # Match each distinct (surname, year) pair independently so one paper cannot shadow the other.
+    ay_pairs = _author_year_pairs(question)
+    if len(ay_pairs) >= 2:
+        combined: List[Paper] = []
+        seen_keys = set()
+        matched_groups = 0
+        for surname, yr in ay_pairs:
+            group = [((len(p.title_words & asked),), p) for p in papers if surname in set(p.authors) and p.year == yr]
+            if group:
+                matched_groups += 1
+                best_g = max(s for s, _ in group)
+                for _, p in group:
+                    if (len(p.title_words & asked),) == best_g and p.key not in seen_keys:
+                        seen_keys.add(p.key)
+                        combined.append(p)
+        if matched_groups >= 2 and len(combined) <= MAX_MATCHES:
+            return combined, "authors"
+
     by_names = []
     for p in papers:
         n = len(set(p.authors) & asked)  # surnames: "Gilad Feldman" is one author
-        if n >= 2 or (n == 1 and p.year in years):
-            by_names.append(((n + (p.year in years), len(p.title_words & asked)), p))
+        org_hit = bool(p.orgs) and _org_matches(question, p)
+        if n >= 2 or ((n == 1 or org_hit) and p.year in years):
+            by_names.append(((n + int(org_hit) + (p.year in years), len(p.title_words & asked)), p))
     if by_names:
         top = max(s for s, _ in by_names)
         hit = [p for s, p in by_names if s == top]
@@ -165,7 +232,7 @@ class ReferenceLookup:
                 creators = str(meta.get("creators") or "")
                 papers[key] = Paper(key, title, doi, str(years.get(doi, "")), names=name_words(creators),
                                     authors=authors(creators), title_words=words(title) - STOP,
-                                    short_title=short_title(title))
+                                    short_title=short_title(title), orgs=org_phrases(creators))
             chunks.setdefault(key, []).append(node)
         rows = {key: [row_of[n.node_id] for n in nodes] for key, nodes in chunks.items()}
         return cls(list(papers.values()), chunks, rows, faiss_index, embed_model)
@@ -180,16 +247,33 @@ class ReferenceLookup:
         return [], ""
 
     def chunks(self, question: str, found: List[Paper], n: int) -> List:
-        """The n chunks of the found papers closest to the question (NodeWithScore; score = FAISS L2 distance of unit
-        vectors, as the vector search gives them), any number per paper."""
+        """Up to n chunks of the found papers closest to the question (NodeWithScore; score = FAISS L2 distance).
+        When several papers matched (e.g. a comparison), picks round-robin across papers so every paper is represented."""
         from llama_index.core.schema import NodeWithScore
 
         q = np.asarray(self._embed.get_query_embedding(question), dtype=np.float32)
         q /= np.linalg.norm(q) or 1
-        scored = []
+        per_paper: List[List[Tuple[float, object]]] = []
         for p in found:
             vectors = np.stack([self._faiss.reconstruct(row) for row in self._rows[p.key]])
             cosine = vectors @ q / np.maximum(np.linalg.norm(vectors, axis=1), 1e-9)
-            scored += [(float(c), node) for c, node in zip(cosine, self._chunks[p.key])]
-        scored.sort(key=lambda x: -x[0])
-        return [NodeWithScore(node=node, score=2 - 2 * c) for c, node in scored[:n]]
+            ranked = sorted(zip((float(c) for c in cosine), self._chunks[p.key]), key=lambda x: -x[0])
+            if ranked:
+                per_paper.append(ranked)
+        if len(per_paper) <= 1:
+            picked = (per_paper[0] if per_paper else [])[:n]
+        else:
+            # Order papers by their best chunk first, then take round-robin so every matched paper gets slots
+            per_paper.sort(key=lambda lst: -lst[0][0])
+            picked = []
+            depth = 0
+            while len(picked) < n:
+                added = False
+                for lst in per_paper:
+                    if depth < len(lst) and len(picked) < n:
+                        picked.append(lst[depth])
+                        added = True
+                if not added:
+                    break
+                depth += 1
+        return [NodeWithScore(node=node, score=2 - 2 * c) for c, node in picked]

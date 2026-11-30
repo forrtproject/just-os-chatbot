@@ -1436,12 +1436,13 @@ class Qualle:
                         answer_query = user_query if query.strip() == user_query.strip() else f"{user_query}\n(Meaning: {query})"
             answer_query = answer_query or query
 
-            # A question that names one paper of the library is about that paper: no topic check, its chunks only
+            # Named library paper(s): only an explicit DOI skips the topic check; title and author matches
+            # still run the router so FORRT-org questions cannot be hijacked by short paper titles.
             found, matched_by = self.references.match(user_query, query) if self.references else ([], "")
             if found:
                 logger.info(f"Reference lookup ({matched_by}): {[p.title[:60] for p in found]}")
                 trace.note(reference_lookup={"matched_by": matched_by, "papers": [p.title for p in found]})
-            if found and matched_by != "authors":
+            if found and matched_by == "DOI":
                 intent = "open_science"
             else:
                 yield {"status": "in-progress", "message": "Classifying question"}
@@ -1449,9 +1450,9 @@ class Qualle:
                 intent = self.route(query, router)
                 timings["classify_s"] = time.time() - step
                 if found and intent in ("forrt", "forrt_lookup", "both"):
-                    found = []  # a person or a FORRT project with authors' names: FORRT's pages answer
+                    found = []  # FORRT question or FORRT page takes precedence over a paper title/author hit
                 elif found and intent == "off_topic":
-                    intent = "open_science"  # two of a library paper's authors were named
+                    intent = "open_science"  # a library paper was named by title or authors
             logger.debug(f"Query intent: {intent}")
 
             if intent is None:
@@ -1501,13 +1502,33 @@ class Qualle:
                 return
 
             yield {"status": "in-progress", "message": "Finding relevant sources"}
-            if found:  # the named paper(s) only, any number of chunks each; no FORRT pages next to them
+            max_chunks = getattr(self.document_retriever, "n_context_items", self.config.get("MAX_CHUNKS", 7))
+            ref_mode = self.config.get("REFERENCE_LOOKUP_MODE", "boost")
+            if found and ref_mode == "exclusive":  # legacy exclusive mode: named paper(s) only, no FORRT pages
                 step = time.time()
-                ranked_nodes = self.references.chunks(query, found, self.document_retriever.n_context_items)
+                ranked_nodes = self.references.chunks(query, found, max_chunks)
                 timings["search_s"] = time.time() - step
             else:
                 pages_job = self.start_forrt_in_papers(query, intent)
                 ranked_nodes, _ = self.document_retriever.retrieve_and_rerank(query, timings)
+                if found:
+                    # Boost mode: reserve up to REFERENCE_LOOKUP_SLOTS for matched paper(s), fill remaining slots
+                    # from deduplicated normal search (backfilling from matched paper(s) if search returned few).
+                    ref_all = self.references.chunks(query, found, max_chunks)
+                    ref_slots = max(1, min(self.config.get("REFERENCE_LOOKUP_SLOTS", 4), max_chunks))
+                    primary = ref_all[:ref_slots]
+                    inner = lambda n: getattr(n, "node", n)  # noqa: E731
+                    seen_ids = {getattr(inner(n), "node_id", None) or id(inner(n)) for n in primary}
+                    seen_texts = {getattr(inner(n), "text", "") for n in primary}
+                    extras = [
+                        n for n in ranked_nodes
+                        if (getattr(inner(n), "node_id", None) or id(inner(n))) not in seen_ids
+                        and getattr(inner(n), "text", "") not in seen_texts
+                    ]
+                    merged = primary + extras[: max(0, max_chunks - len(primary))]
+                    if len(merged) < max_chunks:
+                        merged += ref_all[ref_slots : ref_slots + (max_chunks - len(merged))]
+                    ranked_nodes = merged
                 page_sources = self.forrt_in_papers_result(pages_job, timings)
                 ranked_nodes = list(ranked_nodes) + page_sources
             if not ranked_nodes:

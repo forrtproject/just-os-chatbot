@@ -49,9 +49,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "CONTEXT_METHOD": "hybrid",
     # Check each cited sentence against its source with the re-ranker; mark weak ones
     "VERIFY_CITATIONS": False,
-    # A question naming one paper of the library (its DOI, most of its title, or two of its authors / one author and
-    # the year) is answered from that paper's chunks only, without the topic check (just_os/reference_lookup.py)
+    # A question naming library paper(s) (by DOI, title, or authors/author+year) boosts those papers' chunks into
+    # the context (just_os/reference_lookup.py). "boost" merges up to REFERENCE_LOOKUP_SLOTS chunks from the matched
+    # paper(s) with normal search + FORRT_IN_PAPERS so comparisons, criticisms, and follow-up studies stay visible;
+    # "exclusive" answers from the matched paper(s)' chunks alone. Only an explicit DOI skips the topic check.
     "REFERENCE_LOOKUP": True,
+    "REFERENCE_LOOKUP_MODE": "boost",
+    "REFERENCE_LOOKUP_SLOTS": 4,
     # Documents whose text is another work ("exclude", never returned by the search) and wrong titles (fixed in the
     # index by scripts/fix_index_titles.py), from the topic map's checks
     "INDEX_CORRECTIONS_FILE": "config/index_corrections.json",
