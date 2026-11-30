@@ -1465,7 +1465,19 @@ class Qualle:
             if intent in ("forrt", "forrt_lookup") and self.forrt_pages is not None:
                 yield {"status": "in-progress", "message": "Reading FORRT pages"}
                 step = time.time()
-                result = self.forrt_pages.answer(query, model=model, language_text=user_query)
+                result = None
+                if stream and hasattr(self.forrt_pages, "stream_answer"):
+                    for event in self.forrt_pages.stream_answer(
+                        query, model=model, language_text=user_query, history=history_for_answer
+                    ):
+                        if event["status"] == "partial":
+                            yield event
+                        else:
+                            result = event["result"]
+                if result is None:
+                    result = self.forrt_pages.answer(
+                        query, model=model, language_text=user_query, history=history_for_answer
+                    )
                 timings["forrt_pages_s"] = time.time() - step  # page search, live fetch and answer
                 if result["text"] is None:
                     error = msg.message("generation_error", user_query)
@@ -1474,9 +1486,15 @@ class Qualle:
                     return
                 remember(result["text"])
                 refs = page_references(result["sources"])
-                yield {"status": "complete", "message": markdown.markdown(result["text"], extensions=MARKDOWN_EXTENSIONS),
-                       "outcome": "forrt" if result["found"] else "no_sources",
-                       "metadata": {"sources": page_source_lines(refs), "references": refs}}
+                final = {
+                    "status": "complete",
+                    "message": markdown.markdown(result["text"], extensions=MARKDOWN_EXTENSIONS),
+                    "outcome": "forrt" if result["found"] else "no_sources",
+                    "metadata": {"sources": page_source_lines(refs), "references": refs},
+                }
+                if use_cache and result["found"]:
+                    self.answer_cache.store(query, final, result["text"], model)
+                yield final
                 return
 
             if intent in ("forrt", "forrt_lookup") and self.forrt_lookup is not None:

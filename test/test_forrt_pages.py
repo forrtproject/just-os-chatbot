@@ -332,3 +332,83 @@ def test_both_route_reads_the_forrt_page_instead_of_only_linking_it(tmp_path):
 def test_decision_models_keep_their_own_key_when_answers_go_elsewhere():
     assert decisions.DecisionClient({"LLM_API_KEY": "unigpt", "DECISION_API_KEY": "openrouter"}).api_key == "openrouter"
     assert decisions.DecisionClient({"LLM_API_KEY": "openrouter", "DECISION_API_KEY": ""}).api_key == "openrouter"
+
+
+def test_forrt_pages_stream_answer_max_tokens_history_and_cache(tmp_path):
+    pages, client = make_pages(tmp_path, ["Fallback answer [1]."], [0.95, 0.1])
+    stream_calls = []
+
+    def stream_chat(**kwargs):
+        stream_calls.append(kwargs)
+        yield "Join Team Credit "
+        yield "on [Slack](https://forrt.slack.com/x) [1] or https://forrt.org/fake."
+
+    client.stream_chat_completion = stream_chat
+    q = make_qualle(True, [], [], "unused")
+    q.config = {**CONFIG, "DECISION_ROUTER": True}
+    q.decisions = SimpleNamespace(route=lambda model, query: ("forrt", 0.9, {}))
+    q.forrt_pages = pages
+    stored = []
+    q.answer_cache = SimpleNamespace(lookup=lambda *a: None, store=lambda *a: stored.append(a))
+
+    events = list(q.get_response("Which teams can I join?", "chat", stream=True))
+    partials = [e["delta"] for e in events if e["status"] == "partial"]
+    final = events[-1]
+    assert partials == ["Join Team Credit ", "on [Slack](https://forrt.slack.com/x) [1] or https://forrt.org/fake."]
+    assert final["outcome"] == "forrt"
+    assert "forrt.org/fake" not in final["message"]  # post-checks stripped unsupported URL
+    assert stream_calls[0]["max_tokens"] == 2000  # aligned with MAX_ANSWER_TOKENS
+    assert len(stored) == 1  # first-turn FORRT answer written to AnswerCache
+
+    # Empty stream falls back cleanly to non-streamed _chat, and history reaches the model
+    client.stream_chat_completion = lambda **kw: iter(())
+    history = [{"role": "user", "content": "What is FORRT?"}, {"role": "assistant", "content": "A community."}]
+    ev2 = list(pages.stream_answer("Which teams?", history=history))
+    assert ev2[-1]["result"]["text"] == "Fallback answer [1]."
+    assert client.calls[-1]["messages"][1:3] == history
+
+
+def test_forrt_pages_conditional_304_freshness_ttl_and_refresh_stale(tmp_path):
+    pages, _ = make_pages(tmp_path, [], [0.95, 0.1])
+    pages._freshness["https://forrt.org/post/2026-10-presentations/"] = "changes_often"
+    assert pages._ttl_for("https://forrt.org/about/teams/") == 86400
+    assert pages._ttl_for("https://forrt.org/post/2026-10-presentations/") == 3600
+
+    seen_headers = []
+
+    class ETagWeb:
+        def __init__(self):
+            self.n = 0
+
+        def get(self, url, headers=None):
+            self.n += 1
+            seen_headers.append(headers or {})
+            if headers and headers.get("If-None-Match") == 'W/"v1"':
+                return SimpleNamespace(status_code=304, headers={"etag": 'W/"v1"'}, text="", raise_for_status=lambda: None)
+            return SimpleNamespace(
+                status_code=200,
+                headers={"etag": 'W/"v1"', "last-modified": "Mon, 30 Nov 2026 00:00:00 GMT"},
+                text=LIVE_PAGES[url],
+                raise_for_status=lambda: None,
+            )
+
+    pages.http = ETagWeb()
+    pages.config = {**pages.config, "FORRT_STALE_WHILE_REVALIDATE": False}
+    url = "https://forrt.org/about/teams/"
+    assert pages.fetch(url)["status"] == "live"
+    # Expire the entry and confirm conditional 304 reuses Markdown without re-parsing
+    pages.cache[url]["ts"] -= 90000
+    res = pages.fetch(url)
+    assert res["status"] == "cache (304)" and "Team Credit" in res["markdown"]
+    assert seen_headers[-1]["If-None-Match"] == 'W/"v1"'
+    assert seen_headers[-1]["If-Modified-Since"] == "Mon, 30 Nov 2026 00:00:00 GMT"
+
+    # Stale-while-revalidate serves cached content immediately without blocking
+    pages.config = {**pages.config, "FORRT_STALE_WHILE_REVALIDATE": True}
+    pages.cache[url]["ts"] -= 90000
+    assert pages.fetch(url)["status"] == "cache (revalidating)"
+
+    # refresh_stale() conditionally refreshes expired/uncached URLs in batch
+    pages.cache[url]["ts"] -= 90000
+    stats = pages.refresh_stale([url, "https://forrt.org/post/2026-10-presentations/"])
+    assert stats["not_modified"] == 1 and stats["live"] == 1 and stats["failed"] == 0
