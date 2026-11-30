@@ -923,8 +923,10 @@ class OpenAIClientManager:
         max_tokens: Optional[int] = None, stream_state: Optional[Dict[str, Any]] = None,
     ) -> Iterator[str]:
         """The answer text in pieces as the model writes it. An error ends the stream and
-        records stream_state["error"] when stream_state is supplied; the caller treats an
-        empty or errored stream like a failed call.
+        records stream_state["error"] when stream_state is supplied (used by
+        ForrtPages.stream_answer to fall back on mid-stream errors); callers that do not
+        pass stream_state (e.g. ResponseGenerator.stream_response) treat an empty answer
+        like a failed call.
         shortcut: LLM_TIMEOUT limits each wait for a piece, not the whole answer; add a
         deadline if a model ever trickles text for minutes (PR #40 has one)."""
         if stream_state is not None:
