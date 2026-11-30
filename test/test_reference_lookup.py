@@ -64,17 +64,22 @@ def test_two_authors_or_one_author_and_the_year_name_a_paper():
     assert match("What is the registration fee for the 2025 conference on psychology?", org) == ([], "")
 
 
-def test_parentheticals_roles_and_lowercase_org_words_do_not_false_match():
+def test_parentheticals_roles_and_org_phrases():
     # Regression for d03: parenthetical '(company-authored research)' and role word 'author' must not match solo-authored queries
     dirty = [paper("ofac", "AI sanctions screening study", "", "",
                    "SanctionsKit (company-authored research); Nick, research author")]
     assert authors("SanctionsKit (company-authored research); Nick, research author") == ["sanctionskit", "nick"]
     assert match("In a solo-authored paper, can a single author hold all CRediT roles?", dirty) == ([], "")
-    # Corporate author phrase 'Open Science Collaboration' matches case-sensitively + year, not lowercase prose
+    # Real surname 'Grant' stays searchable as an author
+    grant = [paper("gr", "Originals", "", "2016", "Adam Grant")]
+    assert [p.key for p in match("What did Grant 2016 argue?", grant)[0]] == ["gr"]
+    # Specific corporate phrase 'open science collaboration' matches case-insensitively + year,
+    # whereas generic 'collaboration' alone + year does not
     osc = [paper("osc", "Estimating the reproducibility of psychological science", "10.1126/science.aac4716", "2015",
                  "Open Science Collaboration")]
-    assert match("How do open science collaboration and data sharing work in 2015?", osc) == ([], "")
+    assert [p.key for p in match("What did the open science collaboration 2015 find?", osc)[0]] == ["osc"]
     assert [p.key for p in match("What did the Open Science Collaboration (2015) find?", osc)[0]] == ["osc"]
+    assert match("How did international collaboration work in 2015?", osc) == ([], "")
 
 
 def test_comparative_multi_paper_author_year_matches_both_papers():
@@ -89,6 +94,9 @@ def test_comparative_multi_paper_author_year_matches_both_papers():
     assert (sorted(p.key for p in hit), why) == (["lakens19", "nosek18"], "authors")
     hit2, why2 = match("Compare Ioannidis 2005 and Nosek 2015", catalog)
     assert (sorted(p.key for p in hit2), why2) == (["ioan05", "nosek15"], "authors")
+    # Quoted title in a comparative query does not shadow the second cited paper
+    hit3, why3 = match("Compare 'Why most published research findings are false' (Ioannidis 2005) with Nosek 2015", catalog)
+    assert (sorted(p.key for p in hit3), why3) == (["ioan05", "nosek15"], "authors")
 
 
 def test_one_person_named_in_full_is_not_a_reference():
@@ -175,6 +183,34 @@ def test_title_and_author_matches_run_router_and_forrt_wins_over_paper_match():
     assert "False-Positive Psychology" in ask("authors", "open_science")["metadata"]["sources"]
     assert "False-Positive Psychology" in ask("title", "open_science")["metadata"]["sources"]
     assert "Ordinary search" in ask("authors", "open_science")["metadata"]["sources"]  # boost mode keeps search too
-    # When router sends a title/author hit to 'both', paper match is dropped and normal search runs
+    # When router sends a title/author hit to 'both' or 'forrt', paper match is dropped
     both_res = ask("title", "both", answer="Answer [0].")
     assert "Ordinary search" in both_res["metadata"]["sources"] and "False-Positive Psychology" not in both_res["metadata"]["sources"]
+    q_forrt = make_qualle(False, [node("Ordinary search", text="ordinary")], [], "Answer [0].")
+    q_forrt.route = lambda query, router=None: "forrt"
+    q_forrt.forrt_pages = SimpleNamespace(
+        answer=lambda *a, **k: {"text": "FORRT page [1].", "sources": [{"n": 1, "title": "FORRT", "url": "https://forrt.org/"}], "found": True}
+    )
+    q_forrt.references = SimpleNamespace(
+        match=lambda *questions: ([PAPERS[0]], "title"),
+        chunks=lambda *a: (_ for _ in ()).throw(AssertionError("paper chunks must not run on forrt route")),
+    )
+    forrt_res = list(q_forrt.get_response("Does FORRT have resources?", "chat"))[-1]
+    assert forrt_res["outcome"] == "forrt"
+
+
+def test_boost_backfill_deduplicates_against_extras():
+    dup = node("FPP chunk 2", text="shared chunk text")
+    q = make_qualle(False, [dup, node("Other", text="other text")], [], "Answer [0][1][2].")
+    q.config = {**q.config, "REFERENCE_LOOKUP_MODE": "boost", "REFERENCE_LOOKUP_SLOTS": 1}
+    q.route = lambda query, router=None: "open_science"
+    q.start_forrt_in_papers = lambda query, intent: None
+    q.forrt_in_papers_result = lambda job, timings: []
+    q.document_retriever.n_context_items = 4
+    q.references = SimpleNamespace(
+        match=lambda *questions: ([PAPERS[0]], "authors"),
+        chunks=lambda query, found, n: [node("FPP chunk 1", text="chunk 1"), dup, node("FPP chunk 3", text="chunk 3")],
+    )
+    list(q.get_response("What did Simmons and Nelson show?", "chat"))
+    prompt = q.response_generator.client_manager.calls[0]["messages"][-1]["content"]
+    assert prompt.count("shared chunk text") == 1 and "chunk 3" in prompt

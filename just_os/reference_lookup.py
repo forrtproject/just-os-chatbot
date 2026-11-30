@@ -8,9 +8,9 @@ its rewrite, and matches:
   2. a title: all of its content words (for distinctive titles of at least MIN_UNCUE_TITLE_WORDS), or TITLE_COVERAGE
      of them when the question explicitly refers to a work (paper, article, et al., a year, quotes), or its short
      title (before the colon, at least two uncommon words) as a phrase ("the False-Positive Psychology paper");
-  3. authors: two surnames of the same paper, one surname + publication year, or a capitalized corporate author
-     phrase + year ("Open Science Collaboration 2015"). Comparative queries citing multiple distinct (author, year)
-     pairs ("Compare Nosek 2018 and Lakens 2019") retain the top paper(s) for each pair.
+  3. authors: two surnames of the same paper, one surname + publication year, or a corporate author phrase + year
+     ("open science collaboration 2015", matched case-insensitively). Comparative queries citing multiple distinct
+     (author, year) pairs ("Compare Nosek 2018 and Lakens 2019") retain the top paper(s) for each pair.
 
 In the default "boost" mode (REFERENCE_LOOKUP_MODE="boost"), up to REFERENCE_LOOKUP_SLOTS chunks from the matched
 paper(s) (selected round-robin across matched papers) are merged ahead of normal search results + FORRT_IN_PAPERS,
@@ -48,7 +48,7 @@ good less fair free well hall bell page center centre university institute psych
 association society foundation conference european american international journal network team project committee
 group department school college science sciences council office forrt training framework teaching education
 reproducible reproducibility replication replicability slack community initiative lab laboratory
-author authored authors editor editors funder funders consortium collaboration board blog social health grant
+author authored authors editor editors funder funders consortium collaboration board blog social health
 researcher researchers member members staff working forum alliance coalition partnership commission publishing
 publishers library libraries academy organization organisation program programme series press unknown anonymous
 various company""".split())
@@ -80,12 +80,13 @@ def authors(creators: str) -> List[str]:
 
 
 def org_phrases(creators: str) -> List[str]:
-    """Multi-word corporate/collective author phrases (e.g. 'Open Science Collaboration'), matched case-sensitively."""
+    """Multi-word capitalized corporate/collective author phrases (e.g. 'Open Science Collaboration'),
+    matched case-insensitively in user queries."""
     cleaned = PAREN.sub("", creators or "")
     out = []
     for part in re.split(r"\s*(?:;|,|&)\s*", cleaned):
         text = " ".join(part.split()).strip()
-        if len(WORD.findall(text)) >= 3 and ORG_SUFFIX.search(text):
+        if len(WORD.findall(text)) >= 3 and text[:1].isupper() and ORG_SUFFIX.search(text):
             out.append(text)
     return out
 
@@ -136,7 +137,7 @@ def _author_year_pairs(question: str) -> List[Tuple[str, str]]:
 
 
 def _org_matches(question: str, p: Paper) -> bool:
-    return any(re.search(r"\b" + re.escape(org) + r"\b", question or "") for org in p.orgs)
+    return any(re.search(r"\b" + re.escape(org) + r"\b", question or "", re.I) for org in p.orgs)
 
 
 def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
@@ -150,24 +151,9 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
     asked = words(question)
     years = set(YEAR.findall(question or ""))
     cue = bool(WORK.search(question or "")) or bool(years)
-    scored = [(len(p.title_words & asked) / len(p.title_words), p) for p in papers
-              if len(p.title_words) >= MIN_TITLE_WORDS]
-    # Short generic titles (<6 words, e.g. "Qualitative Open Science Practices") require an explicit work cue
-    # even at 100% overlap so topic and FORRT questions are not hijacked.
-    eligible = [(s, p) for s, p in scored
-                if (s == 1 and len(p.title_words) >= MIN_UNCUE_TITLE_WORDS) or (s >= TITLE_COVERAGE and cue)]
-    if eligible:
-        best = max(s for s, _ in eligible)
-        hit = [p for s, p in eligible if s == best]
-        if len(hit) <= MAX_MATCHES:
-            return hit, "title"
-    phrase = " " + " ".join(WORD.findall((question or "").lower())) + " "
-    hit = [p for p in papers if p.short_title and f" {p.short_title} " in phrase and (cue or p.names & asked)]
-    if hit and len(hit) <= MAX_MATCHES:
-        return hit, "title"
 
-    # Comparative multi-paper citations: e.g. "Compare Nosek 2018 and Lakens 2019" or "Ioannidis 2005 and Nosek 2015".
-    # Match each distinct (surname, year) pair independently so one paper cannot shadow the other.
+    # Comparative multi-paper citations run before the title fast path so a fully quoted title cannot shadow
+    # the other paper(s) in "Compare 'Title' (Nosek 2018) with Lakens 2019".
     ay_pairs = _author_year_pairs(question)
     if len(ay_pairs) >= 2:
         combined: List[Paper] = []
@@ -184,6 +170,23 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
                         combined.append(p)
         if matched_groups >= 2 and len(combined) <= MAX_MATCHES:
             return combined, "authors"
+
+    scored = [(len(p.title_words & asked) / len(p.title_words), p) for p in papers
+              if len(p.title_words) >= MIN_TITLE_WORDS]
+    # Short generic titles (<6 words) and all-common-word titles require an explicit work cue
+    # even at 100% overlap so topic and FORRT questions are not hijacked.
+    eligible = [(s, p) for s, p in scored
+                if (s == 1 and len(p.title_words) >= MIN_UNCUE_TITLE_WORDS and len(p.title_words - COMMON) >= 2)
+                or (s >= TITLE_COVERAGE and cue)]
+    if eligible:
+        best = max(s for s, _ in eligible)
+        hit = [p for s, p in eligible if s == best]
+        if len(hit) <= MAX_MATCHES:
+            return hit, "title"
+    phrase = " " + " ".join(WORD.findall((question or "").lower())) + " "
+    hit = [p for p in papers if p.short_title and f" {p.short_title} " in phrase and (cue or p.names & asked)]
+    if hit and len(hit) <= MAX_MATCHES:
+        return hit, "title"
 
     by_names = []
     for p in papers:

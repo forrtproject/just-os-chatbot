@@ -1503,7 +1503,10 @@ class Qualle:
 
             yield {"status": "in-progress", "message": "Finding relevant sources"}
             max_chunks = getattr(self.document_retriever, "n_context_items", self.config.get("MAX_CHUNKS", 7))
-            ref_mode = self.config.get("REFERENCE_LOOKUP_MODE", "boost")
+            ref_mode = str(self.config.get("REFERENCE_LOOKUP_MODE", "boost") or "boost").strip().lower()
+            if ref_mode not in ("boost", "exclusive"):
+                logger.warning(f"Unknown REFERENCE_LOOKUP_MODE={ref_mode!r}, using 'boost'")
+                ref_mode = "boost"
             if found and ref_mode == "exclusive":  # legacy exclusive mode: named paper(s) only, no FORRT pages
                 step = time.time()
                 ranked_nodes = self.references.chunks(query, found, max_chunks)
@@ -1518,16 +1521,28 @@ class Qualle:
                     ref_slots = max(1, min(self.config.get("REFERENCE_LOOKUP_SLOTS", 4), max_chunks))
                     primary = ref_all[:ref_slots]
                     inner = lambda n: getattr(n, "node", n)  # noqa: E731
-                    seen_ids = {getattr(inner(n), "node_id", None) or id(inner(n)) for n in primary}
+                    node_key = lambda n: getattr(inner(n), "node_id", None) or id(inner(n))  # noqa: E731
+                    seen_ids = {node_key(n) for n in primary}
                     seen_texts = {getattr(inner(n), "text", "") for n in primary}
-                    extras = [
-                        n for n in ranked_nodes
-                        if (getattr(inner(n), "node_id", None) or id(inner(n))) not in seen_ids
-                        and getattr(inner(n), "text", "") not in seen_texts
-                    ]
-                    merged = primary + extras[: max(0, max_chunks - len(primary))]
+                    extras = []
+                    for n in ranked_nodes:
+                        nk, nt = node_key(n), getattr(inner(n), "text", "")
+                        if nk not in seen_ids and nt not in seen_texts:
+                            extras.append(n)
+                            seen_ids.add(nk)
+                            seen_texts.add(nt)
+                            if len(primary) + len(extras) >= max_chunks:
+                                break
+                    merged = primary + extras
                     if len(merged) < max_chunks:
-                        merged += ref_all[ref_slots : ref_slots + (max_chunks - len(merged))]
+                        for n in ref_all[ref_slots:]:
+                            nk, nt = node_key(n), getattr(inner(n), "text", "")
+                            if nk not in seen_ids and nt not in seen_texts:
+                                merged.append(n)
+                                seen_ids.add(nk)
+                                seen_texts.add(nt)
+                                if len(merged) >= max_chunks:
+                                    break
                     ranked_nodes = merged
                 page_sources = self.forrt_in_papers_result(pages_job, timings)
                 ranked_nodes = list(ranked_nodes) + page_sources
