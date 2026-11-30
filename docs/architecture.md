@@ -41,7 +41,7 @@ just-os-chatbot/
 | File | What it does | Used by |
 |---|---|---|
 | `settings.py` | One dict `DEFAULT_CONFIG` with every setting (models, index path, Redis, rate limit, arena, OpenScholar server). An environment variable with the same name overrides each key (the type follows the default: bool, int, float, str). `get_config()` returns a copy | Everything |
-| `refusals.csv` | The fixed refusal and error texts, one row per language (ISO 639-1 code, then `off_topic`, `no_sources`, `model_unavailable`, `generation_error`, `unexpected_error`, `about`: the self-introduction for greetings and "who are you?"); see 2.1 | `just_os/messages.py`, `eval/run.py` |
+| `refusals.csv` | The fixed refusal and error texts, one row per language (ISO 639-1 code, then `off_topic`, `no_sources`, `model_unavailable`, `generation_error`, `unexpected_error`, `about`: the self-introduction for greetings and "who are you?", and `no_transform_target`: notice when a reword/translate follow-up has no eligible sourced answer); see 2.1 | `just_os/messages.py`, `eval/run.py` |
 | `gunicorn.py` | Gunicorn settings from env (`WEB_CONCURRENCY`, `WEB_TIMEOUT`, `WEB_RELOAD`). `post_worker_init` loads the models and index when a worker starts, so the first request does not time out | Gunicorn (`CMD` in the Dockerfile) |
 
 ### `just_os/` (the web app)
