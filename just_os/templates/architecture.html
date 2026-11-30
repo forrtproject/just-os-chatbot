@@ -163,8 +163,10 @@
 
         {% call step("q-topic", "6. Topic check: answer from the papers, from FORRT's pages, or refuse?", "both") %}
         <p>The topic check (the <code>ROUTER</code> setting; on dev the chat page's dropdown can pick another per question) gives
-            one of: <b>open_science</b> (papers), <b>forrt</b> (forrt.org pages), <b>both</b>, or <b>off_topic</b> (both the
-            decision models and the LLM classifier use the same four classes). If the model cannot be reached the user gets the
+            one of: <b>open_science</b> (papers), <b>forrt</b> (forrt.org pages), <b>both</b>, or <b>off_topic</b>. When FORRT pages
+            or <code>FORRT_LOOKUP</code> are enabled, both the decision models (which return <code>neither</code> internally for
+            <code>off_topic</code>) and the LLM classifier use the same four classes; without FORRT enabled, the LLM classifier uses
+            the yes/no prompt (<code>open_science</code> or <code>off_topic</code>). If the model cannot be reached the user gets the
             "model unavailable" message, never a refusal. This server's default: <b>{{ s.value('ROUTER') }}</b>.</p>
         <table class="plain"><tr><th>ROUTER</th><th>Name in the dropdown</th><th>What it does</th></tr>
             {% for key, label in routers.items() %}<tr><td><code>{{ key or '""' }}</code></td><td>{{ label }}</td><td>{{ router_text[key] }}</td></tr>{% endfor %}

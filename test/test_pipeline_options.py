@@ -140,7 +140,7 @@ def test_classify_intent():
     client = FakeClient(completion(tool_arguments='{"category": "both"}'))
     qualle.QueryProcessor(client, CONFIG, FakeChatManager()).classify_intent("Has anchoring been replicated?")
     prompt = client.calls[0]["messages"][0]["content"]
-    assert '"both":' in prompt and '"forrt":' in prompt and '"off_topic":' in prompt
+    assert '"open_science":' in prompt and '"both":' in prompt and '"forrt":' in prompt and '"off_topic":' in prompt
     # Unknown category returns None
     processor = qualle.QueryProcessor(FakeClient(completion(tool_arguments='{"category": "weather"}')), CONFIG, FakeChatManager())
     assert processor.classify_intent("q") is None

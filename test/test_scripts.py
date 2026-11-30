@@ -54,7 +54,10 @@ def test_classifier_summary():
     assert classify.gold({"expect": "refuse", "intent": "forrt_lookup"}, intent=False) == "off_topic"
     assert classify.gold({"route": "both", "expect": "answer"}, intent=True) == "both"
     assert classify.gold({"route": "neither", "expect": "refuse"}, intent=True) == "off_topic"
+    assert classify.gold({"route": ["open_science", "both"], "expect": "answer"}, intent=True) == ("open_science", "both")
     assert classify.gold({"question": "Which FORRT teams can I join?"}, intent=True) == "forrt"
+    assert classify.gold({"question": "Which FORRT teams can I join?"}, intent=False) == "open_science"
+    assert "| 1 | 1.00 | 0 | 0 |" in classify.summarize("m", [(("open_science", "both"), "both", 1.0, 0.0)])
 
 
 def test_tasks_to_decline_are_scored_apart_from_the_topic():

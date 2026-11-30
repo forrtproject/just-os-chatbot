@@ -34,18 +34,18 @@ ROUTERS = {
 }
 
 ROUTES = {
-    "open_science": "a general question about open science concepts, research practice, methods, or scholarly "
-                    "communication answered from the scientific literature alone (not about FORRT itself, not "
-                    "asking whether a specific study/effect has been replicated, and not asking for practical "
-                    "tools or teaching resources to use)",
+    "open_science": "a general question about open science concepts, research practice, methods, tools (such as "
+                    "data-management, DMP, statistical-checking, or sharing platforms), or scholarly communication "
+                    "answered from the scientific literature alone (not about FORRT itself and not asking whether "
+                    "a specific study/effect has been replicated)",
     "forrt": "a question specifically about FORRT itself or its named projects/pages: the organisation, its "
              "teams, events, news, newsletters, how to get involved or contribute, contacts, where something "
              "is on forrt.org, or how to use or submit to a named FORRT tool or resource (such as FLoRA, "
              "Replication Atlas, Zotero Replication Checker, or FORRT's glossary/syllabi)",
     "both": "a question that benefits from both the scientific literature and FORRT's own pages or tools: "
-            "checking whether a specific study, effect, paper, or DOI has been replicated (when not asking "
-            "only how to use a named FORRT tool), finding practical open-science tools, replication checkers, "
-            "or teaching resources, or learning more about an open-science topic with FORRT",
+            "checking whether a specific study, effect, paper, or DOI has been replicated or where to check "
+            "replications (when not asking only how to use a named FORRT tool), finding replication-checking "
+            "tools or FORRT teaching/learning materials, or learning more about an open-science topic with FORRT",
     "neither": "anything else: not about open science, research practice, or FORRT",
 }
 

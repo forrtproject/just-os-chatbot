@@ -189,6 +189,7 @@ flowchart LR
     RP --> C{2 Classify - decision model if DECISION_ROUTER and confident, else GENERAL_MODEL}
     C -->|forrt, if FORRT_PAGES| FP[FORRT page router: page index → decision model picks pages → live fetch → answer → checks]
     C -->|forrt, if FORRT_LOOKUP and no FORRT_PAGES| L[FORRT sheet search → list of links]
+    C -->|forrt, if neither FORRT_PAGES nor FORRT_LOOKUP| F
     C -->|both| F
     C -->|API error| E[error message]
     C -->|not open science| R[refusal]
