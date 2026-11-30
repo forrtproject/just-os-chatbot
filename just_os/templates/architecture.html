@@ -149,9 +149,10 @@
         {% call step("q-reference", "5. Does the question name paper(s) of the library?", "both") %}
         <p>With <code>REFERENCE_LOOKUP</code> on, the question as typed (then the rewrite) is checked against every paper of the
             index (not the glossary): a <b>DOI</b> in the question; comparative multi-paper <b>(surname, year)</b> pairs; a
-            <b>title</b> (all its content words for distinctive titles of at least {{ c.min_uncue_title_words }} words, or
-            {{ (c.title_coverage * 100) | round | int }}% of at least {{ c.min_title_words }} words / the short title before the colon
-            when the question refers to a work: "paper", "et al.", a year, quotes); or <b>authors</b> (two surnames of one paper,
+            <b>title</b> (all its content words for distinctive titles of at least {{ c.min_uncue_title_words }} words,
+            {{ (c.title_coverage * 100) | round | int }}% of at least {{ c.min_title_words }} words when the question refers to a
+            work: "paper", "et al.", a year, quotes; or its short title before the colon with a work cue or one of its authors); or
+            <b>authors</b> (two surnames of one paper,
             or one surname or corporate author phrase plus its year). More than {{ c.max_matches }} matching papers is too vague:
             the normal search runs.</p>
         <ul>
