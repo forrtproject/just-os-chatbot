@@ -71,7 +71,7 @@ just-os-chatbot/
 | `templates/arena.html` | Arena page: model picker, one card per answer, 1-5 ratings, leaderboard | `public/js/arena.js` |
 
 ### 2.1 Adding a language for refusals and errors
-1. Open `config/refusals.csv` in a spreadsheet and add a row: the ISO 639-1 code in `language` (for example `pt`), then the five texts. Save as **CSV UTF-8**; other encodings break non-Latin scripts. The spreadsheet quotes texts that contain commas.
+1. Open `config/refusals.csv` in a spreadsheet and add a row: the ISO 639-1 code in `language` (for example `pt`), then the seven required texts (`off_topic`, `no_sources`, `model_unavailable`, `generation_error`, `unexpected_error`, `about`, `no_transform_target`). Save as **CSV UTF-8**; other encodings break non-Latin scripts. The spreadsheet quotes texts that contain commas.
 2. Run `uv run pytest test/test_messages.py`: it fails on a row with an unknown code, an empty text or too many fields, which an unquoted comma causes. The app itself logs such a row and skips it.
 3. Open a PR. The row takes effect when the web container restarts (dev) or the image is rebuilt (production).
 
@@ -185,7 +185,7 @@ flowchart LR
     W[forrt.org widget / built-in page] -->|POST /chat| A[app.py: validate, rate limit]
     A --> H[(Redis: chat history)]
     A --> Q[Qualle.get_response]
-    Q -->|history| RP[1 Rephrase - GENERAL_MODEL; returns mode=retrieve or transform_only; transform_only skips routing/search and edits prior answer with saved citations]
+    Q -->|history| RP[1 Rephrase - GENERAL_MODEL, CONTEXT_METHOD=hybrid (default) or rephrase; history skips the rephrase; returns mode=retrieve or transform_only; transform_only skips routing/search and edits prior answer with saved citations]
     RP --> C{2 Classify - decision model if DECISION_ROUTER and confident, else GENERAL_MODEL}
     C -->|forrt, if FORRT_PAGES| FP[FORRT page router: page index → decision model picks pages → live fetch → answer → checks]
     C -->|forrt_lookup, if FORRT_LOOKUP| L[FORRT sheet search → list of links]

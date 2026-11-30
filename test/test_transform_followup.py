@@ -101,17 +101,17 @@ def test_paper_transform_preserves_multi_chunk_tooltips_drops_unused_strips_unkn
     q.document_retriever.retrieve_and_rerank = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no retrieval"))
     q.query_processor.rephrase_with_mode = lambda query, chat_id, history=None: (query, "transform_only")
 
-    # Edited answer keeps both chunks of Paper A ([0] and [2]), drops Paper B ([1]), and hallucinates [9]
+    # Edited answer keeps both chunks of Paper A ([0] and [2]), drops Paper B ([1]), hallucinates [9] and a fake URL
     q.response_generator.client_manager = FakeClient(
-        completion(content="- Hypotheses [0]\n- Plans [2][9]\n- Combined [0][2]")
+        completion(content="- Hypotheses [0]\n- Plans [2][9]\n- Combined [0][2] ([fake](https://evil.example/x))")
     )
     events = list(q.get_response("Bullet points please", "chat1", stream=True, debug=True))
     t2 = events[-1]
     assert t2["status"] == "complete" and t2["outcome"] == "answered"
     assert "timings" in t2 and "answer_s" in t2["timings"]
-    # Paper B dropped; only Paper A remains as [1]
+    # Paper B dropped; only Paper A remains as [1]; invented URL stripped
     assert [r["title"] for r in t2["metadata"]["references"]] == ["Paper A"]
-    assert "[9]" not in t2["message"]
+    assert "[9]" not in t2["message"] and "evil.example" not in t2["message"]
     soup = BeautifulSoup(t2["message"], "html.parser")
     links = soup.find_all("a", class_="reference-link")
     # Three links: [0] -> [1], [2] -> [1], adjacent [0][2] collapsed to one [1]
@@ -207,6 +207,8 @@ def test_ineligible_and_legacy_targets_return_localized_notice():
         [{"role": "user", "content": "Hello"}, {"role": "assistant", "content": "Hi!", "outcome": "small_talk"}],
         [{"role": "user", "content": "Pizza?"}, {"role": "assistant", "content": "Off topic", "outcome": "off_topic"}],
         [{"role": "user", "content": "Old Q"}, {"role": "assistant", "content": "Legacy answer without snapshot [0]."}],
+        [{"role": "user", "content": "Unsourced"}, {"role": "assistant", "content": "No cites.", "outcome": "answered", "citations": {"kind": "papers", "chunks": {}, "docs": {}}}],
+        [{"role": "user", "content": "Empty FORRT"}, {"role": "assistant", "content": "No pages.", "outcome": "forrt", "citations": {"kind": "forrt", "pages": {}, "allowed_urls": []}}],
     ]
     for hist in cases:
         q = make_qualle(True, [], [], "unused")
@@ -219,6 +221,36 @@ def test_ineligible_and_legacy_targets_return_localized_notice():
         assert res["outcome"] == "no_sources"
         assert messages.messages()["de"]["no_transform_target"] in res["message"]
         assert q.response_generator.client_manager.calls == []  # no LLM transform call
+
+
+def test_citationless_transform_retries_once_then_errors():
+    n0 = _chunk("Paper A", "Passage A.", doi="10.1/a", creator="Alice")
+    q = make_qualle(True, [n0], [n0], "Original sourced answer [0].")
+    q.config = {**CONFIG, "CONTEXT_METHOD": "hybrid"}
+    q.chat_manager = MemoryChatManager()
+    list(q.get_response("What is preregistration?", "chat1"))
+
+    q.route = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no router"))
+    q.document_retriever.retrieve_and_rerank = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no retrieval"))
+    q.query_processor.rephrase_with_mode = lambda query, chat_id, history=None: (query, "transform_only")
+
+    # First attempt drops citations; retry retains [0] -> succeeds
+    q.response_generator.client_manager = FakeClient(
+        completion(content="Shorter without citations."),
+        completion(content="Shorter with citation [0]."),
+    )
+    ok = list(q.get_response("Make it shorter", "chat1"))[-1]
+    assert ok["outcome"] == "answered" and len(q.response_generator.client_manager.calls) == 2
+    assert [r["title"] for r in ok["metadata"]["references"]] == ["Paper A"]
+
+    # Both attempts drop citations -> returns generation_error instead of unsourced rewrite
+    q.response_generator.client_manager = FakeClient(
+        completion(content="Still no citations."),
+        completion(content="Still none."),
+    )
+    err = list(q.get_response("Make it even shorter", "chat1"))[-1]
+    assert err["outcome"] == "error"
+    assert messages.messages()["en"]["generation_error"] in err["message"]
 
 
 def test_history_baseline_never_runs_rephrase_or_transform():

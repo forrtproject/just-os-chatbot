@@ -143,7 +143,9 @@
             {{ prompts.rephrase.temperature }}; models without tool calls are asked again for plain JSON. When <code>mode</code> is
             <code>transform_only</code> (purely rewording, shortening, reformatting, or translating the latest sourced answer without
             needing new sources), the pipeline skips reference lookup, the topic check, and retrieval, edits the prior answer with
-            <code>CITATION_MODEL</code>, and rebuilds tooltips and Sources from the saved citation snapshot stored in Redis.</p>
+            the request's answer model (defaulting to <code>CITATION_MODEL</code>), and rebuilds tooltips and Sources from the saved
+            citation snapshot stored in Redis. If the latest assistant turn has no eligible citation snapshot (for example a refusal,
+            small talk, or a legacy turn), the bot returns the localized <code>no_transform_target</code> notice instead.</p>
         <p>The exact prompt for the example chat ("{{ history[0].content }}" → answer → "{{ follow_up }}"), model <b>{{ prompts.rephrase.model }}</b>:</p>
         {{ prompt("Rewrite prompt", prompts.rephrase.prompt, True) }}
         {{ cfg(["CONTEXT_METHOD", "GENERAL_MODEL", "TEMPERATURE_GENERAL", "MESSAGE_TTL"]) }}

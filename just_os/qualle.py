@@ -1300,7 +1300,13 @@ class ReferenceProcessor:
                 + (" [not verified]" if key in flagged else "")
             )
             docs[key] = {"ref": entry, "source_body": source_body}
-        snapshot: Dict[str, Any] = {"kind": "papers", "chunks": chunks, "docs": docs}
+        allowed = list(dict.fromkeys(
+            [d["ref"]["url"] for d in docs.values() if d.get("ref", {}).get("url")]
+            + [p["url"] for p in (extra_links or []) if p.get("url")]
+            + checks.URL_IN_TEXT.findall(markdown_text)
+            + checks.EMAIL.findall(markdown_text)
+        ))
+        snapshot: Dict[str, Any] = {"kind": "papers", "chunks": chunks, "docs": docs, "allowed_urls": allowed}
         if extra_links:
             snapshot["extra_links"] = [{"title": p["title"], "url": p["url"]} for p in extra_links]
         return snapshot
@@ -1372,8 +1378,18 @@ class ReferenceProcessor:
 
         chunks = snapshot.get("chunks") or {}
         docs = snapshot.get("docs") or {}
+        extra_links = snapshot.get("extra_links") or []
+        allowed_urls = snapshot.get("allowed_urls")
+        if allowed_urls is None:
+            allowed_urls = list(dict.fromkeys(
+                [d.get("ref", {}).get("url") for d in docs.values() if d.get("ref", {}).get("url")]
+                + [p["url"] for p in extra_links if p.get("url")]
+            ))
         valid_ids = {int(k) for k in chunks if str(k).isdigit()}
-        clean_md = _normalize_and_filter_citations(markdown_text, valid_ids)
+        safe_text, _ = checks.strip_unsupported_links(
+            markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(allowed_urls)}]
+        )
+        clean_md = _normalize_and_filter_citations(safe_text, valid_ids)
         html_text = markdown.markdown(clean_md, extensions=MARKDOWN_EXTENSIONS)
         soup = BeautifulSoup(html_text, "html.parser")
         reference_pattern = r"\[(\d+)\]"
@@ -1436,7 +1452,6 @@ class ReferenceProcessor:
             for num, dk in enumerate(used_doc_keys, start=1)
             if dk in docs
         )
-        extra_links = snapshot.get("extra_links") or []
         if extra_links:
             extra = page_references(extra_links, start=len(refs) + 1)
             refs.extend(extra)
@@ -1445,6 +1460,7 @@ class ReferenceProcessor:
             "kind": "papers",
             "chunks": {cid: chunks[cid] for cid in sorted(used_chunk_ids, key=int)},
             "docs": {dk: docs[dk] for dk in used_doc_keys if dk in docs},
+            "allowed_urls": allowed_urls,
         }
         if extra_links:
             next_snapshot["extra_links"] = extra_links
@@ -1965,10 +1981,15 @@ class Qualle:
         )
         snapshot = last_assistant.get("citations") if isinstance(last_assistant, dict) else None
         prior_outcome = last_assistant.get("outcome") if isinstance(last_assistant, dict) else None
+        kind = snapshot.get("kind") if isinstance(snapshot, dict) else None
+        has_sources = (
+            bool(snapshot.get("pages")) if kind == "forrt"
+            else bool(snapshot.get("chunks") and snapshot.get("docs")) if kind == "papers"
+            else False
+        )
         eligible = (
             prior_outcome in ("answered", "both", "forrt")
-            and isinstance(snapshot, dict)
-            and snapshot.get("kind") in ("papers", "forrt")
+            and has_sources
             and bool(str(last_assistant.get("content") or "").strip())
         )
         if not eligible:
@@ -1979,21 +2000,43 @@ class Qualle:
 
         yield {"status": "in-progress", "message": "Generating response"}
         start = time.time()
-        inherited = len((snapshot.get("pages") if snapshot["kind"] == "forrt" else snapshot.get("docs")) or {})
+        inherited = len((snapshot.get("pages") if kind == "forrt" else snapshot.get("docs")) or {})
+
+        def _retained(next_snap: Dict[str, Any]) -> bool:
+            return bool(next_snap.get("pages") if kind == "forrt" else next_snap.get("chunks"))
+
         edited = self._run_transform_step(
-            str(last_assistant["content"]), user_query, model, prior_outcome, snapshot["kind"], inherited
+            str(last_assistant["content"]), user_query, model, prior_outcome, kind, inherited
         )
+        html_message = sources_text = clean_md = ""
+        refs: List[Dict[str, Any]] = []
+        next_snapshot: Dict[str, Any] = {}
+        if edited:
+            processed = self.response_generator.post_process_response(edited)
+            html_message, sources_text, refs, clean_md, next_snapshot = self.reference_processor.render_from_snapshot(
+                processed, snapshot
+            )
+            if not _retained(next_snapshot):
+                logger.info("Transform dropped all citations, retrying once with explicit reminder")
+                retry_instruction = (
+                    f"{user_query}\n"
+                    "(Important: preserve the original [n] citation numbers from the previous answer on every retained claim.)"
+                )
+                edited_retry = self._run_transform_step(
+                    str(last_assistant["content"]), retry_instruction, model, prior_outcome, kind, inherited
+                )
+                if edited_retry:
+                    processed = self.response_generator.post_process_response(edited_retry)
+                    html_message, sources_text, refs, clean_md, next_snapshot = self.reference_processor.render_from_snapshot(
+                        processed, snapshot
+                    )
         timings["answer_s"] = time.time() - start
-        if not edited:
+        if not edited or not _retained(next_snapshot):
             error = msg.message("generation_error", user_query)
             remember(error, outcome="error")
             yield {"status": "complete", "message": markdown.markdown(error), "outcome": "error"}
             return
 
-        processed = self.response_generator.post_process_response(edited)
-        html_message, sources_text, refs, clean_md, next_snapshot = self.reference_processor.render_from_snapshot(
-            processed, snapshot
-        )
         remember(clean_md, outcome=prior_outcome, citations=next_snapshot)
         yield {
             "status": "complete",
