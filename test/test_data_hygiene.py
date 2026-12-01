@@ -291,7 +291,8 @@ def test_paper_lookup_passes_the_setting_and_traces_what_it_left_out():
     q.document_retriever.n_context_items, q.document_retriever.skip_reference_chunks = 7, True
     q.document_retriever.min_vector_similarity, q.document_retriever.max_per_doc = 0.5, 0
     q.document_retriever.min_relevance = 0.1
-    q.references = SimpleNamespace(match=lambda *questions: ([PAPERS[0]], "title"), chunks=chunks)
+    q.config = {**q.config, "REFERENCE_LOOKUP_MODE": "exclusive"}  # the named paper only (#76's default is boost)
+    q.references = SimpleNamespace(match=lambda *questions: ([PAPERS[0]], "DOI"), chunks=chunks)
     token = trace.begin()
     try:
         final = list(q.get_response("What did False-Positive Psychology show?", "chat"))[-1]

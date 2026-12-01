@@ -263,6 +263,7 @@ def constants(config: Dict[str, Any]) -> SimpleNamespace:
         local_word_rule=qualle.LOCAL_WORD_RULE, citations_per_100_words=references.CITATIONS_PER_100_WORDS,
         min_words=references.MIN_WORDS, glossary_type=references.GLOSSARY_TYPE, rrf_k=hybrid.RRF_K,
         title_coverage=reference_lookup.TITLE_COVERAGE, min_title_words=reference_lookup.MIN_TITLE_WORDS,
+        min_uncue_title_words=reference_lookup.MIN_UNCUE_TITLE_WORDS,
         max_matches=reference_lookup.MAX_MATCHES, cache_keys=answer_cache.NAMESPACE_KEYS,
         message_keys=messages.MESSAGE_KEYS, message_languages=sorted(messages.messages()),
         chunk_overlap=SentenceSplitter(chunk_size=config["CHUNK_SIZE"]).chunk_overlap)

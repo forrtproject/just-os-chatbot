@@ -146,19 +146,25 @@
         {{ cfg(["CONTEXT_METHOD", "GENERAL_MODEL", "TEMPERATURE_GENERAL", "MESSAGE_TTL", "MAX_HISTORY_MESSAGES"]) }}
         {% endcall %}
 
-        {% call step("q-reference", "5. Does the question name one paper of the library?", "both") %}
+        {% call step("q-reference", "5. Does the question name paper(s) of the library?", "both") %}
         <p>With <code>REFERENCE_LOOKUP</code> on, the question as typed (then the rewrite) is checked against every paper of the
-            index (not the glossary): a <b>DOI</b> in the question; a <b>title</b> (all its content words, for titles of at least
-            {{ c.min_title_words }} words, or {{ (c.title_coverage * 100) | round | int }}% of them when the question refers to a work:
-            "paper", "et al.", a year, quotes; or its short title before the colon); or <b>authors</b> (two surnames of one paper,
-            or one surname and its year). More than {{ c.max_matches }} matching papers is too vague: the normal search runs.</p>
+            index (not the glossary): a <b>DOI</b> in the question; comparative multi-paper <b>(surname, year)</b> pairs; a
+            <b>title</b> (all its content words for distinctive titles of at least {{ c.min_uncue_title_words }} words,
+            {{ (c.title_coverage * 100) | round | int }}% of at least {{ c.min_title_words }} words when the question refers to a
+            work: "paper", "et al.", a year, quotes; or its short title before the colon with a work cue or one of its authors); or
+            <b>authors</b> (two surnames of one paper,
+            or one surname or corporate author phrase plus its year). More than {{ c.max_matches }} matching papers is too vague:
+            the normal search runs.</p>
         <ul>
-            <li>DOI or title match: <b>no topic check</b>; the answer comes from that paper's chunks only, the
-                <code>MAX_CHUNKS</code> closest to the question, any number per paper, without the similarity floor.</li>
-            <li>Author match: the topic check still runs. If it says FORRT, the match is dropped (a person or a FORRT project); if it
-                says off topic, it is overruled (two of a library paper's authors were named).</li>
+            <li>Explicit DOI match: <b>no topic check</b>; goes straight to paper retrieval.</li>
+            <li>Title or author match: the topic check still runs. If it says FORRT or both, the paper match is dropped (so FORRT's
+                pages are not hijacked); if it says off topic, it is overruled.</li>
+            <li>Retrieval mode (<code>REFERENCE_LOOKUP_MODE</code>): default <b>boost</b> reserves up to
+                <code>REFERENCE_LOOKUP_SLOTS</code> chunks (round-robin across matched papers by cosine) ahead of deduplicated normal
+                search + <code>FORRT_IN_PAPERS</code>; <b>exclusive</b> answers from the matched paper(s)' chunks only, up to
+                <code>MAX_CHUNKS</code> without the similarity floor.</li>
         </ul>
-        {{ cfg(["REFERENCE_LOOKUP"]) }}
+        {{ cfg(["REFERENCE_LOOKUP", "REFERENCE_LOOKUP_MODE", "REFERENCE_LOOKUP_SLOTS"]) }}
         {% endcall %}
 
         {% call step("q-topic", "6. Topic check: answer from the papers, from FORRT's pages, or refuse?", "both") %}
