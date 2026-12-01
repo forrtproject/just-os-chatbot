@@ -17,12 +17,13 @@ import json
 import logging
 import re
 from collections import Counter
+from contextvars import ContextVar
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterator, List, Optional
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -36,6 +37,13 @@ from just_os.manifest import check_manifest, embedder_dimension, read_manifest
 from just_os import trace
 
 logger = logging.getLogger(__name__)
+_stream_summary: ContextVar[Dict[str, Any]] = ContextVar("forrt_stream_summary", default={})
+
+
+def _pop_stream_summary(_result=None, *a, **k) -> Dict[str, Any]:
+    val = _stream_summary.get()
+    _stream_summary.set({})
+    return val
 
 MAX_REDIRECTS = 5  # per page fetch, each hop checked against FORRT_FETCH_DOMAINS
 MAX_PAGE_BYTES = 2 * 1024 * 1024  # a page body is read up to this size (the longest forrt.org pages are ~0.5 MB)
@@ -223,8 +231,10 @@ class ForrtPages:
         # redirects by hand (get): every hop must stay on FORRT_FETCH_DOMAINS
         self.http = httpx.Client(timeout=config.get("FORRT_FETCH_TIMEOUT", 6), follow_redirects=False,
                                  headers={"User-Agent": "JUST-OS chatbot (forrt.org page reader)"})
-        self.cache: Dict[str, Any] = {}
+        self.cache: Dict[str, Dict[str, Any]] = {}
         self.lock = threading.Lock()
+        self._revalidating: set = set()
+        self._freshness = {r["url"]: r.get("freshness", "static") for r in self.records}
         logger.info(f"FORRT pages: {len(self.records)} pages from {self.dir}")
 
     # 1. candidates
@@ -310,28 +320,39 @@ class ForrtPages:
                               "text": trim(markdown, question, self.config.get("FORRT_IN_PAPERS_MAX_CHARS", 3000))})
         return found
 
-    # 3. fetch: always live from forrt.org; an in-memory cache of FORRT_CACHE_TTL seconds, no files
+    # 3. fetch: live from forrt.org through get() (allowed hosts on every redirect hop, one deadline, a size cap);
+    # conditional HTTP (ETag / Last-Modified -> 304) with a freshness-aware TTL and stale-while-revalidate, so slow
+    # GitHub Pages responses do not block user turns after warm-up. In-memory only, no files.
     def allowed(self, url: str) -> bool:
         """http(s) on one of FORRT_FETCH_DOMAINS (or a subdomain)."""
         parts = urlparse(url)
         host = (parts.hostname or "").lower()
         return parts.scheme in ("http", "https") and any(host == d or host.endswith("." + d) for d in self.allowed_domains)
 
-    def get(self, url: str, deadline: float):
+    def get(self, url: str, deadline: float, headers: Optional[Dict[str, str]] = None,
+            meta: Optional[Dict[str, Any]] = None):
         """(page text, final url): GET that follows at most MAX_REDIRECTS redirects, each to an allowed URL; a redirect
         elsewhere (another site, a non-http scheme) raises instead of being read. All hops share one deadline
-        (time.monotonic()), and the body is read up to MAX_PAGE_BYTES, never buffered whole."""
+        (time.monotonic()), and the body is read up to MAX_PAGE_BYTES, never buffered whole. headers: conditional
+        request headers; meta gets the response's status, etag and last_modified (a 304 returns no text)."""
         for _ in range(MAX_REDIRECTS + 1):
             if not self.allowed(url):
                 raise ValueError(f"not an allowed FORRT address: {url[:200]}")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError("FORRT_FETCH_TIMEOUT passed")
-            with self.http.stream("GET", url, timeout=remaining) as resp:
+            extra = {"headers": headers} if headers else {}  # test doubles without a headers parameter keep working
+            with self.http.stream("GET", url, timeout=remaining, **extra) as resp:
                 location = (getattr(resp, "headers", None) or {}).get("location")
                 if getattr(resp, "is_redirect", False) and location:
                     url = urljoin(url, location)
                     continue
+                status = getattr(resp, "status_code", 200)
+                if meta is not None:
+                    found = getattr(resp, "headers", None) or {}
+                    meta.update(status=status, etag=found.get("etag"), last_modified=found.get("last-modified"))
+                if status == 304:
+                    return "", url
                 resp.raise_for_status()
                 body = bytearray()
                 for piece in resp.iter_bytes():
@@ -345,45 +366,129 @@ class ForrtPages:
                 return bytes(body).decode(getattr(resp, "encoding", None) or "utf-8", errors="replace"), url
         raise ValueError(f"more than {MAX_REDIRECTS} redirects")
 
+    def _ttl_for(self, url: str) -> float:
+        static_ttl = self.config.get("FORRT_CACHE_TTL", 86400)
+        if not static_ttl:
+            return 0.0
+        if url in self.listing_urls or self._freshness.get(url) == "changes_often":
+            return float(min(self.config.get("FORRT_DYNAMIC_CACHE_TTL", 3600), static_ttl))
+        return float(static_ttl)
+
+    def _fetch_live(self, url: str, hit: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        cond: Dict[str, str] = {}
+        if hit:
+            if hit.get("etag"):
+                cond["If-None-Match"] = hit["etag"]
+            if hit.get("last_modified"):
+                cond["If-Modified-Since"] = hit["last_modified"]
+        # one FORRT_FETCH_TIMEOUT for the whole fetch: redirects, the body and a meta-refresh hop
+        deadline = time.monotonic() + float(self.config.get("FORRT_FETCH_TIMEOUT", 6))
+        try:
+            meta: Dict[str, Any] = {}
+            text, final = self.get(url, deadline, cond or None, meta)
+            if meta.get("status") == 304 and hit is not None:
+                updated = {"ts": time.time(), "markdown": hit["markdown"],
+                           "etag": meta.get("etag") or hit.get("etag"),
+                           "last_modified": meta.get("last_modified") or hit.get("last_modified")}
+                with self.lock:
+                    self.cache[url] = updated
+                return {"markdown": hit["markdown"], "status": "cache (304)"}
+            target = refresh_target(text, final)
+            if target and self.allowed(target):  # a "this page has moved" stub: read the real page
+                text, final = self.get(target, deadline)
+            markdown = extract(text, final)["markdown"]
+            entry = {"ts": time.time(), "markdown": markdown, "etag": meta.get("etag"),
+                     "last_modified": meta.get("last_modified")}
+            with self.lock:
+                self.cache[url] = entry
+            return {"markdown": markdown, "status": "live"}
+        except Exception as exc:
+            if hit:  # forrt.org unreachable: an expired cached copy is better than nothing
+                logger.warning(f"FORRT page fetch failed for {url}: {exc.__class__.__name__}; using the expired cache")
+                return {"markdown": hit["markdown"], "status": "cache (expired)"}
+            logger.warning(f"FORRT page fetch failed for {url}: {exc.__class__.__name__}; page skipped")
+            return {"markdown": "", "status": "failed"}
+
+    def _revalidate_async(self, url: str, hit: Dict[str, Any]) -> None:
+        with self.lock:
+            if url in self._revalidating:
+                return
+            self._revalidating.add(url)
+
+        def run():
+            try:
+                self._fetch_live(url, hit)
+            finally:
+                with self.lock:
+                    self._revalidating.discard(url)
+
+        threading.Thread(target=run, daemon=True, name="forrt-page-revalidate").start()
+
+
     def fetch(self, url: str) -> Dict[str, Any]:
         if not self.allowed(url):
             return {"markdown": "", "status": "failed"}
         with self.lock:
             hit = self.cache.get(url)
-        if hit and time.time() - hit[0] < self.config.get("FORRT_CACHE_TTL", 3600):
-            return {"markdown": hit[1], "status": "cache"}
-        # one FORRT_FETCH_TIMEOUT for the whole fetch: redirects, the body and a meta-refresh hop
-        deadline = time.monotonic() + float(self.config.get("FORRT_FETCH_TIMEOUT", 6))
-        try:
-            text, final = self.get(url, deadline)
-            target = refresh_target(text, final)
-            if target and self.allowed(target):  # a "this page has moved" stub: read the real page
-                text, final = self.get(target, deadline)
-            markdown = extract(text, final)["markdown"]
-            with self.lock:
-                self.cache[url] = (time.time(), markdown)
-            return {"markdown": markdown, "status": "live"}
-        except Exception as exc:
-            if hit:  # forrt.org unreachable: an expired cached copy is better than nothing
-                logger.warning(f"FORRT page fetch failed for {url}: {exc.__class__.__name__}; using the expired cache")
-                return {"markdown": hit[1], "status": "cache (expired)"}
-            logger.warning(f"FORRT page fetch failed for {url}: {exc.__class__.__name__}; page skipped")
-            return {"markdown": "", "status": "failed"}
+        ttl = self._ttl_for(url)
+        if hit and ttl > 0:
+            if time.time() - hit["ts"] < ttl:
+                return {"markdown": hit["markdown"], "status": "cache"}
+            if self.config.get("FORRT_STALE_WHILE_REVALIDATE", True):
+                self._revalidate_async(url, hit)
+                return {"markdown": hit["markdown"], "status": "cache (revalidating)"}
+        return self._fetch_live(url, hit)
 
-    # 4. answer
-    def _chat(self, model: str, system: str, user: str) -> str:
+    def refresh_stale(self, urls: Optional[List[str]] = None, max_workers: int = 4) -> Dict[str, int]:
+        """Conditionally refresh uncached or expired FORRT pages (e.g., from a daily cron or warm-up)."""
+        targets = list(urls) if urls is not None else [r["url"] for r in self.records]
+        now = time.time()
+        accepted = 0
+        todo = []
+        for u in targets:
+            if not self.allowed(u):
+                continue
+            accepted += 1
+            with self.lock:
+                hit = self.cache.get(u)
+            ttl = self._ttl_for(u)
+            if hit is None or ttl == 0 or (now - hit["ts"] >= ttl):
+                todo.append((u, hit))
+        counts: Dict[str, int] = {"live": 0, "not_modified": 0, "failed": 0, "fresh": accepted - len(todo)}
+        if not todo:
+            return counts
+        with ThreadPoolExecutor(max(1, min(max_workers, len(todo)))) as pool:
+            for res in pool.map(lambda item: self._fetch_live(*item), todo):
+                st = res["status"]
+                if st == "live":
+                    counts["live"] += 1
+                elif st == "cache (304)":
+                    counts["not_modified"] += 1
+                else:
+                    counts["failed"] += 1
+        return counts
+
+    # 4. answer (shared prompt, max_tokens, streaming, history & checks aligned with ResponseGenerator)
+    def _max_answer_tokens(self) -> int:
+        val = self.config.get("FORRT_MAX_ANSWER_TOKENS")
+        return int(self.config.get("MAX_ANSWER_TOKENS", 2000) if val is None else val)
+
+    @staticmethod
+    def _messages(system: str, user: str, history: Optional[List[Dict[str, str]]] = None) -> List[Dict[str, str]]:
+        return [
+            {"role": "system", "content": system},
+            *[{"role": m["role"], "content": m["content"]} for m in history or []],
+            {"role": "user", "content": user},
+        ]
+
+    def _chat(self, model: str, system: str, user: str, history: Optional[List[Dict[str, str]]] = None) -> str:
         completion = self.client_manager.create_chat_completion(
-            model=model, messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-            temperature=0, max_tokens=self.config.get("FORRT_MAX_ANSWER_TOKENS", 1500))
+            model=model, messages=self._messages(system, user, history),
+            temperature=0, max_tokens=self._max_answer_tokens())
         return (completion.choices[0].message.content or "").strip() if completion else ""
 
-    @trace.step("FORRT pages", lambda result, *a, **k: {k2: v for k2, v in (result.get("trace") or {}).items()
-                                                         if k2 in ("fetched", "language", "rewrite", "removed_links")})
-    def answer(self, question: str, model: Optional[str] = None, language_text: Optional[str] = None,
-               query_vector: Optional[np.ndarray] = None) -> Dict[str, Any]:
-        """{"text": Markdown answer citing [n], "sources": [{n, title, url}], "trace": {...}}; text is None on error.
-        language_text: what the user typed (a rephrased follow-up may be in another language)."""
-        start = time.perf_counter()
+    def _prepare_pages(self, question: str, language_text: Optional[str] = None,
+                       query_vector: Optional[np.ndarray] = None):
         language_code = checks.question_language(language_text or question)
         language = checks.language_name(language_code)
         candidates = self._candidates(question, query_vector)
@@ -397,13 +502,11 @@ class ForrtPages:
             if excerpt.strip() and all(excerpt != p["excerpt"] for p in pages):
                 pages.append({"n": len(pages) + 1, "url": f["rec"]["url"], "title": f["rec"]["title"],
                               "date": f["rec"].get("date"), "excerpt": excerpt, "status": f["status"]})
-        trace = {"candidates": [c["rec"]["url"] for c in candidates], "selected": [r["url"] for r in chosen],
-                 "fetched": [f"{p['url']} ({p['status']})" for p in pages], "language": language}
-        if not pages:
-            return {"text": msg.message("no_sources", language_text or question), "sources": [], "found": False, "trace": trace}
+        page_trace = {"candidates": [c["rec"]["url"] for c in candidates], "selected": [r["url"] for r in chosen],
+                      "fetched": [f"{p['url']} ({p['status']})" for p in pages], "language": language}
+        return language_code, language, pages, page_trace
 
-        today = date.today()
-
+    def _build_prompts(self, question: str, pages: List[Dict[str, Any]], language: str, today: date):
         def published(p: Dict[str, Any]) -> str:
             if p["url"] in self.listing_urls:
                 return "Live news listing, fetched today: newest posts first.\n"
@@ -414,13 +517,13 @@ class ForrtPages:
             return f"Published: {p['date']} ({age} days before today).{past}\n"
 
         context = "\n\n".join(f"[{p['n']}] {p['title']}\nURL: {p['url']}\n{published(p)}{p['excerpt']}" for p in pages)
-        model = model or self.config.get("FORRT_ANSWER_MODEL") or self.config["CITATION_MODEL"]
         system = ANSWER_SYSTEM.format(today=today.isoformat(), language=language)
         user = ANSWER_USER.format(context=context, question=question, language=language, today=today.isoformat())
-        text = self._chat(model, system, user)
-        if not text:
-            return {"text": None, "sources": [], "found": False, "trace": trace}
+        return system, user
 
+    def _finalize(self, text: str, pages: List[Dict[str, Any]], model: str, system: str, user: str,
+                  language_code: Optional[str], language: str, today: date, page_trace: Dict[str, Any],
+                  start: float) -> Dict[str, Any]:
         problems = []
         got = checks.wrong_language(text, language_code)
         if got:
@@ -435,9 +538,73 @@ class ForrtPages:
         # the pages go to the Sources box under the answer (Qualle), not into the text
         # excerpt: the text the model read (eval/run.py saves it for the judges; the app shows title and url)
         sources = [{"n": p["n"], "title": p["title"], "url": p["url"], "excerpt": p["excerpt"]} for p in pages]
-        trace.update(rewrite=problems, removed_links=removed, seconds=round(time.perf_counter() - start, 1))
-        logger.info(f"Timing: FORRT pages {trace['seconds']}s, {len(pages)} pages, removed links {removed}")
-        return {"text": text, "sources": sources, "found": True, "trace": trace}
+        page_trace.update(rewrite=problems, removed_links=removed, seconds=round(time.perf_counter() - start, 1))
+        logger.info(f"Timing: FORRT pages {page_trace['seconds']}s, {len(pages)} pages, removed links {removed}")
+        return {"text": text, "sources": sources, "found": True, "trace": page_trace}
+
+    @trace.step("FORRT pages", lambda result, *a, **k: {k2: v for k2, v in (result.get("trace") or {}).items()
+                                                         if k2 in ("fetched", "language", "rewrite", "removed_links")})
+    def answer(self, question: str, model: Optional[str] = None, language_text: Optional[str] = None,
+               history: Optional[List[Dict[str, str]]] = None,
+               answer_question: Optional[str] = None, query_vector: Optional[np.ndarray] = None) -> Dict[str, Any]:
+        """{"text": Markdown answer citing [n], "sources": [{n, title, url}], "trace": {...}}; text is None on error.
+        language_text: what the user typed (a rephrased follow-up may be in another language)."""
+        start = time.perf_counter()
+        language_code, language, pages, page_trace = self._prepare_pages(question, language_text, query_vector)
+        if not pages:
+            return {"text": msg.message("no_sources", language_text or question), "sources": [], "found": False, "trace": page_trace}
+        today = date.today()
+        system, user = self._build_prompts(answer_question or question, pages, language, today)
+        model = model or self.config.get("FORRT_ANSWER_MODEL") or self.config["CITATION_MODEL"]
+        text = self._chat(model, system, user, history=history)
+        if not text:
+            return {"text": None, "sources": [], "found": False, "trace": page_trace}
+        return self._finalize(text, pages, model, system, user, language_code, language, today, page_trace, start)
+
+    @trace.step("FORRT pages", _pop_stream_summary)
+    def stream_answer(self, question: str, model: Optional[str] = None, language_text: Optional[str] = None,
+                      history: Optional[List[Dict[str, str]]] = None,
+                      answer_question: Optional[str] = None,
+                      query_vector: Optional[np.ndarray] = None) -> Iterator[Dict[str, Any]]:
+        """Stream partial deltas while generating, then yield {"status": "complete", "result": ...} after checks."""
+        start = time.perf_counter()
+        _stream_summary.set({})
+        language_code, language, pages, page_trace = self._prepare_pages(question, language_text, query_vector)
+        _stream_summary.set({k2: v for k2, v in page_trace.items() if k2 in ("fetched", "language")})
+        if not pages:
+            yield {"status": "complete", "result": {
+                "text": msg.message("no_sources", language_text or question),
+                "sources": [], "found": False, "trace": page_trace,
+            }}
+            return
+        today = date.today()
+        system, user = self._build_prompts(answer_question or question, pages, language, today)
+        model = model or self.config.get("FORRT_ANSWER_MODEL") or self.config["CITATION_MODEL"]
+        raw = ""
+        stream_failed = False
+        if hasattr(self.client_manager, "stream_chat_completion"):
+            from just_os.qualle import LLMSlotTimeout  # here: qualle imports this module
+
+            try:
+                for piece in self.client_manager.stream_chat_completion(
+                        model=model, messages=self._messages(system, user, history), temperature=0,
+                        max_tokens=self._max_answer_tokens()):
+                    raw += piece
+                    yield {"status": "partial", "delta": piece}
+            except LLMSlotTimeout:
+                raise  # no free LLM slot: asking again would wait the same way
+            except Exception as exc:  # StreamInterrupted: an error or a cut-off stream; asked again without streaming
+                logger.warning(f"FORRT pages answer stream failed ({exc.__class__.__name__}); "
+                               "asking again without streaming")
+                stream_failed = True
+        text = ("" if stream_failed else raw.strip()) or self._chat(model, system, user, history=history)
+        if not text:
+            yield {"status": "complete", "result": {"text": None, "sources": [], "found": False, "trace": page_trace}}
+            return
+        result = self._finalize(text, pages, model, system, user, language_code, language, today, page_trace, start)
+        _stream_summary.set({k2: v for k2, v in (result.get("trace") or {}).items()
+                             if k2 in ("fetched", "language", "rewrite", "removed_links")})
+        yield {"status": "complete", "result": result}
 
     def links(self, question: str, limit: int = 3, query_vector: Optional[np.ndarray] = None) -> List[Dict[str, str]]:
         """The best FORRT pages for a question, without fetching or an answer (the "both" route)."""

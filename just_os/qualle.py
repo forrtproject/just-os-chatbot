@@ -1808,8 +1808,21 @@ class Qualle:
             if intent in ("forrt", "forrt_lookup") and self.forrt_pages is not None:
                 yield {"status": "in-progress", "message": "Reading FORRT pages"}
                 step = time.time()
-                result = self.forrt_pages.answer(query, model=model, language_text=user_query,
-                                                 **with_vector(vectors.get(query)))
+                result = None
+                if stream and hasattr(self.forrt_pages, "stream_answer"):
+                    for event in self.forrt_pages.stream_answer(
+                        query, model=model, language_text=user_query, history=history_for_answer,
+                        answer_question=answer_query, **with_vector(vectors.get(query)),
+                    ):
+                        if event["status"] == "partial":
+                            yield event
+                        else:
+                            result = event["result"]
+                if result is None:
+                    result = self.forrt_pages.answer(
+                        query, model=model, language_text=user_query, history=history_for_answer,
+                        answer_question=answer_query, **with_vector(vectors.get(query)),
+                    )
                 timings["forrt_pages_s"] = time.time() - step  # page search, live fetch and answer
                 turn.update(forrt=result, raw=result["text"], answer=result["text"])
                 if result["text"] is None:
@@ -1822,6 +1835,9 @@ class Qualle:
                          "outcome": "forrt" if result["found"] else "no_sources",
                          "metadata": {"sources": page_source_lines(refs), "references": refs}}
                 remember(result["text"])
+                if use_cache and result["found"]:
+                    self.answer_cache.store(query, final, result["text"], model, router=router,
+                                            **with_vector(vectors.get_or_none(query)))
                 yield final
                 return
 

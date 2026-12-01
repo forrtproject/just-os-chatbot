@@ -234,10 +234,13 @@
                 page help?"). Pages at or above <code>FORRT_DECISION_THRESHOLD</code> are read, at most <code>FORRT_MAX_PAGES</code>.
                 If none, but the best is above <code>FORRT_DECISION_FLOOR</code>: the plausible ones (up to 3) plus the top search
                 result. If the call fails: the top search results.</li>
-            <li><b>Read them live</b> from forrt.org (only <code>FORRT_FETCH_DOMAINS</code>; kept in memory
-                <code>FORRT_CACHE_TTL</code> s), each cut to the <code>FORRT_MAX_CHARS_PER_PAGE</code> characters that best match the question.</li>
-            <li><b>Answer</b> with the prompts below (temperature 0, at most <code>FORRT_MAX_ANSWER_TOKENS</code> tokens), in the
-                language of the question as typed.</li>
+            <li><b>Read them from forrt.org</b> (only <code>FORRT_FETCH_DOMAINS</code>; kept in memory
+                <code>FORRT_CACHE_TTL</code> s for static pages and <code>FORRT_DYNAMIC_CACHE_TTL</code> s for
+                dynamic/listing pages, refreshed conditionally with <code>ETag</code>/<code>Last-Modified</code> and
+                <code>FORRT_STALE_WHILE_REVALIDATE</code>), each cut to the <code>FORRT_MAX_CHARS_PER_PAGE</code>
+                characters that best match the question.</li>
+            <li><b>Answer</b> (streamed when enabled) with the prompts below (temperature 0, at most
+                <code>FORRT_MAX_ANSWER_TOKENS</code> tokens), in the language of the question as typed.</li>
             <li><b>Checks in code</b>: wrong language, or past events called upcoming → one rewrite with the problems listed; links
                 that are not on the pages are removed; citation numbers are cleaned. The pages go to the Sources box.</li>
         </ol>
@@ -247,7 +250,8 @@
         {{ prompt("Page selection call (decision model " ~ prompts.select.model ~ ")", prompts.select | tojson(indent=2)) }}
         {{ cfg(["FORRT_PAGES", "FORRT_PAGES_DIR", "FORRT_TOP_K", "FORRT_LEXICAL_WEIGHT", "FORRT_RECENCY_WEIGHT", "FORRT_RECENCY_HALF_LIFE",
                 "FORRT_SELECT_MODEL", "FORRT_DECISION_THRESHOLD", "FORRT_DECISION_FLOOR", "FORRT_MAX_PAGES", "FORRT_FETCH_DOMAINS",
-                "FORRT_CACHE_TTL", "FORRT_MAX_CHARS_PER_PAGE", "FORRT_MAX_ANSWER_TOKENS", "FORRT_ANSWER_MODEL"]) }}
+                "FORRT_CACHE_TTL", "FORRT_DYNAMIC_CACHE_TTL", "FORRT_STALE_WHILE_REVALIDATE", "FORRT_MAX_CHARS_PER_PAGE",
+                "FORRT_MAX_ANSWER_TOKENS", "FORRT_ANSWER_MODEL"]) }}
         {% endcall %}
 
         {% call step("q-search", "9. Search: finding chunks in the index", "both") %}

@@ -519,3 +519,159 @@ def test_redirects_and_the_refresh_hop_share_one_fetch_deadline(tmp_path, monkey
     pages.http = mock_http(slow_stub)
     pages.cache.clear()
     assert pages.fetch("https://forrt.org/stub/")["status"] == "failed" and requested == ["https://forrt.org/stub/"]
+
+
+def test_forrt_pages_stream_answer_max_tokens_history_and_cache(tmp_path):
+    pages, client = make_pages(tmp_path, ["Fallback answer [1]."], [0.95, 0.1])
+    stream_calls = []
+
+    def stream_chat(**kwargs):
+        stream_calls.append(kwargs)
+        yield "Join Team Credit "
+        yield "on [Slack](https://forrt.slack.com/x) [1] or https://forrt.org/fake."
+
+    client.stream_chat_completion = stream_chat
+    q = make_qualle(True, [], [], "unused")
+    q.config = {**CONFIG, "DECISION_ROUTER": True}
+    q.decisions = SimpleNamespace(route=lambda model, query: ("forrt", 0.9, {}))
+    q.forrt_pages = pages
+    stored = []
+    q.answer_cache = SimpleNamespace(lookup=lambda *a, **k: None, store=lambda *a, **k: stored.append(a))
+
+    events = list(q.get_response("Which teams can I join?", "chat", stream=True))
+    partials = [e["delta"] for e in events if e["status"] == "partial"]
+    final = events[-1]
+    assert partials == ["Join Team Credit ", "on [Slack](https://forrt.slack.com/x) [1] or https://forrt.org/fake."]
+    assert final["outcome"] == "forrt"
+    assert "forrt.org/fake" not in final["message"]  # post-checks stripped unsupported URL
+    assert stream_calls[0]["max_tokens"] == 2000  # aligned with MAX_ANSWER_TOKENS
+    assert len(stored) == 1  # first-turn FORRT answer written to AnswerCache
+
+    # Empty stream falls back cleanly to non-streamed _chat, and history reaches the model
+    client.stream_chat_completion = lambda **kw: iter(())
+    history = [{"role": "user", "content": "What is FORRT?"}, {"role": "assistant", "content": "A community."}]
+    ev2 = list(pages.stream_answer("Which teams?", history=history))
+    assert ev2[-1]["result"]["text"] == "Fallback answer [1]."
+    assert client.calls[-1]["messages"][1:3] == history
+
+
+def test_forrt_pages_stream_error_fallback_and_concurrency_isolation(tmp_path):
+    pages, _ = make_pages(tmp_path, [], [0.95, 0.1])
+    fallback_calls = []
+
+    def _chunk(text, finish=None):
+        return SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=text), finish_reason=finish)])
+
+    class _Stream:  # the SDK stream: iterable and a context manager (qualle closes it)
+        def __init__(self, gen):
+            self.gen = gen
+
+        def __enter__(self):
+            return self.gen
+
+        def __exit__(self, *exc):
+            return False
+
+    def _failing_stream():
+        yield _chunk("Truncated start ")
+        raise RuntimeError("stream interrupted")
+
+    def _good_stream():
+        yield _chunk("Good start ")
+        yield _chunk("and finish [1].", "stop")
+
+    streams = iter([_failing_stream(), _good_stream(), _failing_stream()])
+
+    def fake_create(**kwargs):
+        if kwargs.get("stream"):
+            return _Stream(next(streams))
+        fallback_calls.append(kwargs)
+        return completion(content="Complete fallback answer [1].")
+
+    manager = qualle.OpenAIClientManager.__new__(qualle.OpenAIClientManager)
+    manager.config = {**CONFIG, "LLM_RETRIES": 0}
+    manager.openscholar_client = None
+    manager.client = SimpleNamespace(
+        base_url="https://example.test",
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)),
+    )
+    pages.client_manager = manager
+
+    # 1. Mid-stream exception discards partial output and falls back to non-streamed _chat
+    ev_fail = list(pages.stream_answer("Which teams can I join?"))
+    assert [e["delta"] for e in ev_fail if e["status"] == "partial"] == ["Truncated start "]
+    assert ev_fail[-1]["result"]["text"] == "Complete fallback answer [1]."
+    assert len(fallback_calls) == 1
+
+    # 2. Interleaved streams on one shared OpenAIClientManager keep per-invocation error state isolated
+    gen_ok = pages.stream_answer("Which teams can I join?")
+    gen_err = pages.stream_answer("Which teams can I join?")
+    assert next(gen_ok) == {"status": "partial", "delta": "Good start "}
+    err_events = list(gen_err)
+    assert err_events[-1]["result"]["text"] == "Complete fallback answer [1]."
+    assert len(fallback_calls) == 2
+
+    ok_rest = list(gen_ok)
+    assert [e["delta"] for e in ok_rest if e["status"] == "partial"] == ["and finish [1]."]
+    assert ok_rest[-1]["result"]["text"] == "Good start and finish [1]."
+    assert len(fallback_calls) == 2  # the healthy stream did not spuriously fall back
+
+
+def test_forrt_pages_conditional_304_freshness_ttl_and_refresh_stale(tmp_path):
+    pages, _ = make_pages(tmp_path, [], [0.95, 0.1])
+    pages._freshness["https://forrt.org/post/2026-10-presentations/"] = "changes_often"
+    assert pages._ttl_for("https://forrt.org/about/teams/") == 86400
+    assert pages._ttl_for("https://forrt.org/post/2026-10-presentations/") == 3600
+
+    seen_headers = []
+
+    class ETagWeb:
+        def __init__(self):
+            self.n = 0
+
+        @contextlib.contextmanager
+        def stream(self, method, url, timeout=None, headers=None):
+            self.n += 1
+            seen_headers.append(headers or {})
+            if headers and headers.get("If-None-Match") == 'W/"v1"':
+                yield SimpleNamespace(status_code=304, headers={"etag": 'W/"v1"'}, is_redirect=False,
+                                      raise_for_status=lambda: None, iter_bytes=lambda: iter(()))
+                return
+            yield SimpleNamespace(
+                status_code=200, is_redirect=False, encoding="utf-8",
+                headers={"etag": 'W/"v1"', "last-modified": "Mon, 30 Nov 2026 00:00:00 GMT"},
+                iter_bytes=lambda: iter([LIVE_PAGES[url].encode("utf-8")]),
+                raise_for_status=lambda: None,
+            )
+
+    pages.http = ETagWeb()
+    pages.config = {**pages.config, "FORRT_STALE_WHILE_REVALIDATE": False}
+    url = "https://forrt.org/about/teams/"
+    assert pages.fetch(url)["status"] == "live"
+    # Expire the entry and confirm conditional 304 reuses Markdown without re-parsing
+    pages.cache[url]["ts"] -= 90000
+    res = pages.fetch(url)
+    assert res["status"] == "cache (304)" and "Team Credit" in res["markdown"]
+    assert seen_headers[-1]["If-None-Match"] == 'W/"v1"'
+    assert seen_headers[-1]["If-Modified-Since"] == "Mon, 30 Nov 2026 00:00:00 GMT"
+
+    # Stale-while-revalidate serves cached content immediately without blocking and refreshes in background
+    import time as _time
+    pages.config = {**pages.config, "FORRT_STALE_WHILE_REVALIDATE": True}
+    before_calls = pages.http.n
+    pages.cache[url]["ts"] -= 90000
+    assert pages.fetch(url)["status"] == "cache (revalidating)"
+    deadline = _time.time() + 2.0
+    while url in pages._revalidating and _time.time() < deadline:
+        _time.sleep(0.01)
+    assert url not in pages._revalidating and pages.http.n == before_calls + 1
+
+    # refresh_stale() conditionally refreshes expired/uncached URLs and ignores rejected domains in 'fresh'
+    pages.cache[url]["ts"] -= 90000
+    stats = pages.refresh_stale([url, "https://forrt.org/post/2026-10-presentations/", "https://example.org/bad/"])
+    assert stats["not_modified"] == 1 and stats["live"] == 1 and stats["failed"] == 0 and stats["fresh"] == 0
+
+    # Explicit FORRT_MAX_ANSWER_TOKENS=0 preserved; dynamic TTL capped by FORRT_CACHE_TTL
+    pages.config = {**pages.config, "FORRT_MAX_ANSWER_TOKENS": 0, "FORRT_CACHE_TTL": 600, "FORRT_DYNAMIC_CACHE_TTL": 3600}
+    assert pages._max_answer_tokens() == 0
+    assert pages._ttl_for("https://forrt.org/post/2026-10-presentations/") == 600.0

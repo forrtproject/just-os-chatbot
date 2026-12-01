@@ -130,10 +130,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "FORRT_DECISION_THRESHOLD": 0.7,  # keep pages with p >= this ...
     "FORRT_DECISION_FLOOR": 0.2,  # ... or, if none, the plausible ones above this; below = not found
     "FORRT_FETCH_TIMEOUT": 6,
-    "FORRT_CACHE_TTL": 3600,  # pages are always read live; seconds an answer may reuse a fetched page
+    # Daily conditional refresh (ETag / Last-Modified) for static pages; shorter TTL for dynamic/listing pages.
+    # Stale-while-revalidate serves cached Markdown immediately while refreshing in the background.
+    "FORRT_CACHE_TTL": 86400,
+    "FORRT_DYNAMIC_CACHE_TTL": 3600,
+    "FORRT_STALE_WHILE_REVALIDATE": True,
     "FORRT_FETCH_DOMAINS": "forrt.org",
     "FORRT_MAX_CHARS_PER_PAGE": 12000,  # a typical long page whole (/about/us/ ~8,400); longer pages are trimmed
-    "FORRT_MAX_ANSWER_TOKENS": 1500,
+    "FORRT_MAX_ANSWER_TOKENS": 2000,  # aligned with MAX_ANSWER_TOKENS so non-English FORRT answers do not truncate
     "FORRT_LISTING_URLS": "https://forrt.org/post/",  # read first for news/event questions
     "FORRT_LEXICAL_WEIGHT": 0.1,
     "FORRT_RECENCY_WEIGHT": 0.1,
