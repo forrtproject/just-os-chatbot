@@ -50,8 +50,14 @@ def test_classifier_summary():
     results = [("open_science", "open_science", 1.0, 0.001), ("open_science", "off_topic", 1.0, 0.001),
                ("off_topic", "open_science", 1.0, 0.001), ("off_topic", None, 1.0, 0.0)]
     assert classify.summarize("m", results) == "| m | 4 | 0.25 | 1 | 1 | 1 | – | 1.0 | 0.75 |"
-    assert classify.gold({"expect": "refuse", "intent": "forrt_lookup"}, intent=True) == "forrt_lookup"
+    assert classify.gold({"expect": "refuse", "intent": "forrt_lookup"}, intent=True) == "forrt"
     assert classify.gold({"expect": "refuse", "intent": "forrt_lookup"}, intent=False) == "off_topic"
+    assert classify.gold({"route": "both", "expect": "answer"}, intent=True) == "both"
+    assert classify.gold({"route": "neither", "expect": "refuse"}, intent=True) == "off_topic"
+    assert classify.gold({"route": ["open_science", "both"], "expect": "answer"}, intent=True) == ("open_science", "both")
+    assert classify.gold({"question": "Which FORRT teams can I join?"}, intent=True) == "forrt"
+    assert classify.gold({"question": "Which FORRT teams can I join?"}, intent=False) == "open_science"
+    assert "| 1 | 1.00 | 0 | 0 |" in classify.summarize("m", [(("open_science", "both"), "both", 1.0, 0.0)])
 
 
 def test_tasks_to_decline_are_scored_apart_from_the_topic():

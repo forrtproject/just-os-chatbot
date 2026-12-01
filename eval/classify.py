@@ -30,13 +30,49 @@ from just_os.eval_report import REFUSE_LABELS, TASK  # noqa: E402
 from just_os.qualle import OpenAIClientManager, QueryProcessor  # noqa: E402
 
 
-def gold(question: dict, intent: bool) -> str:
-    """The LLM classifier's gold class. A question without "expect" (eval/forrt_questions.jsonl) should be
-    answered, as in eval/run.py, unless its route label is neither."""
+def _norm_intent_label(label: str) -> str:
+    if label == "forrt_lookup":
+        return "forrt"
+    if label == "neither":
+        return "off_topic"
+    return label
+
+
+def _gold_matches(gold_label, predicted) -> bool:
+    if isinstance(gold_label, (list, tuple, set)):
+        return predicted in gold_label
+    return gold_label == predicted
+
+
+def _is_refuse_gold(gold_label) -> bool:
+    if isinstance(gold_label, (list, tuple, set)):
+        return bool(gold_label) and all(label in REFUSE_LABELS for label in gold_label)
+    return gold_label in REFUSE_LABELS
+
+
+def _format_gold(gold_label) -> str:
+    if isinstance(gold_label, (list, tuple, set)):
+        return "|".join(gold_label)
+    return str(gold_label)
+
+
+def gold(question: dict, intent: bool):
+    """The LLM classifier's gold class (a tuple when a route label allows several). With --intent: the intent or
+    route label (forrt_lookup -> forrt, neither -> off_topic), a FORRT question without "expect" -> forrt. Without:
+    a question without "expect" (eval/forrt_questions.jsonl) should be answered, as in eval/run.py, unless its route
+    label is neither."""
     if question.get("kind") == TASK:
         return TASK
-    if intent and question.get("intent"):
-        return question["intent"]
+    if intent:
+        if question.get("intent"):
+            return _norm_intent_label(question["intent"])
+        if question.get("route"):
+            route = question["route"]
+            if isinstance(route, list):
+                return tuple(_norm_intent_label(r) for r in route)
+            return _norm_intent_label(route)
+        if "expect" not in question:
+            return "forrt"
     expect = question.get("expect") or ("refuse" if question.get("route") == "neither" else "answer")
     return "open_science" if expect == "answer" else "off_topic"
 
@@ -57,10 +93,10 @@ def summarize(model: str, results: list) -> str:
     timed, results = results, [r for r in results if r[0] != TASK]
     n = len(results)
     errors = sum(p is None for _, p, _, _ in timed)
-    correct = sum(g == p for g, p, _, _ in results)
+    correct = sum(_gold_matches(g, p) for g, p, _, _ in results)
     # same counting as the /eval page: refusing = off_topic (classifier) or neither (router)
-    false_refusals = sum(g not in REFUSE_LABELS and p in REFUSE_LABELS for g, p, _, _ in results)
-    false_answers = sum(g in REFUSE_LABELS and p is not None and p not in REFUSE_LABELS for g, p, _, _ in results)
+    false_refusals = sum(not _is_refuse_gold(g) and p in REFUSE_LABELS for g, p, _, _ in results)
+    false_answers = sum(_is_refuse_gold(g) and p is not None and p not in REFUSE_LABELS for g, p, _, _ in results)
     seconds = mean(s for _, _, s, _ in timed)
     cost = sum(c for *_, c in timed) / len(timed) * 1000
     accuracy = f"{correct / n:.2f}" if n else "n/a"  # a run of tasks to decline only has no topic accuracy
@@ -120,7 +156,7 @@ def main():
     parser.add_argument("--routers", help="comma separated ROUTERS keys (clef-flash,clef,jev,llm,cosine,none): "
                         "the whole topic check, scored against the 4 route labels")
     parser.add_argument("--questions", default="eval/questions.jsonl", help="comma separated .jsonl files")
-    parser.add_argument("--intent", action="store_true", help="3 classes (open_science, forrt_lookup, off_topic)")
+    parser.add_argument("--intent", action="store_true", help="4 classes (open_science, forrt, both, off_topic)")
     args = parser.parse_args()
     if not (args.models or args.routers):
         parser.error("give --models or --routers")
@@ -137,7 +173,7 @@ def main():
     for name in [r.strip() for r in (args.routers or "").split(",") if r.strip()]:
         results = run_router(name, questions)
         print(summarize(f"router: {name}", results), flush=True)
-        writer.writerows([f"router: {name}", q.get("id", ""), g, p or "", round(s, 2), c]
+        writer.writerows([f"router: {name}", q.get("id", ""), _format_gold(g), p or "", round(s, 2), c]
                          for q, (g, p, s, c) in zip(questions, results))
         f.flush()
     for model in [m.strip() for m in (args.models or "").split(",") if m.strip()]:
@@ -160,7 +196,7 @@ def main():
             predicted = predict(processor, q["question"], args.intent)
             results.append((gold(q, args.intent), predicted, time.time() - start, cost["usd"]))
         print(summarize(model, results), flush=True)
-        writer.writerows([model, q["id"], g, p or "", round(s, 2), c] for q, (g, p, s, c) in zip(questions, results))
+        writer.writerows([model, q["id"], _format_gold(g), p or "", round(s, 2), c] for q, (g, p, s, c) in zip(questions, results))
         f.flush()
     f.close()
     print(f"-> {out}")

@@ -294,3 +294,16 @@ def test_chat_and_arena_offer_the_top_answer_models_of_the_eval(tmp_path, monkey
     config = {"AUTO_DEFAULTS": True, "EVAL_RESULTS_DIR": str(tmp_path), "ARENA_MODELS": "x/fixed"}
     eval_report.apply_auto_defaults(config, [""])
     assert config["ARENA_MODELS"] == "a/good,b/ok"
+
+
+def test_classifier_runs_parses_pipe_separated_gold_labels(tmp_path):
+    write(tmp_path / "classify_261130-1900.csv", [
+        {"model": "m", "id": "q1", "gold": "open_science|both", "predicted": "both", "seconds": "0.5", "usd": "0"},
+        {"model": "m", "id": "q2", "gold": "open_science|both", "predicted": "off_topic", "seconds": "0.5", "usd": "0"},
+        {"model": "m", "id": "q3", "gold": "off_topic|neither", "predicted": "open_science", "seconds": "0.5", "usd": "0"},
+    ])
+    rows = eval_report.classifier_runs(str(tmp_path))
+    assert len(rows) == 1
+    assert rows[0]["accuracy"] == round(1 / 3, 2)
+    assert rows[0]["false_refusals"] == 1
+    assert rows[0]["false_answers"] == 1
