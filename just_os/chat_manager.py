@@ -33,10 +33,12 @@ class ChatManager:
         """Add one message to the chat history (see add_turn)."""
         return self._push(chat_id, [message])
 
-    def add_turn(self, chat_id: str, question: str, answer: str) -> bool:
+    def add_turn(self, chat_id: str, question: str, answer: str, extra: Optional[Dict[str, Any]] = None) -> bool:
         """Add a question and its answer in one transaction, so two requests of the same chat can never interleave
-        their messages. Returns False when Redis failed (the answer still goes out, without memory)."""
-        return self._push(chat_id, [{"role": "user", "content": question}, {"role": "assistant", "content": answer}])
+        their messages. extra: more fields of the answer's message (outcome, citations: Qualle's transform
+        follow-ups). Returns False when Redis failed (the answer still goes out, without memory)."""
+        return self._push(chat_id, [{"role": "user", "content": question},
+                                    {"role": "assistant", "content": answer, **(extra or {})}])
 
     def _push(self, chat_id: str, messages: List[Dict[str, Any]]) -> bool:
         key = f"chat:{chat_id}"

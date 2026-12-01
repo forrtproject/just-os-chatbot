@@ -5,7 +5,10 @@ If a recent first-turn question is very similar (cosine of the question embeddin
 retrieval or LLM call. Kept in one Redis list per pipeline setup (models, index,
 prompt), newest first, at most ANSWER_CACHE_MAX_ITEMS entries for ANSWER_CACHE_TTL
 seconds. Off when ANSWER_CACHE_TTL is 0 (default). The cache is shared by all users,
-so it stores the question text: mention it in the privacy notice before turning it on.
+so it stores the question text alongside the rendered response, answer Markdown, and
+a compact citation snapshot (including licence-permitted passages for cited chunks,
+which increases entry size by a few KB per cached answer): mention this in the
+privacy notice and size Redis memory accordingly before turning it on.
 """
 
 import hashlib
@@ -156,13 +159,15 @@ class AnswerCache:
             return None
 
     def store(self, query: str, response: Dict[str, Any], text: str, model: Optional[str] = None,
-              query_vector: Optional[np.ndarray] = None, router: Optional[str] = None) -> None:
+              query_vector: Optional[np.ndarray] = None, router: Optional[str] = None,
+              citations: Optional[Dict[str, Any]] = None) -> None:
         try:
             entry = {
                 "time": time.time(),
                 "vector": np.round(self._vector(query, query_vector), 4).tolist(),
                 "response": response,
                 "text": text,
+                **({"citations": citations} if citations is not None else {}),
             }
             key = self.key_for(model, router)
             self.redis.lpush(key, json.dumps(entry))

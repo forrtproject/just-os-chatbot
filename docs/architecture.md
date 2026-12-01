@@ -41,7 +41,7 @@ just-os-chatbot/
 | File | What it does | Used by |
 |---|---|---|
 | `settings.py` | One dict `DEFAULT_CONFIG` with every setting (models, index path, Redis, rate limit, arena, OpenScholar server). An environment variable with the same name overrides each key (the type follows the default: bool, int, float, str). `get_config()` returns a copy | Everything |
-| `refusals.csv` | The fixed refusal and error texts, one row per language (ISO 639-1 code, then `off_topic`, `no_sources`, `model_unavailable`, `generation_error`, `unexpected_error`, `about`: the self-introduction for greetings and "who are you?"); see 2.1 | `just_os/messages.py`, `eval/run.py` |
+| `refusals.csv` | The fixed refusal and error texts, one row per language (ISO 639-1 code, then `off_topic`, `no_sources`, `model_unavailable`, `generation_error`, `unexpected_error`, `about`: the self-introduction for greetings and "who are you?", and `no_transform_target`: notice when a reword/translate follow-up has no eligible sourced answer); see 2.1 | `just_os/messages.py`, `eval/run.py` |
 | `gunicorn.py` | Gunicorn settings from env (`WEB_CONCURRENCY`, `WEB_TIMEOUT`, `WEB_RELOAD`). `post_worker_init` loads the models and index when a worker starts, so the first request does not time out | Gunicorn (`CMD` in the Dockerfile) |
 
 ### `just_os/` (the web app)
@@ -64,14 +64,14 @@ just-os-chatbot/
 | `clusters.py` | The 11 FORRT clusters (`CLUSTERS`): `document_clusters` maps each resource of the consolidated article list (`CLUSTERS_FILE`, `scripts/forrt_article_list.py`) to its clusters by DOI and by title, `clusters_of` gives a chunk's clusters; the index stores none. `centroids` (mean unit vector of each cluster's chunks, from FAISS), `question_cluster`, `boosted` and `ClusterBoost` for `CLUSTER_BOOST` (on since 26 Nov; `DocumentRetriever.search_order`, vector search only). `SUGGESTED_QUESTIONS`: one example question per cluster; the chat page shows four at random until the first question | `app`, `qualle`, `eval/cluster_balance`, `eval/cluster_boost` |
 | `references.py` | Pure helpers (no heavy imports): `normalize_doi`, `reference_url` (`https://doi.org/<doi>`, else an http(s) link), `document_key` (one key per paper), `passage_allowed` (licence gate), `publication_year` + `load_publication_years` (`PUB_YEARS_FILE`), `best_snippet` (the quote under a source: Markdown and PDF-converter debris cleaned by `clean_markdown`; only `readable` sentences, which start a sentence and are at least 75% letters, else no quote) | `qualle`, `ingest/helpers`, `scripts/get_pub_years` |
 | `openscholar.py` | The OpenScholar system prompt and answer template (keep the Apache-2.0 header) | `qualle` |
-| `chat_manager.py` | `ChatManager`: chat history in the Redis list `chat:{chat_id}`, TTL `MESSAGE_TTL` (1 h), the newest `MAX_HISTORY_MESSAGES` (20) kept (one transaction: `LPUSH`, `LTRIM`, `EXPIRE`) | `database` |
+| `chat_manager.py` | `ChatManager`: chat history in the Redis list `chat:{chat_id}`, TTL `MESSAGE_TTL` (1 h), the newest `MAX_HISTORY_MESSAGES` (20) kept (one transaction: `LPUSH`, `LTRIM`, `EXPIRE`). `add_turn` keeps a question and its answer together; the answer's message also holds its `outcome` and `citations` snapshot (`transform_only` follow-ups edit it with its sources); failed answers are not kept | `database` |
 | `database.py` | `get_redis_client()`: one Redis connection per process | `chat_manager` |
 | `extensions.py` | `flask_static_digest` instance (fingerprinted static files) | `app` |
 | `templates/index.html` | Built-in chat page | `public/js/app.js`, `public/css/app.css` |
 | `templates/arena.html` | Arena page: model picker, one card per answer, 1-5 ratings, leaderboard | `public/js/arena.js` |
 
 ### 2.1 Adding a language for refusals and errors
-1. Open `config/refusals.csv` in a spreadsheet and add a row: the ISO 639-1 code in `language` (for example `pt`), then the five texts. Save as **CSV UTF-8**; other encodings break non-Latin scripts. The spreadsheet quotes texts that contain commas.
+1. Open `config/refusals.csv` in a spreadsheet and add a row: the ISO 639-1 code in `language` (for example `pt`), then the seven required texts (`off_topic`, `no_sources`, `model_unavailable`, `generation_error`, `unexpected_error`, `about`, `no_transform_target`). Save as **CSV UTF-8**; other encodings break non-Latin scripts. The spreadsheet quotes texts that contain commas.
 2. Run `uv run pytest test/test_messages.py`: it fails on a row with an unknown code, an empty text or too many fields, which an unquoted comma causes. The app itself logs such a row and skips it.
 3. Open a PR. The row takes effect when the web container restarts (dev) or the image is rebuilt (production).
 
@@ -188,7 +188,7 @@ flowchart LR
     W[forrt.org widget / built-in page] -->|POST /chat| A[app.py: validate, rate limit]
     A --> H[(Redis: chat history)]
     A --> Q[Qualle.get_response]
-    Q -->|history| RP[1 Rephrase - GENERAL_MODEL; CONTEXT_METHOD=hybrid (default) also puts the history in the answer prompt, history skips the rephrase]
+    Q -->|history| RP[1 Rephrase - GENERAL_MODEL, CONTEXT_METHOD=hybrid (default) or rephrase; history skips the rephrase; returns mode=retrieve or transform_only; transform_only skips routing/search and edits prior answer with saved citations]
     RP --> C{2 Classify - decision model if DECISION_ROUTER and confident, else GENERAL_MODEL}
     C -->|forrt, if FORRT_PAGES| FP[FORRT page router: page index → decision model picks pages → live fetch → answer → checks]
     C -->|forrt, if FORRT_LOOKUP and no FORRT_PAGES| L[FORRT sheet search → list of links]

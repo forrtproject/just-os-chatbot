@@ -46,8 +46,8 @@ class FakeChatManager:
     def add_message(self, chat_id, message):
         self.messages.append(message)
 
-    def add_turn(self, chat_id, question, answer):  # one transaction in ChatManager
-        self.messages += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
+    def add_turn(self, chat_id, question, answer, extra=None):  # one transaction in ChatManager
+        self.messages += [{"role": "user", "content": question}, {"role": "assistant", "content": answer, **(extra or {})}]
 
 
 def node(title, text="some text"):
@@ -912,7 +912,7 @@ class TurnRecorder(FakeChatManager):
     def add_message(self, chat_id, message):
         raise AssertionError("messages are kept as one turn (add_turn), never one by one")
 
-    def add_turn(self, chat_id, question, answer):
+    def add_turn(self, chat_id, question, answer, extra=None):
         self.turns.append((chat_id, question, answer))
 
 
@@ -920,7 +920,7 @@ def test_a_turn_is_kept_once_in_one_call_after_the_final_message_is_built():
     q = make_qualle(True, [node("Paper")], [], "Open data is free to reuse [0].")
     q.chat_manager = TurnRecorder()
     order = []
-    q.chat_manager.add_turn = lambda chat_id, question, answer: order.append(("remember", question, answer))
+    q.chat_manager.add_turn = lambda chat_id, question, answer, *extra: order.append(("remember", question, answer))
     sources = q.reference_processor.references_from_nodes
     q.reference_processor.references_from_nodes = lambda *a: order.append(("sources",)) or sources(*a)
     final = list(q.get_response("What is open data?", "chat"))[-1]

@@ -2,6 +2,7 @@ import contextlib
 import contextvars
 import email.utils
 import hashlib
+import html
 import json
 import logging
 import math
@@ -163,22 +164,47 @@ def loggable(text: str, config: Optional[Dict[str, Any]], limit: int = 120) -> s
     if (config or {}).get("PROD_MODE"):
         return f"<{len(text)} chars, sha256 {hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}>"
     return repr(text[:limit])
+
+
+REPHRASE_MODES = ("retrieve", "transform_only")
 REPHRASE_PROMPT = """Conversation so far (oldest first):
 {conversation}
 
 New message from the user: {question}
 
-Rewrite the new message as one question that can be understood without the conversation.
-- Replace every word that points back (it, that, this, they, there, "the first thing", "the same", "something similar")
-  with what it refers to. It may refer to any earlier turn, not only the last one.
-- Keep everything else the user wrote: every condition, field, number, name and detail, in the user's own terms.
-  Do not add details, do not answer, do not make the question broader or narrower.
-- Take from the assistant's answers only the name of what a word points back to, never their sentences or findings.
-- If the new message does not point back to the conversation, return it unchanged.
-- Write in the language of the new message.
-Example: after "What is a data paper?", "where can I publish one in ecology?" becomes
-"Where can I publish a data paper in ecology?"
+Decide the mode and rewrite the new message:
+- Set "mode" to "transform_only" ONLY when the ENTIRE new message asks to reword, shorten, summarize, simplify,
+  reformat (for example bullet points, a table, or simpler language), or translate the latest assistant answer
+  WITHOUT needing any new facts, examples, criticisms, explanations of new concepts, or FORRT resources.
+  When "mode" is "transform_only", return the new message verbatim in "reformulated_query".
+- Otherwise set "mode" to "retrieve" (including mixed requests like "make it shorter and find a FORRT resource",
+  "tell me more about point 2", "give me an example", or whenever uncertain). Rewrite the new message as one question
+  that can be understood without the conversation:
+  - Replace every word that points back (it, that, this, they, there, "the first thing", "the same", "something similar")
+    with what it refers to. It may refer to any earlier turn, not only the last one.
+  - Keep everything else the user wrote: every condition, field, number, name and detail, in the user's own terms.
+    Do not add details, do not answer, do not make the question broader or narrower.
+  - Take from the assistant's answers only the name of what a word points back to, never their sentences or findings.
+  - If the new message does not point back to the conversation, return it unchanged.
+  - Write in the language of the new message.
+Example 1: after "What is a data paper?", "where can I publish one in ecology?" becomes
+{{"mode": "retrieve", "reformulated_query": "Where can I publish a data paper in ecology?"}}
+Example 2: after an answer about preregistration, "Can you translate that into German as bullet points?" becomes
+{{"mode": "transform_only", "reformulated_query": "Can you translate that into German as bullet points?"}}
 """
+
+TRANSFORM_SYSTEM_PROMPT = (
+    "You are editing or translating an earlier sourced answer from the JUST-OS Open Science assistant "
+    "according to the user's request. Follow these rules strictly: "
+    "1. Use ONLY the facts, caveats, and links already present in the previous answer; do not add new facts, "
+    "examples, claims, or URLs. "
+    "2. Keep the exact original [n] citation numbers attached to every retained claim (never invent new numbers "
+    "or switch to author-year citations). "
+    "3. Follow the user's requested format, length, tone, and language; if no target language is requested, write "
+    "in the language of the user's request (or the previous answer if the request is language-neutral). "
+    "4. Output Markdown (short paragraphs, bullet or numbered lists, **bold**, or a simple Markdown table if asked); "
+    "do not use HTML or headings."
+)
 
 # CONTEXT_METHOD=history: number of earlier messages passed to the answer model
 HISTORY_TURNS = 4
@@ -198,6 +224,24 @@ SMALL_TALK = re.compile(rf"(?:\W*\b(?:{_GREETING})\b)*\W*(?:(?:{_ABOUT})\b\W*)?"
 def small_talk(text: str) -> bool:
     """True for a greeting, thanks or a question about the bot ("Hi!", "Who are you?", "Hello, what can you do?")."""
     return bool(re.search(r"\w", text)) and SMALL_TALK.fullmatch(text.strip()) is not None
+
+
+def _normalize_and_filter_citations(text: str, valid_ids: set) -> str:
+    """Normalize bracket styles (【n】, [0, 1]) and remove [n] markers not in valid_ids."""
+    text = re.sub(r"【(\d+)】", r"[\1]", text)
+    text = re.sub(
+        r"\[(\d+(?:\s*,\s*\d+)+)\](?!\()",
+        lambda m: "".join(f"[{n.strip()}]" for n in m.group(1).split(",")),
+        text,
+    )
+    text = re.sub(
+        r"\[(\d+)\](?!\()",
+        lambda m: m.group(0) if int(m.group(1)) in valid_ids else "",
+        text,
+    )
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r" ([.,;:!?])", r"\1", text)
+    return text.strip()
 
 
 def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[str, Any]]:
@@ -371,20 +415,18 @@ class QueryProcessor:
         self.chat_manager = chat_manager
         self.general_model = config["GENERAL_MODEL"]
 
-    def _structured_output(self, prompt: str, key: str, value_type: str) -> Any:
+    def _structured_object(
+        self,
+        prompt: str,
+        properties: Dict[str, Any],
+        required: List[str],
+        validator: Optional[Any] = None,
+    ) -> Optional[Dict[str, Any]]:
         """
-        Ask the general model for one JSON value.
+        Ask the general model for a JSON object matching the given properties.
 
         Tries a forced tool call first. Not every model or provider supports
         tool calls, so it then asks for plain JSON in the message content.
-
-        Args:
-            prompt: Prompt for the model
-            key: Name of the value to return
-            value_type: JSON schema type of the value ("boolean", "string")
-
-        Returns:
-            The value, or None if both attempts fail (for example, an API error)
         """
         messages = [{"role": "user", "content": prompt}]
         tools = [
@@ -396,8 +438,8 @@ class QueryProcessor:
                     "strict": True,
                     "parameters": {
                         "type": "object",
-                        "properties": {key: {"type": value_type}},
-                        "required": [key],
+                        "properties": properties,
+                        "required": required,
                         "additionalProperties": False,
                     },
                     "additionalProperties": False,
@@ -406,6 +448,13 @@ class QueryProcessor:
         ]
         tool_choice = {"type": "function", "function": {"name": "structure_output"}}
         temperature = self.config.get("TEMPERATURE_GENERAL", 0.3)
+
+        def _valid(obj: Any) -> bool:
+            if not isinstance(obj, dict):
+                return False
+            if validator is not None:
+                return bool(validator(obj))
+            return all(k in obj for k in required)
 
         response = self.client_manager.create_chat_completion(
             model=self.general_model,
@@ -417,28 +466,46 @@ class QueryProcessor:
         if response is None and getattr(self.client_manager, "last_call_timed_out_for_slot", lambda: False)():
             return None
         try:
-            return json.loads(
+            parsed = json.loads(
                 response.choices[0].message.tool_calls[0].function.arguments
-            )[key]
+            )
+            if _valid(parsed):
+                return parsed
+            logger.info(f"Invalid tool call payload from {self.general_model}, asking for plain JSON")
         except (AttributeError, TypeError, KeyError, IndexError, json.JSONDecodeError):
             logger.info(f"No tool call from {self.general_model}, asking for plain JSON")
 
+        keys_desc = f'the key "{required[0]}"' if len(required) == 1 else "the keys " + ", ".join(f'"{k}"' for k in required)
         response = self.client_manager.create_chat_completion(
             model=self.general_model,
             messages=[
                 {
                     "role": "user",
-                    "content": f'{prompt}\nReply with only a JSON object with the key "{key}".',
+                    "content": f"{prompt}\nReply with only a JSON object with {keys_desc}.",
                 }
             ],
             temperature=temperature,
         )
         try:
             content = response.choices[0].message.content
-            return json.loads(content[content.index("{") : content.rindex("}") + 1])[key]
-        except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:
-            logger.error(f"Structured output failed for '{key}': {str(e)}")
+            parsed = json.loads(content[content.index("{") : content.rindex("}") + 1])
+            if _valid(parsed):
+                return parsed
+            logger.error(f"Structured output validation failed for {required}: {parsed!r}")
             return None
+        except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:
+            logger.error(f"Structured output failed for {required}: {str(e)}")
+            return None
+
+    def _structured_output(self, prompt: str, key: str, value_type: str) -> Any:
+        """
+        Ask the general model for one JSON value.
+
+        Returns:
+            The value, or None if both attempts fail (for example, an API error)
+        """
+        parsed = self._structured_object(prompt, {key: {"type": value_type}}, [key])
+        return parsed[key] if isinstance(parsed, dict) and key in parsed else None
 
     def classify_query(self, query: str) -> Optional[bool]:
         """
@@ -490,20 +557,18 @@ Return your answer as a valid JSON object with a single string entry "category"
             return None
         return result
 
-    @trace.step("rephrase", lambda result, self, query, chat_id: {"from": query, "to": result})
-    def rephrase_query(self, query: str, chat_id: str) -> str:
+    @trace.step("rephrase", lambda result, self, query, chat_id, history=None: {"from": query, "to": result[0], "mode": result[1]})
+    def rephrase_with_mode(
+        self, query: str, chat_id: str, history: Optional[List[Dict[str, Any]]] = None
+    ) -> Tuple[str, str]:
         """
-        Rephrase a query based on conversation history.
-
-        Args:
-            query: User query
-            chat_id: Chat session ID
+        Rephrase a follow-up and classify whether it only transforms the previous answer.
 
         Returns:
-            Rephrased query, or the original query if rephrasing fails
+            (query_to_use, mode) where mode is "retrieve" or "transform_only".
+            Falls back to (query, "retrieve") on error or malformed output.
         """
-        # Get conversation history
-        conversation_history = self.chat_manager.get_history(chat_id)
+        conversation_history = self.chat_manager.get_history(chat_id) if history is None else history
 
         # Build prompt. Answers are cut short: the rewrite must take its words from the user, not from
         # an answer ("single-blind" became "double-blind" from a list of review types, docs/evaluation.md)
@@ -515,16 +580,39 @@ Return your answer as a valid JSON object with a single string entry "category"
             lines.append(f"{'User' if message['role'] == 'user' else 'Assistant'}: {text}")
         prompt = REPHRASE_PROMPT.format(conversation="\n".join(lines), question=query)
 
-        result = self._structured_output(prompt, "reformulated_query", "string")
-        if not isinstance(result, str) or not result.strip():
+        def _valid_rephrase(obj: Dict[str, Any]) -> bool:
+            q = obj.get("reformulated_query")
+            if not isinstance(q, str) or not q.strip():
+                return False
+            mode = obj.get("mode")
+            return mode is None or (isinstance(mode, str) and mode.strip().lower() in REPHRASE_MODES)
+
+        parsed = self._structured_object(
+            prompt,
+            {
+                "mode": {"type": "string", "enum": list(REPHRASE_MODES)},
+                "reformulated_query": {"type": "string"},
+            },
+            ["mode", "reformulated_query"],
+            validator=_valid_rephrase,
+        )
+        if not parsed:
             logger.warning("Failed to rephrase query, using original")
-            return query
+            return query, "retrieve"
+        mode = (parsed.get("mode") or "retrieve").strip().lower()
+        if mode == "transform_only":
+            return query, "transform_only"
+        result = parsed["reformulated_query"].strip()
         typed, rewritten = len(query.split()), len(result.split())
         if rewritten > max(2 * typed, typed + REWRITE_MAX_ADDED_WORDS):
             logger.warning(f"Rewrite of {typed} words grew to {rewritten}, using the question as typed: "
                            f"{loggable(result, self.config)}")
-            return query
-        return result
+            return query, "retrieve"
+        return result, "retrieve"
+
+    def rephrase_query(self, query: str, chat_id: str) -> str:
+        """Rephrase a query based on conversation history (string-only wrapper)."""
+        return self.rephrase_with_mode(query, chat_id)[0]
 
 
 class DocumentRetriever:
@@ -897,6 +985,32 @@ class ResponseGenerator:
             return None
 
         return response.choices[0].message.content
+
+    def transform_answer(
+        self, prior_markdown: str, instruction: str, model: Optional[str] = None
+    ) -> Optional[str]:
+        """Reword, shorten, reformat, or translate a prior sourced answer without new retrieval."""
+        messages = [
+            {"role": "system", "content": TRANSFORM_SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": (
+                    f"Previous answer (Markdown with original citations):\n{prior_markdown}\n\n"
+                    f"User request: {instruction}"
+                ),
+            },
+        ]
+        response = self.client_manager.create_chat_completion(
+            model=model or self.citation_model,
+            messages=messages,
+            temperature=0.2,
+            max_tokens=self.config.get("MAX_ANSWER_TOKENS"),
+        )
+        if not response or not response.choices:
+            logger.error("Failed to transform previous response")
+            return None
+        content = response.choices[0].message.content
+        return content if isinstance(content, str) and content.strip() else None
 
     def post_process_response(self, raw_response: str) -> str:
         """
@@ -1437,6 +1551,216 @@ class ReferenceProcessor:
             logger.error(f"Error generating references: {str(e)}")
             return "References could not be generated due to an error."
 
+    def build_paper_snapshot(
+        self,
+        markdown_text: str,
+        nodes: List[Any],
+        used_refs_ordered: List[int],
+        unverified: frozenset,
+        ref_entries: List[Dict[str, Any]],
+        extra_links: Optional[List[Dict[str, str]]] = None,
+    ) -> Dict[str, Any]:
+        """Compact per-chunk + per-document citation snapshot stored with an assistant turn in ChatManager."""
+        flagged = {paper_key(plain_metadata(nodes[i].metadata)) for i in unverified if i < len(nodes)}
+        cited_ids = {int(m) for m in re.findall(r"\[(\d+)\](?!\()", markdown_text) if int(m) < len(nodes)}
+        cited_ids.update(i for i in used_refs_ordered if i < len(nodes))
+        chunks: Dict[str, Dict[str, Any]] = {}
+        for idx in sorted(cited_ids):
+            key = paper_key(plain_metadata(nodes[idx].metadata))
+            chunks[str(idx)] = {
+                "doc_key": key,
+                "tooltip": self.reference_data(nodes[idx], idx in unverified),
+            }
+        docs: Dict[str, Dict[str, Any]] = {}
+        ref_by_pos = {i: e for i, e in enumerate(ref_entries)}
+        for pos, ref_idx in enumerate(i for i in used_refs_ordered if i < len(nodes)):
+            key = paper_key(plain_metadata(nodes[ref_idx].metadata))
+            if key in docs:
+                continue
+            data = self.reference_data(nodes[ref_idx])
+            entry = {k: v for k, v in ref_by_pos.get(pos, {}).items() if k != "number"}
+            if not entry:
+                entry = {
+                    "authors": data["authors"],
+                    "authors_short": short_authors(data["authors"]),
+                    "year": data["year"],
+                    "title": data["title"],
+                    "url": data["url"],
+                    "unverified": key in flagged,
+                    "snippet": "",
+                }
+            source_body = (
+                f"{data['authors']} ({data['year']}). {data['title']}."
+                + (f" {data['url']}" if data["url"] else "")
+                + (" [not verified]" if key in flagged else "")
+            )
+            docs[key] = {"ref": entry, "source_body": source_body}
+        allowed = list(dict.fromkeys(
+            [d["ref"]["url"] for d in docs.values() if d.get("ref", {}).get("url")]
+            + [p["url"] for p in (extra_links or []) if p.get("url")]
+            + checks.URL_IN_TEXT.findall(markdown_text)
+            + checks.EMAIL.findall(markdown_text)
+        ))
+        snapshot: Dict[str, Any] = {"kind": "papers", "chunks": chunks, "docs": docs, "allowed_urls": allowed}
+        if extra_links:
+            snapshot["extra_links"] = [{"title": p["title"], "url": p["url"]} for p in extra_links]
+        return snapshot
+
+    @staticmethod
+    def build_forrt_snapshot(markdown_text: str, sources: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Compact 1-based page snapshot stored with a FORRT Pages turn in ChatManager."""
+        pages = {str(p["n"]): {"title": p["title"], "url": p["url"]} for p in sources}
+        allowed = list(dict.fromkeys(
+            [p["url"] for p in sources if p.get("url")]
+            + checks.URL_IN_TEXT.findall(markdown_text)
+            + checks.EMAIL.findall(markdown_text)
+        ))
+        return {"kind": "forrt", "pages": pages, "allowed_urls": allowed}
+
+    def render_from_snapshot(
+        self, markdown_text: str, snapshot: Dict[str, Any]
+    ) -> Tuple[str, str, List[Dict[str, Any]], str, Dict[str, Any]]:
+        """Render a transformed answer against a saved citation snapshot.
+
+        Returns:
+            (html_message, sources_text, references_list, clean_markdown, next_snapshot)
+        """
+        kind = snapshot.get("kind")
+        if kind == "forrt":
+            pages = snapshot.get("pages") or {}
+            allowed_urls = snapshot.get("allowed_urls") or []
+            valid_ids = {int(k) for k in pages if str(k).isdigit()}
+            safe_text, _ = checks.strip_unsupported_links(
+                markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(allowed_urls)}]
+            )
+            clean_md = _normalize_and_filter_citations(safe_text, valid_ids)
+            retained_order: List[int] = []
+            remap: Dict[int, int] = {}
+            for m in re.finditer(r"\[(\d+)\](?!\()", clean_md):
+                old_id = int(m.group(1))
+                if old_id in valid_ids and old_id not in remap:
+                    remap[old_id] = len(retained_order) + 1
+                    retained_order.append(old_id)
+
+            def _remap_forrt(text: str) -> str:
+                matches = list(re.finditer(r"\[(\d+)\](?!\()", text))
+                out = text
+                for i in reversed(range(len(matches))):
+                    m = matches[i]
+                    old_id = int(m.group(1))
+                    if old_id not in remap:
+                        continue
+                    new_num = remap[old_id]
+                    start, end = m.span()
+                    nxt = matches[i + 1] if i + 1 < len(matches) else None
+                    if nxt and nxt.start() == end and remap.get(int(nxt.group(1))) == new_num:
+                        out = out[:start] + out[end:]
+                    else:
+                        out = out[:start] + f"[{new_num}]" + out[end:]
+                return out
+
+            remapped_md = _remap_forrt(clean_md)
+            retained_pages = [pages[str(oid)] for oid in retained_order]
+            refs = page_references(retained_pages)
+            sources_text = page_source_lines(refs)
+            html_message = render_markdown(remapped_md, extensions=MARKDOWN_EXTENSIONS)
+            next_snapshot = {
+                "kind": "forrt",
+                "pages": {str(i): p for i, p in enumerate(retained_pages, start=1)},
+                "allowed_urls": allowed_urls,
+            }
+            return html_message, sources_text, refs, remapped_md, next_snapshot
+
+        chunks = snapshot.get("chunks") or {}
+        docs = snapshot.get("docs") or {}
+        extra_links = snapshot.get("extra_links") or []
+        allowed_urls = snapshot.get("allowed_urls")
+        if allowed_urls is None:
+            allowed_urls = list(dict.fromkeys(
+                [d.get("ref", {}).get("url") for d in docs.values() if d.get("ref", {}).get("url")]
+                + [p["url"] for p in extra_links if p.get("url")]
+            ))
+        valid_ids = {int(k) for k in chunks if str(k).isdigit()}
+        safe_text, _ = checks.strip_unsupported_links(
+            markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(allowed_urls)}]
+        )
+        clean_md = _normalize_and_filter_citations(safe_text, valid_ids)
+        html_text = render_markdown(clean_md, extensions=MARKDOWN_EXTENSIONS)
+        soup = BeautifulSoup(html_text, "html.parser")
+        reference_pattern = r"\[(\d+)\]"
+        text_nodes = soup.find_all(string=True)
+
+        used_doc_keys: List[str] = []
+        used_chunk_ids: set = set()
+        doc_numbers: Dict[str, int] = {}
+        ref_mapping: Dict[int, int] = {}
+
+        for text in text_nodes:
+            for match in re.finditer(reference_pattern, text):
+                ref_idx = int(match.group(1))
+                entry = chunks.get(str(ref_idx))
+                if not entry or ref_idx in ref_mapping:
+                    continue
+                dk = entry["doc_key"]
+                if dk not in doc_numbers:
+                    doc_numbers[dk] = len(doc_numbers) + 1
+                    used_doc_keys.append(dk)
+                ref_mapping[ref_idx] = doc_numbers[dk]
+                used_chunk_ids.add(str(ref_idx))
+
+        for text in text_nodes:
+            matches = list(re.finditer(reference_pattern, text))
+            if not matches:
+                continue
+            new_text = text
+            for i in reversed(range(len(matches))):
+                match = matches[i]
+                old_ref_num = int(match.group(1))
+                if old_ref_num not in ref_mapping:
+                    continue
+                start, end = match.span()
+                nxt = matches[i + 1] if i + 1 < len(matches) else None
+                if nxt and nxt.start() == end and ref_mapping.get(int(nxt.group(1))) == ref_mapping[old_ref_num]:
+                    new_text = new_text[:start] + new_text[end:]
+                    continue
+                data_string = json.dumps(
+                    chunks[str(old_ref_num)]["tooltip"],
+                    ensure_ascii=True,
+                    separators=(",", ":"),
+                )
+                reference_html = (
+                    f'<a href="#" class="reference-link" '
+                    f'data-reference="{html.escape(data_string, quote=True)}">'
+                    f"[{ref_mapping[old_ref_num]}]"
+                    f"</a>"
+                )
+                new_text = new_text[:start] + reference_html + new_text[end:]
+            text.replace_with(BeautifulSoup(new_text, "html.parser"))
+
+        refs = [
+            {"number": num, **docs[dk]["ref"]}
+            for num, dk in enumerate(used_doc_keys, start=1)
+            if dk in docs
+        ]
+        sources_text = "\n".join(
+            f"[{num}] {docs[dk]['source_body']}"
+            for num, dk in enumerate(used_doc_keys, start=1)
+            if dk in docs
+        )
+        if extra_links:
+            extra = page_references(extra_links, start=len(refs) + 1)
+            refs.extend(extra)
+            sources_text = "\n".join(x for x in (sources_text, page_source_lines(extra)) if x)
+        next_snapshot: Dict[str, Any] = {
+            "kind": "papers",
+            "chunks": {cid: chunks[cid] for cid in sorted(used_chunk_ids, key=int)},
+            "docs": {dk: docs[dk] for dk in used_doc_keys if dk in docs},
+            "allowed_urls": allowed_urls,
+        }
+        if extra_links:
+            next_snapshot["extra_links"] = extra_links
+        return str(soup), sources_text, refs, clean_md, next_snapshot
+
 
 class Qualle:
     """
@@ -1661,7 +1985,7 @@ class Qualle:
         logger.warning(f"No relevant nodes found for query: {loggable(query, self.config)}")
         text = msg.message("no_sources", query)
         message = {"status": "complete", "message": render_markdown(text), "outcome": "no_sources"}
-        self.chat_manager.add_turn(chat_id, query, text)
+        self.chat_manager.add_turn(chat_id, query, text, {"outcome": "no_sources"})
         yield message
 
     def get_response(
@@ -1734,15 +2058,20 @@ class Qualle:
         vectors = QueryEmbeddings(getattr(self, "_embed_model", None))  # each question string embedded once
         page_sources: List[TextNode] = []  # FORRT_IN_PAPERS pages, on every path
 
-        def remember(answer: str) -> None:
+        def remember(answer: str, outcome: Optional[str] = None, citations: Optional[Dict[str, Any]] = None) -> None:
             """Keep the question and the answer for follow-ups, in one transaction, once the final message is built
-            (a failure while building it keeps nothing). Failed answers are never remembered: Try again asks anew."""
-            self.chat_manager.add_turn(chat_id, user_query, answer)
+            (a failure while building it keeps nothing). Failed answers are never remembered: Try again asks anew.
+            outcome and citations (#79) let a later "make it shorter" edit this answer with its sources."""
+            extra = {k: v for k, v in (("outcome", outcome), ("citations", citations)) if v is not None}
+            if extra:
+                self.chat_manager.add_turn(chat_id, user_query, answer, extra)
+            else:
+                self.chat_manager.add_turn(chat_id, user_query, answer)
 
         try:
             if small_talk(user_query):  # before rephrasing: the history must not turn "thanks" into a question
                 about = msg.message("about", user_query)
-                remember(about)
+                remember(about, outcome="small_talk")
                 yield {"status": "complete", "message": render_markdown(about), "outcome": "small_talk"}
                 return
 
@@ -1754,7 +2083,8 @@ class Qualle:
                 cached = self.answer_cache.lookup(query, model, router=router, **with_vector(vectors.get_or_none(query)))
                 if cached:
                     turn.update(cached=True, answer=cached["text"])
-                    remember(cached["text"])
+                    remember(cached["text"], outcome=(cached.get("response") or {}).get("outcome"),
+                             citations=cached.get("citations"))
                     response = dict(cached["response"])
                     # Entries stored before answers were sanitized: clean them on the way out too
                     response["message"] = sanitize_html(response.get("message") or "", allow_references=True)
@@ -1766,6 +2096,7 @@ class Qualle:
             # (earlier turns + the question as typed) for the answer (docs/evaluation.md, context methods)
             history_for_answer = None
             answer_query = None
+            rephrase_mode = "retrieve"
             method = self.config.get("CONTEXT_METHOD", "rephrase")
             if conversation_history:
                 if method == "history":
@@ -1774,8 +2105,21 @@ class Qualle:
                     query = " ".join(last_user + [query])  # retrieval sees the topic of the chat
                 else:
                     yield {"status": "in-progress", "message": "Reformulating question"}
-                    query = self.query_processor.rephrase_query(query, chat_id)
-                    logger.debug(f"Rephrased query: {loggable(query, self.config)}")
+                    qp_dict = getattr(self.query_processor, "__dict__", {})
+                    if callable(getattr(self.query_processor, "rephrase_with_mode", None)) and (
+                        "rephrase_with_mode" in qp_dict or "rephrase_query" not in qp_dict
+                    ):
+                        query, rephrase_mode = self.query_processor.rephrase_with_mode(
+                            query, chat_id, history=conversation_history
+                        )
+                    else:
+                        query = self.query_processor.rephrase_query(query, chat_id)
+                    logger.debug(f"Rephrased query ({rephrase_mode}): {loggable(query, self.config)}")
+                    if rephrase_mode == "transform_only":
+                        yield from self._handle_transform_followup(
+                            conversation_history, user_query, model, timings, remember
+                        )
+                        return
                     if method == "hybrid":
                         # the answer sees the user's own words (the rewrite can lose a detail) and the
                         # rewrite (a long chat can point back past the last HISTORY_TURNS messages)
@@ -1840,13 +2184,16 @@ class Qualle:
                     error = msg.message("generation_error", user_query)
                     yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
                     return
+                outcome = "forrt" if result["found"] else "no_sources"
+                forrt_snapshot = (self.reference_processor.build_forrt_snapshot(result["text"], result["sources"])
+                                  if result["found"] else None)
                 refs = page_references(result["sources"])
                 final = {"status": "complete", "message": render_markdown(result["text"], extensions=MARKDOWN_EXTENSIONS),
-                         "outcome": "forrt" if result["found"] else "no_sources",
+                         "outcome": outcome,
                          "metadata": {"sources": page_source_lines(refs), "references": refs}}
-                remember(result["text"])
+                remember(result["text"], outcome=outcome, citations=forrt_snapshot)
                 if use_cache and result["found"]:
-                    self.answer_cache.store(query, final, result["text"], model, router=router,
+                    self.answer_cache.store(query, final, result["text"], model, router=router, citations=forrt_snapshot,
                                             **with_vector(vectors.get_or_none(query)))
                 yield final
                 return
@@ -1854,7 +2201,7 @@ class Qualle:
             if intent in ("forrt", "forrt_lookup") and self.forrt_lookup is not None:
                 answer = self.forrt_lookup.answer(user_query if history_for_answer else query)
                 final = {"status": "complete", "message": render_markdown(answer), "outcome": "forrt_lookup"}
-                remember(answer)
+                remember(answer, outcome="forrt_lookup")
                 yield final
                 return
 
@@ -1864,13 +2211,13 @@ class Qualle:
 
             if intent == "small_talk":  # the rephrased follow-up is small talk
                 about = msg.message("about", user_query)
-                remember(about)
+                remember(about, outcome="small_talk")
                 yield {"status": "complete", "message": render_markdown(about), "outcome": "small_talk"}
                 return
 
             if intent == "off_topic":
                 refusal = msg.message("off_topic", user_query)
-                remember(refusal)
+                remember(refusal, outcome="off_topic")
                 yield {"status": "complete", "message": render_markdown(refusal), "outcome": "off_topic"}
                 return
 
@@ -2016,7 +2363,9 @@ class Qualle:
             html_message, used_refs = self.response_generator.process_with_references(
                 processed_message, ranked_nodes, unverified
             )
-
+            ref_entries = self.reference_processor.reference_list(
+                ranked_nodes, used_refs, unverified, processed_message
+            )
             final = {
                 "status": "complete",
                 "message": html_message,
@@ -2026,11 +2375,10 @@ class Qualle:
                     "sources": self.reference_processor.references_from_nodes(
                         ranked_nodes, used_refs, unverified
                     ),
-                    "references": self.reference_processor.reference_list(
-                        ranked_nodes, used_refs, unverified, processed_message
-                    ),
+                    "references": ref_entries,
                 },
             }
+            extra_links: List[Dict[str, str]] = []
             if intent == "both" and page_sources:  # the forrt.org pages were read next to the papers
                 final["outcome"] = "both"
             elif intent == "both" and self.forrt_pages is not None:
@@ -2042,16 +2390,20 @@ class Qualle:
                     logger.warning(f"FORRT page links skipped: {e.__class__.__name__}: {e}")
                     links = []
                 if links:
+                    extra_links = links
                     refs = final["metadata"]["references"]
                     extra = page_references(links, start=len(refs) + 1)
                     refs.extend(extra)
                     final["metadata"]["sources"] = "\n".join(
                         x for x in (final["metadata"]["sources"], page_source_lines(extra)) if x)
                     final["outcome"] = "both"
+            paper_snapshot = self.reference_processor.build_paper_snapshot(
+                processed_message, ranked_nodes, used_refs, unverified, ref_entries, extra_links=extra_links
+            )
             # only now, with the final message built (references, FORRT links): a failure above keeps nothing
-            remember(processed_message)
+            remember(processed_message, outcome=final["outcome"], citations=paper_snapshot)
             if use_cache:
-                self.answer_cache.store(query, final, processed_message, model, router=router,
+                self.answer_cache.store(query, final, processed_message, model, router=router, citations=paper_snapshot,
                                         **with_vector(vectors.get_or_none(query)))
             yield final
         except Exception as e:
@@ -2061,6 +2413,103 @@ class Qualle:
                 "message": render_markdown(msg.message("unexpected_error", user_query)),
                 "outcome": "error",
             }
+
+    def _handle_transform_followup(
+        self,
+        conversation_history: List[Dict[str, Any]],
+        user_query: str,
+        model: Optional[str],
+        timings: Dict[str, float],
+        remember,
+    ) -> Generator[Dict[str, Any], None, None]:
+        """Reword, shorten, reformat, or translate the latest eligible assistant turn without new retrieval."""
+        last_assistant = next(
+            (m for m in reversed(conversation_history) if m.get("role") == "assistant"), None
+        )
+        snapshot = last_assistant.get("citations") if isinstance(last_assistant, dict) else None
+        prior_outcome = last_assistant.get("outcome") if isinstance(last_assistant, dict) else None
+        kind = snapshot.get("kind") if isinstance(snapshot, dict) else None
+        has_sources = (
+            bool(snapshot.get("pages")) if kind == "forrt"
+            else bool(snapshot.get("chunks") and snapshot.get("docs")) if kind == "papers"
+            else False
+        )
+        eligible = (
+            prior_outcome in ("answered", "both", "forrt")
+            and has_sources
+            and bool(str(last_assistant.get("content") or "").strip())
+        )
+        if not eligible:
+            notice = msg.message("no_transform_target", user_query)
+            remember(notice, outcome="no_sources")
+            yield {"status": "complete", "message": render_markdown(notice), "outcome": "no_sources"}
+            return
+
+        yield {"status": "in-progress", "message": "Generating response"}
+        start = time.time()
+        inherited = len((snapshot.get("pages") if kind == "forrt" else snapshot.get("docs")) or {})
+
+        def _retained(next_snap: Dict[str, Any]) -> bool:
+            return bool(next_snap.get("pages") if kind == "forrt" else next_snap.get("chunks"))
+
+        edited = self._run_transform_step(
+            str(last_assistant["content"]), user_query, model, prior_outcome, kind, inherited
+        )
+        html_message = sources_text = clean_md = ""
+        refs: List[Dict[str, Any]] = []
+        next_snapshot: Dict[str, Any] = {}
+        if edited:
+            processed = self.response_generator.post_process_response(edited)
+            html_message, sources_text, refs, clean_md, next_snapshot = self.reference_processor.render_from_snapshot(
+                processed, snapshot
+            )
+            if not _retained(next_snapshot):
+                logger.info("Transform dropped all citations, retrying once with explicit reminder")
+                retry_instruction = (
+                    f"{user_query}\n"
+                    "(Important: preserve the original [n] citation numbers from the previous answer on every retained claim.)"
+                )
+                edited_retry = self._run_transform_step(
+                    str(last_assistant["content"]), retry_instruction, model, prior_outcome, kind, inherited
+                )
+                if edited_retry:
+                    processed = self.response_generator.post_process_response(edited_retry)
+                    html_message, sources_text, refs, clean_md, next_snapshot = self.reference_processor.render_from_snapshot(
+                        processed, snapshot
+                    )
+        timings["answer_s"] = time.time() - start
+        if not edited or not _retained(next_snapshot):
+            error = msg.message("generation_error", user_query)  # not remembered (#71): Try again asks anew
+            yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
+            return
+
+        remember(clean_md, outcome=prior_outcome, citations=next_snapshot)
+        yield {
+            "status": "complete",
+            "message": sanitize_html(html_message, allow_references=True),
+            "outcome": prior_outcome,
+            "metadata": {"sources": sources_text, "references": refs},
+        }
+
+    @trace.step(
+        "transform",
+        lambda result, self, prior_markdown, instruction, model, prior_outcome, kind, inherited_refs: {
+            "prior_outcome": prior_outcome,
+            "kind": kind,
+            "inherited_refs": inherited_refs,
+            "ok": bool(result),
+        },
+    )
+    def _run_transform_step(
+        self,
+        prior_markdown: str,
+        instruction: str,
+        model: Optional[str],
+        prior_outcome: str,
+        kind: str,
+        inherited_refs: int,
+    ) -> Optional[str]:
+        return self.response_generator.transform_answer(prior_markdown, instruction, model=model)
 
     def start_forrt_in_papers(self, query: str, intent: str, query_vector: VectorOrLazy = None):
         """FORRT_IN_PAPERS: look for forrt.org pages that add to a papers answer while the papers are

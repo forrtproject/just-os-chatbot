@@ -139,8 +139,13 @@
         <p>In the prompt, the bot's earlier answers are cut to {{ c.rephrase_answer_chars }} characters, so the rewrite takes its
             words from the user. A rewrite that grows by more than {{ c.rewrite_max_added_words }} words (and more than twice the
             question) has pulled in an answer: the question as typed is used instead. If the call fails, also the question as typed.
-            The model is asked for one JSON value (<code>{{ prompts.rephrase.key }}</code>) through a forced tool call at temperature
-            {{ prompts.rephrase.temperature }}; models without tool calls are asked again for plain JSON.</p>
+            The model returns a JSON object (<code>{{ prompts.rephrase.key }}</code>) through a forced tool call at temperature
+            {{ prompts.rephrase.temperature }}; models without tool calls are asked again for plain JSON. When <code>mode</code> is
+            <code>transform_only</code> (purely rewording, shortening, reformatting, or translating the latest sourced answer without
+            needing new sources), the pipeline skips reference lookup, the topic check, and retrieval, edits the prior answer with
+            the request's answer model (defaulting to <code>CITATION_MODEL</code>), and rebuilds tooltips and Sources from the saved
+            citation snapshot stored in Redis. If the latest assistant turn has no eligible citation snapshot (for example a refusal,
+            small talk, or a legacy turn), the bot returns the localized <code>no_transform_target</code> notice instead.</p>
         <p>The exact prompt for the example chat ("{{ history[0].content }}" → answer → "{{ follow_up }}"), model <b>{{ prompts.rephrase.model }}</b>:</p>
         {{ prompt("Rewrite prompt", prompts.rephrase.prompt, True) }}
         {{ cfg(["CONTEXT_METHOD", "GENERAL_MODEL", "TEMPERATURE_GENERAL", "MESSAGE_TTL", "MAX_HISTORY_MESSAGES"]) }}
