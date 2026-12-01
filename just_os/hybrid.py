@@ -18,7 +18,8 @@ import logging
 from typing import Any, Collection, Iterable, List, Optional
 
 import numpy as np
-from llama_index.core.schema import NodeWithScore
+from llama_index.core.base.base_retriever import BaseRetriever
+from llama_index.core.schema import NodeWithScore, QueryBundle
 from sklearn.feature_extraction.text import CountVectorizer
 
 from just_os.references import document_key, plain_metadata
@@ -93,8 +94,8 @@ class ExcludingRetriever:
         self.excluded_ids = frozenset(excluded_ids)
         self.top_k = top_k
 
-    def retrieve(self, query: str) -> List[NodeWithScore]:
-        return without_ids(self.vector_retriever.retrieve(query), self.excluded_ids, self.top_k)
+    def retrieve(self, query: str, query_vector: Optional[np.ndarray] = None) -> List[NodeWithScore]:
+        return without_ids(retrieve_with_vector(self.vector_retriever, query, query_vector), self.excluded_ids, self.top_k)
 
 
 class HybridRetriever:
@@ -109,9 +110,9 @@ class HybridRetriever:
         logger.info(f"Building the BM25 keyword index over {len(self.nodes)} chunks")
         self.bm25 = BM25([node.get_content() for node in self.nodes]) if self.nodes else None
 
-    def retrieve(self, query: str) -> List[NodeWithScore]:
+    def retrieve(self, query: str, query_vector: Optional[np.ndarray] = None) -> List[NodeWithScore]:
         # both lists without excluded chunks and cut to top_k before the fusion, so ranks and BM25 stats ignore them
-        vector_hits = without_ids(self.vector_retriever.retrieve(query), self.excluded_ids, self.top_k)
+        vector_hits = without_ids(retrieve_with_vector(self.vector_retriever, query, query_vector), self.excluded_ids, self.top_k)
         found = {hit.node.node_id: hit for hit in vector_hits}
         keyword_ids = [self.nodes[i].node_id for i in self.bm25.top(query, self.top_k)] if self.bm25 else []
         fused = reciprocal_rank_fusion([hit.node.node_id for hit in vector_hits], keyword_ids)
@@ -133,15 +134,28 @@ class KeywordRetriever:
         logger.info(f"Building the BM25 keyword index over {len(self.nodes)} chunks")
         self.bm25 = BM25([node.get_content() for node in self.nodes]) if self.nodes else None
 
-    def retrieve(self, query: str) -> List[NodeWithScore]:
+    def retrieve(self, query: str, query_vector: Optional[np.ndarray] = None) -> List[NodeWithScore]:
         if not self.bm25:
             return []
-        scores = self.bm25.scores(query)
+        scores = self.bm25.scores(query)  # keywords only: query_vector is not needed
         return [NodeWithScore(node=self.nodes[i], score=float(scores[i]))
                 for i in self.bm25.top(query, self.top_k, scores)]
 
 
 SEARCH_MODES = ("vector", "bm25", "hybrid")
+
+
+def retrieve_with_vector(retriever, query: str, query_vector: Optional[np.ndarray] = None) -> List[NodeWithScore]:
+    """retriever.retrieve(query), with the question's embedding when there is one, so the vector search does not
+    embed it again: a llama-index retriever gets it in a QueryBundle, this module's retrievers as query_vector.
+    Any other retriever (test doubles) gets the plain query."""
+    if query_vector is None:
+        return retriever.retrieve(query)
+    if isinstance(retriever, (HybridRetriever, KeywordRetriever, ExcludingRetriever)):
+        return retriever.retrieve(query, query_vector=query_vector)
+    if isinstance(retriever, BaseRetriever):
+        return retriever.retrieve(QueryBundle(query_str=query, embedding=[float(x) for x in query_vector]))
+    return retriever.retrieve(query)
 
 
 def search_retriever(mode: str, vector_retriever, nodes: List[Any], top_k: int,

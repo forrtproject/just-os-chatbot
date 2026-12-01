@@ -21,6 +21,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config.settings import DEFAULT_CONFIG  # noqa: E402
 from just_os.clusters import CLUSTERS, boosted, centroids, clusters_of, document_clusters  # noqa: E402
+from just_os.qualle import DocumentRetriever, excluded_documents  # noqa: E402
 from just_os.references import normalize_doi, plain_metadata  # noqa: E402
 
 MARGINS = [0.0, 0.01, 0.02, 0.03]
@@ -29,7 +30,6 @@ BONUSES = [0.0, 0.01, 0.02, 0.04]
 
 def boost_limiter(config, excluded):
     """The app's per-paper cap and chunk limit (DocumentRetriever.limit_per_document) with the config's settings."""
-    from just_os.qualle import DocumentRetriever
 
     limiter = object.__new__(DocumentRetriever)
     limiter.n_context_items, limiter.max_per_doc, limiter.excluded = config["MAX_CHUNKS"], config["MAX_CHUNKS_PER_DOC"], excluded
@@ -37,15 +37,19 @@ def boost_limiter(config, excluded):
     return limiter
 
 
-def boost_and_limit(limiter, nodes, cluster, bonus, table):
+def make_limiter(config):
+    """boost_limiter with the excluded documents read from INDEX_CORRECTIONS_FILE."""
+    return boost_limiter(config, excluded_documents(config.get("INDEX_CORRECTIONS_FILE")))
+
+
+def boost_and_limit(limiter, nodes, cluster, bonus, table, question=""):
     """Excluded documents out first, so they get no bonus and no place; then the boost and the limits."""
     nodes = limiter.without_excluded(nodes)
-    return limiter.limit_per_document(boosted(nodes, cluster, bonus, table) if cluster else nodes)
+    return limiter.limit_per_document(boosted(nodes, cluster, bonus, table) if cluster else nodes, question)
 
 
 def main():
     from just_os.rag_service import create_embedding_model, create_retriever, load_index
-    from just_os.qualle import excluded_documents
 
     config = dict(DEFAULT_CONFIG)
     embed = create_embedding_model(config)
@@ -77,7 +81,7 @@ def main():
                 cluster = best if gap >= margin and bonus > 0 else None
                 detected += cluster is not None
                 right += cluster == q["cluster"]
-                kept = boost_and_limit(limiter, nodes, cluster, bonus, table)
+                kept = boost_and_limit(limiter, nodes, cluster, bonus, table, q["question"])
                 expected = {normalize_doi(d) for d in q.get("expected_dois", [])}
                 if expected:
                     with_dois += 1

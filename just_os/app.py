@@ -394,8 +394,8 @@ class FlaskApp:
             router = data.get("router") or None
             # Optional: the page's debug panel (?debug=1) asks for the trace of the turn
             debug = data.get("debug") is True and self._debug_panel()
-            if not isinstance(user_message, str) or not isinstance(chat_id, str) or not chat_id:
-                logger.error("Invalid request data: 'message' and 'chat_id' must be strings")
+            if not isinstance(user_message, str):  # chat_id is checked by valid_chat_id below (a widget may send a number)
+                logger.error("Invalid request data: 'message' must be a string")
                 return jsonify(
                     {
                         "status": "error",

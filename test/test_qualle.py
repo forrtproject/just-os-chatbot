@@ -631,7 +631,7 @@ def test_a_clean_eof_without_finish_reason_is_never_kept():
     q = make_qualle(True, [node("Paper")], [], "unused")
     q.response_generator.client_manager = CutClient(completion(content="Open data can be reused by anyone [0]."))
     q.answer_cache = RecordingCache()
-    q.answer_cache.lookup = lambda query, model: None
+    q.answer_cache.lookup = lambda query, model, **kw: None
     final = list(q.get_response("What is open data?", "chat", stream=True))[-1]
     assert "reused by anyone" in final["message"] and "the half" not in final["message"]
     assert [m["content"] for m in q.chat_manager.messages] == ["What is open data?", "Open data can be reused by anyone [0]."]
@@ -730,7 +730,7 @@ class RecordingCache:
     def __init__(self):
         self.stored = []
 
-    def store(self, *args):
+    def store(self, *args, **kwargs):
         self.stored.append(args)
 
 
@@ -750,7 +750,7 @@ def test_a_broken_stream_without_a_second_answer_is_an_error_not_remembered_or_c
     q = make_qualle(True, [node("Paper")], [], "unused")
     q.response_generator.client_manager = BrokenStreamClient(None, None)  # the fallback call fails too
     q.answer_cache = RecordingCache()
-    q.answer_cache.lookup = lambda query, model: None
+    q.answer_cache.lookup = lambda query, model, **kw: None
     final = list(q.get_response("What is open data?", "chat", stream=True))[-1]
     assert final["outcome"] == "error" and "half sentence" not in final["message"]
     assert q.chat_manager.messages == [] and q.answer_cache.stored == []
@@ -940,7 +940,8 @@ def test_a_turn_is_kept_once_in_one_call_after_the_final_message_is_built():
     q.route = lambda query, router=None: "both"
     q.start_forrt_in_papers = lambda query, intent: None
     final = list(q.get_response("How can FORRT help me learn about open data?", "chat"))[-1]
-    assert final["outcome"] == "error" and q.chat_manager.turns == []
+    # the forrt.org links are optional: their failure keeps the answer, which is kept once
+    assert final["outcome"] == "answered" and len(q.chat_manager.turns) == 1
 
 
 def test_an_openscholar_answer_gets_its_own_time_limit_not_llm_deadline():

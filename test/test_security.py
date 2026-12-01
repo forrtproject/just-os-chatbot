@@ -314,7 +314,6 @@ class OkRag:
     "null",
     json.dumps({"message": 123, "chat_id": "c"}),
     json.dumps({"message": ["What is open data?"], "chat_id": "c"}),
-    json.dumps({"message": "What is open data?", "chat_id": 5}),
     json.dumps({"message": "What is open data?", "chat_id": {"a": 1}}),
     json.dumps({"message": "What is open data?"}),
     json.dumps({"message": "What is open data?", "chat_id": "c", "router": ["cosine"]}),
