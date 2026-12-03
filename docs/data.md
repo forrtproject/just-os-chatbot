@@ -51,6 +51,7 @@ Licence (field `conditions_of_use`, free text from the form; "Not open access (U
 | Path | What | Size | Status |
 |---|---|---|---|
 | `data/processed/vs_latest_bge-m3_glossary/` | **Default index since 25 Nov 2026** (`VECTOR_STORE`): `vs_latest_bge-m3` plus the 1,298 FORRT glossary entries (`scripts/build_glossary.py` + `add_to_index`; `docs/evaluation.md` 3.23); since 26 Nov also the 141 full texts of `data/curation/261125/`, 818 abstract cards and 318 FORRT web pages (`data/curation/261126/`, #18), and 1 full text from the 26 Nov retry (`data/curation/261126_need_pdf_retry/`; 166,449 chunks). Backups of its docstore: `docstore.json.bak-<YYMMDD>` (`scripts/fix_index_titles.py`) | 1.4 GB | Used by the app |
+| `data/processed/vs_curated_261201/` | The default index plus 209 documents from Lukas's 270 hand-downloaded files of 1 Dec 2026 (`./run curate --local`, `data/curation/261201_lukas/`; 185,273 chunks). Of his 270 files: 224 converted, 31 wrong document, 13 not converted, 2 DOCX/PPTX; the 46 are listed in `for_lukas_to_check.csv` | 3.7 GB (with 3 copied `docstore.json.bak-*`) | Not used yet: set `VECTOR_STORE` after the eval |
 | `data/processed/vs_latest_bge-m3_glossary_before_261125_additions/` | The default index as it was before the 26 Nov additions (rollback) | 1.3 GB | Rollback only |
 | `data/processed/vs_latest_bge-m3_glossary_before_261126_retry/` | The default index before the 26 Nov retry's full text (rollback) | 2.8 GB with its docstore backups | Rollback only |
 | `data/processed/vs_latest_bge-m3_glossary_before_261126_web/` | The default index before the 318 web pages (rollback) | 2.7 GB with its docstore backups | Rollback only |
@@ -180,7 +181,7 @@ Limits: step 1 does not download PDFs and reads the June 2025 snapshot; step 3 r
 
 ## 6. What to share with a teammate (not in Git)
 
-`python scripts/make_share_bundle.py` puts all of it in one file: `share/just-os-team-bundle.zip` (the `share/` folder is git- and docker-ignored). It holds the default index (`vs_latest_bge-m3_glossary`), `pub_years.csv`, the FORRT sheet 1 and the FORRT article list (`data/curation/forrt_article_list.csv`, the clusters; all read by the bot), the bge-small index, `emb_cache/`, FORRT sheet 2, `forrt_db_250627.csv`, `questions_and_text.csv` and `cluster_pdf_metadata.csv`, plus `TEAM_SETUP.md`. `--minimal` keeps only what the bot reads; your `.env` and its keys go in only with `--include-env`. The embedding/re-ranker model weights are not in it: Docker downloads them one time (README step 5).
+`python scripts/make_share_bundle.py` puts all of it in one file: `share/just-os-team-bundle.zip` (the `share/` folder is git- and docker-ignored). It holds the default index `vs_latest_bge-m3_glossary` (without the `docstore.json.bak-*` backups), `forrt_article_list.csv` (cluster boost), `pub_years.csv` and the FORRT sheet 1 (all read by the bot), the bge-small index, `emb_cache/`, FORRT sheet 2, `forrt_db_250627.csv`, `questions_and_text.csv` and `cluster_pdf_metadata.csv`, plus `TEAM_SETUP.md` (where each file goes, branch `dev`, how to run). `--minimal` keeps only what the bot reads; your `.env` and its keys go in only with `--include-env`. The embedding/re-ranker model weights are not in it: Docker downloads them one time (README step 5).
 
 
 | Need | Item | How |

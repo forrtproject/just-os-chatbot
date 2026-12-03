@@ -18,8 +18,8 @@ OUT = ROOT / "share" / "just-os-team-bundle.zip"
 
 # (path, needed for) — the index is what the app loads (VECTOR_STORE)
 RUN = [
-    ("data/processed/vs_latest_bge-m3_glossary", "the bot: default index (bge-m3, papers + FORRT glossary)"),
-    ("data/curation/forrt_article_list.csv", "the bot: FORRT clusters of the documents (CLUSTERS_FILE)"),
+    ("data/processed/vs_latest_bge-m3_glossary", "the bot: default index, papers + FORRT glossary (VECTOR_STORE)"),
+    ("data/curation/forrt_article_list.csv", "the bot: FORRT cluster of each resource (CLUSTERS_FILE, cluster boost)"),
     ("data/raw/pub_years.csv", "the bot: publication years in the references (PUB_YEARS_FILE)"),
     ("data/raw/forrt_sheet1_261028.csv", "the bot: FORRT lookup mode (FORRT_SHEET_FILE)"),
 ]
@@ -35,14 +35,30 @@ COMPARE = [
 
 SETUP = """# JUST-OS team bundle
 
-Contents (unzip in the root of your clone of forrtproject/just-os-chatbot, branch `main`):
+Contents (unzip in the root of your clone of forrtproject/just-os-chatbot, branch `dev`):
 {contents}
+
+## Where the files go
+
+The paths inside the zip start at the repository root, so unzipping in the clone puts them in place:
+
+```
+just-os-chatbot/                     <- unzip here (the folder with compose.yaml)
+  data/
+    processed/vs_latest_bge-m3_glossary/   default__vector_store.json, docstore.json, index_store.json, graph_store.json
+    curation/forrt_article_list.csv
+    raw/pub_years.csv, raw/forrt_sheet1_261028.csv
+```
+
+Do not unzip into a subfolder (`just-os-chatbot/just-os-team-bundle/data/...` is not found).
+Docker mounts `./data` into the container, so nothing has to be copied into Docker.
+A different index folder: set `VECTOR_STORE=<path>` in `.env`.
 
 ## Run the bot
 
 1. Install Docker Desktop (Windows: with WSL2) and Git.
-2. `git clone https://github.com/forrtproject/just-os-chatbot.git && cd just-os-chatbot`
-3. Unzip this file in that folder (the paths inside the zip start at the repository root).
+2. `git clone -b dev https://github.com/forrtproject/just-os-chatbot.git && cd just-os-chatbot`
+3. Unzip this file in that folder (see above).
 4. {env_step}
 5. `docker compose up -d --build` (the first build takes 10-20 minutes).
 6. One time, download the embedding and re-ranker models (about 3.5 GB, kept in a Docker volume):
@@ -60,7 +76,8 @@ def add_tree(archive, rel):
     path = ROOT / rel
     if not path.exists():
         sys.exit(f"Missing {rel}: build or download it first (see docs/data.md).")
-    files = [p for p in sorted(path.rglob("*")) if p.is_file()] if path.is_dir() else [path]
+    # docstore.json.bak-* are fix_index_titles backups: the app never reads them
+    files = [p for p in sorted(path.rglob("*")) if p.is_file() and ".bak" not in p.name] if path.is_dir() else [path]
     for file in files:
         archive.write(file, file.relative_to(ROOT).as_posix())
     return sum(f.stat().st_size for f in files)

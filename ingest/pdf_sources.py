@@ -32,6 +32,7 @@ OSF_PREPRINT = re.compile(r"^10\.\d{4,5}/osf\.io/([a-z0-9]+)(?:_v\d+)?$", re.I)
 ARXIV = re.compile(r"^10\.48550/arxiv\.(\d{4}\.\d{4,5})$", re.I)
 PDF_META = re.compile(r'<meta[^>]+name=["\']citation_pdf_url["\'][^>]+content=["\']([^"\']+)', re.I)
 WORD = re.compile(r"[^\W\d_]{3,}", re.U)
+CITATION_PREFIX = re.compile(r"^[^()]{0,400}?\(\d{4}[a-z]?(?:, [^)]{0,40})?\)\.?\s+")  # "Authors (2020). "
 
 
 def client(transport: Optional[httpx.BaseTransport] = None) -> httpx.Client:
@@ -119,8 +120,10 @@ def download(http: httpx.Client, url: str) -> Optional[bytes]:
 
 def title_matches(expected: str, found_text: str) -> bool:
     """At least TITLE_MATCH of the expected title's words occur in found_text (GROBID's title and the
-    start of the text); True when there is no title to check against."""
-    words = {w.lower() for w in WORD.findall(expected or "")}
+    start of the text); True when there is no title to check against. A sheet title in citation form
+    ("Abt, G., & Boreham, C. (2020). Title. Journal") is checked on the part after the year."""
+    expected = CITATION_PREFIX.sub("", expected or "", count=1)
+    words = {w.lower() for w in WORD.findall(expected)}
     if not words:
         return True
     found = {w.lower() for w in WORD.findall(found_text or "")}

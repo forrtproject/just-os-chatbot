@@ -125,6 +125,9 @@ def test_title_check_keeps_the_wrong_paper_out():
     assert title_matches("Registered Reports: A Method to Increase the Credibility", "registered reports a method to increase credibility of science")
     assert not title_matches("Registered Reports: A Method to Increase the Credibility", "Bird migration over the Alps")
     assert title_matches("", "anything")
+    cited = "Abt, G., Boreham, C., Davison, G., & Williams, C. (2020). Registered Reports in the Journal of Sports Sciences. J Sports Sci"
+    assert title_matches(cited, "Registered Reports in the Journal of Sports Sciences")
+    assert not title_matches(cited, "Bird migration over the Alps")
 
 
 def test_curate_tries_the_next_copy_when_one_is_the_wrong_paper(tmp_path, monkeypatch):
@@ -144,6 +147,21 @@ def test_curate_tries_the_next_copy_when_one_is_the_wrong_paper(tmp_path, monkey
     assert outcome == "converted" and row["conditions_of_use"] == "cc-by-sa"  # the second copy, with its licence
     row2 = dict(row, title="Unrelated title words")
     assert curate.pdf_markdown(row2, tmp_path, http=object())[0] == "wrong_document"
+
+
+def test_curate_local_files_by_format(tmp_path, monkeypatch):
+    from scripts import convert_cluster_pdfs, curate
+
+    monkeypatch.setattr(convert_cluster_pdfs, "grobid_tei", lambda pdf, key: "tei")
+    monkeypatch.setattr(convert_cluster_pdfs, "tei_to_markdown", lambda tei: ({"title": "Open data in psychology"}, "x " * 1500))
+    row = {"doi": "10.1/x", "title": "Open data in psychology", "link_to_resource": "", "conditions_of_use": "", "creators": ""}
+    (tmp_path / "a.pdf").write_bytes(b"%PDF")
+    (tmp_path / "b.md").write_text("# Talk\n\ntext", encoding="utf-8")
+    (tmp_path / "c.pptx").write_bytes(b"PK")
+    assert curate.local_markdown(row, tmp_path / "a.pdf")[0] == "converted"
+    assert curate.local_markdown(dict(row, title="Bird migration over the Alps"), tmp_path / "a.pdf")[0] == "wrong_document"
+    assert curate.local_markdown(row, tmp_path / "b.md") == ("converted", "# Talk\n\ntext")
+    assert curate.local_markdown(row, tmp_path / "c.pptx")[0] == "unsupported_format"
 
 
 def test_curate_reads_recommendations(tmp_path):

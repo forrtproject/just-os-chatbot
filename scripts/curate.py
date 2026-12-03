@@ -45,6 +45,7 @@ OUTCOMES = {
     "wrong_document": "A PDF was found, but its title is not this resource's: check the link by hand",
     "web_page_failed": "The page could not be downloaded or is not HTML",
     "web_page_too_short": "The page has too little running text (a menu or landing page)",
+    "unsupported_format": "The curator's file is not a PDF, Markdown or HTML file (--local)",
     "converted": "Markdown written; added to the index unless add_to_index found it there",
     "duplicate": "Same DOI or link as an earlier row: done once, under that row",
     "blocked_link": "The link is not http(s) or points to a private or local address: not fetched",
@@ -107,7 +108,6 @@ def pdf_markdown(row, work, http=None):
     arXiv/OSF, Unpaywall, OpenAlex, Semantic Scholar, Europe PMC, landing page) → PDF → GROBID, until one
     converts and its title matches the row's. MAX_TRIES copies at most."""
     from ingest import pdf_sources
-    from scripts.convert_cluster_pdfs import grobid_tei, tei_to_markdown
 
     http = http or guarded_client()
     if not row["title"]:
@@ -131,19 +131,13 @@ def pdf_markdown(row, work, http=None):
         pdf.parent.mkdir(parents=True, exist_ok=True)
         pdf.write_bytes(content)
         try:
-            tei = grobid_tei(pdf, hashlib.md5(content).hexdigest())
+            outcome, markdown = convert_pdf(row, pdf, content)
         except Exception:  # GROBID not running: the next copy would fail the same way
             return "pdf_not_converted", ""
-        meta, markdown = tei_to_markdown(tei) if tei else ({}, "")
-        if len(markdown) < 2000:
-            outcome = "pdf_not_converted"
-            continue
-        if not pdf_sources.title_matches(row["title"], meta.get("title", "") + " " + markdown[:3000]):
-            outcome = "wrong_document"
+        if outcome != "converted":
             continue
         row["conditions_of_use"] = row["conditions_of_use"] or licence
-        row["creators"] = row["creators"] or meta.get("creators", "")
-        return "converted", markdown
+        return outcome, markdown
     return outcome, ""
 
 
@@ -161,6 +155,43 @@ def is_public_url(url):
     from scripts.fetch_web_resources import is_public_url as public
 
     return public(url)
+
+
+def convert_pdf(row, pdf, content):
+    """(outcome, Markdown) of one PDF through GROBID, kept only when its title matches the row's; fills the
+    row's empty creators from GROBID. Raises when GROBID is not running."""
+    from ingest.pdf_sources import title_matches
+    from scripts.convert_cluster_pdfs import grobid_tei, tei_to_markdown
+
+    tei = grobid_tei(pdf, hashlib.md5(content).hexdigest())
+    meta, markdown = tei_to_markdown(tei) if tei else ({}, "")
+    if len(markdown) < 2000:
+        return "pdf_not_converted", ""
+    if not title_matches(row["title"], meta.get("title", "") + " " + markdown[:3000]):
+        return "wrong_document", ""
+    row["creators"] = row["creators"] or meta.get("creators", "")
+    return "converted", markdown
+
+
+def local_markdown(row, path):
+    """(outcome, Markdown) for a file a curator downloaded by hand (--local): PDF through GROBID with the title
+    check, Markdown as it is, HTML's main text; other formats (DOCX, PPTX) are not read."""
+    suffix = path.suffix.lower()
+    if suffix == ".md":
+        return "converted", path.read_text(encoding="utf-8")
+    if suffix in (".html", ".htm"):
+        from scripts.fetch_web_resources import main_text
+
+        text = main_text(path.read_text(encoding="utf-8", errors="replace"))
+        if prose_words(text) < MIN_PROSE_WORDS:
+            return "web_page_too_short", ""
+        return "converted", f"# {row['title']}\n\nSource: {row['link_to_resource']}\n\n{text}\n"
+    if suffix != ".pdf":
+        return "unsupported_format", ""
+    try:
+        return convert_pdf(row, path, path.read_bytes())
+    except Exception:
+        return "pdf_not_converted", ""
 
 
 def prose_words(text):
@@ -208,11 +239,12 @@ def saved_metadata(path):
     return saved if isinstance(saved, dict) else {}
 
 
-def curate(rows, known, work, workers=WORKERS):
+def curate(rows, known, work, workers=WORKERS, local=None):
     """Convert the new rows into work/markdown; returns (report rows, metadata rows). `workers` resources at a time
     (most of the time is waiting for publishers' servers); a resource whose Markdown this run's folder already has is
     taken from there with the metadata the first run found (a stopped run resumes). Rows with the same file name
-    (same DOI or link) are done once."""
+    (same DOI or link) are done once. local: a folder of files named in the rows' `filename` column, used in place
+    of a download."""
     markdown_dir = work / "markdown"
     markdown_dir.mkdir(parents=True, exist_ok=True)
 
@@ -227,7 +259,10 @@ def curate(rows, known, work, workers=WORKERS):
                     row[field] = value
             return row, key, "converted", done.read_text(encoding="utf-8")
         try:
-            outcome, markdown = pdf_markdown(row, work) if row["doi"] else web_markdown(row)
+            if local:
+                outcome, markdown = local_markdown(row, Path(local) / row["filename"])
+            else:
+                outcome, markdown = pdf_markdown(row, work) if row["doi"] else web_markdown(row)
         except Exception as e:  # one resource never stops the run
             print(f"error on {row.get('link_to_resource') or row.get('doi')}: {e}", flush=True)
             outcome, markdown = ("pdf_download_failed" if row["doi"] else "web_page_failed"), ""
@@ -266,6 +301,8 @@ def main():
     parser.add_argument("--limit", type=int)
     parser.add_argument("--in-place", action="store_true", help="add to VECTOR_STORE itself, not to a copy")
     parser.add_argument("--no-index", action="store_true", help="only download and convert")
+    parser.add_argument("--local", help="folder of files downloaded by hand; --csv then needs a `filename` column, "
+                                        "and only its rows with a file are read")
     parser.add_argument("--work", help="folder for this run (default data/curation/<YYMMDD>; a second run on one day "
                                        "would otherwise overwrite that day's report.csv and metadata.csv)")
     args = parser.parse_args()
@@ -275,7 +312,9 @@ def main():
     day = f"{date.today():%y%m%d}"
     work = Path(args.work) if args.work else Path("data/curation") / day
     rows = read_rows(args.csv, args.limit, settings.RECOMMENDATIONS_FILE if args.recommendations else None)
-    report, metadata = curate(rows, indexed_keys(settings.VECTOR_STORE), work)
+    if args.local:
+        rows = [r for r in rows if str(r.get("filename", "")).strip()]
+    report, metadata = curate(rows, indexed_keys(settings.VECTOR_STORE), work, local=args.local)
     pd.DataFrame(report).to_csv(work / "report.csv", index=False)
     pd.DataFrame(metadata, columns=["doi_hash", "title", "creators", "doi", "link_to_resource",
                                     "material_type", "conditions_of_use"]).to_csv(work / "metadata.csv", index=False)

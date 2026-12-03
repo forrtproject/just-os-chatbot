@@ -199,6 +199,18 @@ def test_bundle_env_is_private_whatever_its_mode(tmp_path):
         assert archive.read(".env") == b"OPENROUTER_API_KEY=secret\n"
 
 
+def test_bundle_leaves_out_docstore_backups(tmp_path, monkeypatch):
+    index = tmp_path / "data" / "processed" / "vs"
+    index.mkdir(parents=True)
+    (index / "docstore.json").write_bytes(b"{}")
+    (index / "docstore.json.bak-261127").write_bytes(b"{}")
+    monkeypatch.setattr(make_share_bundle, "ROOT", tmp_path)
+    with zipfile.ZipFile(tmp_path / "b.zip", "w") as archive:
+        make_share_bundle.add_tree(archive, "data/processed/vs")
+    with zipfile.ZipFile(tmp_path / "b.zip") as archive:
+        assert archive.namelist() == ["data/processed/vs/docstore.json"]
+
+
 # --- dict-valued metadata of the 10 documents from #24 in the eval scripts
 
 
