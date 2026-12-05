@@ -78,8 +78,10 @@ def decision_api_key(config: Dict[str, Any], url: str) -> str:
     target = origin(url)
     if target is None:
         return ""
-    if origin(config.get("BASE_URL") or DEFAULT_BASE_URL) == target:
-        return config.get("LLM_API_KEY") or ""
+    if origin(config.get("BASE_URL") or DEFAULT_BASE_URL) == target and config.get("LLM_API_KEY"):
+        return config["LLM_API_KEY"]
+    # without LLM_API_KEY the answer model on OpenRouter uses OPENROUTER_API_KEY too (OpenAIClientManager); until
+    # 5 Dec 2026 the decision models got no key then, and every Jev/Clef call fell back to the LLM classifier
     if target == origin(DEFAULT_DECISION_URL):
         return config.get("OPENROUTER_API_KEY") or ""
     return ""

@@ -900,3 +900,16 @@ The papers changed in 12 answers, none of them swapped ones: 4 through 3.29 (boo
 | `ds02` (which platforms for sharing data) | 0 → 0 | 5 → 1 |
 
 Definitions now start with the term ("**Transparency** in the context of research is ..."), the advice question still speaks to the asker, and every answer cites its sources (12-22 citations, all valid). `off16` (a grant proposal, should be refused) was answered in both runs: a topic-check matter, not the prompt. Not judged by the LLM judge; ten questions show the phrasing, not the quality.
+
+### 3.32 Topic check without OpenRouter: Gemma 4 in the middle band (5 December 2026, 172 questions, #69)
+
+`ROUTER=banded` sends about two thirds of the questions (108 of 172 here) to `BAND_MIDDLE_ROUTER`, Jev on OpenRouter's decisions API. `BAND_MIDDLE_ROUTER=llm` gives them to the LLM classifier (`GENERAL_MODEL`, Gemma 4 31B), which production runs on uniGPT, so no question would leave the university. `eval/classify.py --routers banded --questions main,forrt`, Gemma 4 on OpenRouter:
+
+| Middle band | Accuracy | False refusals | False answers | Mean s | Run |
+|---|---|---|---|---|---|
+| Jev (`jev`, as now) | **0.913** | 1 | 6 | 1.5 | `classify_261205-1453.csv` |
+| Gemma 4 (`llm`) | 0.878 | 1 | 9 | 1.1-1.3 | `classify_261205-1427.csv`, `-1433.csv` (two runs, the same 172 labels) |
+
+Of the 12 questions they label differently, Jev is right on 10: Gemma lets four off-topic questions through (`off01`, `off03`, `off17`, `old38`; Jev refuses them, while Gemma refuses `old34`, which Jev lets through), sends three FORRT questions to the papers or to both (`p03`, `p04`, `p06`), and labels `new18` and `new37` "both". Jev sends two paper questions to FORRT (`new08`, `new14`). Answering an off-topic question is the worse error for the topic check (3.11), and these are three more. The gap, 3.5 points, is beyond the issue's 2-3 points, though Gemma's 0.878 clears its ≥ 0.87 floor: **keep Jev** unless sending questions to OpenRouter is ruled out, in which case `BAND_MIDDLE_ROUTER=llm` costs about 3 more off-topic answers in 172 questions. Time on uniGPT was not measured (no uniGPT key here); the topic check is a single short call, against the 15 s p95 budget of a whole answer. Replacing Clef in `FORRT_PAGES` (the issue's second question) is not measured yet.
+
+**A bug this found:** from 28 November (`018291e`) to 5 December, the decision models got no key in a setup with the answer model on OpenRouter and no `LLM_API_KEY` (the dev default; `decisions.decision_api_key` returned `LLM_API_KEY` or nothing for a same-origin URL). Every Jev and Clef call failed (`Illegal header value b'Bearer '`) and fell back to the LLM classifier, without an error the user saw. Production sets `DECISION_API_KEY` and was not affected; runs in that week with `ROUTER=banded` measured the `llm` middle band. Fixed: the same-origin rule falls through to `OPENROUTER_API_KEY` when `LLM_API_KEY` is unset, as the answer model's client does.

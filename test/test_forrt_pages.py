@@ -364,7 +364,10 @@ def test_auto_selected_decision_keys_are_bound_to_the_full_origin():
     assert key(LLM_API_KEY="or", BASE_URL=openrouter, url="http://openrouter.ai/api/alpha/decisions") == ""
     assert key(LLM_API_KEY="or", BASE_URL=openrouter, url="https://openrouter.ai:8443/api/alpha/decisions") == ""
     assert key(LLM_API_KEY="local", BASE_URL="http://llm.example:8080/v1", url="http://llm.example:9090/decide") == ""
-    # the auto-sourced OpenRouter key only for OpenRouter's own decisions origin
+    # the auto-sourced OpenRouter key only for OpenRouter's own decisions origin; also when the answer model is on
+    # OpenRouter without LLM_API_KEY (the dev default: Jev and Clef had sent "Bearer " and always failed, #69)
+    assert key(OPENROUTER_API_KEY="or") == "or" == key(OPENROUTER_API_KEY="or", BASE_URL=openrouter)
+    assert key(OPENROUTER_API_KEY="or", BASE_URL=openrouter, url="http://openrouter.ai/api/alpha/decisions") == ""
     assert key(OPENROUTER_API_KEY="or", BASE_URL="https://gpt.uni-muenster.de/v1") == "or"
     assert key(OPENROUTER_API_KEY="or", BASE_URL="https://gpt.uni-muenster.de/v1", url="https://decide.example/api") == ""
     assert key(OPENROUTER_API_KEY="or", url="http://openrouter.ai/api/alpha/decisions") == ""
