@@ -361,10 +361,15 @@ GLOSSARY_TERMS = (
 MARKDOWN_EXTENSIONS = ["tables"]
 # Also added to both system prompts: what the page can show, and speak to the person asking
 # (12 Nov: of six arena models only one answered "How should I decide which study to
-# replicate?" as advice to the asker; the others wrote a general overview).
+# replicate?" as advice to the asker; the others wrote a general overview). Only for advice
+# questions (#74): applied to every question, Gemma 4 put "You should understand ..." filler
+# into 11 of 23 glossary answers.
 ANSWER_STYLE = (
-    "Speak to the person who asked: answer their question directly as advice to them, "
-    "using \"you\", not as a general overview or literature review. "
+    "Answer the question directly rather than writing a detached literature review. "
+    "For practical or \"how should I\" questions, speak to the asker as direct advice using "
+    "\"you\"; for definitional or conceptual questions (\"What is ...?\", \"How does ... work?\"), "
+    "explain clearly in neutral prose without \"you should be aware\" or \"you should "
+    "understand\" filler. "
     "When a forrt.org tool, guide, or page is among the sources and directly helps answer the "
     "question, highlight it concretely with its citation. "
     "If the user asks you to draft, edit, or peer-review their own manuscript, preregistration, "

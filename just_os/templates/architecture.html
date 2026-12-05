@@ -341,8 +341,8 @@
         <ol>
             <li><b>System message</b>: the prompt of <code>PROMPT_STYLE</code> (<b>{{ s.value('PROMPT_STYLE') }}</b>: "openscholar" is the
                 long prompt made for OpenScholar, with a worked example; "short" is a model-neutral one) + <code>LANGUAGE_RULE</code>
-                (answer in the question's language, cite only as [n], keep field terms in English) + <code>ANSWER_STYLE</code> (speak to
-                the asker, highlight relevant forrt.org tools, scope bespoke drafting/review requests to general guidance, Markdown). For a question detected as non-English, also: "{{ c.local_word_rule }}"</li>
+                (answer in the question's language, cite only as [n], keep field terms in English) + <code>ANSWER_STYLE</code> (advice to
+                the asker with "you" for how-to questions, neutral prose for definitions, highlight relevant forrt.org tools, scope bespoke drafting/review requests to general guidance, Markdown). For a question detected as non-English, also: "{{ c.local_word_rule }}"</li>
             <li><b>Earlier turns</b> (CONTEXT_METHOD hybrid or history): the last {{ c.history_turns }} messages of the chat.</li>
             <li><b>User message</b>: the template filled with the passages and the question. Each passage is one line
                 <code>[n] Title: &lt;title&gt; Text: &lt;chunk text&gt;</code>, numbered from 0 in the order of step 10; only the title of

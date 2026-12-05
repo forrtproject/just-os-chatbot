@@ -153,6 +153,12 @@ def test_answer_style_highlights_forrt_tools_and_scopes_bespoke_requests():
     assert "bespoke work" in forrt_pages.ANSWER_SYSTEM
 
 
+def test_answer_style_keeps_you_for_advice_questions_only():
+    # #74: "using you" for every question gave "You should understand ..." in definitions
+    assert "how should I" in qualle.ANSWER_STYLE and "neutral prose" in qualle.ANSWER_STYLE
+    assert "Speak to the person who asked" not in qualle.ANSWER_STYLE
+
+
 def test_lookup_question_gets_links_not_a_summary():
     for label in ("forrt", "forrt_lookup"):
         q = make_qualle(True, [], [], "unused")
