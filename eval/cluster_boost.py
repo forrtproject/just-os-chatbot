@@ -11,7 +11,6 @@ cluster is detected (and right), hit@7 on the questions with expected_dois, and 
 question's labelled cluster. Writes eval/results/cluster_boost_<YYMMDD>.md.
 """
 
-import json
 import sys
 from datetime import date
 from pathlib import Path
@@ -20,6 +19,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config.settings import DEFAULT_CONFIG  # noqa: E402
+from just_os import questions as bank  # noqa: E402
 from just_os.clusters import CLUSTERS, boosted, centroids, clusters_of, document_clusters  # noqa: E402
 from just_os.qualle import DocumentRetriever, excluded_documents  # noqa: E402
 from just_os.references import normalize_doi, plain_metadata  # noqa: E402
@@ -61,7 +61,7 @@ def main():
     retriever = create_retriever({**config, "SEARCH_MODE": "vector"}, embed, index)
     limiter = boost_limiter(config, excluded)
 
-    questions = [q for q in map(json.loads, open("eval/questions.jsonl", encoding="utf-8")) if q.get("cluster") in CLUSTERS]
+    questions = [q for q in bank.read("main") if q.get("cluster") in CLUSTERS]
     prepared = []
     for q in questions:
         v = np.asarray(embed.get_query_embedding(q["question"]))

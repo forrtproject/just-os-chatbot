@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config import settings  # noqa: E402
+from just_os import questions as bank  # noqa: E402
 from just_os.clusters import CLUSTERS, clusters_of, document_clusters  # noqa: E402
 from just_os.references import document_key, plain_metadata  # noqa: E402
 
@@ -35,7 +36,7 @@ def balance(nodes, table, questions):
 def main(index_dir):
     data = json.loads((Path(index_dir) / "docstore.json").read_text(encoding="utf-8"))["docstore/data"]
     nodes = [plain_metadata(n["__data__"].get("metadata", {})) for n in data.values()]
-    questions = [json.loads(line) for line in open("eval/questions.jsonl", encoding="utf-8")]
+    questions = bank.read("main")
     rows = balance(nodes, document_clusters(settings.CLUSTERS_FILE), questions)
     lines = [f"# Eval balance per FORRT cluster ({date.today():%d %b %Y}, `{index_dir}`)", "",
              f"{len(nodes):,} chunks in the index; a chunk counts once per cluster of its document. "

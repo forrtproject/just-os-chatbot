@@ -9,12 +9,12 @@ BAND_MIDDLE_ROUTER about the rest, including every question close to a FORRT pag
 (Qualle.banded_route).
 
 Tuning questions, none of them in the files the topic check is reported on
-(eval/questions.jsonl, eval/forrt_questions.jsonl):
+(the main and forrt sets of eval/questions.jsonl):
 - papers, in scope: eval/retrieval_questions.jsonl and the open_science_general questions of
   eval/forrt_sim_questions.jsonl
 - FORRT pages, in scope: the other eval/forrt_sim_questions.jsonl questions that should not be
-  refused, without the 32 hand-written ones, which are eval/forrt_questions.jsonl
-- off topic: eval/refusal_questions.jsonl and the eval/forrt_sim_questions.jsonl questions that
+  refused, without the 32 hand-written ones, which are the forrt set
+- off topic: the refusal set and the eval/forrt_sim_questions.jsonl questions that
   should be refused
 
 The rule is strict, since answering an off-topic question is the worse error: each HIGH
@@ -37,8 +37,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config.settings import get_config  # noqa: E402
+from just_os import questions as bank  # noqa: E402
 
-REPORT_FILES = ("eval/questions.jsonl", "eval/forrt_questions.jsonl")
+REPORT_SETS = ("main", "forrt")  # sets of the question bank
 
 
 def load(path):
@@ -54,22 +55,18 @@ def tuning_questions():
             label = "off_topic"
         elif q["category"] == "open_science_general":
             label = "papers"
-        elif q["category"] == "hand_written":  # the same 32 as eval/forrt_questions.jsonl
+        elif q["category"] == "hand_written":  # the same 32 as the forrt set
             continue
         else:
             label = "pages"
         out.append(("forrt_sim", q["id"], label, q["question"]))
-    out += [("refusal", q["id"], "off_topic", q["question"]) for q in load("eval/refusal_questions.jsonl")]
+    out += [("refusal", q["id"], "off_topic", q["question"]) for q in bank.read("refusal")]
     return out
 
 
 def report_questions():
-    """(file, id, gold route, question) for the files the topic check is reported on."""
-    out = []
-    for path in REPORT_FILES:
-        for q in load(path):
-            out.append((Path(path).stem, q["id"], q.get("route") or "forrt", q["question"]))
-    return out
+    """(set, id, gold route, question) for the sets the topic check is reported on."""
+    return [(tag, q["id"], q["route"], q["question"]) for tag in REPORT_SETS for q in bank.read(tag)]
 
 
 def low_threshold(values, max_refused):

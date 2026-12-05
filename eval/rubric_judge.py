@@ -1,7 +1,7 @@
 """Rubric judge for questions with a rubric (the FORRT glossary items): how much of it does an answer cover?
 
     docker compose exec web python eval/rubric_judge.py eval/results/run_X.csv \
-        [--items eval/questions.jsonl] [--model google/gemini-3.8-flash]
+        [--items main] [--model google/gemini-3.8-flash]
 
 For each answered row whose question has a rubric in --items, a judge model scores every
 rubric item from 1 (not covered) to 5 (fully covered): the five levels of ResearchQA's 0-4 on the
@@ -30,6 +30,7 @@ from glossary_items import parse_json  # noqa: E402  same folder
 
 from config.settings import get_config  # noqa: E402
 from just_os import criteria  # noqa: E402
+from just_os import questions as bank  # noqa: E402
 from just_os.qualle import OpenAIClientManager  # noqa: E402
 
 PROMPT = """You grade an answer against a rubric. For each rubric item, decide how fully the
@@ -109,14 +110,13 @@ def doi_recall(row, item):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("run_csv")
-    parser.add_argument("--items", default="eval/questions.jsonl", help="questions; only those with a rubric are judged")
+    parser.add_argument("--items", default="main", help="sets of the question bank or .jsonl files; only questions with a rubric are judged")
     # A judge from a family that generated none of the items (gpt-4.1-mini, Claude, Qwen)
     parser.add_argument("--model", default=criteria.JUDGES["rubric"]["model"], help="judge model (default from config/criteria.json)")
     parser.add_argument("--controls", action="store_true", help="also score reference answers")
     args = parser.parse_args()
 
-    with open(args.items, encoding="utf-8") as f:
-        items = {i["id"]: i for i in map(json.loads, f) if i.get("rubric")}
+    items = {i["id"]: i for i in bank.read(args.items) if i.get("rubric")}
     manager = OpenAIClientManager(get_config())
     cost = [0.0]
     judged, failed = [], []

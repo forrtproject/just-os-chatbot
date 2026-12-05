@@ -1,20 +1,22 @@
 """eval/context_eval.py (#14): the question file, the judge parsing and the tables; offline."""
 
-import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eval"))
 import context_eval  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from just_os import questions  # noqa: E402
+
 
 def test_every_chat_has_turns_a_gold_question_and_labels():
-    chats = [json.loads(line) for line in open("eval/context_questions.jsonl", encoding="utf-8")]
+    chats = questions.read("context", use=None)
     assert len({c["id"] for c in chats}) == len(chats) >= 100
     for c in chats:
         assert c["history"] and c["question"] and c["gold"] and c["expect"] in ("answer", "refuse"), c["id"]
-        assert c["split"] in ("tune", "report") and (c["expect"] == "refuse") == (c["route"] == ["off_topic"]), c["id"]
-        assert set(c["route"]) <= {"open_science", "forrt", "both", "off_topic"}, c["id"]
+        assert c["use"] in ("tune", "report") and (c["expect"] == "refuse") == (c["accepted_routes"] == ["off_topic"]), c["id"]
+        assert set(c["accepted_routes"]) <= {"open_science", "forrt", "both", "off_topic"}, c["id"]
 
 
 def test_judge_prompt_and_score():

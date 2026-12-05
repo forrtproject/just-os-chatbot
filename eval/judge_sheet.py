@@ -1,6 +1,6 @@
 """An eval run as a Markdown sheet for checking the LLM judge by hand (E2, #8).
 
-    python eval/judge_sheet.py eval/results/human_review_X.csv [--questions eval/human_review_questions.jsonl]
+    python eval/judge_sheet.py eval/results/human_review_X.csv [--questions human_review]
         [--out docs/judge-check.md]
 
 Every question of the run: what was asked, what the bot should have done and did, the answer, and each
@@ -13,6 +13,7 @@ import argparse
 import csv
 import json
 import re
+import sys
 from pathlib import Path
 
 HEAD = """# LLM judge: hand check (E2, #8)
@@ -88,12 +89,14 @@ def sheet(run_csv: Path, categories: dict = None) -> str:
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("run_csv", type=Path)
-    parser.add_argument("--questions", help="question file with a category per id (eval/human_review_questions.jsonl)")
+    parser.add_argument("--questions", help="questions with a review_category (the human_review set of the bank)")
     parser.add_argument("--out", type=Path, default=Path("docs/judge-check.md"))
     args = parser.parse_args()
     categories = {}
     if args.questions:
-        categories = {q["id"]: q.get("category", "") for q in map(json.loads, open(args.questions, encoding="utf-8"))}
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from just_os import questions as bank
+        categories = {q["id"]: q.get("review_category", "") for q in bank.read(args.questions)}
     args.out.write_text(sheet(args.run_csv, categories), encoding="utf-8")
     print(f"wrote {args.out}")
 

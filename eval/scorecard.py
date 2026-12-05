@@ -50,7 +50,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("names", nargs="*", help=f"configurations in eval/configs.json: {', '.join(configs)}")
     parser.add_argument("--since", default=f"{datetime.now():%y%m%d-%H%M}", help="resume runs made since YYMMDD-HHMM")
-    parser.add_argument("--questions", default="eval/questions.jsonl")
+    parser.add_argument("--questions", default="main", help="sets of the question bank or .jsonl files, comma-separated")
     parser.add_argument("--limit", type=int, help="only the first N questions")
     parser.add_argument("--no-judge", action="store_true", help="skip eval/judge.py")
     parser.add_argument("--table", action="store_true", help="only print the table")

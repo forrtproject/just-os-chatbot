@@ -1,7 +1,7 @@
 """Topic check comparison (issue E3, #9): which check decides best where a question goes?
 
     docker compose exec web python eval/classify.py --routers jev,clef-flash,llm,cosine,none \
-        --questions eval/questions.jsonl,eval/forrt_questions.jsonl
+        --questions main,forrt
     docker compose exec web python eval/classify.py --models openai/gpt-oss-20b,qwen/qwen3.7-flash
     docker compose exec web python eval/classify.py --models ... --intent   # 3 classes (FORRT_LOOKUP)
 
@@ -17,7 +17,6 @@ and writes eval/results/classify_<YYMMDD-HHMM>.csv for the /eval page.
 
 import argparse
 import csv
-import json
 import sys
 import time
 from datetime import datetime
@@ -27,6 +26,7 @@ from statistics import mean
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config.settings import get_config  # noqa: E402
 from just_os.eval_report import REFUSE_LABELS, TASK  # noqa: E402
+from just_os import questions as bank  # noqa: E402
 from just_os.qualle import OpenAIClientManager, QueryProcessor  # noqa: E402
 
 
@@ -59,7 +59,7 @@ def _format_gold(gold_label) -> str:
 def gold(question: dict, intent: bool):
     """The LLM classifier's gold class (a tuple when a route label allows several). With --intent: the intent or
     route label (forrt_lookup -> forrt, neither -> off_topic), a FORRT question without "expect" -> forrt. Without:
-    a question without "expect" (eval/forrt_questions.jsonl) should be answered, as in eval/run.py, unless its route
+    a question without "expect" (a file outside the bank) should be answered, as in eval/run.py, unless its route
     label is neither."""
     if question.get("kind") == TASK:
         return TASK
@@ -110,7 +110,7 @@ _qualle = None
 
 
 def route_gold(question: dict) -> str:
-    """The route label; without one (eval/forrt_questions.jsonl) from expect, else forrt; TASK for a
+    """The route label; without one (a file outside the bank) from expect, else forrt; TASK for a
     task the bot should decline on an in-scope topic (kind decline_task)."""
     if question.get("kind") == TASK:
         return TASK
@@ -155,13 +155,13 @@ def main():
     parser.add_argument("--models", help="comma separated OpenRouter ids (the LLM classifier, GENERAL_MODEL)")
     parser.add_argument("--routers", help="comma separated ROUTERS keys (clef-flash,clef,jev,llm,cosine,none): "
                         "the whole topic check, scored against the 4 route labels")
-    parser.add_argument("--questions", default="eval/questions.jsonl", help="comma separated .jsonl files")
+    parser.add_argument("--questions", default="main", help="sets of the question bank or .jsonl files, comma separated")
     parser.add_argument("--intent", action="store_true", help="4 classes (open_science, forrt, both, off_topic)")
     args = parser.parse_args()
     if not (args.models or args.routers):
         parser.error("give --models or --routers")
 
-    questions = [json.loads(line) for path in args.questions.split(",") for line in open(path, encoding="utf-8")]
+    questions = bank.read(args.questions)
     # One row per model and question, for the /eval page (just_os/eval_report.py)
     out = Path("eval/results") / f"classify_{datetime.now():%y%m%d-%H%M}.csv"
     out.parent.mkdir(parents=True, exist_ok=True)

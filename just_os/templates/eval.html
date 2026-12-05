@@ -77,7 +77,7 @@
                 and which route it belongs to.</p>
             <div class="eval-how">
                 <div>
-                    <h3><code>eval/questions.jsonl</code>: {{ q.n }} questions</h3>
+                    <h3><code>eval/questions.jsonl</code>, set <code>main</code>: {{ q.n }} questions</h3>
                     <ul>
                         <li><b>Should:</b> {% for k, v in q.expect %}{{ k }} {{ v }}{% if not loop.last %}, {% endif %}{% endfor %}</li>
                         <li><b>Route:</b> {% for k, v in q.routes %}{{ k|replace("_", " ") }} {{ v }}{% if not loop.last %}, {% endif %}{% endfor %}
@@ -92,13 +92,13 @@
                 </div>
                 {% if questions.forrt.n %}
                 <div>
-                    <h3><code>eval/forrt_questions.jsonl</code>: {{ questions.forrt.n }} FORRT website questions</h3>
+                    <h3>Set <code>forrt</code>: {{ questions.forrt.n }} FORRT website questions</h3>
                     <ul>
                         <li>All should be answered from forrt.org; each names the expected pages (<code>expected_urls</code>)</li>
                         <li><b>About:</b> {% for k, v in questions.forrt.kinds %}{{ k }} {{ v }}{% if not loop.last %}, {% endif %}{% endfor %}</li>
                     </ul>
-                    <p class="eval-note">The answer-model runs use both files ({{ q.n + questions.forrt.n }} questions). The topic-check
-                        eval adds <code>eval/refusal_questions.jsonl</code> (generated questions it should refuse).</p>
+                    <p class="eval-note">The answer-model runs use both sets ({{ q.n + questions.forrt.n }} questions). The topic-check
+                        eval adds the set <code>refusal</code> (generated questions it should refuse).</p>
                 </div>
                 {% endif %}
             </div>

@@ -20,6 +20,8 @@ from pathlib import Path
 from statistics import mean
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from just_os import questions
+
 # A classifier "refuses" with these labels (classify_query: off_topic; router: neither)
 REFUSE_LABELS = {"off_topic", "neither"}
 TASK = "decline_task"  # gold label of an in-scope topic with a task the bot should decline (eval/classify.py)
@@ -325,12 +327,11 @@ def score(run: Dict) -> Optional[float]:
 
 
 def question_spread(eval_dir: str) -> Dict:
-    """What the answer eval asks: counts per route, language, type and extra checks, from the question files."""
-    def load(name):
-        path = Path(eval_dir) / name
-        return [json.loads(line) for line in open(path, encoding="utf-8")] if path.is_file() else []
-
-    main, forrt = load("questions.jsonl"), load("forrt_questions.jsonl")
+    """What the answer eval asks: counts per route, language, type and extra checks, from the question bank."""
+    path = Path(eval_dir) / "questions.jsonl"
+    if not path.is_file():
+        return {}
+    main, forrt = questions.load(tags=["main"], path=path), questions.load(tags=["forrt"], path=path)
     count = lambda items, key: sorted(Counter(q.get(key) or "–" for q in items).items(), key=lambda kv: -kv[1])  # noqa: E731
     return {
         "main": {"n": len(main), "routes": count(main, "route"), "expect": count(main, "expect"),

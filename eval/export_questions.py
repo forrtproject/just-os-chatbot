@@ -18,6 +18,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from config.settings import get_config  # noqa: E402
+from just_os import questions as bank  # noqa: E402
 from just_os.references import plain_metadata  # noqa: E402
 
 OUTPUT = ROOT / "eval/questions.xlsx"
@@ -52,8 +53,7 @@ def main():
     link = lambda d: f"https://doi.org/{d} — {title.get(d, 'NOT IN INDEX')}"  # noqa: E731
 
     rows = []
-    for line in open(ROOT / "eval/questions.jsonl", encoding="utf-8"):
-        q = json.loads(line)
+    for q in bank.read("main"):
         expected = [d.lower() for d in q["expected_dois"]]
         retrieved, cited = bot_dois(run.loc[q["id"]]) if q["id"] in run.index else ([], [])
         rows.append({

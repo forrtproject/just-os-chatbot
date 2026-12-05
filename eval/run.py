@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_grading_page import shown_answer  # noqa: E402  same folder
 from config.settings import get_config  # noqa: E402
 from just_os.chat_manager import ChatManager  # noqa: E402
+from just_os import questions as bank  # noqa: E402
 from just_os.messages import all_texts  # noqa: E402
 from just_os.rag_service import create_rag_service  # noqa: E402
 from just_os.answer_cache import file_hash  # noqa: E402
@@ -100,7 +101,7 @@ def answer_source(seen, refs):
 
 def hit_of(q, ranked_dois, forrt, ranked=()):
     """1 when an expected DOI is among the ranked papers or an expected URL among the FORRT pages the
-    answer used (eval/forrt_questions.jsonl has expected_urls only): the FORRT route's pages or the
+    answer used (the forrt set has expected_urls only): the FORRT route's pages or the
     FORRT_IN_PAPERS pages among the ranked sources; "" when the question expects neither."""
     expected = [d.lower() for d in q.get("expected_dois", [])]
     urls = {u.rstrip("/").lower() for u in q.get("expected_urls", [])}
@@ -302,7 +303,9 @@ def build_parser():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", help="answer model (CITATION_MODEL)")
     parser.add_argument("--general-model", help="classify/rephrase model (GENERAL_MODEL)")
-    parser.add_argument("--questions", default="eval/questions.jsonl")
+    parser.add_argument("--questions", default="main",
+                        help="sets of the question bank (main, refusal, forrt, ...) or .jsonl files, comma-separated")
+    parser.add_argument("--tests", help="only questions that test one of these behaviours (config/question_tests.json)")
     parser.add_argument("--limit", type=int, help="only the first N questions")
     parser.add_argument("--no-retrieval", action="store_true", help="answer without sources")
     parser.add_argument("--truncate", action="store_true",
@@ -355,7 +358,7 @@ def main():
 
     qualle.client_manager.create_chat_completion = record_complete
 
-    questions = [json.loads(line) for line in open(args.questions, encoding="utf-8")]
+    questions = bank.read(args.questions, tests=args.tests.split(",") if args.tests else None)
     questions = questions[: args.limit] if args.limit else questions
 
     forced = args.route or ("open_science" if args.skip_classifier else None)
@@ -365,7 +368,7 @@ def main():
         writer = csv.DictWriter(f, fieldnames=FIELDS)
         writer.writeheader()
         for q in questions:
-            q.setdefault("expect", "answer")  # eval/forrt_questions.jsonl: every question should be answered
+            q.setdefault("expect", "answer")  # a file outside the bank without labels: answer
             chat_id = f"eval-{uuid.uuid4()}"
             # Multi-turn questions: the earlier turns go first in the same chat (not scored). The counters
             # must exist before them: record_complete adds to them (KeyError on the first question before)

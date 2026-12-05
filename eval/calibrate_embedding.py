@@ -9,7 +9,6 @@ share of questions to "no sources" and the comparison is about which passages th
         VECTOR_STORE=data/processed/vs_latest_voyage-4-large FORRT_PAGES_DIR=vector_data/forrt_pages_voyage-4-large
 """
 
-import json
 import sys
 from pathlib import Path
 
@@ -18,10 +17,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config.settings import get_config  # noqa: E402
+from just_os import questions as bank  # noqa: E402
 from just_os.forrt_pages import ForrtPages  # noqa: E402
 from just_os.rag_service import create_embedding_model  # noqa: E402
 
-QUESTIONS = ["eval/questions.jsonl", "eval/forrt_questions.jsonl"]
+QUESTIONS = "main,forrt"  # sets of the question bank
 
 
 def scores(config, questions):
@@ -44,7 +44,7 @@ def matched(threshold, old, new):
 
 
 def main():
-    questions = [json.loads(line)["question"] for f in QUESTIONS for line in open(f, encoding="utf-8") if line.strip()]
+    questions = [q["question"] for q in bank.read(QUESTIONS)]
     base = get_config()
     other = {**base, **dict(kv.split("=", 1) for kv in sys.argv[1:])}
     old, new = scores(base, questions), scores(other, questions)

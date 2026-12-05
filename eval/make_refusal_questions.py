@@ -12,7 +12,8 @@ them translated into the eight languages of LANGUAGES (de, nl, es, it, tr, pt, z
                 fees, a university's own rules)
 Questions about FORRT itself are left out: they are route "forrt". A generated question is dropped when
 it is close to one already in the eval sets (difflib ratio >= 0.75) or to another generated one.
-Output: eval/refusal_questions.jsonl, in the format of eval/questions.jsonl plus "kind".
+Output: eval/generated_refusal_questions.jsonl, in the fields of the question bank plus "kind"; add it to the
+bank with eval/merge_questions.py eval/generated_refusal_questions.jsonl=refusal.
 """
 
 import argparse
@@ -23,11 +24,16 @@ import os
 import re
 from pathlib import Path
 
+import sys
+
 import httpx
 
 ROOT = Path(__file__).resolve().parent.parent
-OUTPUT = ROOT / "eval/refusal_questions.jsonl"
-EXISTING = ["eval/questions.jsonl", "eval/forrt_questions.jsonl", "eval/forrt_sim_questions.jsonl"]
+sys.path.insert(0, str(ROOT))
+from just_os import questions as bank  # noqa: E402
+# New questions go to their own file; add them to the bank with eval/merge_questions.py <file>=refusal
+OUTPUT = ROOT / "eval/generated_refusal_questions.jsonl"
+EXISTING = ["eval/forrt_sim_questions.jsonl"]  # besides the question bank
 CLASSES = ROOT / "data/raw/questions_bank_classes_261112.csv"
 
 KINDS = {  # kind: (English questions, of which translated, description)
@@ -103,10 +109,9 @@ def main():
                         help="keep the English questions in the output file and translate them again")
     args = parser.parse_args()
 
-    existing = [json.loads(line)["question"] for path in EXISTING
-                for line in (ROOT / path).read_text(encoding="utf-8").splitlines()]
-    refusals = [json.loads(line)["question"] for line in (ROOT / EXISTING[0]).read_text(encoding="utf-8").splitlines()
-                if json.loads(line)["route"] == "neither"]
+    existing = [q["question"] for q in bank.load(use=None)] + [json.loads(line)["question"] for path in EXISTING
+                                                               for line in (ROOT / path).read_text(encoding="utf-8").splitlines()]
+    refusals = [q["question"] for q in bank.read("main") if q["route"] == "neither"]
     rows = list(csv.reader(CLASSES.read_text(encoding="utf-8").splitlines()))
     start = next(i for i, row in enumerate(rows) if row and row[0] == "FORRT cluster") + 1
     clusters = "\n".join(f"- {name}: {definition}" for name, definition in rows[start:])

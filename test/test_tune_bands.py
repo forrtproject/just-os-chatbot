@@ -1,6 +1,5 @@
 """eval/tune_bands.py: the strict rule for the banded topic check's thresholds."""
 
-import json
 import sys
 from pathlib import Path
 
@@ -47,8 +46,7 @@ def test_tuning_questions_leave_out_the_report_files():
     tuning = tune_bands.tuning_questions()
     assert not report & {q[3] for q in tuning}
     assert {q[2] for q in tuning} == {"papers", "pages", "off_topic"}
-    with open(ROOT / "eval/refusal_questions.jsonl", encoding="utf-8") as f:
-        assert sum(q[0] == "refusal" for q in tuning) == sum(1 for line in f if json.loads(line))
+    assert sum(q[0] == "refusal" for q in tuning) == 60
 
 
 def test_thresholds_use_full_precision_and_only_the_csv_is_rounded():

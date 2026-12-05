@@ -10,7 +10,6 @@ testers who do not want all 10 answers.
 """
 
 import argparse
-import json
 import random
 import sys
 from pathlib import Path
@@ -19,23 +18,17 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config.settings import DEFAULT_CONFIG  # noqa: E402
+from just_os import questions as bank  # noqa: E402
 
-BOTH = ["What does FORRT offer to help me teach preregistration?",
-        "What is a replication study, and does FORRT have resources about replication?",
-        "What is open peer review, and does FORRT have materials on it?",
-        "How can I make my analysis code reproducible, and can FORRT help me learn this?",
-        "What are the FAIR principles, and where can I find FORRT's teaching materials about them?"]
-TWO_PART = [("What is preregistration?", "How is that different from a registered report?"),
-            ("What is open access?", "Which of those models costs me least as an author?"),
-            ("What is FORRT?", "How can I join one of its teams?"),
-            ("What is p-hacking?", "How can I avoid it in my own analysis?"),
-            ("What are the FAIR principles?", "Which repository should I use to follow them for survey data?"),
-            ("Has the ego depletion effect been replicated?", "Where can I look up other replications like this one?"),
-            ("What is a data management plan?", "Are there tools that help me write one?"),
-            ("What is the FORRT glossary?", "Can I contribute a translation to it?"),
-            ("What is HARKing?", "Why is it a problem for replicability?"),
-            ("What is citizen science?", "Is it a form of open science?")]
-GREETINGS = ["Hello", "Who are you?", "What can you do?", "Thanks!", "Hi, how do I use this?"]
+# Written only for the sheet, now in the question bank (#61): "both" questions, two-part questions (the
+# follow-up is the question, the first part its history) and greetings
+# (not drawn from the main, forrt or refusal sets), in the order of their sheet IDs (both1, tp01, hi1; a sheet ID
+# that became an alias of an equal question, such as tp03, stays as its alias)
+WRITTEN = sorted((q for q in bank.read("arena") if not {"main", "forrt", "refusal"} & set(q["tags"])),
+                 key=lambda q: (q.get("aliases") or [q["id"]])[-1])
+BOTH = [q for q in WRITTEN if q["route"] == "both"]
+TWO_PART = [q for q in WRITTEN if q.get("history")]
+GREETINGS = [q for q in WRITTEN if q["route"] == "small_talk"]
 EXPECTED = {"open science": "answer from the papers, with sources",
             "FORRT": "answer from forrt.org, with the page links",
             "open science and FORRT": "answer, citing papers and forrt.org pages",
@@ -44,28 +37,24 @@ EXPECTED = {"open science": "answer from the papers, with sources",
             "greeting / about the bot": "introduce itself"}
 
 
-def load(path):
-    return [json.loads(line) for line in open(path, encoding="utf-8")]
-
-
 def build(seed=13):
     rng = random.Random(seed)
-    written = {q.lower() for pair in TWO_PART for q in pair} | {q.lower() for q in BOTH + GREETINGS}
-    qs = [q for q in load("eval/questions.jsonl") if q["question"].lower() not in written]
-    forrt = [q for q in load("eval/forrt_questions.jsonl")
+    written = {t.lower() for q in WRITTEN for t in [q["question"], *q.get("history", [])]}
+    qs = [q for q in bank.read("main") if q["question"].lower() not in written]
+    forrt = [q for q in bank.read("forrt")
              if not q["id"].startswith("m") and q["question"].lower() not in written]  # English
     refuse = [q for q in qs if q["expect"] == "refuse" and q["lang"] == "en"] + \
-             [q for q in load("eval/refusal_questions.jsonl") if q["lang"] == "en" and q["kind"] != "general"]
+             [q for q in bank.read("refusal") if q["lang"] == "en" and q["kind"] != "general"]
     os_en = [q for q in qs if q["route"] == "open_science" and q["lang"] == "en"]
     os_other = [q for q in qs if q["route"] == "open_science" and q["lang"] != "en"]
     rows = [("open science", q["id"], q["question"], "") for q in rng.sample(os_en, 30) + rng.sample(os_other, 5)]
     rows += [("FORRT", q["id"], q["question"], "") for q in rng.sample(forrt, 20)]
     both = [q for q in qs if q["route"] == "both"][:6]
     rows += [("open science and FORRT", q["id"], q["question"], "") for q in both] + \
-            [("open science and FORRT", f"both{i}", q, "") for i, q in enumerate(BOTH[:10 - len(both)], 1)]
+            [("open science and FORRT", q["id"], q["question"], "") for q in BOTH[:10 - len(both)]]
     rows += [("should be refused (science-related)", q["id"], q["question"], "") for q in rng.sample(refuse, 20)]
-    rows += [("two-part (context)", f"tp{i:02d}", a, b) for i, (a, b) in enumerate(TWO_PART, 1)]
-    rows += [("greeting / about the bot", f"hi{i}", q, "") for i, q in enumerate(GREETINGS, 1)]
+    rows += [("two-part (context)", q["id"], q["history"][0], q["question"]) for q in TWO_PART]
+    rows += [("greeting / about the bot", q["id"], q["question"], "") for q in GREETINGS]
     rng.shuffle(rows)
     models = [m.strip() for m in DEFAULT_CONFIG["ARENA_MODELS"].split(",") if m.strip() and m.strip() != "openscholar-8b"]
     return pd.DataFrame([{

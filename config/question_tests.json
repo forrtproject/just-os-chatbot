@@ -1,0 +1,12 @@
+{
+  "answer_papers": "should be answered from the papers",
+  "answer_forrt": "should be answered from the forrt.org pages",
+  "refuse": "should be declined",
+  "decline_task": "an open-science topic, but a task the bot should decline (writing or reviewing the user's own work)",
+  "routing": "the topic check must send it the right way (both, borderline, a change of route in a chat)",
+  "citations": "has expected DOIs or URLs, so the sources can be checked",
+  "rubric": "has a rubric",
+  "context": "needs the earlier turns",
+  "multilingual": "not in English",
+  "small_talk": "a greeting or a question about the bot"
+}

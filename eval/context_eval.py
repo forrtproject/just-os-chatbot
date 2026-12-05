@@ -4,8 +4,8 @@
     docker compose exec web python eval/context_eval.py --methods rephrase,hybrid --runs 1 --limit 5
     docker compose exec web python eval/context_eval.py --model meta-llama/llama-3.1-8b-instruct@groq
 
-Each chat of eval/context_questions.jsonl has earlier user turns, a follow-up as typed, and `gold`: the
-follow-up written out so it stands alone; `split` is "tune" (change a method while looking at these) or
+Each chat of the context set of the question bank (eval/questions.jsonl) has earlier user turns, a follow-up as typed, and `gold`: the
+follow-up written out so it stands alone; `use` is "tune" (change a method while looking at these) or
 "report" (held out: the numbers to publish). A method is "none" (the follow-up alone, no earlier turns),
 "oracle" (gold alone: the best any method can do) or a CONTEXT_METHOD value (the earlier turns are
 asked first in the same chat). A judge model (--judge-model) scores each answer against gold and the
@@ -33,6 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_grading_page import shown_answer  # noqa: E402  same folder
 from config.settings import get_config  # noqa: E402
 from just_os.chat_manager import ChatManager  # noqa: E402
+from just_os import questions as bank  # noqa: E402
 from just_os.rag_service import create_rag_service  # noqa: E402
 from run import doi_of, outcome_of, pin_provider, split_provider  # noqa: E402
 
@@ -129,7 +130,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--methods", default="none,rephrase,history,oracle")
     p.add_argument("--runs", type=int, default=2, help="answers vary between runs: repeat to see the noise")
-    p.add_argument("--questions", default="eval/context_questions.jsonl")
+    p.add_argument("--questions", default="context", help="sets of the question bank or .jsonl files")
     p.add_argument("--split", choices=["tune", "report"], help="only the chats of this split: improve a method on "
                    "'tune', report the final numbers on 'report' (held out)")
     p.add_argument("--limit", type=int)
@@ -138,7 +139,7 @@ def main():
     p.add_argument("--out", help="output CSV (default eval/results/context_<YYMMDD-HHMM>.csv)")
     args = p.parse_args()
     methods = args.methods.split(",")
-    chats = [c for c in map(json.loads, open(args.questions, encoding="utf-8")) if c.get("split") == args.split or not args.split]
+    chats = bank.read(args.questions, use=args.split)  # without --split: report and tune
     chats = chats[: args.limit]
 
     config = get_config()
@@ -186,7 +187,7 @@ def main():
                 pages = [s["url"] for s in (seen.get("forrt") or {}).get("sources", [])]
                 rows.append({"run": run, "method": method, "id": q["id"], "group": q["group"], "route": seen.get("route") or "",
                              "rewrite": seen.get("rewrite", ""),
-                             "route_ok": int(seen.get("route") in q["route"]), "outcome": outcome_of(final),
+                             "route_ok": int(seen.get("route") in q["accepted_routes"]), "outcome": outcome_of(final),
                              "sources": " ".join(pages + [doi_of(n) for n in seen.get("ranked", [])]),
                              "answer": answer_text(seen.get("raw"), final),
                              "seconds": round(time.time() - start, 1), "cost_usd": round(seen.get("cost", 0), 6)})

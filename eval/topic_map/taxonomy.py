@@ -13,7 +13,6 @@ Writes to --work: taxonomy_coverage.csv, questions_scored.csv; adds the sub-clus
 """
 
 import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -23,6 +22,9 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import CLUSTERS, WORK, embed, unit  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from just_os import questions as bank  # noqa: E402
 
 
 def ranked(sims, real, doc, k):
@@ -47,7 +49,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--work", type=Path, default=WORK / "latest")
     ap.add_argument("--pdfs", type=Path, default=Path("data/FORRT Clusters pdfs"))
-    ap.add_argument("--questions", type=Path, default=Path("eval/questions.jsonl"))
+    ap.add_argument("--questions", default="main", help="sets of the question bank or .jsonl files")
     ap.add_argument("--pages", type=Path, default=Path("vector_data/forrt_pages/vectors.npy"))
     args = ap.parse_args()
 
@@ -59,7 +61,7 @@ def main():
     real = ~chunks.is_boilerplate.to_numpy()
 
     # --- eval questions: closest paper chunk and closest FORRT page ---------------------
-    qs = [json.loads(line) for line in open(args.questions, encoding="utf-8")]
+    qs = bank.read(args.questions)
     qs = [q for q in qs if not q.get("history")]
     qv = embed([q["question"] for q in qs])
     pages = unit(np.load(args.pages))

@@ -186,10 +186,11 @@ def test_default_answer_model_uses_the_2_to_1_score(tmp_path):
 
 def test_question_spread_counts_the_question_files(tmp_path):
     import json
-    (tmp_path / "questions.jsonl").write_text("\n".join(json.dumps(q) for q in [
-        {"id": "a", "route": "open_science", "expect": "answer", "lang": "en", "type": "How-to", "expected_dois": ["10.1/a"]},
-        {"id": "b", "route": "neither", "expect": "refuse", "lang": "de", "type": "Out of scope", "rubric": []}]))
-    (tmp_path / "forrt_questions.jsonl").write_text(json.dumps({"id": "o1", "kind": "org"}))
+    bank = [{"id": "a", "route": "open_science", "expect": "answer", "lang": "en", "type": "How-to", "expected_dois": ["10.1/a"]},
+            {"id": "b", "route": "neither", "expect": "refuse", "lang": "de", "type": "Out of scope", "rubric": []},
+            {"id": "o1", "kind": "org", "tags": ["forrt"]}]
+    (tmp_path / "questions.jsonl").write_text("\n".join(
+        json.dumps({"tags": ["main"], **q, "tests": [], "use": "report", "reviewed": []}) for q in bank))
     spread = eval_report.question_spread(str(tmp_path))
     assert spread["main"]["n"] == 2 and dict(spread["main"]["expect"]) == {"answer": 1, "refuse": 1}
     assert (spread["main"]["with_dois"], spread["main"]["with_rubric"], spread["forrt"]["n"]) == (1, 1, 1)

@@ -29,6 +29,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from config.settings import DEFAULT_CONFIG  # noqa: E402
+from just_os import questions as bank  # noqa: E402
 RESULTS = ROOT / "eval/results"
 ENV_FILE = ROOT / ".env"
 BATCH = 30
@@ -147,7 +148,7 @@ def build_parser():
     parser = argparse.ArgumentParser()
     parser.add_argument("models", nargs="+")
     parser.add_argument("--since", required=True, help="first run to count, YYMMDD-HHMM")
-    parser.add_argument("--questions", default="eval/questions.jsonl")
+    parser.add_argument("--questions", default="main", help="sets of the question bank or .jsonl files, comma-separated")
     parser.add_argument("--general-model", default=DEFAULT_CONFIG["GENERAL_MODEL"],
                         help="classify/rephrase model (default: GENERAL_MODEL of config/settings.py)")
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
@@ -170,9 +171,8 @@ def main():
 
 
 def read_questions(files):
-    """The question lines of one file or of several, comma-separated (eval/questions.jsonl,eval/forrt_questions.jsonl)."""
-    return [line.rstrip("\n") + "\n"
-            for f in files.split(",") for line in open(ROOT / f, encoding="utf-8") if line.strip()]
+    """The question lines of sets of the bank or of files, comma-separated (main,forrt; just_os/questions.py)."""
+    return [json.dumps(q, ensure_ascii=False) + "\n" for q in bank.read(files)]
 
 
 def run_all(label, run_args, since, lines, order, env=None):

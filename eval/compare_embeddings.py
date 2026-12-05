@@ -32,7 +32,7 @@ from openai import OpenAI
 # Frozen copies from before the cluster PDFs (#17): the emb_cache vectors are for these 59,473 chunks
 SOURCE_INDEX = "data/processed/vs_261111_bge-small-en-v1.5_before_clusters"
 QUESTIONS = "eval/retrieval_questions.jsonl"
-REAL_QUESTIONS = "eval/questions.jsonl"
+REAL_QUESTIONS = "main"  # a set of the question bank
 CACHE = Path("data/processed/emb_cache")
 QWEN_QUERY = "Instruct: Given a question, retrieve passages that answer the question\nQuery: "
 TOP_K = 20
@@ -177,8 +177,9 @@ def real_questions(docstore_path=f"{SOURCE_INDEX}/docstore.json", path=REAL_QUES
         if doi := normalize_doi(doi):
             by_doi[doi].add(node["__data__"]["relationships"]["1"]["node_id"])
     out = []
-    for line in open(path, encoding="utf-8"):
-        q = json.loads(line)
+    from just_os import questions as bank
+
+    for q in bank.read(path):
         targets = set().union(*(by_doi.get(normalize_doi(d), set()) for d in q.get("expected_dois") or []))
         if targets:
             out.append({"id": q["id"], "lang": q.get("lang", "en"), "question": q["question"], "targets": targets})
