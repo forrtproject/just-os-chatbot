@@ -888,3 +888,15 @@ The 29 cluster PDFs that showed their file name as title (3.27, e.g. "C09 SC08 I
 
 The papers changed in 12 answers, none of them swapped ones: 4 through 3.29 (books and papers that now have a DOI), the others run-to-run (hit@7 and judge inside the spread, ~0.03, 3.16). Rubric coverage 0.939 (23 glossary questions; the 26 Nov run has no rubric column to compare). Checked live on dev: the English question cites `forrt.org/glossary/english/preprint`, German questions ("Vorabdruck", "Preprints") cite the German entry.
 
+
+### 3.31 "You" only for advice questions (5 December 2026, Gemma 4 31B, 10 questions, #74)
+
+`ANSWER_STYLE` asked every answer to speak to the asker with "you"; in the full run of 26 November it put "You should understand / be aware ..." filler into 11 of 23 glossary answers. Now it asks for advice with "you" only on practical "how should I" questions, and neutral prose for definitional and conceptual ones. Ten questions from the issue, on OpenRouter (`eval/results/run_261205_q74_gemma4.csv` against `run_261126_full_gemma4.csv`):
+
+| Questions | "You should understand / be aware / know / consider" | "you" in the answer |
+|---|---|---|
+| 7 definitional (`qa04`, `qa10`, `oa02`, `old17`, `gl15`, `gl19`, `gl25`) | 8 → 0 | 19 → 0 |
+| `qa02` (how should I share my data) | 1 → 2 | 13 → 9 |
+| `ds02` (which platforms for sharing data) | 0 → 0 | 5 → 1 |
+
+Definitions now start with the term ("**Transparency** in the context of research is ..."), the advice question still speaks to the asker, and every answer cites its sources (12-22 citations, all valid). `off16` (a grant proposal, should be refused) was answered in both runs: a topic-check matter, not the prompt. Not judged by the LLM judge; ten questions show the phrasing, not the quality.
