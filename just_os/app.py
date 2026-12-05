@@ -865,6 +865,7 @@ class FlaskApp:
                         "seconds": response["seconds"],
                         "answer": response.get("message", ""),  # HTML, as shown on the card
                         "sources": response.get("sources", ""),
+                        "error": bool(response.get("error")),  # the model gave no answer (eval/answers.py)
                     }
                     response["label"] = label
                     if self.config["ARENA_BLIND"]:

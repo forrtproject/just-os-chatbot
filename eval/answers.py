@@ -13,7 +13,8 @@ arena, one for the chat), so that people and judges score the same stored answer
 - expect: what the bot should have done (answer, refuse), for eval questions
 - outcome (answered, refused, no_sources, error, small_talk; empty when the source does not say) and
   answered_from (papers, forrt pages), in the terms of eval/run.py; the chat log's are mapped (CHAT_OUTCOMES)
-- answer: the text as the bot wrote it; sources: [{n, title, doi, url, passage}], numbered as the
+- answer: Markdown with [n] citations, as eval runs store it; the arena's and the chat's HTML is turned
+  back into that form (markdown_of), so judges read every answer the same way; sources: [{n, title, doi, url, passage}], numbered as the
   answer cites them (arena sources are the reference list as shown)
 - seconds, cost_usd (empty when the source does not record them)
 - complete: false when the run kept only the first 2,000 characters of the answer and 800 of each
@@ -25,6 +26,7 @@ import csv
 import json
 import os
 import re
+from html import unescape
 from pathlib import Path
 
 
@@ -33,6 +35,24 @@ def record(answer_id, origin, question, config, answer, *, question_id="", time=
     return {"answer_id": answer_id, "question_id": question_id, "origin": origin, "time": time, "question": question,
             "config": config, "expect": expect, "outcome": outcome, "answered_from": answered_from, "answer": answer,
             "sources": list(sources), "seconds": seconds, "cost_usd": cost_usd, "complete": complete}
+
+
+# an opening tag whose quoted attributes may hold ">" (the citation links carry JSON in data-reference)
+TAG = r"(?:[^>'\"]|'[^']*'|\"[^\"]*\")*"
+
+
+def markdown_of(html):
+    """The page's HTML answer as Markdown with [n] citations: citation links become [n], bold and italics
+    ** and *, list items "- ", table cells " | "; other tags go, so "p < 0.05" stays."""
+    text = re.sub(rf"<a\b{TAG}>\s*(\[\d+\])\s*</a>", r"\1", html or "")
+    text = re.sub(r"</?(?:strong|b)>", "**", text)
+    text = re.sub(r"</?(?:em|i)>", "*", text)
+    text = re.sub(rf"<li\b{TAG}>", "\n- ", text)
+    text = re.sub(rf"<t[dh]\b{TAG}>", " | ", text)
+    text = re.sub(rf"</?(?:p|br|ul|ol|tr|table|div|h[1-6])\b{TAG}>", "\n", text)
+    text = unescape(re.sub(rf"</?[A-Za-z][A-Za-z0-9]*\b{TAG}/?>", "", text))
+    lines = "\n".join(line.strip() for line in text.split("\n"))
+    return re.sub(r"\n{3,}", "\n\n", lines).strip()
 
 
 def run_model(stem):
@@ -55,6 +75,9 @@ def from_run(run_csv):
     for r in csv.DictReader(open(run_csv, encoding="utf-8")):
         sources = json.loads(r.get("sources") or "[]")
         passages = json.loads(r.get("passages") or "[]")
+        if not sources:  # runs before the sources column: the passages, numbered as the answer cites them
+            start = 1 if r.get("answered_from") == "forrt pages" else 0
+            sources = [{"n": i + start} for i in range(len(passages))]
         for s, p in zip(sources, passages):
             s["passage"] = p
         answer = r.get("answer", "")
@@ -80,17 +103,21 @@ def from_rounds(rounds_jsonl):
         for a in r["answers"].values():
             sources = [{"n": i + 1, "title": text} for i, text in
                        enumerate(t.strip() for t in re.split(r"\n?\[\d+\]\s*", a.get("sources", "")) if t.strip())]
+            # a round is kept only when the models answered from the papers; rounds before 5 Dec 2026 mark
+            # a failed model by its text only
+            failed = a.get("error") or "did not answer (API error)" in a.get("answer", "")
             out.append(record(f"arena:{r['battle_id']}:{a['model']}", "arena", r["question"],
-                              {"answer_model": a["model"]}, a.get("answer", ""), time=r.get("time", ""),
+                              {"answer_model": a["model"]}, markdown_of(a.get("answer", "")), time=r.get("time", ""),
+                              outcome="error" if failed else "answered", answered_from="" if failed else "papers",
                               sources=sources, seconds=a.get("seconds", "")))
     return out
 
 
-# The chat log's outcome is the pipeline's (just_os/qualle.py): (outcome, answered_from) in the run's terms;
-# a cached answer logs the topic label instead (open_science, forrt, both)
-CHAT_OUTCOMES = {"answered": ("answered", "papers"), "forrt": ("answered", "forrt pages"),
-                 "forrt_lookup": ("answered", "forrt pages"), "off_topic": ("refused", ""),
-                 "open_science": ("answered", ""), "both": ("answered", "")}
+# The chat log's outcome is the pipeline's (just_os/qualle.py): (outcome, answered_from) in the run's terms.
+# "both" is a papers answer with forrt.org pages added to its sources, which eval/run.py also counts as papers.
+CHAT_OUTCOMES = {"answered": ("answered", "papers"), "both": ("answered", "papers"),
+                 "forrt": ("answered", "forrt pages"), "forrt_lookup": ("answered", "forrt pages"),
+                 "off_topic": ("refused", "")}
 
 
 def from_chats(chats_jsonl):
@@ -103,7 +130,7 @@ def from_chats(chats_jsonl):
                     "passage": s.get("snippet", "")} for s in r.get("references", [])]
         outcome, answered_from = CHAT_OUTCOMES.get(r.get("outcome", ""), (r.get("outcome", ""), ""))
         out.append(record(f"chat:{r['turn_id']}", "chat", r["question"],
-                          {"answer_model": r.get("model", ""), "router": r.get("router", "")}, r.get("answer", ""),
+                          {"answer_model": r.get("model", ""), "router": r.get("router", "")}, markdown_of(r.get("answer", "")),
                           time=r.get("time", ""), outcome=outcome, answered_from=answered_from, sources=sources,
                           seconds=r.get("timings", {}).get("total_s", "")))
     return out

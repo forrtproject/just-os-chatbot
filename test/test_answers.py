@@ -59,3 +59,42 @@ def test_a_missing_rounds_or_chat_file_leaves_the_stored_answers_alone(tmp_path,
     answers.main()
     assert (out / "answers_arena.jsonl").read_text(encoding="utf-8") == '{"answer_id": "kept"}\n'
     assert not (out / "answers_chat.jsonl").exists()
+
+
+def test_html_answers_are_stored_as_markdown_with_citation_numbers():
+    # #68: the chat and the arena store the page's HTML, eval runs Markdown; the judges should read one form
+    html = ('<p>A <strong>preprint</strong> is shared early <a class="reference-link" '
+            'data-reference=\'{"title":"a > b"}\' href="#">[1]</a>. p &lt; 0.05</p><ul><li>one [2]</li><li>two</li></ul>')
+    assert answers.markdown_of(html) == "A **preprint** is shared early [1]. p < 0.05\n\n- one [2]\n- two"
+    assert answers.markdown_of("It is [0].") == "It is [0]."  # a run's Markdown stays as it is
+
+
+def test_old_runs_without_a_sources_column_keep_their_passages(tmp_path):
+    # #68: /review showed "No sources" for runs written before the sources column
+    run = tmp_path / "run_261105-2059_m.csv"
+    with open(run, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["id", "question", "outcome", "answered_from", "answer", "passages"])
+        w.writeheader()
+        w.writerow({"id": "q1", "question": "Q", "outcome": "answered", "answered_from": "papers", "answer": "a [1]",
+                    "passages": json.dumps(["p0", "p1"])})
+        w.writerow({"id": "q2", "question": "Q", "outcome": "answered", "answered_from": "forrt pages", "answer": "b [1]",
+                    "passages": json.dumps(["page one"])})
+    papers, pages = answers.from_run(run)
+    assert papers["sources"] == [{"n": 0, "passage": "p0"}, {"n": 1, "passage": "p1"}]
+    assert pages["sources"] == [{"n": 1, "passage": "page one"}]  # forrt.org pages are numbered from 1
+
+
+def test_arena_answers_have_a_status_and_both_chat_answers_come_from_the_papers(tmp_path):
+    # #68: arena answers had an empty "The bot:" status; chat answers routed to "both" had no answered_from
+    rounds = tmp_path / "rounds.jsonl"
+    rounds.write_text(json.dumps({"time": "t", "battle_id": "b1", "question": "Q", "answers": {
+        "A": {"model": "m1", "seconds": 1, "answer": "<p>a [1]</p>", "sources": "[1] P."},
+        "B": {"model": "m2", "seconds": 1, "answer": "<p>This model did not answer (API error).</p>", "sources": ""},
+        "C": {"model": "m3", "seconds": 1, "answer": "", "sources": "", "error": True}}}) + "\n")
+    got = [(r["outcome"], r["answered_from"], r["answer"]) for r in answers.from_rounds(str(rounds))]
+    assert got == [("answered", "papers", "a [1]"), ("error", "", "This model did not answer (API error)."),
+                   ("error", "", "")]
+    chats = tmp_path / "chats.jsonl"
+    chats.write_text(json.dumps({"turn_id": "t", "question": "Q", "outcome": "both", "answer": "<p>x</p>"}) + "\n")
+    (chat,) = answers.from_chats(str(chats))
+    assert (chat["outcome"], chat["answered_from"], chat["answer"]) == ("answered", "papers", "x")
