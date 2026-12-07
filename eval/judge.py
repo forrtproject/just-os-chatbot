@@ -68,6 +68,7 @@ def main():
 
     config = {**get_config(), "GENERAL_MODEL": args.model, "TEMPERATURE_GENERAL": 0.0}
     processor = QueryProcessor(OpenAIClientManager(config), config, chat_manager=None)
+    csv.field_size_limit(2**31 - 1)  # passages can pass csv's 131,072-character default (evaluation.md 3.34)
     rows = list(csv.DictReader(open(args.run_csv, encoding="utf-8")))
     if rows and "passages" not in rows[0]:
         sys.exit("This run has no passages column: run eval/run.py again (it saves them since Nov 2026).")

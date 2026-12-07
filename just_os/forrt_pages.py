@@ -150,6 +150,7 @@ def extract(html: str, url: str) -> Dict[str, Any]:
             tag.decompose()
     body = soup.select_one("main") or soup.body or soup
     markdown = re.sub(r"[ \t]+\n", "\n", _md(body, url))
+    markdown = re.sub(r"\S{1000,}", "", markdown)  # embedded data (base64 fonts, data: URLs) is not text
     markdown = re.sub(r"\n{3,}", "\n\n", markdown).strip()
     if len(markdown) < 300 and meta and meta not in markdown:  # JavaScript apps: keep their meta description
         markdown = f"# {title}\n\n{meta}\n\n{markdown}".strip()
@@ -175,7 +176,9 @@ def trim(markdown: str, question: str, max_chars: int) -> str:
             pieces.append(block)
             continue
         window: List[str] = []
-        for line in block.split("\n"):
+        # a line without breaks (a page cut inside its <head>: 1 MB of base64 fonts) is sliced too, so no piece,
+        # not even the always-kept first one, is longer than max_chars
+        for line in (long[k:k + 500] for long in block.split("\n") for k in range(0, max(1, len(long)), 500)):
             window.append(line)
             if sum(len(x) + 1 for x in window) >= 500:
                 pieces.append("\n".join(window))

@@ -168,6 +168,15 @@ def test_a_huge_list_keeps_the_entry_the_question_asks_about():
     assert len(kept) < 13000 and "Rohan V. Tondlekar" in kept and "FLoRA Extractor" in kept
 
 
+def test_a_page_cut_in_its_head_stays_within_the_limit():
+    # forrt.org/open-research-course/ is 26 MB; read up to MAX_PAGE_BYTES it ends inside <head>, one line of
+    # base64 fonts: the always-kept first piece put ~840,000 tokens in the prompt (evaluation.md 3.34)
+    junk = "html Open Research <link href=\"data:text/css," + "A%2B" * 300_000
+    assert len(trim(junk + "\n\nOpen access raises citations.", "open access citations", 12000)) < 13000
+    assert "A%2BA%2B" not in extract(f"<html><body><p>{junk}</p><p>Open access raises citations.</p></body></html>",
+                                     "https://forrt.org/x/")["markdown"]
+
+
 def test_placeholder_citations_are_removed():
     # Llama 3.1 8B wrote "[no specific page number]" after each bullet instead of [1]
     text = forrt_checks.clean_citations("FLoRA Extractor with *Software* [no specific page number]\n* Zotero plugin [1]", 1)

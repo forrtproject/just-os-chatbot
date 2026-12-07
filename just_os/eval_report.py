@@ -27,6 +27,11 @@ REFUSE_LABELS = {"off_topic", "neither"}
 TASK = "decline_task"  # gold label of an in-scope topic with a task the bot should decline (eval/classify.py)
 
 
+# a run's passages column can pass csv's 131,072-character default (a 1.3 MB FORRT page on 7 Dec 2026 stopped
+# the app from starting); 2**31 - 1 also fits Windows' C long
+csv.field_size_limit(2**31 - 1)
+
+
 def _rows(path: Path) -> List[Dict[str, str]]:
     with open(path, encoding="utf-8") as f:
         return list(csv.DictReader(f))
