@@ -32,6 +32,7 @@ A wrong refusal or a missing source in the answering eval can come from either s
 | Expert grading page | `python eval/build_grading_page.py GLOSSARY_JSON --items eval/glossary_items_*.jsonl --out DIR` | `DIR/grading.html` (blind, works offline) and `DIR/grading_key.csv`, which the grader must not see |
 | Expert against generators and judge | `python eval/grading_report.py --key KEY --part1 P1 --part2 P2` | per generator: questions accepted, rubric items needed; per rubric item: expert score against judge score |
 | Topic check comparison (#9) | `docker compose exec web python eval/classify.py --routers jev,banded,... [--questions a.jsonl,b.jsonl]` (the whole check) or `--models a,b [--intent]` (the LLM classifier alone) | Markdown table: accuracy, false refusals, false answers, errors, time, cost; also `eval/results/classify_<YYMMDD-HHMM>.csv` |
+| Chunk size comparison (#36) | `python -m scripts.rechunk <index> 512`, then `docker compose exec web python eval/compare_chunking.py <index> <index> [--k 5,7]` | Markdown table: hit@k, MRR, characters to the model; `eval/results/chunking_<YYMMDD-HHMM>.csv` |
 | Retrieval question set | `python eval/make_retrieval_set.py` | `eval/retrieval_questions.jsonl` |
 | Embedding comparison | `python eval/compare_embeddings.py [E2 E4 ...]` (GPU or API) | `eval/results/embeddings_<YYMMDD>.csv` |
 | Reviewer sheet | `python eval/export_questions.py [eval/results/run_X.csv]` (host: needs openpyxl) | `eval/questions.xlsx`: each question with its expected DOIs/URLs and the DOIs the bot cited in the newest run, one per cell as a clickable `https://doi.org/…` link with the title; the retrieved DOIs, the matches, and empty columns to judge them |
@@ -913,3 +914,20 @@ Definitions now start with the term ("**Transparency** in the context of researc
 Of the 12 questions they label differently, Jev is right on 10: Gemma lets four off-topic questions through (`off01`, `off03`, `off17`, `old38`; Jev refuses them, while Gemma refuses `old34`, which Jev lets through), sends three FORRT questions to the papers or to both (`p03`, `p04`, `p06`), and labels `new18` and `new37` "both". Jev sends two paper questions to FORRT (`new08`, `new14`). Answering an off-topic question is the worse error for the topic check (3.11), and these are three more. The gap, 3.5 points, is beyond the issue's 2-3 points, though Gemma's 0.878 clears its ≥ 0.87 floor: **keep Jev** unless sending questions to OpenRouter is ruled out, in which case `BAND_MIDDLE_ROUTER=llm` costs about 3 more off-topic answers in 172 questions. Time on uniGPT was not measured (no uniGPT key here); the topic check is a single short call, against the 15 s p95 budget of a whole answer. Replacing Clef in `FORRT_PAGES` (the issue's second question) is not measured yet.
 
 **A bug this found:** from 28 November (`018291e`) to 5 December, the decision models got no key in a setup with the answer model on OpenRouter and no `LLM_API_KEY` (the dev default; `decisions.decision_api_key` returned `LLM_API_KEY` or nothing for a same-origin URL). Every Jev and Clef call failed (`Illegal header value b'Bearer '`) and fell back to the LLM classifier, without an error the user saw. Production sets `DECISION_API_KEY` and was not affected; runs in that week with `ROUTER=banded` measured the `llm` middle band. Fixed: the same-origin rule falls through to `OPENROUTER_API_KEY` when `LLM_API_KEY` is unset, as the answer model's client does.
+
+### 3.33 Chunk size: 350 against 512 tokens (6 December 2026, retrieval only, #36)
+
+`python -m scripts.rechunk data/processed/vs_latest_bge-m3_glossary 512` rebuilt every document of the live index from its chunks (0 of 166,449 chunks disagreed with their overlap) and split it again at 512 tokens (default overlap), same bge-m3 embeddings and metadata: 77,328 chunks in `data/processed/vs_chunk512_261206` (about 9.5 hours on the CPU). `eval/compare_chunking.py ... --k 5,7` picks the sources as the bot does (vector search, no reference-list chunks, at most 2 chunks per paper):
+
+| Index | Chunks | Questions | n | k | hit@k | MRR | Characters to the model |
+|---|---|---|---|---|---|---|---|
+| 350 (live) | 166,449 | main (with `expected_dois`) | 108 | 5 | 0.537 | 0.321 | 7,187 |
+| 350 (live) | 166,449 | main | 108 | 7 | **0.630** | **0.335** | 10,124 |
+| 512 | 77,328 | main | 108 | 5 | 0.519 | 0.288 | 10,322 |
+| 512 | 77,328 | main | 108 | 7 | 0.611 | 0.303 | 14,684 |
+| 350 (live) | 166,449 | retrieval (by title) | 474 | 5 | 0.386 | 0.281 | 7,518 |
+| 350 (live) | 166,449 | retrieval | 474 | 7 | **0.424** | **0.287** | 10,542 |
+| 512 | 77,328 | retrieval | 474 | 5 | 0.340 | 0.254 | 11,086 |
+| 512 | 77,328 | retrieval | 474 | 7 | 0.386 | 0.262 | 15,478 |
+
+512-token chunks find the right paper less often at every k, and rank it lower, while giving the answer model about 45% more text. At about the same amount of text (350 with k=7 against 512 with k=5, ~10,000 characters) the gap is 11 points on `main` (0.630 against 0.519) and 8 on `retrieval`. The comparison favours the current chunking (the expected DOIs were partly picked from searches on the 350 index; 150 retrieval questions were written from one 350-token chunk, and 300 are their translations), but on the 24 retrieval questions not made that way the two tie (hit@5 0.583 each; hit@7 0.625 against 0.583). **Keep `CHUNK_SIZE` 350.** Not measured: answer quality with 512-token chunks (no `eval/run.py` run), and sizes below 350. `eval/results/chunking_261206-0447.csv`.
