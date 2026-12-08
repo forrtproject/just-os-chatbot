@@ -288,7 +288,7 @@
             </div>
             <p class="eval-note">Left out: {% for reason, n in pair_choice.excluded.items() %}{{ n }} {{ reason }}{% if not loop.last %}; {% endif %}{% endfor %}.
                 Balance = 2 × score / best score + judge outside English / best + lowest credits / credits (4 is the top).
-                Times are from OpenRouter; the uniGPT run is still to come.</p>
+                Times are from OpenRouter. On uniGPT (7 Dec, a key without Gemma) DeepSeek V4 Flash answered in p95 15 s against 44 s on OpenRouter, at the same quality; the runs named <code>DeepSeek-V4-Flash</code> and <code>Qwen3.8-27B</code> above are those uniGPT runs.</p>
             {% endif %}
             {% if pairs %}
             <div class="eval-table eval-grid">
