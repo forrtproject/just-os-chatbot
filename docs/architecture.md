@@ -96,7 +96,7 @@ Limitations (measured 11 Nov with lingua 2.2.0 over all languages):
 | `/chat/feedback` | POST | `{turn_id, rating: good\|bad, comment?}` (comment ≤ 2000 characters); one feedback per answer; appended to `CHAT_FEEDBACK_FILE` with the question and answer |
 | `/up` | GET | Liveness (Docker healthcheck, Kubernetes `livenessProbe`): `ok` while the process answers |
 | `/ready` | GET | Readiness (Kubernetes `startupProbe`, `readinessProbe`): 200 once the RAG service is loaded (`status`: ready, or degraded with `redis`: error when Redis does not answer `PING` within `REDIS_TIMEOUT`: /chat still answers, without chat memory or rate limit), else 503 (`rag`: loading/failed); never starts a load |
-| `/arena` | GET | Arena page (only if `ARENA_ENABLED`); lists `ARENA_MODELS` (OpenScholar only when `OPENSCHOLAR_BASE_URL` is set) |
+| `/arena` | GET | Arena page (only if `ARENA_ENABLED`); lists `ARENA_MODELS` (OpenScholar only when `OPENSCHOLAR_BASE_URL` is set, uniGPT models only with `UNIGPT_API_KEY` or a uniGPT `BASE_URL`) |
 | `/arena/chat` | POST | `{message, models}`: each chosen model (1 to `ARENA_MAX_MODELS`) answers from the same sources; cards labelled A, B, C… in random order |
 | `/arena/rate` | POST | `{battle_id, ratings: {A: {correct, references, clarity}}}`, each 1-5; one rating round per question; reveals the model names |
 | `/arena/leaderboard` | GET | Per model: ratings, mean per criterion, overall mean, mean answer time |
@@ -210,7 +210,7 @@ flowchart LR
 
 Each step yields a status line (`{"status": "in-progress", "message": ...}`). The last line has `status: complete`, the HTML answer and the sources.
 
-**LLM routing** (`OpenAIClientManager`): all calls go to `BASE_URL` with `LLM_API_KEY` (OpenRouter by default). If `OPENSCHOLAR_BASE_URL` is set, calls for the model named `OPENSCHOLAR_MODEL` go to that server with `OPENSCHOLAR_API_KEY`. Thus `CITATION_MODEL=openscholar-8b` uses the self-hosted model, and classify/rephrase stay on OpenRouter.
+**LLM routing** (`OpenAIClientManager`): all calls go to `BASE_URL` with `LLM_API_KEY` (OpenRouter by default). If `OPENSCHOLAR_BASE_URL` is set, calls for the model named `OPENSCHOLAR_MODEL` go to that server with `OPENSCHOLAR_API_KEY`. Thus `CITATION_MODEL=openscholar-8b` uses the self-hosted model, and classify/rephrase stay on OpenRouter. If `UNIGPT_API_KEY` is set and `BASE_URL` is another host, calls for uniGPT's own model ids (`decisions.UNIGPT_MODELS`, e.g. `DeepSeek-V4-Flash`) go to `UNIGPT_BASE_URL` with that key; without the key those models are left out of the chat and arena lists (`arena_models`).
 
 ## 4. Caching and state
 

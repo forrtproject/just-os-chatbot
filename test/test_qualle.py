@@ -255,6 +255,18 @@ def test_openscholar_model_uses_its_own_server():
     assert str(manager._client_for("other/model").base_url).startswith("https://openrouter.ai/api/v1")
 
 
+def test_unigpt_models_go_to_unigpt_with_its_key():
+    config = {"LLM_API_KEY": "or-key", "BASE_URL": "https://openrouter.ai/api/v1",
+              "UNIGPT_BASE_URL": "https://gpt.uni-muenster.de/v1", "UNIGPT_API_KEY": "uni-key"}
+    manager = qualle.OpenAIClientManager(config)
+    assert str(manager._client_for("DeepSeek-V4-Flash").base_url).startswith("https://gpt.uni-muenster.de/v1")
+    assert manager._client_for("DeepSeek-V4-Flash").api_key == "uni-key"
+    assert manager._client_for("deepseek/deepseek-v4-flash") is manager.client
+    # web-prod: BASE_URL is uniGPT already, so no second client; no key: none either
+    assert qualle.OpenAIClientManager({**config, "BASE_URL": "https://gpt.uni-muenster.de/v1"}).unigpt_client is None
+    assert qualle.OpenAIClientManager({**config, "UNIGPT_API_KEY": None}).unigpt_client is None
+
+
 def test_openscholar_off_when_no_url():
     manager = qualle.OpenAIClientManager(
         {"LLM_API_KEY": "k", "BASE_URL": "https://openrouter.ai/api/v1", "OPENSCHOLAR_BASE_URL": ""}

@@ -243,6 +243,14 @@ def test_unigpt_cost_uses_the_api_flat_rate_and_only_models_the_api_offers():
     assert eval_report.unigpt_credits_per_1k(gemma) == 2.5  # (4000 x 0.5 + 500 x 1) / 1M x 1000
     assert eval_report.unigpt_credits_per_1k({"answer_model": "openai/gpt-oss-120b@groq", "tok_in": 0, "tok_out": 1000}) == 1.0
     assert eval_report.unigpt_credits_per_1k({"answer_model": "openai/gpt-6-luna", "tok_in": 1, "tok_out": 1}) is None
+    assert eval_report.unigpt_credits_per_1k({"answer_model": "Qwen3.8-27B", "tok_in": 0, "tok_out": 1000}) == 1.0
+
+
+def test_provider_tells_unigpt_and_openrouter_runs_apart():
+    assert eval_report.provider("DeepSeek-V4-Flash") == "uniGPT"
+    assert eval_report.provider("deepseek/deepseek-v4-flash") == "OpenRouter"
+    assert eval_report.provider("openai/gpt-oss-120b@groq") == "OpenRouter · groq"
+    assert eval_report.provider("openscholar-8b") == "OpenScholar server"
 
 
 def test_best_pair_weighs_quality_speed_cost_and_language_not_one_number():

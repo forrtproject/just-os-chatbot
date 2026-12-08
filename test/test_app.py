@@ -86,6 +86,16 @@ def test_arena_hides_openscholar_without_its_server(app):
     assert app.arena_models() == ["m1", "openscholar-8b"]
 
 
+def test_arena_offers_unigpt_models_only_with_its_key(app):
+    app.config.update(ARENA_MODELS="m1,DeepSeek-V4-Flash", BASE_URL="https://openrouter.ai/api/v1",
+                      UNIGPT_BASE_URL="https://gpt.uni-muenster.de/v1", UNIGPT_API_KEY=None)
+    assert app.arena_models() == ["m1"]
+    app.config["UNIGPT_API_KEY"] = "uni-key"
+    assert app.arena_models() == ["m1", "DeepSeek-V4-Flash"]
+    app.config.update(UNIGPT_API_KEY=None, BASE_URL="https://gpt.uni-muenster.de/v1")
+    assert app.arena_models() == ["m1", "DeepSeek-V4-Flash"]
+
+
 def test_arena_rating_reveals_models_and_builds_leaderboard(app):
     client = app.app.test_client()
     _, final = ask(client)  # no "models": all available (m1, m2)

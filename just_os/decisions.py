@@ -55,6 +55,15 @@ DEFAULT_DECISION_URL = "https://openrouter.ai/api/alpha/decisions"
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
 
+# uniGPT Münster's API ids (GET /v1/models), which differ from OpenRouter's (deepseek/deepseek-v4-flash); add a model
+# here when it is run on uniGPT
+UNIGPT_MODELS = {"DeepSeek-V4-Flash", "Qwen3.8-27B", "gemma-4-31B-it"}
+
+
+def is_unigpt_model(model: str) -> bool:
+    return model in UNIGPT_MODELS
+
+
 def origin(url: Optional[str]) -> Optional[Tuple[str, str, int]]:
     """(scheme, host, port) of a URL, the default port filled in (http 80, https 443); None when it has no http(s)
     scheme or host, or a bad port."""

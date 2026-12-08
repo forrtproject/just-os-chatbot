@@ -21,6 +21,7 @@ from statistics import mean
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from just_os import questions
+from just_os.decisions import is_unigpt_model
 
 # A classifier "refuses" with these labels (classify_query: off_topic; router: neither)
 REFUSE_LABELS = {"off_topic", "neither"}
@@ -200,6 +201,8 @@ ANSWER_WHY = {
     "deepseek/deepseek-v4-flash": "Best rubric coverage; lower citation support than the top two on today's search.",
     "qwen/qwen3.7-flash": "Cheap and fast, but uniGPT does not offer it.",
     "qwen/qwen3.8-27b": "uniGPT's successor to Qwen 3.7: no better, 3x slower.",
+    "DeepSeek-V4-Flash": "The same model on uniGPT (3.34): same quality, p95 15 s against 44 s on OpenRouter.",
+    "Qwen3.8-27B": "The same model on uniGPT (3.34): no errors, p95 24 s, faster than on OpenRouter.",
     "mistralai/mistral-small-2603": "Mistral Small 4 on uniGPT: level with 3.2, lowest citation support of the "
                                     "uniGPT models.",
     "google/gemma-3-27b-it": "Retired on uniGPT; Gemma 4 replaces it.",
@@ -249,6 +252,7 @@ def answer_model_rows(runs: List[Dict]) -> Tuple[List[Dict], List[Dict]]:
         row = {**run, **setting(run, configs)}
         row["score"] = run.get("score") if run.get("score") is not None else score(run)
         row["uni_credits"] = unigpt_credits_per_1k(row)
+        row["provider"] = provider(row["answer_model"])
         row["why"] = (EMBEDDING_WHY["E10"] if row["setting"].startswith("Voyage")
                       else ANSWER_WHY.get(row["answer_model"], ""))
         # a newer run without a score (part of the questions, no rubric judge: an A/B run) must not hide a scored one
@@ -269,9 +273,21 @@ UNIGPT_API_MODELS = {"deepseek/deepseek-v4-flash", "qwen/qwen3.8-27b", "google/g
 def unigpt_credits_per_1k(run: Dict) -> Optional[float]:
     """uniGPT API credits for 1,000 questions at the run's mean input/output tokens; None when the API does not
     offer the model (GPT-6 Luna is web chat only there)."""
-    if run.get("answer_model", run.get("model", "")).split("@")[0] not in UNIGPT_API_MODELS or run.get("tok_in") is None:
+    model = run.get("answer_model", run.get("model", "")).split("@")[0]
+    if (model not in UNIGPT_API_MODELS and not is_unigpt_model(model)) or run.get("tok_in") is None:
         return None
     return round((run["tok_in"] * UNIGPT_API_RATE[0] + run["tok_out"] * UNIGPT_API_RATE[1]) / 1000, 2)
+
+
+def provider(model: str) -> str:
+    """Where a run's answer model ran: "uniGPT" (its own ids, decisions.UNIGPT_MODELS), "OpenScholar server" or "OpenRouter"
+    (with its pinned provider, e.g. "OpenRouter · groq")."""
+    if model.startswith("openscholar"):
+        return "OpenScholar server"
+    if is_unigpt_model(model):
+        return "uniGPT"
+    pin = model.partition("@")[2].split("/")[0]
+    return f"OpenRouter · {pin}" if pin else "OpenRouter"
 
 
 def uni_price(model: str) -> str:

@@ -27,7 +27,7 @@ from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
-from just_os.decisions import DECISION_ROUTERS, DEFAULT_BASE_URL, ROUTES, DecisionClient, origin
+from just_os.decisions import DECISION_ROUTERS, DEFAULT_BASE_URL, ROUTES, DecisionClient, is_unigpt_model, origin
 from just_os.forrt_lookup import ForrtLookup
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
@@ -1093,6 +1093,13 @@ class OpenAIClientManager:
             if config.get("OPENSCHOLAR_BASE_URL")
             else None
         )
+        # uniGPT's own model ids (decisions.UNIGPT_MODELS) on uniGPT with their own key, when BASE_URL is another host
+        unigpt_url = config.get("UNIGPT_BASE_URL")
+        self.unigpt_client = (
+            self._create_client(config["UNIGPT_API_KEY"], unigpt_url)
+            if config.get("UNIGPT_API_KEY") and unigpt_url and origin(unigpt_url) != origin(config["BASE_URL"])
+            else None
+        )
         # MAX_CONCURRENT_LLM_CALLS (0 = no limit): LLM calls of this process at once, across all requests
         # (uniGPT takes 4 parallel requests per key: 2 pods x 2)
         slots = int(config.get("MAX_CONCURRENT_LLM_CALLS") or 0)
@@ -1145,6 +1152,8 @@ class OpenAIClientManager:
     def _client_for(self, model: str) -> Optional[OpenAI]:
         if self.openscholar_client and model == self.config.get("OPENSCHOLAR_MODEL"):
             return self.openscholar_client
+        if getattr(self, "unigpt_client", None) and is_unigpt_model(model):  # test doubles built without __init__
+            return self.unigpt_client
         return self.client
 
     def _create_client(

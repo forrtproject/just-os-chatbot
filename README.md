@@ -90,6 +90,7 @@ The LLM provider is any OpenAI-compatible API, by default [OpenRouter](https://o
 | `DECISION_API_KEY` | key for the decision models (Jev, Clef) on OpenRouter's decisions API; set but empty: no key. Unset: `LLM_API_KEY` when `BASE_URL` has the same origin (scheme, host, port) as `DECISION_URL`, else `OPENROUTER_API_KEY` when `DECISION_URL` is on OpenRouter's origin, else no key. Needed when `BASE_URL` points elsewhere (`web-prod`: uniGPT), whose key is never sent to OpenRouter, and for any other `DECISION_URL` |
 
 | `OPENSCHOLAR_BASE_URL` + `OPENSCHOLAR_API_KEY` | self-hosted OpenScholar server; calls for `OPENSCHOLAR_MODEL` (`openscholar-8b`) go there, all other models stay on OpenRouter |
+| `UNIGPT_API_KEY` (+ `UNIGPT_BASE_URL`, default `https://gpt.uni-muenster.de/v1`) | while `BASE_URL` is elsewhere, calls for uniGPT's own model ids (`decisions.UNIGPT_MODELS`: `DeepSeek-V4-Flash`, `Qwen3.8-27B`, `gemma-4-31B-it`) go to uniGPT with this key, so uniGPT runs in the `/eval` top 10 can be picked in chat; without the key they are left out of the chat and arena lists. `/eval` marks each answer model's provider (uniGPT or OpenRouter) |
 
 To answer with OpenScholar, set `OPENSCHOLAR_BASE_URL`, `OPENSCHOLAR_API_KEY` and `CITATION_MODEL=openscholar-8b` in `.env` (see `.env.example`).
 

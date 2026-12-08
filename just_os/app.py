@@ -25,7 +25,7 @@ from just_os.database import redis_timeouts
 from just_os import article_list, criteria
 from just_os import eval_report
 from just_os.scores import SCALE as SCORE_SCALE, row as scores_row
-from just_os.decisions import ROUTERS
+from just_os.decisions import ROUTERS, is_unigpt_model, origin
 from just_os.extensions import flask_static_digest
 from just_os import messages as msg
 from just_os.references import normalize_doi
@@ -841,6 +841,11 @@ class FlaskApp:
         models = [m.strip() for m in self.config["ARENA_MODELS"].split(",") if m.strip()]
         if not self.config.get("OPENSCHOLAR_BASE_URL"):
             models = [m for m in models if m != self.config.get("OPENSCHOLAR_MODEL")]
+        # uniGPT's own model ids need its key, unless BASE_URL is uniGPT itself
+        unigpt = origin(self.config.get("UNIGPT_BASE_URL"))
+        on_unigpt = unigpt is not None and origin(self.config.get("BASE_URL")) == unigpt
+        if not self.config.get("UNIGPT_API_KEY") and not on_unigpt:
+            models = [m for m in models if not is_unigpt_model(m)]
         return models
 
     def _generate_arena_response(

@@ -132,7 +132,7 @@
                         <th>Mean s</th><th>p95 s</th><th>OpenRouter USD / 1k q</th><th>uniGPT credits / 1k q</th>{% if show_run %}<th>Run</th>{% endif %}<th>Why</th></tr></thead>
                     <tbody>
                         {% for r in rows %}
-                        <tr><td>{{ r.answer_model }}{% if r.answer_model == defaults.get("CITATION_MODEL") %} <span class="eval-default">default</span>{% endif %}
+                        <tr><td>{{ r.answer_model }} <span class="eval-flag">{{ r.provider }}</span>{% if r.answer_model == defaults.get("CITATION_MODEL") %} <span class="eval-default">default</span>{% endif %}
                                 {% if r.n < rows|map(attribute="n")|max %} <span class="eval-flag">{{ r.n }} questions</span>{% endif %}</td>
                             <td>{{ r.setting }}</td><td><b>{{ num(r.score) }}</b></td><td>{{ num(r.judge) }}</td><td>{{ num(r.rubric) }}</td>
                             <td>{{ r.errors }}</td><td>{{ r.mean_s }}</td><td>{{ r.p95_s }}</td>
@@ -147,6 +147,10 @@
             {% if answer_today %}
             <h3 class="eval-sub">On today's setting (bge-m3 · vector search, no re-ranker)</h3>
             {{ answer_table(answer_today, False) }}
+            <p class="eval-note">The grey tag says where the model ran: uniGPT (its own ids, such as <code>DeepSeek-V4-Flash</code>)
+                or OpenRouter (<code>deepseek/deepseek-v4-flash</code>). The 7 Dec runs (both uniGPT models and OpenRouter's
+                DeepSeek) used today's index, which finds the expected paper far more often (hit@7 0.76 against 0.53), so they
+                score above the 19 Nov runs; compare uniGPT with OpenRouter on DeepSeek, run the same day (evaluation.md 3.34).</p>
             {% else %}<p class="eval-empty">No answer-model run on today's setting yet.</p>{% endif %}
             {% if answer_other %}
             <details>

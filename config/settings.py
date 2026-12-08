@@ -48,6 +48,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "OPENSCHOLAR_MODEL": "openscholar-8b",
     # Seconds for one OpenScholar answer (the self-hosted CPU server needs minutes)
     "OPENSCHOLAR_TIMEOUT": 600,
+    # uniGPT Münster for its own model ids (decisions.UNIGPT_MODELS: DeepSeek-V4-Flash, Qwen3.8-27B) while BASE_URL is
+    # elsewhere: uniGPT runs that make the /eval top 10 can then be picked in chat next to the OpenRouter models.
+    # Off without a key; when BASE_URL is uniGPT itself (web-prod) every model goes there anyway
+    "UNIGPT_BASE_URL": "https://gpt.uni-muenster.de/v1",
+    "UNIGPT_API_KEY": os.getenv("UNIGPT_API_KEY"),
     # Multilingual; must match VECTOR_STORE. English-only option: BAAI/bge-small-en-v1.5
     # with data/processed/vs_latest_bge-small-en-v1.5
     "EMBEDDING_MODEL": "BAAI/bge-m3",
