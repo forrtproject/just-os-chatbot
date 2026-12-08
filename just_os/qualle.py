@@ -1787,7 +1787,7 @@ class Qualle:
     references = None  # just_os/reference_lookup.py, when REFERENCE_LOOKUP is on
 
     def __init__(
-        self, config: Dict[str, Any], chat_manager: ChatManager, embed_model, retriever, references=None
+        self, config: Dict[str, Any], chat_manager: ChatManager, embed_model, retriever, references=None, docs=None
     ):
         """
         Initialize the Qualle RAG service.
@@ -1797,6 +1797,7 @@ class Qualle:
             chat_manager: Chat manager instance
             embed_model: Embedding model
             retriever: Retriever component
+            docs: index.docstore.docs, read once at start-up by rag_service (read here when None)
         """
         self.config = config
         self.chat_manager = chat_manager
@@ -1817,19 +1818,22 @@ class Qualle:
 
         # Initialize document retriever
         self.document_retriever = DocumentRetriever(config, retriever)
+        index = getattr(getattr(retriever, "vector_retriever", retriever), "_index", None)
         try:  # the glossary entry of the found term in the question's language (limit_per_document)
-            index = getattr(retriever, "vector_retriever", retriever)._index
-            self.document_retriever.glossary_terms = glossary_entries(index.docstore.docs)
+            if docs is None:
+                docs = index.docstore.docs
+            self.document_retriever.glossary_terms = glossary_entries(docs)
         except Exception as e:  # no docstore (tests, other retrievers): keep the entry the search found
             logger.warning(f"Glossary terms not loaded ({e})")
+        if index is not None:  # here, not in the first question (it reads every chunk)
+            self.excluded_rows(index, docs)
 
         if config.get("CLUSTER_BOOST"):
             try:
-                vector_retriever = getattr(retriever, "vector_retriever", retriever)
                 self.document_retriever.cluster_boost = ClusterBoost(
-                    vector_retriever._index, embed_model, document_clusters(config.get("CLUSTERS_FILE")),
+                    index, embed_model, document_clusters(config.get("CLUSTERS_FILE")),
                     config["CLUSTER_BOOST"], config.get("CLUSTER_BOOST_MARGIN", 0.02),
-                    excluded=self.document_retriever.excluded)
+                    excluded=self.document_retriever.excluded, docs=docs)
             except Exception as e:  # no FAISS index or cluster list: search without the boost, never crash
                 logger.error(f"CLUSTER_BOOST is on but the cluster centroids could not be built ({e})")
 
@@ -1893,8 +1897,9 @@ class Qualle:
         trace.note(similarity={"paper": round(paper, 4), "page": round(page, 4)})
         return paper, page
 
-    def excluded_rows(self, index) -> set:
-        """FAISS rows of the documents whose text is another work (config/index_corrections.json), built once."""
+    def excluded_rows(self, index, docs=None) -> set:
+        """FAISS rows of the documents whose text is another work (config/index_corrections.json), built once
+        (at start-up; docs: index.docstore.docs when the caller already has it)."""
         cached = getattr(self, "_excluded_rows", None)
         if cached is not None:
             return cached
@@ -1902,7 +1907,8 @@ class Qualle:
         excluded = getattr(self.document_retriever, "excluded", ()) if getattr(self, "document_retriever", None) else ()
         if excluded:
             try:
-                docs = index.docstore.docs
+                if docs is None:
+                    docs = index.docstore.docs
                 for row, node_id in index.index_struct.nodes_dict.items():
                     node = docs.get(node_id)
                     if node is not None and document_key(plain_metadata(node.metadata)) in excluded:

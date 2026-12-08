@@ -91,7 +91,17 @@ def load_index(config: Dict[str, Any], embed_model):
     return load_index_from_storage(storage_context=storage_context, embed_model=embed_model)
 
 
-def create_retriever(config: Dict[str, Any], embed_model, index=None):
+def index_docs(index):
+    """All chunks of the index as {node_id: node}. llama-index rebuilds every node from the stored JSON on each
+    `docstore.docs` access (about a second and a few hundred MB for the full index), so start-up reads it once here
+    and hands the dict to everything that needs it; None without a docstore (test doubles)."""
+    try:
+        return index.docstore.docs
+    except AttributeError:
+        return None
+
+
+def create_retriever(config: Dict[str, Any], embed_model, index=None, docs=None):
     """
     Create and initialize the retriever component.
 
@@ -108,10 +118,12 @@ def create_retriever(config: Dict[str, Any], embed_model, index=None):
         # chunks of excluded documents (config/index_corrections.json) are fetched in addition and dropped before the
         # cut to top_k, so they never take a valid chunk's place
         excluded = excluded_documents(config.get("INDEX_CORRECTIONS_FILE"))
-        excluded_ids = excluded_node_ids(index.docstore.docs.values(), excluded) if excluded else frozenset()
-        retriever = index.as_retriever(similarity_top_k=top_k + len(excluded_ids))
         mode = config.get("SEARCH_MODE", "vector")
-        nodes = list(index.docstore.docs.values()) if mode != "vector" else []
+        if docs is None and (excluded or mode != "vector"):
+            docs = index.docstore.docs
+        excluded_ids = excluded_node_ids(docs.values(), excluded) if excluded else frozenset()
+        retriever = index.as_retriever(similarity_top_k=top_k + len(excluded_ids))
+        nodes = list(docs.values()) if mode != "vector" else []
         return search_retriever(mode, retriever, nodes, top_k, excluded_ids)
     except Exception as e:
         logger.error(f"Failed to initialize retriever: {str(e)}")
@@ -175,10 +187,11 @@ def _build_rag_service(config: Optional[Dict[str, Any]], chat_manager: Optional[
 
     # Initialize retriever
     index = load_index(config, embed_model)
-    retriever = create_retriever(config, embed_model, index)
+    docs = index_docs(index)  # read once; released when start-up ends
+    retriever = create_retriever(config, embed_model, index, docs)
     # Questions about one specific paper (by DOI, title or authors) are answered from it alone
     references = (ReferenceLookup.from_index(index, embed_model, config.get("PUB_YEARS_FILE"),
-                                             excluded_documents(config.get("INDEX_CORRECTIONS_FILE")))
+                                             excluded_documents(config.get("INDEX_CORRECTIONS_FILE")), docs=docs)
                   if config.get("REFERENCE_LOOKUP", True) else None)
 
-    return Qualle(config, chat_manager, embed_model, retriever, references)
+    return Qualle(config, chat_manager, embed_model, retriever, references, docs=docs)

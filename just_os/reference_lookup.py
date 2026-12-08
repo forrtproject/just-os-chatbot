@@ -210,7 +210,9 @@ class ReferenceLookup:
         self.papers, self._chunks, self._rows, self._faiss, self._embed = papers, chunks, rows, faiss_index, embed_model
 
     @classmethod
-    def from_index(cls, index, embed_model, pub_years_file: Optional[str] = None, excluded=()) -> "ReferenceLookup":
+    def from_index(cls, index, embed_model, pub_years_file: Optional[str] = None, excluded=(),
+                   docs=None) -> "ReferenceLookup":
+        """docs: index.docstore.docs when the caller already has it (rag_service reads it once at start-up)."""
         years = {}
         if pub_years_file:
             try:
@@ -222,7 +224,7 @@ class ReferenceLookup:
         row_of = {node_id: int(row) for row, node_id in index.index_struct.nodes_dict.items()}
         papers: Dict[str, Paper] = {}
         chunks: Dict[str, List] = {}
-        for node_id, node in index.docstore.docs.items():
+        for node_id, node in (index.docstore.docs if docs is None else docs).items():
             meta = plain_metadata(node.metadata)
             if meta.get("material_type") == GLOSSARY_TYPE or node_id not in row_of:
                 continue
