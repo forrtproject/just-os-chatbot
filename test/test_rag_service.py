@@ -131,7 +131,10 @@ def test_start_up_and_the_first_question_rebuild_the_docstore_nodes_once(tmp_pat
     from llama_index.core.storage.docstore.keyval_docstore import KVDocumentStore
     from llama_index.vector_stores.faiss import FaissVectorStore
 
+    import numpy as np
+
     from config.settings import get_config
+    from just_os.reference_lookup import match
     from just_os.references import GLOSSARY_TYPE
 
     embed = MockEmbedding(embed_dim=8)
@@ -145,7 +148,7 @@ def test_start_up_and_the_first_question_rebuild_the_docstore_nodes_once(tmp_pat
     corrections = tmp_path / "corrections.json"
     corrections.write_text(json.dumps({"exclude": {"10.1234/excluded": "another work"}}), encoding="utf-8")
     clusters = tmp_path / "clusters.csv"
-    clusters.write_text("title,doi,cluster\nPaper 1,10.1234/1,1\n", encoding="utf-8")
+    clusters.write_text("title,doi,clusters\nPaper 1,10.1234/1,Research Integrity\n", encoding="utf-8")
 
     reads = []
     original = KVDocumentStore.docs
@@ -165,6 +168,8 @@ def test_start_up_and_the_first_question_rebuild_the_docstore_nodes_once(tmp_pat
     assert len(reads) == 1
     assert rag.excluded_rows(None) == {0}  # built at start-up: FAISS row of the excluded document
     assert list(rag.document_retriever.glossary_terms) == ["preregistration"]
-    assert rag.document_retriever.cluster_boost is not None
-    rag.similarities("How do I replicate a study?")
+    assert np.linalg.norm(rag.document_retriever.cluster_boost.centroids, axis=1).max() > 0.99  # Paper 1's cluster
+    rag.similarities("How do I replicate a study?")  # topic check: nearest paper chunk, minus excluded rows
+    found, _ = match("What does 10.1234/1 show?", rag.references.papers)
+    assert [n.node.node_id for n in rag.references.chunks("q", found, 7)] == ["p1"]  # paper named by DOI
     assert len(reads) == 1  # the first question reads no node table

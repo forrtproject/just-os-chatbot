@@ -238,17 +238,18 @@ def test_from_a_real_index_the_chunks_are_read_from_the_docstore_with_their_fais
     import faiss
     from llama_index.core import StorageContext, VectorStoreIndex
     from llama_index.core.embeddings import MockEmbedding
-    from llama_index.core.schema import TextNode
+    from llama_index.core.schema import NodeRelationship, RelatedNodeInfo, TextNode
     from llama_index.vector_stores.faiss import FaissVectorStore
 
     embed = MockEmbedding(embed_dim=4)
+    source = {NodeRelationship.SOURCE: RelatedNodeInfo(node_id="fpp")}  # one paper, three chunks
     meta = {"title": "False-Positive Psychology", "doi": "10.1177/0956797611417632", "creators": "Joseph P. Simmons"}
-    nodes = [TextNode(id_=f"fpp{i}", text=f"FPP chunk {i}", metadata=meta) for i in range(3)]
+    nodes = [TextNode(id_=f"fpp{i}", text=f"FPP chunk {i}", metadata=meta, relationships=source) for i in range(3)]
     nodes.append(TextNode(id_="o", text="Other", metadata={"title": "Power failure", "doi": "10.1038/nrn3475"}))
     store = FaissVectorStore(faiss_index=faiss.IndexFlatL2(4))
     index = VectorStoreIndex(nodes, storage_context=StorageContext.from_defaults(vector_store=store), embed_model=embed)
     lookup = ReferenceLookup.from_index(index, embed)
-    assert all(isinstance(ids[0], str) for ids in lookup._chunks.values())  # no node objects held
+    assert len(lookup.papers) == 2 and lookup._chunks["fpp"] == ["fpp0", "fpp1", "fpp2"]  # ids, not node objects
     found, why = match("What does 10.1177/0956797611417632 show?", lookup.papers)
     got = lookup.chunks("q", found, 7, query_vector=np.array([0.5, 0.5, 0.5, 0.5]))
     assert why == "DOI" and sorted(n.node.node_id for n in got) == ["fpp0", "fpp1", "fpp2"]

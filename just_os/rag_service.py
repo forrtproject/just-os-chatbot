@@ -93,7 +93,8 @@ def load_index(config: Dict[str, Any], embed_model):
 
 def index_docs(index):
     """All chunks of the index as {node_id: node}. llama-index rebuilds every node from the stored JSON on each
-    `docstore.docs` access (about a second and a few hundred MB for the full index), so start-up reads it once here
+    `docstore.docs` access (estimated from a synthetic index: about a second and a few hundred MB at the full index's
+    166k chunks), so start-up reads it once here
     and hands the dict to everything that needs it; None without a docstore (test doubles)."""
     try:
         return index.docstore.docs
