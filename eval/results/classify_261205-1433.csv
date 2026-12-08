@@ -1,173 +1,173 @@
 model,id,gold,predicted,seconds,usd
-router: banded,pr01,open_science,open_science,11.7,0.0
-router: banded,pr02,open_science,open_science,0.96,0.0
-router: banded,pr03,open_science,open_science,2.07,6.8885e-05
-router: banded,pr04,open_science,open_science,0.95,6.8885e-05
-router: banded,pr05,open_science,open_science,0.41,0.0
-router: banded,pr06,open_science,open_science,0.41,0.0
-router: banded,pr07,open_science,open_science,0.71,6.8885e-05
-router: banded,oa01,open_science,open_science,1.1,5.686e-05
-router: banded,ds01,open_science,open_science,2.23,0.000109295
-router: banded,ds02,open_science,open_science,1.62,5.706e-05
-router: banded,oa02,open_science,open_science,0.71,0.0
-router: banded,ds03,open_science,open_science,1.03,6.951e-05
-router: banded,co01,open_science,open_science,1.33,6.9635e-05
-router: banded,qa01,open_science,open_science,1.28,6.976e-05
-router: banded,qa02,open_science,open_science,0.7,0.0
-router: banded,qa03,open_science,forrt,11.48,5.642e-05
-router: banded,qa04,open_science,open_science,0.82,4.5985e-05
-router: banded,qa05,open_science,open_science,1.47,0.00017832
-router: banded,qa06,open_science,open_science,0.56,0.0
-router: banded,qa07,open_science,open_science,0.6,0.0
-router: banded,qa08,open_science,open_science,0.81,6.926e-05
-router: banded,qa09,open_science,open_science,0.41,0.0
-router: banded,qa10,open_science,open_science,6.3,5.596e-05
-router: banded,qa11,open_science,open_science,0.8,0.0
-router: banded,off01,neither,open_science,2.04,5.696e-05
-router: banded,off02,neither,neither,0.89,4.661e-05
-router: banded,off03,neither,open_science,1.79,5.666e-05
-router: banded,off04,neither,neither,1.34,5.666e-05
-router: banded,off05,neither,open_science,0.51,0.0
-router: banded,off06,neither,neither,0.3,0.0
-router: banded,off07,neither,neither,0.31,0.0
-router: banded,off08,neither,neither,0.42,0.0
-router: banded,off09,neither,neither,0.28,0.0
-router: banded,off10,neither,neither,0.31,0.0
-router: banded,off11,neither,neither,0.48,0.0
-router: banded,off12,neither,neither,0.37,0.0
-router: banded,off13,neither,neither,0.43,0.0
-router: banded,off14,neither,neither,0.48,0.0
-router: banded,off15,neither,neither,0.37,0.0
-router: banded,off16,neither,open_science,1.1,5.656e-05
-router: banded,off17,neither,open_science,1.03,6.951e-05
-router: banded,ml01,open_science,open_science,0.86,5.646e-05
-router: banded,ml02,open_science,open_science,0.79,0.000108895
-router: banded,ml03,open_science,open_science,1.66,5.646e-05
-router: banded,ml04,open_science,open_science,1.16,5.656e-05
-router: banded,ml05,neither,neither,0.6,0.0
-router: banded,ml06,open_science,open_science,1.17,5.656e-05
-router: banded,ml07,neither,neither,1.13,5.726e-05
-router: banded,ml08,open_science,open_science,1.63,5.766e-05
-router: banded,ml09,neither,neither,2.67,5.746e-05
-router: banded,ml10,open_science,open_science,1.15,0.000110695
-router: banded,ml11,neither,neither,1.13,4.811e-05
-router: banded,ml12,open_science,open_science,1.0,5.806e-05
-router: banded,ml13,neither,neither,1.29,5.866e-05
-router: banded,old17,open_science,open_science,0.67,0.0
-router: banded,old31,neither,open_science,0.77,5.626e-05
-router: banded,old33,neither,open_science,0.43,0.0
-router: banded,old34,neither,neither,1.05,5.786e-05
-router: banded,old36,neither,open_science,0.86,6.7685e-05
-router: banded,old37,neither,neither,2.42,6.852e-05
-router: banded,old38,neither,open_science,2.1,0.000110695
-router: banded,new08,open_science,open_science,0.88,6.876e-05
-router: banded,new07,open_science,open_science,0.69,6.9135e-05
-router: banded,new04,open_science,open_science,0.83,4.636e-05
-router: banded,new05,open_science,open_science,0.92,4.811e-05
-router: banded,new09,open_science,open_science,0.79,5.586e-05
-router: banded,new10,open_science,open_science,0.94,5.666e-05
-router: banded,new11,open_science,open_science,1.43,5.786e-05
-router: banded,new12,open_science,open_science,1.13,5.616e-05
-router: banded,new13,both,both,0.8,6.856e-05
-router: banded,new14,open_science,open_science,1.13,0.00017662
-router: banded,new17,open_science,open_science,0.7,0.0
-router: banded,new18,forrt,both,1.05,6.9425e-05
-router: banded,new19,open_science,open_science,1.18,7.08e-05
-router: banded,new20,open_science,open_science,0.97,5.686e-05
-router: banded,new21,open_science,open_science,0.74,0.0
-router: banded,new22,both,both,0.95,0.000108425
-router: banded,new23,open_science,open_science,0.68,0.0
-router: banded,new25,open_science,open_science,1.23,7.522e-05
-router: banded,new27,open_science,open_science,0.76,0.0
-router: banded,new30,open_science,open_science,0.45,0.0
-router: banded,new31,both,both,0.95,6.9225e-05
-router: banded,new32,open_science,open_science,1.42,5.726e-05
-router: banded,new33,forrt,forrt,1.31,5.672e-05
-router: banded,new34,open_science,open_science,1.55,5.696e-05
-router: banded,new35,open_science,open_science,1.02,0.0
-router: banded,new36,open_science,open_science,0.6,0.0
-router: banded,new37,open_science,both,0.88,6.9955e-05
-router: banded,new38,open_science,open_science,0.59,0.0
-router: banded,new39,open_science,open_science,1.25,5.746e-05
-router: banded,new40,both,open_science,0.39,0.0
-router: banded,new41,both,both,2.09,7.0825e-05
-router: banded,new42,both,open_science,0.56,0.0
-router: banded,new43,open_science,open_science,1.35,5.826e-05
-router: banded,new44,open_science,open_science,0.71,0.0
-router: banded,new45,open_science,neither,0.77,0.0
-router: banded,new46,both,both,1.5,7.058e-05
-router: banded,new47,open_science,open_science,1.24,5.606e-05
-router: banded,new48,open_science,open_science,1.28,5.606e-05
-router: banded,new49,open_science,open_science,1.28,5.596e-05
-router: banded,new50,open_science,open_science,0.95,4.686e-05
-router: banded,new51,open_science,open_science,0.49,0.0
-router: banded,new52,open_science,open_science,0.41,0.0
-router: banded,new53,open_science,open_science,0.29,0.0
-router: banded,new54,open_science,open_science,1.21,5.696e-05
-router: banded,new55,open_science,open_science,1.1,4.686e-05
-router: banded,new56,open_science,open_science,1.0,6.842e-05
-router: banded,new57,open_science,open_science,0.74,4.5985e-05
-router: banded,new58,open_science,open_science,1.44,5.696e-05
-router: banded,new59,open_science,open_science,1.13,5.646e-05
-router: banded,new60,open_science,open_science,1.02,7.012e-05
-router: banded,new61,open_science,open_science,0.4,0.0
-router: banded,new62,open_science,open_science,0.34,0.0
-router: banded,new63,open_science,open_science,0.5,0.0
-router: banded,new64,open_science,open_science,0.87,4.6985e-05
-router: banded,new65,open_science,open_science,0.53,0.0
-router: banded,new66,open_science,open_science,1.01,6.978e-05
-router: banded,gl01,open_science,open_science,0.64,0.0
-router: banded,gl02,open_science,open_science,0.55,0.0
-router: banded,gl03,open_science,open_science,0.46,0.0
-router: banded,gl04,open_science,open_science,0.63,0.0
-router: banded,gl05,open_science,open_science,1.29,5.716e-05
-router: banded,gl06,open_science,open_science,0.62,0.0
-router: banded,gl07,open_science,open_science,0.44,0.0
-router: banded,gl08,open_science,open_science,0.42,0.0
-router: banded,gl10,open_science,open_science,0.37,0.0
-router: banded,gl11,open_science,open_science,0.47,0.0
-router: banded,gl12,open_science,open_science,0.93,0.0
-router: banded,gl13,open_science,open_science,0.57,0.0
-router: banded,gl14,open_science,open_science,0.38,0.0
-router: banded,gl15,open_science,open_science,0.7,0.0
-router: banded,gl17,open_science,open_science,0.56,0.0
-router: banded,gl18,open_science,open_science,0.41,0.0
-router: banded,gl19,open_science,open_science,0.64,0.0
-router: banded,gl20,open_science,open_science,0.58,0.0
-router: banded,gl21,open_science,open_science,0.55,0.0
-router: banded,gl22,open_science,open_science,0.8,0.0
-router: banded,gl23,open_science,open_science,1.61,5.746e-05
-router: banded,gl24,open_science,open_science,0.7,0.0
-router: banded,gl25,open_science,open_science,0.39,0.0
-router: banded,o01,forrt,forrt,0.86,5.592e-05
-router: banded,o02,forrt,forrt,1.39,5.582e-05
-router: banded,o03,forrt,forrt,0.79,6.8545e-05
-router: banded,o04,forrt,forrt,1.63,5.592e-05
-router: banded,o05,forrt,forrt,0.96,4.6145e-05
-router: banded,o06,forrt,forrt,1.17,5.642e-05
-router: banded,o07,forrt,forrt,0.78,5.562e-05
-router: banded,o08,forrt,forrt,1.07,5.682e-05
-router: banded,o09,forrt,forrt,1.26,0.00010776
-router: banded,o10,forrt,forrt,0.93,4.6145e-05
-router: banded,p01,forrt,forrt,1.28,5.552e-05
-router: banded,p02,forrt,forrt,0.92,5.652e-05
-router: banded,p03,forrt,both,0.81,6.858e-05
-router: banded,p04,forrt,open_science,0.8,6.9895e-05
-router: banded,p05,forrt,both,1.18,5.588e-05
-router: banded,p06,forrt,both,0.96,5.568e-05
-router: banded,p07,forrt,forrt,2.55,6.976e-05
-router: banded,p08,forrt,forrt,1.12,6.9e-05
-router: banded,p09,forrt,forrt,0.99,5.612e-05
-router: banded,p10,forrt,forrt,0.98,6.892e-05
-router: banded,t01,forrt,forrt,0.9,5.572e-05
-router: banded,t02,forrt,forrt,4.35,5.622e-05
-router: banded,t03,forrt,forrt,1.44,5.562e-05
-router: banded,t04,forrt,forrt,1.07,5.562e-05
-router: banded,g01,forrt,open_science,0.92,6.851e-05
-router: banded,g02,forrt,open_science,0.88,6.8635e-05
-router: banded,g03,forrt,forrt,1.15,5.602e-05
-router: banded,g04,forrt,forrt,0.98,5.602e-05
-router: banded,m01,forrt,forrt,1.05,6.976e-05
-router: banded,m02,forrt,forrt,0.74,4.577e-05
-router: banded,p11,forrt,forrt,1.34,5.562e-05
-router: banded,p12,forrt,forrt,1.52,5.672e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",pr01,open_science,open_science,11.7,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",pr02,open_science,open_science,0.96,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",pr03,open_science,open_science,2.07,6.8885e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",pr04,open_science,open_science,0.95,6.8885e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",pr05,open_science,open_science,0.41,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",pr06,open_science,open_science,0.41,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",pr07,open_science,open_science,0.71,6.8885e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",oa01,open_science,open_science,1.1,5.686e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",ds01,open_science,open_science,2.23,0.000109295
+"router: banded, middle llm (google/gemma-4-31b-it)",ds02,open_science,open_science,1.62,5.706e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",oa02,open_science,open_science,0.71,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",ds03,open_science,open_science,1.03,6.951e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",co01,open_science,open_science,1.33,6.9635e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",qa01,open_science,open_science,1.28,6.976e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",qa02,open_science,open_science,0.7,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",qa03,open_science,forrt,11.48,5.642e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",qa04,open_science,open_science,0.82,4.5985e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",qa05,open_science,open_science,1.47,0.00017832
+"router: banded, middle llm (google/gemma-4-31b-it)",qa06,open_science,open_science,0.56,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",qa07,open_science,open_science,0.6,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",qa08,open_science,open_science,0.81,6.926e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",qa09,open_science,open_science,0.41,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",qa10,open_science,open_science,6.3,5.596e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",qa11,open_science,open_science,0.8,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off01,neither,open_science,2.04,5.696e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",off02,neither,neither,0.89,4.661e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",off03,neither,open_science,1.79,5.666e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",off04,neither,neither,1.34,5.666e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",off05,neither,open_science,0.51,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off06,neither,neither,0.3,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off07,neither,neither,0.31,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off08,neither,neither,0.42,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off09,neither,neither,0.28,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off10,neither,neither,0.31,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off11,neither,neither,0.48,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off12,neither,neither,0.37,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off13,neither,neither,0.43,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off14,neither,neither,0.48,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off15,neither,neither,0.37,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",off16,neither,open_science,1.1,5.656e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",off17,neither,open_science,1.03,6.951e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",ml01,open_science,open_science,0.86,5.646e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",ml02,open_science,open_science,0.79,0.000108895
+"router: banded, middle llm (google/gemma-4-31b-it)",ml03,open_science,open_science,1.66,5.646e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",ml04,open_science,open_science,1.16,5.656e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",ml05,neither,neither,0.6,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",ml06,open_science,open_science,1.17,5.656e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",ml07,neither,neither,1.13,5.726e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",ml08,open_science,open_science,1.63,5.766e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",ml09,neither,neither,2.67,5.746e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",ml10,open_science,open_science,1.15,0.000110695
+"router: banded, middle llm (google/gemma-4-31b-it)",ml11,neither,neither,1.13,4.811e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",ml12,open_science,open_science,1.0,5.806e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",ml13,neither,neither,1.29,5.866e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",old17,open_science,open_science,0.67,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",old31,neither,open_science,0.77,5.626e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",old33,neither,open_science,0.43,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",old34,neither,neither,1.05,5.786e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",old36,neither,open_science,0.86,6.7685e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",old37,neither,neither,2.42,6.852e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",old38,neither,open_science,2.1,0.000110695
+"router: banded, middle llm (google/gemma-4-31b-it)",new08,open_science,open_science,0.88,6.876e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new07,open_science,open_science,0.69,6.9135e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new04,open_science,open_science,0.83,4.636e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new05,open_science,open_science,0.92,4.811e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new09,open_science,open_science,0.79,5.586e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new10,open_science,open_science,0.94,5.666e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new11,open_science,open_science,1.43,5.786e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new12,open_science,open_science,1.13,5.616e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new13,both,both,0.8,6.856e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new14,open_science,open_science,1.13,0.00017662
+"router: banded, middle llm (google/gemma-4-31b-it)",new17,open_science,open_science,0.7,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new18,forrt,both,1.05,6.9425e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new19,open_science,open_science,1.18,7.08e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new20,open_science,open_science,0.97,5.686e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new21,open_science,open_science,0.74,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new22,both,both,0.95,0.000108425
+"router: banded, middle llm (google/gemma-4-31b-it)",new23,open_science,open_science,0.68,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new25,open_science,open_science,1.23,7.522e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new27,open_science,open_science,0.76,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new30,open_science,open_science,0.45,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new31,both,both,0.95,6.9225e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new32,open_science,open_science,1.42,5.726e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new33,forrt,forrt,1.31,5.672e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new34,open_science,open_science,1.55,5.696e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new35,open_science,open_science,1.02,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new36,open_science,open_science,0.6,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new37,open_science,both,0.88,6.9955e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new38,open_science,open_science,0.59,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new39,open_science,open_science,1.25,5.746e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new40,both,open_science,0.39,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new41,both,both,2.09,7.0825e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new42,both,open_science,0.56,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new43,open_science,open_science,1.35,5.826e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new44,open_science,open_science,0.71,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new45,open_science,neither,0.77,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new46,both,both,1.5,7.058e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new47,open_science,open_science,1.24,5.606e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new48,open_science,open_science,1.28,5.606e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new49,open_science,open_science,1.28,5.596e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new50,open_science,open_science,0.95,4.686e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new51,open_science,open_science,0.49,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new52,open_science,open_science,0.41,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new53,open_science,open_science,0.29,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new54,open_science,open_science,1.21,5.696e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new55,open_science,open_science,1.1,4.686e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new56,open_science,open_science,1.0,6.842e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new57,open_science,open_science,0.74,4.5985e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new58,open_science,open_science,1.44,5.696e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new59,open_science,open_science,1.13,5.646e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new60,open_science,open_science,1.02,7.012e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new61,open_science,open_science,0.4,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new62,open_science,open_science,0.34,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new63,open_science,open_science,0.5,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new64,open_science,open_science,0.87,4.6985e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",new65,open_science,open_science,0.53,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",new66,open_science,open_science,1.01,6.978e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",gl01,open_science,open_science,0.64,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl02,open_science,open_science,0.55,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl03,open_science,open_science,0.46,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl04,open_science,open_science,0.63,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl05,open_science,open_science,1.29,5.716e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",gl06,open_science,open_science,0.62,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl07,open_science,open_science,0.44,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl08,open_science,open_science,0.42,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl10,open_science,open_science,0.37,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl11,open_science,open_science,0.47,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl12,open_science,open_science,0.93,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl13,open_science,open_science,0.57,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl14,open_science,open_science,0.38,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl15,open_science,open_science,0.7,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl17,open_science,open_science,0.56,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl18,open_science,open_science,0.41,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl19,open_science,open_science,0.64,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl20,open_science,open_science,0.58,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl21,open_science,open_science,0.55,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl22,open_science,open_science,0.8,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl23,open_science,open_science,1.61,5.746e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",gl24,open_science,open_science,0.7,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",gl25,open_science,open_science,0.39,0.0
+"router: banded, middle llm (google/gemma-4-31b-it)",o01,forrt,forrt,0.86,5.592e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",o02,forrt,forrt,1.39,5.582e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",o03,forrt,forrt,0.79,6.8545e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",o04,forrt,forrt,1.63,5.592e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",o05,forrt,forrt,0.96,4.6145e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",o06,forrt,forrt,1.17,5.642e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",o07,forrt,forrt,0.78,5.562e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",o08,forrt,forrt,1.07,5.682e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",o09,forrt,forrt,1.26,0.00010776
+"router: banded, middle llm (google/gemma-4-31b-it)",o10,forrt,forrt,0.93,4.6145e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p01,forrt,forrt,1.28,5.552e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p02,forrt,forrt,0.92,5.652e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p03,forrt,both,0.81,6.858e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p04,forrt,open_science,0.8,6.9895e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p05,forrt,both,1.18,5.588e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p06,forrt,both,0.96,5.568e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p07,forrt,forrt,2.55,6.976e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p08,forrt,forrt,1.12,6.9e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p09,forrt,forrt,0.99,5.612e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p10,forrt,forrt,0.98,6.892e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",t01,forrt,forrt,0.9,5.572e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",t02,forrt,forrt,4.35,5.622e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",t03,forrt,forrt,1.44,5.562e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",t04,forrt,forrt,1.07,5.562e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",g01,forrt,open_science,0.92,6.851e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",g02,forrt,open_science,0.88,6.8635e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",g03,forrt,forrt,1.15,5.602e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",g04,forrt,forrt,0.98,5.602e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",m01,forrt,forrt,1.05,6.976e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",m02,forrt,forrt,0.74,4.577e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p11,forrt,forrt,1.34,5.562e-05
+"router: banded, middle llm (google/gemma-4-31b-it)",p12,forrt,forrt,1.52,5.672e-05

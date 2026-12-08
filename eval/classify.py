@@ -24,7 +24,7 @@ from pathlib import Path
 from statistics import mean
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from config.settings import get_config  # noqa: E402
+from config.settings import DEFAULT_CONFIG, get_config  # noqa: E402
 from just_os.eval_report import REFUSE_LABELS, TASK  # noqa: E402
 from just_os import questions as bank  # noqa: E402
 from just_os.qualle import OpenAIClientManager, QueryProcessor  # noqa: E402
@@ -172,8 +172,13 @@ def main():
     print("|---|---|---|---|---|---|---|---|---|")
     for name in [r.strip() for r in (args.routers or "").split(",") if r.strip()]:
         results = run_router(name, questions)
-        print(summarize(f"router: {name}", results), flush=True)
-        writer.writerows([f"router: {name}", q.get("id", ""), _format_gold(g), p or "", round(s, 2), c]
+        label = f"router: {name}"
+        middle = _qualle.config.get("BAND_MIDDLE_ROUTER")
+        if name == "banded" and middle != DEFAULT_CONFIG["BAND_MIDDLE_ROUTER"]:
+            # another middle band is another topic check: its own /eval row, never taken for the default "banded"
+            label += f", middle {middle}" + (f" ({_qualle.config['GENERAL_MODEL']})" if middle == "llm" else "")
+        print(summarize(label, results), flush=True)
+        writer.writerows([label, q.get("id", ""), _format_gold(g), p or "", round(s, 2), c]
                          for q, (g, p, s, c) in zip(questions, results))
         f.flush()
     for model in [m.strip() for m in (args.models or "").split(",") if m.strip()]:
