@@ -260,9 +260,11 @@ def lookup():
                     TextNode(text=PROSE, metadata={"title": "prose of p"}),
                     TextNode(text="A short card.", metadata={"title": "card", "material_type": "FORRT abstract card: Article"})],
               "refs": [TextNode(text=REFERENCE_LIST, metadata={"title": "all refs"})]}
+    nodes = {node.node_id: node for ns in chunks.values() for node in ns}
+    docstore = SimpleNamespace(get_nodes=lambda ids: [nodes[i] for i in ids])
     vectors = np.array([[1, 0], [0.6, 0.8], [0, 1], [1, 0]], dtype=np.float32)
-    return ReferenceLookup(papers, chunks, {"p": [0, 1, 2], "refs": [3]}, FakeFaiss(vectors),
-                           SimpleNamespace(get_query_embedding=lambda q: [1.0, 0.0])), papers
+    return ReferenceLookup(papers, {k: [n.node_id for n in ns] for k, ns in chunks.items()}, {"p": [0, 1, 2], "refs": [3]},
+                           FakeFaiss(vectors), SimpleNamespace(get_query_embedding=lambda q: [1.0, 0.0]), docstore), papers
 
 
 def test_paper_lookup_skips_reference_lists_unless_a_paper_has_nothing_else():

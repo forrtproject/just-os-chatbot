@@ -124,11 +124,12 @@ class FakeFaiss:
 def test_chunks_round_robin_across_matched_papers_and_closest_first():
     from llama_index.core.schema import TextNode
 
-    chunks = {k: [TextNode(text=t, metadata={"title": t}) for t in titles]
-              for k, titles in {"fpp": ["FPP 1", "FPP 2", "FPP 3"], "other": ["Other 1", "Other 2"]}.items()}
+    titles = {"fpp": ["FPP 1", "FPP 2", "FPP 3"], "other": ["Other 1", "Other 2"]}
+    nodes = {t: TextNode(id_=t, text=t, metadata={"title": t}) for ts in titles.values() for t in ts}
+    docstore = SimpleNamespace(get_nodes=lambda ids: [nodes[i] for i in ids])  # chunks are read per matched question
     vectors = np.array([[1, 0], [0.6, 0.8], [0, 1], [0.1, 0.99], [0.5, 0.5]], dtype=np.float32)
-    lookup = ReferenceLookup(PAPERS, chunks, {"fpp": [0, 1, 2], "other": [3, 4]}, FakeFaiss(vectors),
-                             SimpleNamespace(get_query_embedding=lambda q: [0.0, 1.0]))
+    lookup = ReferenceLookup(PAPERS, titles, {"fpp": [0, 1, 2], "other": [3, 4]}, FakeFaiss(vectors),
+                             SimpleNamespace(get_query_embedding=lambda q: [0.0, 1.0]), docstore)
     got = lookup.chunks("question", [PAPERS[0]], 7)
     assert [n.node.metadata["title"] for n in got] == ["FPP 3", "FPP 2", "FPP 1"]  # single paper: closest first
     assert round(1 - got[0].score / 2, 3) == 1.0
@@ -230,3 +231,26 @@ def test_boost_respects_max_chunks_when_primary_fills_cap():
     list(q.get_response("What did Simmons and Nelson show?", "chat"))
     prompt = q.response_generator.client_manager.calls[0]["messages"][-1]["content"]
     assert "fpp 3" in prompt and "extra 1" not in prompt
+
+
+def test_from_a_real_index_the_chunks_are_read_from_the_docstore_with_their_faiss_scores():
+    """ReferenceLookup keeps node ids, not nodes: a matched paper's chunks come from the docstore, scored by FAISS."""
+    import faiss
+    from llama_index.core import StorageContext, VectorStoreIndex
+    from llama_index.core.embeddings import MockEmbedding
+    from llama_index.core.schema import TextNode
+    from llama_index.vector_stores.faiss import FaissVectorStore
+
+    embed = MockEmbedding(embed_dim=4)
+    meta = {"title": "False-Positive Psychology", "doi": "10.1177/0956797611417632", "creators": "Joseph P. Simmons"}
+    nodes = [TextNode(id_=f"fpp{i}", text=f"FPP chunk {i}", metadata=meta) for i in range(3)]
+    nodes.append(TextNode(id_="o", text="Other", metadata={"title": "Power failure", "doi": "10.1038/nrn3475"}))
+    store = FaissVectorStore(faiss_index=faiss.IndexFlatL2(4))
+    index = VectorStoreIndex(nodes, storage_context=StorageContext.from_defaults(vector_store=store), embed_model=embed)
+    lookup = ReferenceLookup.from_index(index, embed)
+    assert all(isinstance(ids[0], str) for ids in lookup._chunks.values())  # no node objects held
+    found, why = match("What does 10.1177/0956797611417632 show?", lookup.papers)
+    got = lookup.chunks("q", found, 7, query_vector=np.array([0.5, 0.5, 0.5, 0.5]))
+    assert why == "DOI" and sorted(n.node.node_id for n in got) == ["fpp0", "fpp1", "fpp2"]
+    assert {n.node.text for n in got} == {"FPP chunk 0", "FPP chunk 1", "FPP chunk 2"}
+    assert all(abs(n.score) < 1e-5 for n in got)  # MockEmbedding: constant vectors, so cosine 1 → L2 distance 0

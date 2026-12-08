@@ -203,11 +203,14 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
 
 
 class ReferenceLookup:
-    """The papers of the index (not the glossary entries), their chunks, and where the chunks' vectors are in FAISS
-    (rows only: the vectors are read per matched question, so the index is not held twice in memory)."""
+    """The papers of the index (not the glossary entries), their chunks' node ids, and where the chunks' vectors are
+    in FAISS. Ids and rows only: a matched paper's nodes are read from the docstore and its vectors from FAISS per
+    question, so neither the chunks nor the vectors are held twice in memory."""
 
-    def __init__(self, papers: List[Paper], chunks: Dict[str, List], rows: Dict[str, List[int]], faiss_index, embed_model):
+    def __init__(self, papers: List[Paper], chunks: Dict[str, List[str]], rows: Dict[str, List[int]], faiss_index,
+                 embed_model, docstore):
         self.papers, self._chunks, self._rows, self._faiss, self._embed = papers, chunks, rows, faiss_index, embed_model
+        self._docstore = docstore
 
     @classmethod
     def from_index(cls, index, embed_model, pub_years_file: Optional[str] = None, excluded=(),
@@ -238,9 +241,9 @@ class ReferenceLookup:
                 papers[key] = Paper(key, title, doi, str(years.get(doi, "")), names=name_words(creators),
                                     authors=authors(creators), title_words=words(title) - STOP,
                                     short_title=short_title(title), orgs=org_phrases(creators))
-            chunks.setdefault(key, []).append(node)
-        rows = {key: [row_of[n.node_id] for n in nodes] for key, nodes in chunks.items()}
-        return cls(list(papers.values()), chunks, rows, faiss_index, embed_model)
+            chunks.setdefault(key, []).append(node_id)
+        rows = {key: [row_of[node_id] for node_id in ids] for key, ids in chunks.items()}
+        return cls(list(papers.values()), chunks, rows, faiss_index, embed_model, index.docstore)
 
     def match(self, *questions: str) -> Tuple[List[Paper], str]:
         """The first question (as typed, then the rewrite) that names papers."""
@@ -267,7 +270,7 @@ class ReferenceLookup:
         for p in found:
             vectors = np.stack([self._faiss.reconstruct(row) for row in self._rows[p.key]])
             cosine = vectors @ q / np.maximum(np.linalg.norm(vectors, axis=1), 1e-9)
-            pairs = [(float(c), node) for c, node in zip(cosine, self._chunks[p.key])]
+            pairs = [(float(c), node) for c, node in zip(cosine, self._docstore.get_nodes(self._chunks[p.key]))]
             if skip_reference_chunks:
                 kept = [(c, node) for c, node in pairs if not reference_chunk(node)]
                 if kept:  # a paper whose every chunk looks like a reference list keeps them all
