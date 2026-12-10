@@ -12,8 +12,6 @@ on:
         type: choice
         options: [status, start, stop]
         default: status
-  schedule:
-    - cron: "0 22 * * *"  # stop every night at 22:00 UTC, in case it was left running
 
 # One run at a time: two starts would rent two GPUs
 concurrency:
