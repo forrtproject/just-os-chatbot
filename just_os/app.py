@@ -569,7 +569,7 @@ class FlaskApp:
 
         @self.app.route("/eval")
         def eval_page():
-            """Eval results per model: answer runs, classifiers, embeddings, arena ratings."""
+            """What the bot uses and why (one row per setting), then every result behind it, folded."""
             folder = self.config.get("EVAL_RESULTS_DIR", "eval/results")
             arena = []
             if self.config["ARENA_ENABLED"]:
@@ -588,11 +588,18 @@ class FlaskApp:
                                              r["config"].startswith("search-") == search], score)
 
             answer_today, answer_other = eval_report.answer_model_rows(runs)
+            pair_choice = eval_report.best_pair(eval_report.pair_results(folder), answer_today)
+            defaults = eval_report.best_defaults(folder, ROUTERS)
+            classifier_models = eval_report.by_model(classifiers, "accuracy")
+            embeddings = eval_report.embedding_runs(folder)
+            chunking = eval_report.chunking_runs(folder)
             return render_template(
                 "eval.html",
                 answer_today=answer_today,
                 answer_other=answer_other,
-                pair_choice=eval_report.best_pair(eval_report.pair_results(folder), answer_today),
+                decisions=eval_report.decisions(self.config, defaults, ROUTERS, answer_today, pair_choice,
+                                                classifier_models, embeddings, chunking),
+                pair_choice=pair_choice,
                 pair_margins={"correct": eval_report.PAIR_CORRECT_MARGIN, "score": eval_report.PAIR_SCORE_MARGIN,
                               "p95": eval_report.PAIR_P95_TARGET},
                 pairs=eval_report.pair_results(folder),
@@ -600,15 +607,16 @@ class FlaskApp:
                                                      self.config.get("ANSWERS_DIR", "data/answers")),
                 answer_models=group("full pipeline", False, "correct"),
                 papers_models=sorted(group("papers", False, "judge"), key=lambda r: -(r["score"] or -1)),
-                defaults=eval_report.best_defaults(folder, ROUTERS),
+                defaults=defaults,
                 questions=eval_report.question_spread(os.path.dirname(os.path.abspath(folder))),
                 routers=ROUTERS,
                 forrt_models={r["model"]: r for r in group("FORRT pages", False, "hit")},
                 search_configs=group("papers", True, "hit"),
-                classifier_models=eval_report.by_model(classifiers, "accuracy"),
+                classifier_models=classifier_models,
                 runs=runs,
                 classifiers=classifiers,
-                embeddings=eval_report.embedding_runs(folder),
+                embeddings=embeddings,
+                chunking=chunking,
                 arena=arena,
                 criteria=ARENA_CRITERIA,
                 scale=criteria.SCALE_LABELS,

@@ -6,6 +6,7 @@
     pairs_<YYMMDD-HHMM>.csv         eval/pairs.py: one row per topic check x answer model
     classify_<YYMMDD-HHMM>.csv      eval/classify.py: model, id, gold, predicted, seconds, usd (gold decline_task: scored apart)
     embeddings_<YYMMDD>.csv         eval/compare_embeddings.py: one row per model and language
+    chunking_<YYMMDD-HHMM>.csv      eval/compare_chunking.py: one row per index, question set, k and question
 
 A missing folder or file gives empty tables (the production image has no eval/ folder).
 
@@ -18,7 +19,7 @@ import re
 from collections import Counter
 from pathlib import Path
 from statistics import mean
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from just_os import questions
 from just_os.decisions import is_unigpt_model
@@ -315,6 +316,181 @@ def embedding_runs(folder: str) -> List[Dict]:
          "multilingual": EMBEDDING_INFO.get(r["model"], (None, None))[0],
          "usd_per_1m": EMBEDDING_INFO.get(r["model"], (None, None))[1]}
         for r in rows if r["lang"] == "all"), key=lambda r: -r["hit5"])
+
+
+# Index folder in chunking_*.csv -> (how it was built, chunks, GB on disk, build time, USD) (docs/evaluation.md 3.33-3.37).
+# Chunk size and overlap come from the name: vs_chunk<size>[_o<overlap>][_openrouter]_<date>; no _o = overlap 200.
+INDEX_INFO = {
+    "vs_latest_bge-m3_glossary": ("CPU, Docker", 166449, 1.47, "not timed", 0),
+    "vs_chunk512_261206": ("CPU, Docker", 77328, 0.70, "9.5 h", 0),
+    "vs_chunk350_o0_261209": ("laptop GPU", 76354, 0.64, "49 min", 0),
+    "vs_chunk350_o10_261209": ("laptop GPU", 76605, 0.64, "51 min", 0),
+    "vs_chunk350_o50_261209": ("laptop GPU", 83855, 0.71, "56 min", 0),
+    "vs_chunk350_o70_261210": ("laptop GPU", 89345, 0.75, "57 min", 0),
+    "vs_chunk350_o100_261210": ("laptop GPU", 99521, 0.84, "63 min", 0),
+    "vs_chunk300_o200_261210": ("laptop GPU", 255379, 2.1, "2.2 h", 0),
+    "vs_chunk400_o200_261209": ("laptop GPU", 124083, 1.1, "2.0 h", 0),
+    "vs_chunk450_o200_261210": ("laptop GPU", 96106, 0.85, "1.3 h", 0),
+    "vs_chunk350_o200_261210": ("laptop GPU", 166464, 1.4, "1.8 h", 0),
+    "vs_chunk350_o200_openrouter_261210": ("OpenRouter baai/bge-m3", 166464, 1.4, "49 min", 0.55),
+}
+LIVE_INDEX = "vs_latest_bge-m3_glossary"
+
+
+def chunking_runs(folder: str, k: int = 7) -> List[Dict]:
+    """One row per index of the chunking_*.csv files (the newest file that has it): chunk size, overlap, how it was
+    built, and hit@k / MRR / characters to the model on the main and retrieval questions."""
+    newest = {}
+    for path in sorted(Path(folder).glob("chunking_*.csv")):  # a later file replaces an index's rows
+        by_index = {}
+        for r in _rows(path):
+            if int(r["k"]) == k:
+                by_index.setdefault(r["index"], []).append(r)
+        newest.update(by_index)
+    out = []
+    for index, rows in newest.items():
+        m = re.match(r"vs_chunk(\d+)(?:_o(\d+))?(_openrouter)?_", index)
+        size, overlap = (int(m[1]), int(m[2] or 200)) if m else (350, 200)
+        build, chunks, gb, time, usd = INDEX_INFO.get(index, ("", None, None, "", None))
+        row = {"index": index, "size": size, "overlap": overlap, "build": build, "chunks": chunks, "gb": gb,
+               "time": time, "usd": usd, "live": index == LIVE_INDEX}
+        for name in ("main", "retrieval"):
+            part = [r for r in rows if r["set"] == name]
+            row[name] = {"n": len(part), "hit": _mean([float(r["hit"]) for r in part], 3),
+                         "mrr": _mean([float(r["rr"]) for r in part], 3)}
+        row["chars"] = _mean([float(r["chars"]) for r in rows if r["set"] == "main"], 0)
+        out.append(row)
+    return sorted(out, key=lambda r: (r["size"], -r["overlap"], not r["live"], r["build"]))
+
+
+# Search settings of docs/evaluation.md 3.17 (172 questions, three answer models; hit@7 range over the models) and
+# 3.23 (Gemma 4 31B): no search_configs run is newer, so these rows stand in for the "Search" decision.
+SEARCH_RESULTS = [
+    ("vector, no re-ranker", "0.63-0.68", "no extra time"),
+    ("vector + re-ranker", "0.59-0.61", "+15-38 s on CPU"),
+    ("hybrid (vector + keywords)", "0.61-0.66", "no extra time"),
+    ("hybrid + re-ranker (default before 14 Nov)", "0.56-0.59", "+15-38 s on CPU"),
+    ("BM25 keywords only", "0.41-0.44", "no extra time"),
+]
+
+
+def _top(rows: List[Dict], chosen: Callable[[Dict], bool], n: int = 6) -> List[Dict]:
+    """The first n rows, plus the chosen one when it is further down."""
+    out = rows[:n]
+    return out + [r for r in rows[n:] if chosen(r)]
+
+
+def decisions(config: Dict, defaults: Dict, routers: Dict[str, str], answer_today: List[Dict], pair_choice: Dict,
+              classifier_models: List[Dict], embeddings: List[Dict], chunking: List[Dict]) -> List[Dict]:
+    """One entry per setting the bot uses, for the top of /eval: what was chosen and a one-line reason, then (folded)
+    what it was compared with, on which questions, the alternatives (chosen row marked), and the limitations.
+    Without result files (production) the rows keep the chosen value and say there is no comparison here."""
+    best = pair_choice.get("best") or {}
+    model = best.get("answer_model") or defaults.get("CITATION_MODEL") or config.get("CITATION_MODEL", "")
+    pick = [r for r in answer_today if r["answer_model"] == model]
+    answer = {
+        "id": "answer-model", "label": "Answer model", "chosen": model,
+        "reason": (f"Best balance among the models uniGPT Münster runs: Correct {best['correct']} with the "
+                   f"{best['topic_check']} topic check, p95 {best['p95_s']} s (target 15 s), "
+                   f"{best['uni_credits']} uniGPT credits per 1,000 questions." if best else
+                   "The default answer model (no pair table on this server)."),
+        "compared": f"{len(answer_today)} answer models on today's search, then every topic check × answer model pair.",
+        "tested": (f"{answer_today[0]['n'] if answer_today else 172} questions (sets main and forrt), each answered from "
+                   "the papers and from the FORRT pages; citation judge on every answer, rubric judge on 25."),
+        "cols": ["Answer model", "Measured on", "Score", "p95 s", "uniGPT credits / 1k q"],
+        "rows": [{"cells": [r["answer_model"], r["provider"], r["score"], r["p95_s"], r["uni_credits"]],
+                  "chosen": r["answer_model"] == model} for r in _top(answer_today, lambda r: r["answer_model"] == model)],
+        "limits": ["The top five are within 0.04 of each other, on the same index (7 and 10 Dec). The same model can "
+                   "score differently by provider: DeepSeek V4 Flash covers more of the rubric on uniGPT than on "
+                   "OpenRouter (0.93 against 0.82), with thinking off on both (evaluation.md 3.38).",
+                   "Times are from OpenRouter; Gemma 4 has not been timed on uniGPT (the test key did not include it).",
+                   "Scores come from LLM judges; how well they agree with people is under People and judges."],
+        "more": "answer-models",
+    }
+    if pick and pick[0].get("score") is not None:
+        answer["reason"] += f" Score {pick[0]['score']}."
+
+    router = defaults.get("ROUTER") or config.get("ROUTER", "")
+    middle = config.get("BAND_MIDDLE_ROUTER", "")
+    name = routers.get(router, router) + (f" ({routers.get(middle, middle).split(' (')[0]})" if router == "banded" else "")
+    key = f"router: {router}"
+    picked = next((r for r in classifier_models if r["model"] == key), None)
+    topic = {
+        "id": "topic-check", "label": "Topic check", "chosen": name,
+        "reason": (f"Most accurate: {picked['accuracy']} on {picked['n']} questions, {picked['false_answers']} off-topic "
+                   f"questions let through, {picked['false_refusals']} in-scope question turned away; only the "
+                   "uncertain middle needs a model call." if picked else "The default topic check."),
+        "compared": f"{len(classifier_models)} strategies: similarity alone, decision models, the LLM classifier, bands.",
+        "tested": "172 questions with a gold route (answer from the papers, the FORRT pages, both, or refuse); some "
+                  "runs add 42 generated refusal questions (n 214).",
+        "cols": ["Topic check", "n", "Accuracy", "False answers", "False refusals", "Mean s"],
+        "rows": [{"cells": [r["model"].removeprefix("router: "), r["n"], r["accuracy"], r["false_answers"],
+                            r["false_refusals"], r["mean_s"]], "chosen": r["model"] == key} for r in classifier_models],
+        "limits": ["The middle band (about two thirds of the questions) goes to Jev on OpenRouter. With Gemma 4 on uniGPT "
+                   "there instead, no question leaves the university, at 0.88 accuracy and 3 more off-topic answers "
+                   "(evaluation.md 3.32).",
+                   "Compare rows with the same n: n 214 includes the generated refusal questions.",
+                   "Tasks on an in-scope topic (write my preregistration) pass the topic check by design; the answer "
+                   "step has to decline them."],
+        "more": "topic-check",
+    }
+
+    emb = config.get("EMBEDDING_MODEL", "")
+    embedding = {
+        "id": "embedding-model", "label": "Embedding model", "chosen": f"{emb} (runs locally)",
+        "reason": "M" + EMBEDDING_WHY["E3"].removeprefix("In use: m"),
+        "compared": f"{len(embeddings)} embedding models, local and through APIs, multilingual and English-only.",
+        "tested": "474 questions in English, German, Spanish and Dutch, each written from one passage of the library; "
+                  "a hit is that passage's paper among the first 5 results.",
+        "cols": ["Embedding model", "hit@5", "95% interval", "ms / query", "USD / 1M tokens"],
+        "rows": [{"cells": [r["model"] + (" (questions on voyage-4-nano)" if r["id"] == "E11" else ""), r["hit5"],
+                            r["ci"], r["ms"], "local" if r["usd_per_1m"] is None else r["usd_per_1m"]],
+                  "chosen": r["model"] == emb} for r in _top(embeddings, lambda r: r["model"] == emb)],
+        "limits": ["Voyage-4-large finds the passage more often in this search-only test, but the answers built on it "
+                   "were lower for 4 of 5 answer models (evaluation.md 3.21), and every question would go to an API.",
+                   "Questions written from one passage are easier than real ones."],
+        "more": "embeddings",
+    }
+
+    size = config.get("CHUNK_SIZE", 350)
+    live = next((r for r in chunking if r["live"]), None)
+    chunks = {
+        "id": "chunking", "label": "Chunk size and overlap", "chosen": f"{size} tokens, overlap 200",
+        "reason": "No other size, and no smaller overlap, found the right paper more often; a smaller overlap would "
+                  "halve the index, for a few points of hit@7.",
+        "compared": "Sizes 300 to 512 tokens at overlap 200, overlaps 0 to 100 at 350 tokens; the same index built on "
+                    "a CPU, a laptop GPU and through OpenRouter (49 min, 0.55 USD, the same results).",
+        "tested": (f"{live['main']['n']} main questions with expected papers and {live['retrieval']['n']} retrieval "
+                   "questions; hit@7 = a right paper among the 7 passages, search only." if live else
+                   "Search only, no answer model."),
+        "cols": ["Tokens", "Overlap", "Built on", "GB", "hit@7 main", "hit@7 retrieval"],
+        "rows": [{"cells": [r["size"], r["overlap"], r["build"], r["gb"], r["main"]["hit"], r["retrieval"]["hit"]],
+                  "chosen": r["live"]} for r in chunking],
+        "limits": ["Both question sets favour the current 350 / 200 index: expected papers were partly picked from "
+                   "searches on it, and 150 retrieval questions were written from its passages.",
+                   "Only the search was measured, not the answers written from it.",
+                   "Most of the text is stored more than twice (each passage adds 150 new tokens): 1.47 GB."],
+        "more": "chunking",
+    }
+
+    search = {
+        "id": "search", "label": "Search",
+        "chosen": (f"{config.get('SEARCH_MODE', 'vector')} search, {'re-ranker' if config.get('RERANK') else 'no re-ranker'}, "
+                   f"{config.get('MAX_CHUNKS', 7)} passages, at most {config.get('MAX_CHUNKS_PER_DOC', 2)} per paper"),
+        "reason": "Plain vector search found an expected paper most often; the re-ranker lowered that and added 15-38 s "
+                  "per question on the CPU.",
+        "compared": "Vector, keyword (BM25) and hybrid search, each with and without the re-ranker; later a cap per "
+                    "paper and an adaptive number of passages.",
+        "tested": "172 questions with three answer models (13 Nov, evaluation.md 3.17); the cap with Gemma 4 (3.23).",
+        "cols": ["Search", "hit@7 (three models)", "Time"],
+        "rows": [{"cells": list(r), "chosen": i == 0} for i, r in enumerate(SEARCH_RESULTS)],
+        "limits": ["Measured on 13 Nov, on the smaller index of that day, before the answer model changed to Gemma 4.",
+                   "With hybrid search the re-ranker raised citation support a little (+0.03 to +0.06).",
+                   "The cap of 2 passages per paper brings more papers into an answer (4.6 against 4.1) at the same score; "
+                   "an adaptive number of passages (4-10) added nothing."],
+        "more": "search",
+    }
+    return [answer, topic, embedding, chunks, search]
 
 
 def pair_results(folder: str) -> Dict:

@@ -18,6 +18,67 @@
             border: 1px solid #b9c8cf; border-radius: 4px; padding: 3px 10px; cursor: pointer; }
         #eval-page .eval-more:focus-visible { outline: 2px solid #004055; outline-offset: 2px; }
         #eval-page details > summary { font-size: 0.85rem; }
+        #eval-page .eval-default, #eval-page .eval-flag { font-size: 0.75rem; }
+
+        /* "What the bot uses": one row per setting, the comparison folded under it */
+        #eval-page .eval-lead { max-width: 72ch; }
+        #eval-page .eval-lead a { color: #004055; text-underline-offset: 3px; }
+        #eval-page .eval-choices { background: #fff; border: 1px solid #d5dfe3; border-radius: 6px; }
+        #eval-page .eval-choice { margin: 0; }
+        #eval-page .eval-choice + .eval-choice { border-top: 1px solid #e1e4e8; }
+        #eval-page .eval-choice > summary { display: grid; grid-template-columns: 11rem minmax(12rem, 18rem) 1fr auto;
+            gap: 4px 20px; align-items: baseline; padding: 14px 18px; list-style: none; color: #313131; font-size: 0.95rem; }
+        #eval-page .eval-choice > summary::-webkit-details-marker { display: none; }
+        #eval-page .eval-choice > summary:hover { background: #f6f9fa; }
+        #eval-page .eval-choice > summary:focus-visible { outline: 2px solid #004055; outline-offset: -2px; }
+        #eval-page .eval-choice-label { color: #5b6b72; font-size: 0.85rem; }
+        #eval-page .eval-choice-value { color: #004055; font-weight: 700; overflow-wrap: anywhere; }
+        #eval-page .eval-choice-reason { color: #444; font-size: 0.875rem; line-height: 1.45; max-width: 68ch; }
+        #eval-page .eval-choice-open { display: inline-flex; align-items: center; gap: 6px; color: #004055;
+            font-size: 0.8rem; border: 1px solid #b9c8cf; border-radius: 12px; padding: 2px 10px; white-space: nowrap; }
+        #eval-page .eval-choice-open::after { content: ""; width: 6px; height: 6px; border: solid #004055;
+            border-width: 0 1.5px 1.5px 0; transform: rotate(45deg) translateY(-2px); transition: transform 0.2s ease-out; }
+        #eval-page .eval-choice[open] .eval-choice-open { background: #004055; color: #fff; border-color: #004055; }
+        #eval-page .eval-choice[open] .eval-choice-open::after { border-color: #fff; transform: rotate(-135deg) translateY(-2px); }
+        #eval-page .eval-choice[open] > summary { background: #f6f9fa; }
+        #eval-page .eval-choice-body { padding: 4px 18px 18px calc(11rem + 38px); font-size: 0.875rem; }
+        #eval-page .eval-choice-facts { display: grid; grid-template-columns: 8rem 1fr; gap: 6px 16px; margin: 8px 0 12px;
+            max-width: 90ch; line-height: 1.45; }
+        #eval-page .eval-choice-facts dt { color: #5b6b72; }
+        #eval-page .eval-choice-facts dd { margin: 0; }
+        #eval-page .eval-compact { max-width: 52rem; max-height: none; }
+        #eval-page .eval-compact tr.eval-chosen td { background: #e9f3f6; font-weight: 700; }
+        #eval-page .eval-choice-body h3 { font-size: 0.9rem; margin: 14px 0 4px; }
+        #eval-page .eval-limits { margin: 0; padding-left: 18px; max-width: 80ch; line-height: 1.5; color: #444; }
+        #eval-page .eval-limits li + li { margin-top: 4px; }
+        #eval-page .eval-choice-more { display: inline-block; margin-top: 10px; color: #004055; text-underline-offset: 3px; }
+        @media (max-width: 760px) {
+            #eval-page .eval-choice > summary { grid-template-columns: 1fr auto; padding: 12px 14px; }
+            #eval-page .eval-choice-label { grid-column: 1; }
+            #eval-page .eval-choice-open { grid-column: 2; grid-row: 1; }
+            #eval-page .eval-choice-value, #eval-page .eval-choice-reason { grid-column: 1 / -1; }
+            #eval-page .eval-choice-body { padding: 4px 14px 16px; }
+            #eval-page .eval-choice-facts { grid-template-columns: 1fr; gap: 2px; }
+            #eval-page .eval-choice-facts dd { margin-bottom: 6px; }
+        }
+
+        /* the evidence: one folded section per kind of result */
+        #eval-page .eval-evidence-title { margin-top: 40px; }
+        #eval-page .eval-section { border-top: 1px solid #e1e4e8; margin: 0; padding: 4px 0; }
+        #eval-page .eval-section:last-of-type { border-bottom: 1px solid #e1e4e8; }
+        #eval-page .eval-section > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px;
+            padding: 10px 0; font-size: 1rem; }
+        #eval-page .eval-section > summary h2 { display: inline; font-size: 1.1rem; margin: 0; }
+        #eval-page .eval-section-blurb { color: #5b6b72; font-size: 0.85rem; }
+        #eval-page .eval-section > summary::before { content: ""; align-self: center; width: 7px; height: 7px;
+            border: solid #004055; border-width: 0 2px 2px 0; transform: rotate(-45deg); margin: 0 4px 0 2px;
+            transition: transform 0.2s ease-out; }
+        #eval-page .eval-section[open] > summary::before { transform: rotate(45deg); }
+        #eval-page .eval-section > summary::-webkit-details-marker { display: none; }
+        #eval-page .eval-section > summary { list-style: none; }
+        #eval-page .eval-section > summary:focus-visible { outline: 2px solid #004055; outline-offset: 2px; }
+        #eval-page .eval-section[open] { padding-bottom: 20px; }
+        @media (prefers-reduced-motion: reduce) { #eval-page .eval-choice-open::after, #eval-page .eval-section > summary::before { transition: none; } }
     </style>
 </head>
 
@@ -29,48 +90,57 @@
     {% macro num(v) %}{{ v if v is not none and v != "" else "–" }}{% endmacro %}
     <main id="eval-page">
         <h1>Evaluation</h1>
-        <p class="eval-lead">The bot works in three steps: a <b>topic check</b> (answer or refuse), a <b>search</b> in the
-            paper library, and an <b>answer model</b> that writes the answer with [n] citations. Each table tests one step.
-            Every score names the <b>setting</b> that produced it (embedding · search); today's setting is
-            <b>bge-m3 · vector search, no re-ranker</b>. Long tables show 10 rows: scroll, or <i>Show all</i>.
-            Details and older runs are folded. Background: <a href="https://github.com/forrtproject/just-os-chatbot/blob/dev/docs/evaluation.md">docs/evaluation.md</a>.</p>
+        <p class="eval-lead">What the bot uses at each step, and why. Open a row to see what it was compared with, on
+            which questions, how the other options did, and what the test cannot tell. Every number is below under
+            <a href="#evidence">The evidence</a>; background in
+            <a href="https://github.com/forrtproject/just-os-chatbot/blob/dev/docs/evaluation.md">docs/evaluation.md</a>.</p>
 
-        <nav class="eval-nav" aria-label="Sections">
-            <a href="#summary">Summary</a><a href="#questions">The questions</a><a href="#answer-models">Answer models</a>
-            <a href="#topic-check">Topic check</a><a href="#pairs">Topic check × answer model</a><a href="#search">Search × re-ranker</a><a href="#people">People and judges</a>
-            <a href="#full">Full pipeline runs</a><a href="#embeddings">Embeddings</a><a href="#arena">Arena</a><a href="#history">Run history</a>
-        </nav>
-
-        <section id="summary">
-            <h2>Summary</h2>
-            <p class="eval-note">The bot's defaults for chat and arena follow these results ({{ "on" if config.AUTO_DEFAULTS else "off" }}:
-                <code>AUTO_DEFAULTS</code>); a new winner becomes the default when the bot restarts.</p>
-            <div class="eval-cards">
-                {% if papers_models %}{% set m = papers_models[0] %}
-                <div class="eval-card">Default answer model<b>{{ defaults.get("CITATION_MODEL", m.model) }}</b>
-                    Highest score = (2 × judge + rubric) / 3 among complete runs without errors.
-                    {% if m.score is not none %}Score {{ m.score }} (judge {{ num(m.judge) }}, rubric {{ num(m.rubric) }}).{% endif %}</div>
-                {% endif %}
-                {% if defaults.get("ROUTER") %}
-                <div class="eval-card">Default topic check<b>{{ routers.get(defaults.ROUTER, defaults.ROUTER) }}</b>
-                    From the best pair below (with a pair table); else the most accurate in the newest topic-check run.</div>
-                {% endif %}
-                {% if pair_choice.best %}{% set p = pair_choice.best %}
-                <div class="eval-card">Best pair (topic check + answer model)<b>{{ p.topic_check }} + {{ p.answer_model }}</b>
-                    On uniGPT's API, near the best on quality, within the 15 s target, then the best balance of
-                    quality, answers outside English and cost: Correct {{ p.correct }}, score {{ p.score }},
-                    p95 {{ p.p95_s }} s, {{ p.uni_credits }} uniGPT credits / 1k q. <a href="#pairs">How it is chosen</a></div>
-                {% endif %}
-                {% if search_configs %}{% set s = search_configs[0] %}
-                <div class="eval-card">Best search setting<b>{{ s.model }}</b>
-                    Highest hit@7: {{ num(s.hit) }}; judge {{ num(s.judge) }}.</div>
-                {% endif %}
-                {% if not (pairs or papers_models or defaults or search_configs) %}<p class="eval-empty">No results yet.</p>{% endif %}
+        <section id="choices" aria-labelledby="choices-title">
+            <h2 id="choices-title">What the bot uses</h2>
+            <div class="eval-choices">
+                {% for d in decisions %}
+                <details class="eval-choice" id="why-{{ d.id }}">
+                    <summary>
+                        <span class="eval-choice-label">{{ d.label }}</span>
+                        <span class="eval-choice-value">{{ d.chosen }}</span>
+                        <span class="eval-choice-reason">{{ d.reason }}</span>
+                        <span class="eval-choice-open" aria-hidden="true">Why</span>
+                    </summary>
+                    <div class="eval-choice-body">
+                        <dl class="eval-choice-facts">
+                            <dt>Compared with</dt><dd>{{ d.compared }}</dd>
+                            <dt>Tested on</dt><dd>{{ d.tested }}</dd>
+                        </dl>
+                        {% if d.rows %}
+                        <div class="eval-table eval-compact">
+                            <table>
+                                <caption class="visually-hidden">{{ d.label }}: the options compared</caption>
+                                <thead><tr>{% for c in d.cols %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
+                                <tbody>
+                                    {% for r in d.rows %}
+                                    <tr{% if r.chosen %} class="eval-chosen"{% endif %}>{% for c in r.cells %}<td>{{ num(c) }}{% if loop.first and r.chosen %} <span class="eval-default">chosen</span>{% endif %}</td>{% endfor %}</tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        {% else %}<p class="eval-empty">No comparison on this server.</p>{% endif %}
+                        <h3>Limitations</h3>
+                        <ul class="eval-limits">{% for l in d.limits %}<li>{{ l }}</li>{% endfor %}</ul>
+                        <a class="eval-choice-more" href="#{{ d.more }}">Every number for {{ d.label|lower }}</a>
+                    </div>
+                </details>
+                {% endfor %}
             </div>
+            <p class="eval-note">These are the winners of the results below. The running bot takes them by itself only with
+                <code>AUTO_DEFAULTS</code> on ({{ "on" if config.AUTO_DEFAULTS else "off" }} here); otherwise it uses its
+                configuration.</p>
         </section>
 
-        <section id="questions">
-            <h2>The questions</h2>
+        <h2 id="evidence" class="eval-evidence-title">The evidence</h2>
+        <p class="eval-note">Every result behind the choices above, folded. Open a section to see its method and tables.</p>
+
+        <details class="eval-section" id="questions">
+            <summary><h2>The questions</h2><span class="eval-section-blurb">The question sets every eval uses</span></summary>
             {% if questions %}{% set q = questions.main %}
             <p class="eval-note">Every answer eval uses the same question files, so models and settings are compared on the
                 same questions. Each question has a gold label: whether the bot should <b>answer</b> or <b>refuse</b>,
@@ -103,10 +173,10 @@
                 {% endif %}
             </div>
             {% else %}<p class="eval-empty">The question files are not on this server.</p>{% endif %}
-        </section>
+        </details>
 
-        <section id="answer-models">
-            <h2>Answer models</h2>
+        <details class="eval-section" id="answer-models">
+            <summary><h2>Answer models</h2><span class="eval-section-blurb">Every answer model, scored by two LLM judges</span></summary>
             <div class="eval-how">
                 <div>
                     <h3>What was tested</h3>
@@ -203,10 +273,10 @@
                 </dl>
             </details>
             {% else %}<p class="eval-empty">No answer-model runs yet: <code>python eval/run_batches.py --route open_science --since ... &lt;model&gt;</code>.</p>{% endif %}
-        </section>
+        </details>
 
-        <section id="topic-check">
-            <h2>Topic check</h2>
+        <details class="eval-section" id="topic-check">
+            <summary><h2>Topic check</h2><span class="eval-section-blurb">Each topic-check strategy on its own</span></summary>
             <div class="eval-how">
                 <div>
                     <h3>What was tested</h3>
@@ -252,10 +322,10 @@
                 </dl>
             </details>
             {% else %}<p class="eval-empty">No runs yet: <code>python eval/classify.py --routers banded,jev,clef-flash,cosine</code>.</p>{% endif %}
-        </section>
+        </details>
 
-        <section id="pairs">
-            <h2>Topic check × answer model</h2>
+        <details class="eval-section" id="pairs">
+            <summary><h2>Topic check × answer model</h2><span class="eval-section-blurb">Every topic check with every answer model</span></summary>
             <div class="eval-how">
                 <div>
                     <h3>What was tested</h3>
@@ -332,10 +402,10 @@
                 </dl>
             </details>
             {% else %}<p class="eval-empty">No pair table yet: it needs both answer runs per model and a topic-check run on the same questions, then <code>python eval/pairs.py</code>.</p>{% endif %}
-        </section>
+        </details>
 
-        <section id="search">
-            <h2>Search × re-ranker</h2>
+        <details class="eval-section" id="search">
+            <summary><h2>Search × re-ranker</h2><span class="eval-section-blurb">Search methods and the re-ranker</span></summary>
             <div class="eval-how">
                 <div>
                     <h3>What was tested</h3>
@@ -373,10 +443,10 @@
                 </dl>
             </details>
             {% else %}<p class="eval-empty">No search comparison yet: <code>python eval/scorecard.py --route open_science search-vector search-bm25 ...</code>.</p>{% endif %}
-        </section>
+        </details>
 
-        <section id="people">
-            <h2>People and judges</h2>
+        <details class="eval-section" id="people">
+            <summary><h2>People and judges</h2><span class="eval-section-blurb">People against the LLM judges</span></summary>
             <div class="eval-how">
                 <div>
                     <h3>What was tested</h3>
@@ -440,10 +510,10 @@
                 </dl>
             </details>
             {% else %}<p class="eval-empty">No score rows yet: <code>python eval/answers.py eval/results/run_X.csv</code>, then the judges and <code>python eval/scores.py eval/results/run_X.csv</code>.</p>{% endif %}
-        </section>
+        </details>
 
-        <section id="full">
-            <h2>Full pipeline runs</h2>
+        <details class="eval-section" id="full">
+            <summary><h2>Full pipeline runs</h2><span class="eval-section-blurb">Earlier runs of the whole bot in one go</span></summary>
             <p class="eval-note">Earlier runs of the whole bot in one go (<code>eval/run.py</code>: topic check, search, answer),
                 one row per answer model. They mix the topic check with the answer model; the sections above test each on
                 its own. Compare only rows with the same <b>n</b>.</p>
@@ -483,10 +553,10 @@
             </details>
             </details>
             {% else %}<p class="eval-empty">No full pipeline runs.</p>{% endif %}
-        </section>
+        </details>
 
-        <section id="embeddings">
-            <h2>Embedding models (search only)</h2>
+        <details class="eval-section" id="embeddings">
+            <summary><h2>Embedding models (search only)</h2><span class="eval-section-blurb">Which model turns text into vectors for the search</span></summary>
             <p class="eval-note">Which model turns questions and passages into vectors for the search
                 (<code>eval/compare_embeddings.py</code>): 474 questions of <code>eval/retrieval_questions.jsonl</code>,
                 each written from one passage of the library, in several languages. The bot uses bge-m3.</p>
@@ -519,10 +589,55 @@
                 </dl>
             </details>
             {% else %}<p class="eval-empty">No embedding comparison yet.</p>{% endif %}
-        </section>
+        </details>
 
-        <section id="arena">
-            <h2>Arena ratings</h2>
+        <details class="eval-section" id="chunking">
+            <summary><h2>Chunk size and overlap (search only)</h2><span class="eval-section-blurb">How the library is cut into passages, and where the index is built</span></summary>
+            <p class="eval-note">How the library is cut into passages before it is embedded with bge-m3
+                (<code>scripts/rechunk.py</code>, <code>eval/compare_chunking.py</code>): the same documents split again at another
+                size or overlap, then searched as the bot picks its sources (vector search, no reference lists, at most 2
+                passages per paper, the first 7). <b>Kept: 350 tokens with overlap 200.</b> No size beats 350; every lower
+                overlap finds the right paper less often on the main questions, although it halves the index. Building the
+                index through OpenRouter's bge-m3 gives the same vectors and the same results as a local build.
+                docs/evaluation.md 3.33&ndash;3.37.</p>
+            {% if chunking %}
+            <div class="eval-table">
+                <table>
+                    <thead><tr><th>Chunk tokens</th><th>Overlap</th><th>Built on</th><th>Chunks</th><th>GB</th><th>Build time</th><th>USD</th>
+                        <th>hit@7 main</th><th>MRR main</th><th>hit@7 retrieval</th><th>MRR retrieval</th><th>Characters to the model</th></tr></thead>
+                    <tbody>
+                        {% for r in chunking %}
+                        <tr><td>{{ r.size }}{% if r.live %} <span class="eval-default">in use</span>{% endif %}</td><td>{{ r.overlap }}</td>
+                            <td>{{ r.build or "–" }}</td><td>{{ "{:,}".format(r.chunks) if r.chunks else "–" }}</td><td>{{ num(r.gb) }}</td>
+                            <td>{{ r.time or "–" }}</td><td>{{ r.usd if r.usd is not none else "–" }}</td>
+                            <td><b>{{ num(r.main.hit) }}</b></td><td>{{ num(r.main.mrr) }}</td>
+                            <td><b>{{ num(r.retrieval.hit) }}</b></td><td>{{ num(r.retrieval.mrr) }}</td>
+                            <td>{{ "{:,.0f}".format(r.chars) if r.chars else "–" }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <details>
+                <summary>What the columns mean</summary>
+                <dl class="eval-defs">
+                    <dt>Chunk tokens, Overlap</dt><dd>Length of one passage, and how many tokens neighbouring passages share. At 350 / 200 each
+                        passage adds only 150 new tokens, so the index holds most of the text more than twice.</dd>
+                    <dt>Built on</dt><dd>Where bge-m3 ran: the CPU in Docker, a laptop GPU (RTX 5060, 8 GB), or OpenRouter's
+                        <code>baai/bge-m3</code> API (0.01 USD per 1M tokens), which needs no local model.</dd>
+                    <dt>GB, Build time, USD</dt><dd>Size of the index folder; time to split and embed the whole library; API cost.</dd>
+                    <dt>hit@7 main</dt><dd>Share of the main questions with expected papers ({{ chunking[0].main.n }}) where one of
+                        them is among the 7 passages; their expected papers were partly picked from searches on the 350 / 200 index.</dd>
+                    <dt>hit@7 retrieval</dt><dd>The {{ chunking[0].retrieval.n }} questions of <code>eval/retrieval_questions.jsonl</code>: the passage's paper is the
+                        one the question was written from (150 of them from one 350-token passage, which favours 350).</dd>
+                    <dt>MRR</dt><dd>Mean of 1 / rank of the first right passage among the 7 (0 when none): rewards finding it near the top.</dd>
+                    <dt>Characters to the model</dt><dd>Text of the 7 passages the answer model reads, on average.</dd>
+                </dl>
+            </details>
+            {% else %}<p class="eval-empty">No chunking comparison yet.</p>{% endif %}
+        </details>
+
+        <details class="eval-section" id="arena">
+            <summary><h2>Arena ratings</h2><span class="eval-section-blurb">People's ratings on /arena</span></summary>
             <p class="eval-note">People's ratings on <a href="/arena">/arena</a>: several models answer the same question from
                 the same sources, and the tester rates each answer from 1 (bad) to 5 (very good) on correctness, references
                 and clarity. Best overall first; few ratings give unstable numbers.</p>
@@ -545,10 +660,10 @@
             </div>
             <p class="eval-note">Overall is the mean of the three ratings; Mean s the time to the answer.</p>
             {% else %}<p class="eval-empty">No arena ratings yet.</p>{% endif %}
-        </section>
+        </details>
 
-        <section id="history">
-            <h2>Run history</h2>
+        <details class="eval-section" id="history">
+            <summary><h2>Run history</h2><span class="eval-section-blurb">Every run, newest first</span></summary>
             <details>
                 <summary>Every answer run ({{ runs|length }}), newest first</summary>
                 {% if runs %}
@@ -595,10 +710,18 @@
                 </div>
                 {% endif %}
             </details>
-        </section>
+        </details>
     </main>
     <script>
-        document.querySelectorAll("#eval-page .eval-table").forEach((box) => {
+        // a link to a folded section (#chunking, #why-search) opens it and every fold around it
+        function openTarget() {
+            const target = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+            for (let el = target; el; el = el.parentElement) { if (el.tagName === "DETAILS") el.open = true; }
+            if (target) target.scrollIntoView();
+        }
+        window.addEventListener("hashchange", openTarget);
+        openTarget();
+        document.querySelectorAll("#eval-page .eval-table:not(.eval-compact)").forEach((box) => {
             const rows = box.querySelectorAll("tbody tr").length;
             if (rows <= 10) { box.classList.add("eval-all"); return; }
             const button = document.createElement("button");

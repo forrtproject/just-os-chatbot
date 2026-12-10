@@ -1,13 +1,19 @@
 """A copy of an index with another chunk size (#36): the same documents, metadata and embedding model.
 
-    python -m scripts.rechunk data/processed/vs_latest_bge-m3_glossary 512 [--limit 20]
+    python -m scripts.rechunk data/processed/vs_latest_bge-m3_glossary 512 [--overlap 50] [--openrouter] [--limit 20]
 
 Each document's text is put back together from its chunks (start_char_idx points into it), then split again
-with SentenceSplitter(chunk_size=...) and embedded, as scripts/embed.py builds an index.
-Output: data/processed/vs_chunk<size>_<YYMMDD>, with a manifest. Compare with eval/compare_chunking.py.
+with SentenceSplitter(chunk_size=..., chunk_overlap=...; llama-index's default overlap is 200 tokens) and embedded,
+as scripts/embed.py builds an index. --openrouter embeds through OpenRouter (baai/bge-m3, the same vectors;
+needs OPENROUTER_API_KEY) instead of the local model, and prints the time and the key's spend.
+Output: data/processed/vs_chunk<size>[_o<overlap>]_<YYMMDD>, with a manifest. Compare with eval/compare_chunking.py.
 """
 
 import argparse
+import json
+import os
+import time
+import urllib.request
 from collections import defaultdict
 from datetime import datetime
 
@@ -33,10 +39,18 @@ def document_texts(nodes):
     return out
 
 
+def key_usage(key):
+    """USD spent so far on this OpenRouter key (GET /api/v1/key)."""
+    request = urllib.request.Request("https://openrouter.ai/api/v1/key", headers={"Authorization": f"Bearer {key}"})
+    return json.load(urllib.request.urlopen(request, timeout=30))["data"]["usage"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("index")
     parser.add_argument("chunk_size", type=int)
+    parser.add_argument("--overlap", type=int, help="tokens shared by neighbouring chunks (default 200)")
+    parser.add_argument("--openrouter", action="store_true", help="embed through OpenRouter, not locally")
     parser.add_argument("--limit", type=int, help="only the first N documents (a trial)")
     parser.add_argument("--out")
     args = parser.parse_args()
@@ -62,17 +76,32 @@ def main():
                  for doc_id, (text, first, _) in list(texts.items())[: args.limit]]
     del nodes, texts
 
-    embed_model = HuggingFaceEmbedding(model_name=settings.EMBEDDING_MODEL, embed_batch_size=32)
+    if args.openrouter:
+        from dotenv import load_dotenv
+        from llama_index.embeddings.openai import OpenAIEmbedding
+        load_dotenv(".env")
+        key = os.environ["OPENROUTER_API_KEY"]
+        embed_model = OpenAIEmbedding(model_name=settings.EMBEDDING_MODEL.lower(), api_key=key, embed_batch_size=128,
+                                      api_base="https://openrouter.ai/api/v1", max_retries=10)
+        spent = key_usage(key)
+    else:
+        embed_model = HuggingFaceEmbedding(model_name=settings.EMBEDDING_MODEL, embed_batch_size=32)
+    started = time.time()
     probe = embed_model.get_text_embedding("Why is the sky blue?")
     vector_store = FaissVectorStore(faiss_index=faiss.IndexFlatL2(len(probe)))
     index = VectorStoreIndex.from_documents(
         documents, storage_context=StorageContext.from_defaults(vector_store=vector_store), embed_model=embed_model,
-        transformations=[SentenceSplitter(chunk_size=args.chunk_size)], show_progress=True)
-    out = args.out or f"data/processed/vs_chunk{args.chunk_size}_{datetime.now():%y%m%d}"
+        transformations=[SentenceSplitter(chunk_size=args.chunk_size,
+                                          **({} if args.overlap is None else {"chunk_overlap": args.overlap}))], show_progress=True)
+    overlap = "" if args.overlap is None else f"_o{args.overlap}"
+    out = args.out or (f"data/processed/vs_chunk{args.chunk_size}{overlap}{'_openrouter' if args.openrouter else ''}"
+                       f"_{datetime.now():%y%m%d}")
     index.storage_context.persist(out)
     write_manifest(out, settings.EMBEDDING_MODEL, len(probe), args.chunk_size, len(documents),
                    vector_store._faiss_index.ntotal)
-    print(f"{vector_store._faiss_index.ntotal} chunks of {args.chunk_size} tokens -> {out}")
+    print(f"{vector_store._faiss_index.ntotal} chunks of {args.chunk_size} tokens -> {out}; "
+          f"split and embedded in {(time.time() - started) / 60:.1f} min"
+          + (f", {key_usage(key) - spent:.4f} USD on OpenRouter" if args.openrouter else ""))
 
 
 if __name__ == "__main__":

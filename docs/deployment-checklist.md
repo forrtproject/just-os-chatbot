@@ -42,7 +42,7 @@ uniGPT's API charges one flat rate for all six (0.5 credits / 1M input, 1 / 1M o
 
 **Pairs rebuilt on 25 Nov** (`eval/pairs.py` → `pairs_261125-1434.csv`: the 3.21 answer runs with the topic checks of `classify_261115-1412`). The /eval table had still shown 15 Nov's pairs from the hybrid + re-ranker runs, and it picked the "best pair" on one number (Correct, then judge), hence "Jev + GPT-6 Luna" and, after the rebuild, "Jev + Muse Glimmer".
 
-**The best pair is now chosen on several factors** (`eval_report.best_pair`; the /eval card, the shortlist under "Topic check × answer model", and `AUTO_DEFAULTS` all use it):
+**The best pair is now chosen on several factors** (`eval_report.best_pair`; the answer-model row at the top of /eval, the shortlist under "Topic check × answer model", and `AUTO_DEFAULTS` all use it):
 
 1. **Eligible:** uniGPT's API runs the answer model, its run on today's setting has a score and no errors, and there is a topic check.
 2. **Good enough:** Correct within 0.01 of the best eligible pair (a topic check varies by 0.009 between runs), answer score within 0.06 of the best eligible model, and p95 ≤ 15 s (#13). Speed is a requirement, not a race.

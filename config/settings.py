@@ -21,7 +21,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # (Qwen 3.7 Flash on OpenRouter gave 172 empty answers, eval 13 Nov; DeepSeek-V4-Flash on uniGPT
     # spent all 2,000 tokens on reasoning on 7/10 sample questions). Only listed models get reasoning
     # switched off (OpenRouter: reasoning.enabled=False; vLLM/LiteLLM: chat_template_kwargs.enable_thinking=False).
-    "NO_REASONING_MODELS": "qwen/qwen3.7-flash,DeepSeek-V4-Flash",
+    # Each model under both names, OpenRouter's and uniGPT's: DeepSeek V4 Flash on OpenRouter reasoned on 7 Dec and
+    # wrote shorter answers with fewer citations than the same model on uniGPT (docs/evaluation.md 3.38).
+    "NO_REASONING_MODELS": "qwen/qwen3.7-flash,DeepSeek-V4-Flash,deepseek/deepseek-v4-flash,Qwen3.8-27B,qwen/qwen3.8-27b",
     # A failed model call (provider error, time-out or an empty answer) is tried this many more times,
     # with a short pause, before the user sees an error and its Try again button. Not for OpenScholar,
     # whose answers take minutes. All tries share LLM_DEADLINE. With MAX_CONCURRENT_LLM_CALLS a try may first

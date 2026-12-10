@@ -27,6 +27,8 @@ from statistics import mean
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_batches import run_stamp  # noqa: E402  same folder
 
+csv.field_size_limit(2**31 - 1)  # passages can pass csv's 131,072-character default (evaluation.md 3.34)
+
 RESULTS = Path(__file__).resolve().parent / "results"
 REFUSE = {"neither", "off_topic", "small_talk"}
 FIELDS = ["topic_check", "answer_model", "n", "correct", "answered", "should_answer", "refused", "should_refuse",

@@ -89,6 +89,35 @@ def test_eval_page_renders_the_tables(tmp_path):
     assert "<td>yes</td>" in html and "local (0)" in html  # bge-m3: multilingual, no API cost
 
 
+def chunk_rows(index, hits, k=7):
+    return [{"index": index, "set": name, "k": k, "id": f"{name}{i}", "hit": h, "rr": h / 2, "chars": 1000}
+            for name in ("main", "retrieval") for i, h in enumerate(hits)]
+
+
+def test_chunking_runs_reads_size_overlap_and_build_and_keeps_the_newest_file(tmp_path):
+    write(tmp_path / "chunking_261206-0447.csv", chunk_rows("vs_latest_bge-m3_glossary", [0, 0]) +
+          chunk_rows("vs_chunk512_261206", [1, 0]) + chunk_rows("vs_chunk512_261206", [0, 0], k=5))
+    write(tmp_path / "chunking_261210-1519.csv", chunk_rows("vs_latest_bge-m3_glossary", [1, 1]) +
+          chunk_rows("vs_chunk350_o200_openrouter_261210", [1, 0]) + chunk_rows("vs_chunk350_o50_261209", [0, 1]))
+    rows = eval_report.chunking_runs(str(tmp_path))
+    assert [(r["size"], r["overlap"], r["build"]) for r in rows] == [
+        (350, 200, "CPU, Docker"), (350, 200, "OpenRouter baai/bge-m3"), (350, 50, "laptop GPU"), (512, 200, "CPU, Docker")]
+    live, openrouter, _, big = rows
+    assert live["live"] and live["main"] == {"n": 2, "hit": 1.0, "mrr": 0.5}  # the newer file's rows
+    assert big["main"]["hit"] == 0.5 and openrouter["usd"] == 0.55 and live["chars"] == 1000
+
+
+def test_eval_page_shows_the_chunking_table(tmp_path):
+    import fakeredis
+    from just_os.app import FlaskApp
+    write(tmp_path / "chunking_261210-1519.csv", chunk_rows("vs_latest_bge-m3_glossary", [1, 0]))
+    flask_app = FlaskApp()
+    flask_app.chat_manager.redis = fakeredis.FakeRedis()
+    flask_app.config.update(EVAL_RESULTS_DIR=str(tmp_path), ARENA_ENABLED=False)
+    html = flask_app.app.test_client().get("/eval").get_data(as_text=True)
+    assert 'id="chunking"' in html and "166,449" in html and "in use" in html
+
+
 def test_uni_price_ignores_the_provider_and_says_na_for_missing_models():
     assert eval_report.uni_price("openai/gpt-oss-120b@groq") == "0.15 / 0.6"
     assert eval_report.uni_price("qwen/qwen3.7-flash") == "NA"
@@ -125,7 +154,28 @@ def test_eval_page_shows_pairs_answer_models_and_search(tmp_path):
     html = flask_app.app.test_client().get("/eval").get_data(as_text=True)
     assert "hsl(120 65% 85%)" in html  # green cell
     assert "<b>jev + m/a</b>" not in html  # no best-pair card: m/a has no rubric score and is not on uniGPT's API
-    assert "<b>search-bm25</b>" in html and "Score = (2 × Judge + Rubric coverage) / 3" in html
+    assert "<td>search-bm25</td>" in html and "Score = (2 × Judge + Rubric coverage) / 3" in html
+    assert 'id="why-answer-model"' in html and 'id="why-chunking"' in html  # the decision rows lead the page
+    assert html.index("What the bot uses") < html.index("The evidence") < html.index('id="answer-models"')
+
+
+def test_decisions_name_the_chosen_option_with_its_own_numbers():
+    config = {"CITATION_MODEL": "x/old", "ROUTER": "banded", "BAND_MIDDLE_ROUTER": "jev", "EMBEDDING_MODEL": "BAAI/bge-m3",
+              "CHUNK_SIZE": 350, "SEARCH_MODE": "vector", "RERANK": False, "MAX_CHUNKS": 7, "MAX_CHUNKS_PER_DOC": 2}
+    answers = [{"answer_model": "fast/top", "provider": "uniGPT", "score": 0.95, "p95_s": 15, "uni_credits": 2.9, "n": 172},
+               {"answer_model": "g/gemma", "provider": "OpenRouter", "score": 0.727, "p95_s": 14.1, "uni_credits": 2.69, "n": 172}]
+    best = {"answer_model": "g/gemma", "topic_check": "banded", "correct": 0.953, "p95_s": 14.1, "uni_credits": 2.69}
+    routers = {"banded": "Similarity bands, a decision model in between", "jev": "Jev (decision model)"}
+    classifiers = [{"model": "router: banded", "n": 172, "accuracy": 0.91, "false_answers": 6, "false_refusals": 1, "mean_s": 1.5},
+                   {"model": "router: jev", "n": 214, "accuracy": 0.89, "false_answers": 11, "false_refusals": 1, "mean_s": 0.3}]
+    answer, topic, embedding, chunks, search = eval_report.decisions(
+        config, {"CITATION_MODEL": "g/gemma"}, routers, answers, {"best": best}, classifiers, [], [])
+    assert answer["chosen"] == "g/gemma" and "Score 0.727" in answer["reason"]  # its own score, not the top row's
+    assert [r["chosen"] for r in answer["rows"]] == [False, True]
+    assert topic["chosen"] == "Similarity bands, a decision model in between (Jev)" and "0.91 on 172" in topic["reason"]
+    assert embedding["rows"] == chunks["rows"] == []  # no result files: the choice stays, the comparison is empty
+    assert search["chosen"] == "vector search, no re-ranker, 7 passages, at most 2 per paper"
+    assert all(d["limits"] and d["more"] for d in (answer, topic, embedding, chunks, search))
 
 
 def test_best_defaults_take_only_complete_runs_and_the_newest_topic_check_run(tmp_path):

@@ -32,7 +32,7 @@ A wrong refusal or a missing source in the answering eval can come from either s
 | Expert grading page | `python eval/build_grading_page.py GLOSSARY_JSON --items eval/glossary_items_*.jsonl --out DIR` | `DIR/grading.html` (blind, works offline) and `DIR/grading_key.csv`, which the grader must not see |
 | Expert against generators and judge | `python eval/grading_report.py --key KEY --part1 P1 --part2 P2` | per generator: questions accepted, rubric items needed; per rubric item: expert score against judge score |
 | Topic check comparison (#9) | `docker compose exec web python eval/classify.py --routers jev,banded,... [--questions a.jsonl,b.jsonl]` (the whole check) or `--models a,b [--intent]` (the LLM classifier alone) | Markdown table: accuracy, false refusals, false answers, errors, time, cost; also `eval/results/classify_<YYMMDD-HHMM>.csv` |
-| Chunk size comparison (#36) | `python -m scripts.rechunk <index> 512`, then `docker compose exec web python eval/compare_chunking.py <index> <index> [--k 5,7]` | Markdown table: hit@k, MRR, characters to the model; `eval/results/chunking_<YYMMDD-HHMM>.csv` |
+| Chunk size and overlap comparison (#36) | `python -m scripts.rechunk <index> 512 [--overlap 50]` (default overlap 200 tokens; on a GPU see 3.35; `--openrouter` embeds through OpenRouter, 3.37), then `docker compose exec web python eval/compare_chunking.py <index> <index> [--k 5,7]` | Markdown table: hit@k, MRR, characters to the model; `eval/results/chunking_<YYMMDD-HHMM>.csv`, shown on `/eval` under "Chunk size and overlap" (k=7, the newest file per index; build, size and cost from `eval_report.INDEX_INFO`) |
 | Retrieval question set | `python eval/make_retrieval_set.py` | `eval/retrieval_questions.jsonl` |
 | Embedding comparison | `python eval/compare_embeddings.py [E2 E4 ...]` (GPU or API) | `eval/results/embeddings_<YYMMDD>.csv` |
 | Reviewer sheet | `python eval/export_questions.py [eval/results/run_X.csv]` (host: needs openpyxl) | `eval/questions.xlsx`: each question with its expected DOIs/URLs and the DOIs the bot cited in the newest run, one per cell as a clickable `https://doi.org/…` link with the title; the retrieved DOIs, the matches, and empty columns to judge them |
@@ -424,7 +424,7 @@ Limits: the report has only 28 questions to refuse, since the 60 of `eval/refusa
 
 ### 3.12 How the default answer model and topic check are chosen (13 November 2026)
 
-With `AUTO_DEFAULTS=true` the bot takes its defaults for chat and arena from the results at every start (`just_os/eval_report.best_defaults`); the `/eval` page explains each section and marks the defaults.
+With `AUTO_DEFAULTS=true` the bot takes its defaults for chat and arena from the results at every start (`just_os/eval_report.best_defaults`); the `/eval` page lists each chosen setting with the reason and the comparison behind it, then every result, folded (since 10 Dec 2026; the summary card before showed the default answer model's name with the top-scoring run's numbers).
 
 - **Answer model:** Score = (2 × Judge + Rubric coverage) / 3, among the papers runs (every question answered from the same passages) that cover the whole question set without errors. The citation judge counts double: a cited sentence its source does not support misleads more than a missing point, and the judge covers ~160 answers per model where the rubric covers the 25 glossary questions. Until a run has a rubric score, the judge alone decides.
 - **Topic check:** the most accurate strategy in the newest topic-check run that compared several on the same questions; a tie goes to the cheaper one (fewer model calls), then the faster one. Banded and Jev tie at 154 of 172 (`classify_261112-1733`); banded makes no model call for a third of the questions.
@@ -954,3 +954,77 @@ A uniGPT key of the default tier (`DeepSeek-V4-Flash` and `Qwen3.8-27B` only, 30
 On the papers route uniGPT gives the same answers' quality at less than half the time (p95 15 s, at the 15 s target of #13); 30 requests a minute and the default 4 parallel requests were enough for one question at a time. Runs: `run_261207-124846_DeepSeek-V4-Flash__route-open_science.csv`, `-132114_..._route-forrt.csv`, `run_261207-124514_deepseek__...`, `-143506_deepseek__..._route-forrt.csv`.
 
 **A bug this found:** 8 of the 9 uniGPT errors are FORRT-route questions whose prompt was about 840,000 tokens: `forrt.org/open-research-course/` is now a 26 MB HTML file; read up to `MAX_PAGE_BYTES` (2 MB) it ends inside its `<head>`, and its text came out as one line of base64-embedded fonts, about 1 million characters. `forrt_pages.trim` cuts pages to `FORRT_MAX_CHARS_PER_PAGE` (12,000) but always kept the first piece and cut only at line breaks, so the whole line went into the prompt. uniGPT refuses the prompt (an error for the user); OpenRouter answers it at about 0.07 USD a question (0.54 of the run's 0.62 USD), and `eval/judge.py` stops on the run file (`_csv.Error: field larger than field limit`). On 19 November no FORRT-route prompt was over 11,400 tokens, so the page grew since. **Fixed** the same day: `trim` slices lines over 500 characters too (no piece, the first included, is longer than the limit), and `extract` drops runs of 1,000+ characters without a space (embedded data); the cut page now gives 50 characters. The 9 questions again on uniGPT: 9 answered, no errors, ~3,200 tokens, p95 4.0 s (`run_261207-1700_..._route-forrt_rerun.csv`; the ninth, `new11`, an 8,000-token prompt, was a passing error). Still open: the bot cannot read the Open Research course page itself (its text starts after the first 2 MB).
+
+### 3.35 Chunk overlap: 200 against 0, 10 and 50 tokens (9 December 2026, retrieval only, #36)
+
+The live index splits 350-token chunks with llama-index's default overlap of 200 tokens, so each chunk adds only about 150 new tokens: 166,449 chunks, 1.47 GB (vectors 0.68 GB, docstore 0.78 GB; the `docstore.json.bak-*` copies in the same folder add 2.2 GB but are not loaded). `python -m scripts.rechunk data/processed/vs_latest_bge-m3_glossary 350 --overlap N` rebuilt it at overlap 0, 10 and 50, on the RTX 5060 laptop GPU (about 50 min each; the CPU took 9.5 h for 512 in 3.33). `pyproject.gpu.toml` pins CUDA 11.8 wheels, which do not run on this GPU; the run used the `uv.lock` versions with `torch==2.14.1+cu130`. `eval/compare_chunking.py ... --k 5,7`:
+
+| Overlap | Chunks | Size | main hit@5 | main hit@7 | main MRR@7 | retrieval hit@5 | retrieval hit@7 | retrieval MRR@7 |
+|---|---|---|---|---|---|---|---|---|
+| 200 (live) | 166,449 | 1.47 GB | **0.537** | **0.630** | **0.335** | **0.386** | **0.424** | **0.287** |
+| 50 | 83,855 | 0.71 GB | 0.519 | 0.565 | 0.295 | 0.376 | **0.424** | 0.284 |
+| 10 | 76,605 | 0.64 GB | 0.472 | 0.546 | 0.283 | 0.369 | 0.407 | 0.272 |
+| 0 | 76,354 | 0.64 GB | 0.472 | 0.546 | 0.287 | 0.369 | 0.403 | 0.274 |
+
+Characters to the model are the same for all four (about 9,800-10,100 at k=7), since the chunks are as long. Question by question at k=7 on `main` (108), overlap 50 misses 15 papers the live index finds and finds 8 it misses (net −7; overlap 0: 14 against 5); on `retrieval` (474) overlap 50 ties, 26 against 26. Neither gap on `main` is significant with 108 questions (sign test p ≈ 0.2 for 50, ≈ 0.06 for 0), and both caveats of 3.33 favour the live index (expected DOIs partly picked from searches on it; 150 retrieval questions written from its chunks). Overlap 0 and 10 save only 0.07 GB more than 50 and lose more. Not measured: answer quality (`eval/run.py`), and the live index rebuilt on the GPU (the new indexes are GPU-embedded, the live one CPU-embedded). `eval/results/chunking_261209-2055.csv`; indexes in `data/processed/vs_chunk350_o{0,10,50}_261209`.
+
+**Overlap 70 and 100** (10 December, `eval/results/chunking_261210-0434.csv`, indexes `data/processed/vs_chunk350_o{70,100}_261210`):
+
+| Overlap | Chunks | Size | main hit@5 | main hit@7 | main MRR@7 | retrieval hit@5 | retrieval hit@7 | retrieval MRR@7 |
+|---|---|---|---|---|---|---|---|---|
+| 200 (live) | 166,449 | 1.47 GB | **0.537** | **0.630** | **0.335** | **0.386** | **0.424** | **0.287** |
+| 100 | 99,521 | 0.84 GB | 0.500 | 0.593 | 0.306 | 0.359 | 0.409 | 0.274 |
+| 70 | 89,345 | 0.75 GB | 0.491 | 0.556 | 0.290 | 0.384 | 0.414 | 0.280 |
+| 50 | 83,855 | 0.71 GB | 0.519 | 0.565 | 0.295 | 0.376 | **0.424** | 0.284 |
+
+At k=7 on `main` overlap 100 loses 12 and wins 8 questions against 200 (p = 0.5), overlap 70 loses 17 and wins 9 (p = 0.17); on `retrieval` 39 against 32 and 30 against 25. No overlap between 50 and 100 is clearly better than another, and every one of the five lower overlaps is 4-8 points below 200 on `main` hit@7: one by one within chance, together a consistent direction. **Keep overlap 200**; lowering it to 50-100 halves the index for a probable loss of a few points of hit@7 on `main`. The gap is not the GPU: 350/200 rebuilt the same way on the GPU (3.37) scores as the live CPU-built index (`main` hit@7 0.630 both; `retrieval` 0.418 against 0.424).
+
+### 3.36 Chunk size between 300 and 512 tokens, overlap 200 (10 December 2026, retrieval only, #36)
+
+After 3.35 the overlap stays at 200. `python -m scripts.rechunk data/processed/vs_latest_bge-m3_glossary <size> --overlap 200` at 300, 400 and 450 (GPU, 1.3-2.2 h each), compared with the live 350 index and the 512 index of 3.33 (`eval/compare_chunking.py ... --k 5,7`):
+
+| Size | Chunks | Size on disk | main hit@5 | main hit@7 | main MRR@7 | retrieval hit@5 | retrieval hit@7 | retrieval MRR@7 | Characters at k=7 |
+|---|---|---|---|---|---|---|---|---|---|
+| 300 | 255,379 | 2.1 GB | 0.537 | 0.593 | 0.329 | **0.397** | **0.437** | **0.297** | 8,575 |
+| 350 (live) | 166,449 | 1.47 GB | 0.537 | **0.630** | 0.335 | 0.386 | 0.424 | 0.287 | 10,124 |
+| 400 | 124,083 | 1.1 GB | **0.574** | 0.611 | **0.358** | 0.361 | 0.401 | 0.274 | 11,523 |
+| 450 | 96,106 | 0.85 GB | 0.537 | 0.593 | 0.336 | 0.338 | 0.382 | 0.244 | 12,773 |
+| 512 | 77,328 | 0.70 GB | 0.519 | 0.611 | 0.303 | 0.340 | 0.386 | 0.262 | 14,684 |
+
+There is no better size than 350. 300 to 400 are a plateau: against 350, 300 wins 2 and loses 6 questions on `main` at k=7 and wins 26, loses 20 on `retrieval`; 400 wins 11, loses 7 on `main` at k=5 (better MRR) and wins 17, loses 28 on `retrieval` at k=7. None of these is significant (sign test p ≥ 0.12). 450 is worse on `retrieval` (17 against 37 at k=7, p = 0.01) and 512 as in 3.33. 300 gives the model 15% less text and makes the index 40% bigger; 400 is 25% smaller with 14% more text, but loses on the larger question set, the one that favours 350 (its generated questions were written from 350-token chunks). **Keep `CHUNK_SIZE` 350 with overlap 200.** `eval/results/chunking_261210-0233.csv`; indexes in `data/processed/vs_chunk{300,400,450}_o200_*`.
+
+### 3.37 Building the index through OpenRouter instead of a local bge-m3 (10 December 2026)
+
+`python -m scripts.rechunk data/processed/vs_latest_bge-m3_glossary 350 --overlap 200 --openrouter` builds the live settings with OpenRouter's `baai/bge-m3` (`OpenAIEmbedding`, batches of 128, one request at a time) instead of the local model: no GPU and no model download. The same command without `--openrouter` on the RTX 5060 laptop GPU, and the live index (CPU, Docker), for comparison; `eval/compare_chunking.py ... --k 5,7` (`eval/results/chunking_261210-1519.csv`):
+
+| Build | Chunks | Time to split and embed | Cost | main hit@7 | main MRR@7 | retrieval hit@7 | retrieval MRR@7 |
+|---|---|---|---|---|---|---|---|
+| Live index, CPU in Docker (built in steps, 25-27 Nov) | 166,449 | not timed (the 77,328-chunk 512 index took 9.5 h on this CPU, 3.33) | none | 0.630 | 0.335 | 0.424 | 0.287 |
+| Local bge-m3 on the GPU (`vs_chunk350_o200_261210`) | 166,464 | about 1 h 45 min | none (electricity) | 0.630 | 0.336 | 0.418 | 0.285 |
+| OpenRouter (`vs_chunk350_o200_openrouter_261210`) | 166,464 | **49 min** | **0.55 USD** | 0.630 | 0.336 | 0.418 | 0.285 |
+
+OpenRouter returns the local model's vectors: cosine 0.9999996 on test sentences, and over all 166,464 chunks against the GPU build median 0.999999, minimum 0.99914; both builds find the same papers for every question. About 1.3 requests a second of 128 chunks (60 chunks a second), with no rate-limit error; 0.55 USD is about 55 million tokens at 0.01 USD per million (chunk text with its embedded metadata). Requests in parallel would be faster; not tried. So the index can be rebuilt on any machine with an OpenRouter key in under an hour for well under a dollar, and the bot keeps embedding questions locally. The GPU rebuild differs from the live index by 15 chunks (the documents are put back together from the live chunks, 3.33) and 1-4 questions at k=7: CPU and GPU embedding do not change the results of 3.35-3.36.
+
+
+### 3.38 Thinking off for the OpenRouter ids; Gemma 4, DeepSeek V4 Flash and Qwen 3.8 rerun (10 December 2026, 172 questions)
+
+**Why:** in 3.34 the same model scored lower on OpenRouter than on uniGPT. Part of it was a setting: `NO_REASONING_MODELS` listed only uniGPT's `DeepSeek-V4-Flash`, so on OpenRouter `deepseek/deepseek-v4-flash` (and `qwen/qwen3.8-27b` on 19 Nov) reasoned first: 1.84 characters of answer per output token against 4.8, 20 answers at the 2,000-token cap. Part was the date: the 19 Nov OpenRouter runs used the older index (hit@7 0.53 against 0.76). `NO_REASONING_MODELS` now lists each model under both names (`deepseek/deepseek-v4-flash`, `qwen/qwen3.8-27b`, `Qwen3.8-27B`), and the three OpenRouter models were rerun on today's index, `--route open_science` and `--route forrt`, with both judges.
+
+| Run (papers route) | hit@7 | Judge | Rubric (25) | Output tokens | Chars / token | p95 s | USD / 1k q | Score |
+|---|---|---|---|---|---|---|---|---|
+| Gemma 4 31B, OpenRouter, 10 Dec | 0.771 | 0.99 | 0.89 | 425 | 4.79 | 12.2 | 0.64 | **0.957** |
+| DeepSeek V4 Flash, uniGPT, 7 Dec | 0.750 | 0.96 | 0.93 | 718 | 4.82 | 15.1 | – | 0.950 |
+| Qwen 3.8 27B, uniGPT, 7 Dec | 0.779 | 0.97 | 0.87 | 554 | 4.92 | 24.3 | – | 0.937 |
+| Qwen 3.8 27B, OpenRouter, 10 Dec | 0.764 | 0.94 | 0.89 | 607 | 4.69 | 11.4 | 1.55 | 0.923 |
+| DeepSeek V4 Flash, OpenRouter, 10 Dec | 0.764 | 0.97 | 0.82 | 440 | 4.59 | 11.0 | 0.37 | 0.920 |
+| DeepSeek V4 Flash, OpenRouter, 7 Dec (thinking on) | 0.764 | 0.96 | 0.85 | 1,133 | 1.84 | 43.9 | 0.51 | 0.923 |
+| Qwen 3.8 27B, OpenRouter, 19 Nov (thinking on, old index) | 0.529 | 0.68 | 0.70 | 1,190 | 1.53 | 42.2 | 3.03 | – |
+
+FORRT route (judge): Gemma 0.81, DeepSeek 0.83, Qwen 0.94 on OpenRouter; DeepSeek 0.91 and Qwen 0.94 on uniGPT (7 Dec).
+
+1. **Thinking off fixed speed, not all of the quality gap.** DeepSeek on OpenRouter is now 4x faster at p95 (11 s against 44 s) and cheaper, but its answers are still about 40% shorter than on uniGPT (2,145 against 3,693 characters, 13.7 against 19.5 citations) and cover less of the rubric: uniGPT is ahead on 15 of the 18 questions that differ, by 0.11 (95% bootstrap interval 0.05-0.17). Same prompt, temperature and cap; what remains is the provider (OpenRouter may route to a host serving a quantised build or other defaults; the run does not record which host answered).
+2. **Qwen 3.8 is the same on both providers** once the index and thinking match: judge 0.94 against 0.97, rubric 0.89 against 0.87.
+3. **The 0.69 of 19 Nov was mostly the old index and thinking**, not OpenRouter.
+4. **Gemma 4 31B on OpenRouter is now the top score** (0.957) and stays the default with the banded topic check (`pairs_261210-1736.csv`, `best_pair`). It has not been run on uniGPT (not on the test key).
+
+`eval/pairs.py` now raises the CSV field limit, like `eval/judge.py`: the 7 Dec OpenRouter FORRT run has a 1.4 MB passages cell (the FORRT page bug of 3.34).

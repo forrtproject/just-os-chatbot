@@ -17,6 +17,15 @@
         ],
         "createdAt": "2026-11-27T10:39:34.588Z",
         "reason": "Claude: false positive; the <h3> is inside the Jinja step macro defined above the first <h2>; the rendered order is h1 > h2 > h3 > h4"
+      },
+      {
+        "rule": "flat-type-hierarchy",
+        "value": "*",
+        "files": [
+          "just_os/templates/eval.html"
+        ],
+        "createdAt": "2026-12-10T14:36:19.846Z",
+        "reason": "Claude: false positive, the detector cannot read the Jinja stylesheet link; rendered h1 32px, h2 21.6px, h3 17.6px, body 16px"
       }
     ]
   }
