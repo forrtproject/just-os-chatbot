@@ -116,3 +116,60 @@ def test_the_app_registers_itself_for_the_preload():
     flask_app = FlaskApp()
     flask_app.chat_manager.redis = fakeredis.FakeRedis()
     assert flask_app.app.extensions["just_os"] is flask_app
+
+
+def test_start_up_and_the_first_question_rebuild_the_docstore_nodes_once(tmp_path, monkeypatch):
+    """index.docstore.docs rebuilds every node from JSON on each access (166k nodes in the full index): start-up
+    reads it once and shares it (retriever exclusions, reference lookup, glossary, excluded FAISS rows, cluster
+    centroids); the first question reads it no more."""
+    import json
+
+    import faiss
+    from llama_index.core import StorageContext, VectorStoreIndex
+    from llama_index.core.embeddings import MockEmbedding
+    from llama_index.core.schema import TextNode
+    from llama_index.core.storage.docstore.keyval_docstore import KVDocumentStore
+    from llama_index.vector_stores.faiss import FaissVectorStore
+
+    import numpy as np
+
+    from config.settings import get_config
+    from just_os.reference_lookup import match
+    from just_os.references import GLOSSARY_TYPE
+
+    embed = MockEmbedding(embed_dim=8)
+    nodes = [TextNode(id_="x", text="Another work's text.", metadata={"title": "Wrong file", "doi": "10.1234/excluded"}),
+             TextNode(id_="g", text="# Preregistration\nA plan filed in advance.",
+                      metadata={"title": "Preregistration", "material_type": GLOSSARY_TYPE, "language": "english"}),
+             *(TextNode(id_=f"p{i}", text=f"Chunk {i} on replication.", metadata={"title": f"Paper {i}", "doi": f"10.1234/{i}"})
+               for i in range(6))]
+    store = FaissVectorStore(faiss_index=faiss.IndexFlatL2(8))
+    index = VectorStoreIndex(nodes, storage_context=StorageContext.from_defaults(vector_store=store), embed_model=embed)
+    corrections = tmp_path / "corrections.json"
+    corrections.write_text(json.dumps({"exclude": {"10.1234/excluded": "another work"}}), encoding="utf-8")
+    clusters = tmp_path / "clusters.csv"
+    clusters.write_text("title,doi,clusters\nPaper 1,10.1234/1,Research Integrity\n", encoding="utf-8")
+
+    reads = []
+    original = KVDocumentStore.docs
+
+    def counted(self):
+        reads.append(1)
+        return original.fget(self)
+
+    monkeypatch.setattr(KVDocumentStore, "docs", property(counted))
+    monkeypatch.setattr(rag_service, "create_embedding_model", lambda config: embed)
+    monkeypatch.setattr(rag_service, "load_index", lambda config, embed_model: index)
+    config = get_config()
+    config.update(INDEX_CORRECTIONS_FILE=str(corrections), CLUSTERS_FILE=str(clusters), CLUSTER_BOOST=0.02,
+                  REFERENCE_LOOKUP=True, SEARCH_MODE="vector", FORRT_PAGES=False, DECISION_ROUTER=False,
+                  ANSWER_CACHE_TTL=0, RERANK=False, VERIFY_CITATIONS=False, FORRT_LOOKUP=False)  # whatever the shell sets
+    rag = rag_service._build_rag_service(config, SimpleNamespace())
+    assert len(reads) == 1
+    assert rag.excluded_rows(None) == {0}  # built at start-up: FAISS row of the excluded document
+    assert list(rag.document_retriever.glossary_terms) == ["preregistration"]
+    assert np.linalg.norm(rag.document_retriever.cluster_boost.centroids, axis=1).max() > 0.99  # Paper 1's cluster
+    rag.similarities("How do I replicate a study?")  # topic check: nearest paper chunk, minus excluded rows
+    found, _ = match("What does 10.1234/1 show?", rag.references.papers)
+    assert [n.node.node_id for n in rag.references.chunks("q", found, 7)] == ["p1"]  # paper named by DOI
+    assert len(reads) == 1  # the first question reads no node table
