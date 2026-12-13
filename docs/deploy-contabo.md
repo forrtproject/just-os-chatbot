@@ -1,0 +1,153 @@
+# Temporary hosting on a Contabo VPS
+
+How to run the public bot (`web-prod`) on a rented Contabo server until it moves to the University of Münster servers ([deployment-checklist.md](deployment-checklist.md)). The widget stays on forrt.org; only the backend runs here. Answers come from **OpenRouter** instead of uniGPT for this period.
+
+Status: written 13 December 2026, not yet carried out. Prices were read from contabo.com that day; check them at checkout.
+
+## Why Contabo, and which plan
+
+The bot loads bge-m3 and the whole index into memory. Measured on the dev server with PR #83 (one worker, full index of 166,449 chunks): **3.3 GB at rest**. Before #83 it was 3.9 GB at rest and 3.8–4.3 GB under load (10 parallel questions, 26 Nov). A 4 GB server is too tight once the OS, Redis and Docker are added; 8 GB leaves room. No GPU is needed: embedding and search take ~0.2 s of CPU per question, and the answer time is OpenRouter's.
+
+| Plan (Contabo "Cloud VPS") | vCPU | RAM | Disk | Price shown, 24-month term |
+|---|---|---|---|---|
+| **Cloud VPS 4** (enough) | 4 | 8 GB | 100 GB SSD | €5.76/month (list €6.40) |
+| Cloud VPS 6 (headroom, NVMe) | 6 | 12 GB | 100 GB NVMe or 200 GB SSD | €7.06/month (list €8.30) |
+
+- The page only shows the 24-month price, and does not say whether it includes VAT (Germany: 19%). Shorter terms cost more and Cloud VPS 4 may have a setup fee ("Setup Fees apply to selected plans"; VPS 6 and up say "No Setup Fee"). **For a temporary server pick the monthly term and compare the total at checkout**: if VPS 4 with its setup fee costs about as much as VPS 6, take VPS 6.
+- Region: **European Union (Germany)**, so the server and its logs stay in the EU.
+- Image: **Ubuntu 24.04**, SSH key login.
+- Also compared (13 Dec): Hetzner's small plans are often out of stock after two price rises in 2026; netcup VPS 1000 (8 GB) ~€14.50/month, more reliable; Oracle's free ARM tier (2 CPU / 12 GB) costs nothing but our image has never been built for ARM and accounts get closed without warning; the 2 GB Hetzner plan would need code changes first (API embeddings, chunk text on disk).
+
+## Running costs
+
+| Item | Cost |
+|---|---|
+| Contabo Cloud VPS 4 | ~€6–8/month with VAT, setup fee on short terms possible |
+| OpenRouter, answers (Gemma 4 31B) | ~0.66 USD per 1,000 questions ([evaluation.md](evaluation.md) 3.21) |
+| OpenRouter, topic check (Jev) and FORRT page choice (Clef) | ~0.014 USD per 1,000 questions |
+| HTTPS certificate (Caddy, Let's Encrypt) | free |
+| Domain | already owned (`just-os.org`); only its DNS record changes |
+
+At 1,000 questions a month the whole bot costs under €10/month.
+
+## What changes in the repository
+
+| Change | Status |
+|---|---|
+| Merge PR #83 (start-up reads the docstore once, ~0.7 GB less memory) | tested on dev 13 Dec: start-up 47 s → 33 s, first question 13.6 s → 4.2 s, normal, DOI and greeting questions answered |
+| [`compose.contabo.yaml`](../compose.contabo.yaml): `web-prod` answers on OpenRouter (`BASE_URL`, `LLM_API_KEY`, `CITATION_MODEL`/`GENERAL_MODEL` = `google/gemma-4-31b-it`, `MAX_CONCURRENT_LLM_CALLS` 4) | added; `docker compose config` checked |
+| Nothing else: the image, `PROD_MODE`, the banded topic check, Redis and the rate limit are those of `web-prod` in `compose.yaml` | — |
+
+Why an override file: `web-prod` sets its uniGPT settings in `environment:`, which wins over `.env.prod`, so they can only be replaced by a second compose file. When the bot moves to Münster, stop using `compose.contabo.yaml`; nothing else needs undoing.
+
+## Set-up (about 1 hour)
+
+Commands run on the server as a normal user with `sudo`, unless marked *local*.
+
+### 1. Server basics
+
+```bash
+sudo apt update && sudo apt -y upgrade && sudo apt -y install unattended-upgrades ufw git
+sudo ufw allow OpenSSH && sudo ufw allow 80,443/tcp && sudo ufw enable
+# 4 GB swap: a safety net for image builds and load peaks, not for normal running
+sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+Turn off password login for SSH (`PasswordAuthentication no` in `/etc/ssh/sshd_config`, then `sudo systemctl restart ssh`) once your key works.
+
+Docker: follow the official guide for Ubuntu (docs.docker.com/engine/install/ubuntu), then `sudo usermod -aG docker $USER` and log in again.
+
+### 2. Code and keys
+
+```bash
+git clone https://github.com/forrtproject/just-os-chatbot.git && cd just-os-chatbot
+git checkout main     # the commit you deploy; run the tests on it first (runbook.md)
+cat > .env <<'EOF'
+COMPOSE_FILE=compose.yaml:compose.contabo.yaml
+COMPOSE_PATH_SEPARATOR=:
+OPENROUTER_API_KEY=<a key made for this server only, with a monthly limit set on openrouter.ai>
+EOF
+chmod 600 .env
+```
+
+The key goes only into this `.env` on the server, never into Git. A separate key per server lets you revoke it alone.
+
+### 3. Data (*local*, from a machine with the index)
+
+`data/` is not in Git or the image. The server needs four paths, ~1.4 GB (the same list as [deploy/kubernetes/README.md](../deploy/kubernetes/README.md) step 4):
+
+```bash
+# local, from the repository root
+ssh <user>@<server> 'mkdir -p just-os-chatbot/data/processed just-os-chatbot/data/raw just-os-chatbot/data/curation'
+scp -r data/processed/vs_latest_bge-m3_glossary <user>@<server>:just-os-chatbot/data/processed/
+scp data/raw/pub_years.csv data/raw/forrt_sheet1_261028.csv <user>@<server>:just-os-chatbot/data/raw/
+scp data/curation/forrt_article_list.csv <user>@<server>:just-os-chatbot/data/curation/
+```
+
+### 4. Build, fetch the model once, start
+
+```bash
+docker compose build web-prod
+# web-prod runs with HF_HUB_OFFLINE=1: download bge-m3 (~2.3 GB) into the hf-cache volume once
+docker compose run --rm --no-deps -e HF_HUB_OFFLINE=0 web-prod \
+  python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-m3')"
+docker compose up -d redis web-prod     # name both: a plain "up" would also start the dev service web
+```
+
+Never run plain `docker compose up -d` here: `web` (the dev service, no `PROD_MODE`, team pages open) would start too.
+
+### 5. HTTPS with Caddy
+
+`web-prod` listens on `127.0.0.1:8001` only. Caddy in front gets a Let's Encrypt certificate by itself:
+
+```bash
+sudo apt -y install caddy
+sudo tee /etc/caddy/Caddyfile <<'EOF'
+www.just-os.org {
+    reverse_proxy 127.0.0.1:8001
+}
+EOF
+sudo systemctl reload caddy
+```
+
+`web-prod` already sets `PROXY_FIX_X_FOR=1` (one proxy in front), so the rate limit sees the visitor's IP. CORS allows `https://forrt.org` (`ALLOWED_ORIGINS` in `config/settings.py`).
+
+### 6. Point the widget at it
+
+The widget calls `https://www.just-os.org/chat` (README). Set the DNS **A record of `www.just-os.org`** to the server's IPv4 address, at whoever manages that domain. Caddy fetches its certificate once the record resolves. Lower the record's TTL a day before so a rollback is quick.
+
+### 7. Check
+
+```bash
+curl https://www.just-os.org/up                               # ok
+curl https://www.just-os.org/ready                            # {"status": "ready", "rag": "ok", "redis": "ok"} (~35 s after a start)
+curl -s -o /dev/null -w "%{http_code}\n" https://www.just-os.org/eval   # 404: team pages off
+docker stats --no-stream                                      # web-prod ~3.3 GB
+```
+
+Then, on forrt.org: "Hello" gets the greeting, "What is a registered report?" gets an answer that cites papers, and a question naming a library DOI (e.g. 10.1177/25152459211007467) is answered from that paper.
+
+## Running it
+
+- **Deploy a new version:** `git pull && docker compose build web-prod && docker compose up -d web-prod`. The bot is down for ~35 s while it loads; at this traffic that is acceptable. Run the tests on the commit first ([runbook.md](runbook.md)).
+- **Logs:** `docker compose logs -f web-prod`. In `PROD_MODE` they show a question's length and hash, not its text.
+- **Restarts:** both services restart on their own after a crash or reboot (`unless-stopped`).
+- **Update the index:** build it on a dev machine ([runbook.md](runbook.md)), copy the new folder as in step 3, then `docker compose restart web-prod`.
+- **Rotate the key:** new key on openrouter.ai, put it in `.env`, `docker compose up -d web-prod`, ask one question, revoke the old key.
+- **Backups:** nothing on the server is unique (code in Git, index on the dev machine, no chats saved). Rebuilding from this guide replaces a backup; no Contabo backup add-on needed.
+- **Monitoring:** a free uptime check on `https://www.just-os.org/up` (e.g. UptimeRobot) that emails the team.
+
+## Before it goes live
+
+- [ ] PR #83 merged and the commit's tests green.
+- [ ] Contabo account in the project's name (not a personal card), plan and term chosen at checkout.
+- [ ] Who manages the `just-os.org` DNS, and who changes the A record.
+- [ ] The privacy notice: questions now go to **OpenRouter** (answers and topic check), not uniGPT, and are processed on a Contabo server in Germany. The conversation is kept 1 hour in Redis for follow-ups; nothing else is saved.
+- [ ] A monthly spending limit on the OpenRouter key.
+- [ ] Who looks after the server until the move (updates, the uptime emails).
+- [ ] The forrt.org widget currently refuses "Hello", which today's code greets: after the switch, check it really calls the new server.
+
+## Moving to Münster later
+
+Point the DNS record at the university's ingress ([deploy/kubernetes/README.md](../deploy/kubernetes/README.md)), stop the Contabo services, cancel the plan, and revoke this server's OpenRouter key.

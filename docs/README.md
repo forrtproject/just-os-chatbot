@@ -9,6 +9,7 @@
 | [evaluation.md](evaluation.md) | How we measure (metric definitions), the embedding and answer-model results, model candidates |
 | [runbook.md](runbook.md) | How to deploy a new version, update the index, roll back, rotate a key, and what to check when the public bot misbehaves |
 | [deployment-checklist.md](deployment-checklist.md) | What must be done before the bot goes live on the University of Münster servers, by priority (P0/P1/P2), and the open questions |
+| [deploy-contabo.md](deploy-contabo.md) | Temporary hosting on a Contabo VPS until the move to Münster: plan and costs, the repo change (`compose.contabo.yaml`), set-up, running it |
 | [project-plan.md](project-plan.md) | Purpose, decisions, requirements, bug status, designs, roadmap, risks |
 | [hackathon.md](hackathon.md) | Hackathon 11–13 Nov: setup check, rules, tracks, schedule, demo |
 | [issues.md](issues.md) | Source text of the GitHub issues |

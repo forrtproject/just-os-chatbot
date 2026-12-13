@@ -1,0 +1,13 @@
+# Temporary hosting on a Contabo VPS (docs/deploy-contabo.md): web-prod answers on OpenRouter instead of uniGPT.
+# Use with: COMPOSE_FILE=compose.yaml:compose.contabo.yaml
+services:
+  web-prod:
+    environment:
+      BASE_URL: "https://openrouter.ai/api/v1"
+      LLM_API_KEY: "${OPENROUTER_API_KEY:-missing-OPENROUTER_API_KEY}"
+      CITATION_MODEL: "google/gemma-4-31b-it"
+      GENERAL_MODEL: "google/gemma-4-31b-it"
+      # OpenRouter has no 4-requests-per-key limit like uniGPT; one container, so this is the whole bot's limit
+      MAX_CONCURRENT_LLM_CALLS: "4"
+    # restart on its own after a reboot or crash
+    restart: "unless-stopped"
