@@ -66,13 +66,15 @@ def clusters_of(metadata: Dict, table: Dict[str, List[str]]) -> List[str]:
     return table.get(document_key(metadata)) or table.get(re.sub(r"[^a-z0-9]", "", str(metadata.get("title", "")).lower()), [])
 
 
-def centroids(index, table: Dict[str, List[str]], block: int = 10000, excluded: Iterable[str] = ()) -> np.ndarray:
+def centroids(index, table: Dict[str, List[str]], block: int = 10000, excluded: Iterable[str] = (),
+              docs=None) -> np.ndarray:
     """len(CLUSTERS) x dim unit centroids: the mean unit vector of each cluster's chunks (no glossary entries, no
-    excluded documents: config/index_corrections.json), read from the FAISS index a block of rows at a time."""
+    excluded documents: config/index_corrections.json), read from the FAISS index a block of rows at a time.
+    docs: index.docstore.docs when the caller already has it."""
     excluded = set(excluded)
     faiss_index = index.vector_store._faiss_index
     node_of = {int(row): node_id for row, node_id in index.index_struct.nodes_dict.items()}
-    docs = index.docstore.docs
+    docs = index.docstore.docs if docs is None else docs
     sums, counts = np.zeros((len(CLUSTERS), faiss_index.d)), np.zeros(len(CLUSTERS))
     for start in range(0, faiss_index.ntotal, block):
         vectors = faiss_index.reconstruct_n(start, min(block, faiss_index.ntotal - start))
@@ -112,10 +114,10 @@ class ClusterBoost:
     chunks get CLUSTER_BOOST added to their cosine among the found candidates (docs/evaluation.md 3.26)."""
 
     def __init__(self, index, embed_model, table: Dict[str, List[str]], bonus: float, margin: float,
-                 excluded: Iterable[str] = ()):
+                 excluded: Iterable[str] = (), docs=None):
         start = time.time()
         self.embed_model, self.table, self.bonus, self.margin = embed_model, table, bonus, margin
-        self.centroids = centroids(index, table, excluded=excluded)
+        self.centroids = centroids(index, table, excluded=excluded, docs=docs)
         logger.info(f"Cluster boost: centroids of {len(CLUSTERS)} clusters in {time.time() - start:.1f} s")
 
     def apply(self, query: str, nodes, query_vector: Optional[np.ndarray] = None) -> List:

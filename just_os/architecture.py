@@ -247,7 +247,7 @@ def _search_example(rag) -> Dict[str, Any]:
             "page_candidates": pages.retrieve(EXAMPLE_QUESTION)[:2] if pages is not None else [],
             "paper": round(paper, 3), "page": round(page, 3), "hits": hits, "context": context,
             "messages": rag.response_generator._messages(EXAMPLE_QUESTION, context, None),
-            "chunks": len(index.docstore.docs), "dimension": index.vector_store._faiss_index.d,
+            "chunks": len(index.index_struct.nodes_dict), "dimension": index.vector_store._faiss_index.d,
             "faiss": type(index.vector_store._faiss_index).__name__,
             "chunk": None if top is None else {
                 "id": top.node_id, "text": top.text, "metadata": plain_metadata(top.metadata),
