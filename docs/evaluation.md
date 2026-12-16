@@ -1065,4 +1065,4 @@ An expected page is among the 12 candidates for 45 of the 50 questions; Clef fin
 | `retrieval` hit@5 / hit@7 / MRR@7 (474 questions) | 0.386 / 0.424 / 0.287 | **0.386 / 0.424 / 0.287** |
 | Search time per query (batch of 500) | 8 ms | 28 ms |
 
-float16 finds exactly the same chunks for every eval question and saves about a third of a gigabyte of memory per web worker; search gets 20 ms slower, against seconds for the answer model. "What is HARKing?" returns the same top chunks through `load_index` with both. `eval/results/chunking_261214-1537.csv`. Not switched yet: `VECTOR_STORE=data/processed/vs_latest_bge-m3_glossary_fp16` would make it the default.
+float16 finds exactly the same chunks for every eval question and saves about a third of a gigabyte of memory per web worker; search gets 20 ms slower, against seconds for the answer model. "What is HARKing?" returns the same top chunks through `load_index` with both. `eval/results/chunking_261214-1537.csv`. **Switched on 16 December:** `VECTOR_STORE=data/processed/vs_latest_bge-m3_glossary_fp16` is the default; the float32 folder stays as the rollback.

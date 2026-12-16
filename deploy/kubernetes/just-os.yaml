@@ -41,7 +41,7 @@ data:
   LLAMA_INDEX_CACHE_DIR: "/home/python/.cache/huggingface/hub"
   HF_HUB_OFFLINE: "1"          # bge-m3 is in the models PVC: no download at start
 ---
-# data/ is not in the image (.dockerignore): this volume holds the index (processed/vs_latest_bge-m3_glossary: papers + FORRT glossary) and the two
+# data/ is not in the image (.dockerignore): this volume holds the index (processed/vs_latest_bge-m3_glossary_fp16: papers + FORRT glossary) and the two
 # files the bot reads from data/raw (pub_years.csv, forrt_sheet1_261028.csv); the second PVC holds bge-m3. Copied in once.
 apiVersion: v1
 kind: PersistentVolumeClaim

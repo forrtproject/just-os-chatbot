@@ -18,7 +18,7 @@ OUT = ROOT / "share" / "just-os-team-bundle.zip"
 
 # (path, needed for) — the index is what the app loads (VECTOR_STORE)
 RUN = [
-    ("data/processed/vs_latest_bge-m3_glossary", "the bot: default index, papers + FORRT glossary (VECTOR_STORE)"),
+    ("data/processed/vs_latest_bge-m3_glossary_fp16", "the bot: default index, papers + FORRT glossary (VECTOR_STORE)"),
     ("data/curation/forrt_article_list.csv", "the bot: FORRT cluster of each resource (CLUSTERS_FILE, cluster boost)"),
     ("data/raw/pub_years.csv", "the bot: publication years in the references (PUB_YEARS_FILE)"),
     ("data/raw/forrt_sheet1_261028.csv", "the bot: FORRT lookup mode (FORRT_SHEET_FILE)"),
@@ -45,7 +45,7 @@ The paths inside the zip start at the repository root, so unzipping in the clone
 ```
 just-os-chatbot/                     <- unzip here (the folder with compose.yaml)
   data/
-    processed/vs_latest_bge-m3_glossary/   default__vector_store.json, docstore.json, index_store.json, graph_store.json
+    processed/vs_latest_bge-m3_glossary_fp16/   default__vector_store.json, docstore.json, index_store.json, graph_store.json
     curation/forrt_article_list.csv
     raw/pub_years.csv, raw/forrt_sheet1_261028.csv
 ```

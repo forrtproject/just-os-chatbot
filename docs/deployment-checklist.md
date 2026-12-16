@@ -73,7 +73,7 @@ Left out: Muse Glimmer 30B (1 error, and p95 35 s), DeepSeek V4 Flash and Qwen 3
 | Part | Memory | CPU per question |
 |---|---|---|
 | bge-m3 on CPU (float32) | ~2.3 GB | one forward pass of the question: ~65 ms (eval/compare_embeddings.py, 3.19); up to `OMP_NUM_THREADS` cores |
-| Paper index + FORRT glossary (`vs_latest_bge-m3_glossary`): 166,449 vectors of 1,024 dims (~650 MB) + chunk text (~750 MB), with the 26 Nov full texts, abstract cards and web pages | ~1.4 GB | FAISS search over all vectors: ~0.1 s |
+| Paper index + FORRT glossary (`vs_latest_bge-m3_glossary`): 166,449 vectors of 1,024 dims (~650 MB) + chunk text (~750 MB), with the 26 Nov full texts, abstract cards and web pages; since 16 Dec its float16 copy `vs_latest_bge-m3_glossary_fp16` (vectors ~340 MB, ~0.33 GB less memory, same results: evaluation.md 3.40) | ~1.4 GB (~1.1 GB float16) | FAISS search over all vectors: ~0.1 s |
 | FORRT page index (`vector_data/forrt_pages`) | 1 MB | negligible |
 | Python, Flask, gunicorn threads | ~0.5 GB | |
 

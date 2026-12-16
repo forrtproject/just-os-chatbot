@@ -166,7 +166,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # Vector store settings
     # The paper index plus the 1,298 FORRT glossary entries (scripts/build_glossary.py; docs/evaluation.md 3.23,
     # since 25 Nov 2026); the paper-only index stays at data/processed/vs_latest_bge-m3
-    "VECTOR_STORE": "data/processed/vs_latest_bge-m3_glossary",
+    "VECTOR_STORE": "data/processed/vs_latest_bge-m3_glossary_fp16",  # float16 vectors since 16 Dec (#82, evaluation.md 3.40)
     "RETRIEVER_TOP_K": 20,
     # RANKING SETTINGS
     "MIN_RELEVANCE": 0.1,

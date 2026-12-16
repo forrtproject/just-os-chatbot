@@ -41,3 +41,16 @@ def test_main_writes_a_new_folder_without_backups_and_refuses_an_existing_one(tm
         assert "exists" in str(exc)
     else:
         raise AssertionError("an existing target folder must be refused")
+
+
+def test_new_chunks_can_be_added_to_a_float16_index_and_found():
+    """scripts/add_to_index.py inserts through FaissVectorStore: the live float16 index must take new vectors."""
+    from llama_index.core.schema import TextNode
+    from llama_index.core.vector_stores import VectorStoreQuery
+    from llama_index.vector_stores.faiss import FaissVectorStore
+
+    flat, v = unit_index(n=10)
+    store = FaissVectorStore(faiss_index=f16.to_float16(flat))
+    store.add([TextNode(text="new chunk", embedding=v[3].tolist())])
+    found = store.query(VectorStoreQuery(query_embedding=v[3].tolist(), similarity_top_k=2))
+    assert store._faiss_index.ntotal == 11 and set(found.ids) == {"3", "10"}

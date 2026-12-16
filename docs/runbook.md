@@ -11,9 +11,9 @@ For the people who keep JUST-OS running on the University of Münster servers. S
 
 ## Update the index (new papers, glossary, abstract cards)
 
-The live index is `data/processed/vs_latest_bge-m3_glossary`: the papers, the FORRT glossary and the abstract cards. Build on a copy, never on the live folder:
+The live index is `data/processed/vs_latest_bge-m3_glossary_fp16`: the papers, the FORRT glossary and the abstract cards. Build on a copy, never on the live folder:
 
-1. `cp -r data/processed/vs_latest_bge-m3_glossary data/processed/vs_<YYMMDD>` (keep the old one: it is the rollback).
+1. `cp -r data/processed/vs_latest_bge-m3_glossary_fp16 data/processed/vs_<YYMMDD>` (keep the old one: it is the rollback).
 2. Add what is new, in this order (full text first, so it wins over a card):
    - full texts: `./run curate --csv rows.csv --no-index`, then `python -m scripts.add_to_index data/curation/<YYMMDD>/markdown data/curation/<YYMMDD>/metadata.csv --index data/processed/vs_<YYMMDD>` ([curators.md](curators.md));
    - glossary changes: `python -m scripts.build_glossary`, then `add_to_index` with `data/processed/glossary_markdown`;
