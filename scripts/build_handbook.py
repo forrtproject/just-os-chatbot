@@ -17,6 +17,9 @@ from just_os.forrt_pages import extract
 from just_os.references import HANDBOOK_TYPE
 
 ROOT = "https://forrt.org/replication-handbook/"
+# The handbook's "How to Cite" entry at ROOT. Keep the section URL as the link, not the book DOI.
+AUTHORS = ("Röseler, L., Wallrich, L., Hartmann, H., Hüffmeier, J., Goltermann, J., Pennington, C. R., "
+           "Boyce, V., Field, S. M., Pittelkow, M.-M., Silverstein, P., van Ravenzwaaij, D., Azevedo, F.")
 URLS = Path("config/forrt_extra_urls.txt")
 
 
@@ -36,7 +39,7 @@ def sections(html, url):
     for warning in main.select(".callout-warning"):
         if "Preliminary Version" in warning.get_text(" ", strip=True):
             warning.decompose()
-    for item in main.select("header, nav, .footnotes, #refs, .anchorjs-link"):
+    for item in main.select("header, nav, a.footnote-ref, .footnotes, #refs, .anchorjs-link"):
         item.decompose()
     if main.find("h1"):
         main.h1.decompose()
@@ -58,7 +61,7 @@ def sections(html, url):
         stem = "handbook-" + hashlib.sha256(link.encode()).hexdigest()[:20]
         docs.append((stem, text, {
             "title": title, "link_to_resource": link, "material_type": HANDBOOK_TYPE,
-            "creators": "FORRT", "language": "english", "conditions_of_use": "",
+            "creators": AUTHORS, "pub_year": "2025", "language": "english", "conditions_of_use": "",
             "content_sha256": hashlib.sha256(text.encode()).hexdigest(),
         }))
     if not docs or len({stem for stem, *_ in docs}) != len(docs):

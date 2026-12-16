@@ -5,14 +5,15 @@ import pytest
 from llama_index.core.node_parser import SentenceSplitter
 from llama_index.core.schema import MetadataMode
 
-from just_os.references import document_key, paper_key, reference_url, metadata_passage_allowed
+from just_os.hybrid import KeywordRetriever
+from just_os.references import document_key, paper_key, reference_url, metadata_passage_allowed, short_authors
 from scripts import add_to_index, build_handbook
 
 URL = build_handbook.ROOT + "planning.html"
 HTML = """<main><header><h1>Planning</h1></header>
 <nav>Menu</nav><p>Initial advice.</p>
 <section id="first"><h2>Prerequisites</h2><p>Request access.</p>
-<section id="nested"><h3>Getting data</h3><p>Contact the authors.</p></section></section>
+<section id="nested"><h3>Getting data</h3><p>Contact the authors.<a class="footnote-ref" href="#fn1"><sup>1</sup></a></p></section></section>
 <section id="next"><h2>Planning</h2><p>Set the stopping rule.</p></section>
 <section class="footnotes" id="footnotes"><h2>Notes</h2>Omit me</section></main>"""
 
@@ -30,6 +31,9 @@ def test_chapter_export_has_stable_section_keys_and_citable_links(tmp_path):
     passages = add_to_index.new_documents(out, meta, set())
     assert {reference_url(p.metadata) for p in passages} == {URL, URL + "#first", URL + "#next"}
     assert len({paper_key(p.metadata) for p in passages}) == 3
+    assert all("#fn1" not in p.text for p in passages)
+    assert short_authors(passages[0].metadata["creators"]) == "Röseler et al."
+    assert str(passages[0].metadata["pub_year"]) == "2025"
     assert not any(metadata_passage_allowed(p.metadata) for p in passages)
     assert not add_to_index.new_documents(out, meta, {document_key(p.metadata) for p in passages})
     changed = build_handbook.sections(HTML.replace("Request access", "Ask first"), URL)
@@ -68,8 +72,17 @@ def test_embedding_includes_the_chapter_and_section_on_every_chunk(tmp_path):
     nodes = SentenceSplitter(chunk_size=120, chunk_overlap=10).get_nodes_from_documents(docs)
     first = [n for n in nodes if n.metadata["link_to_resource"] == URL + "#first"]
     assert len(first) > 1
+    hit, = KeywordRetriever(nodes, top_k=1).retrieve("Prerequisites")
+    assert hit.node in first
     for node in first:
         text = node.get_content(metadata_mode=MetadataMode.EMBED)
         assert "Planning · Prerequisites" in text and node.text in text
         assert URL not in text and "content_sha256" not in text
         assert "Planning · Prerequisites" not in node.text  # chat already formats the title
+
+
+def test_handbook_guard_matches_only_the_book_on_the_forrt_host():
+    assert add_to_index.is_handbook_url("https://FORRT.org/replication-handbook#toc")
+    assert add_to_index.is_handbook_url(URL + "#planning")
+    assert not add_to_index.is_handbook_url("https://otherforrt.org/replication-handbook/")
+    assert not add_to_index.is_handbook_url("https://forrt.org/replication-handbook-news/")

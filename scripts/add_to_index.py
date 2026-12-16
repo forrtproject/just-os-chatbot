@@ -12,6 +12,7 @@ new folder to keep the old index. Example: scripts/fetch_web_resources.py output
 
 import argparse
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pandas as pd
 from llama_index.core import Document, Settings, StorageContext, load_index_from_storage
@@ -38,6 +39,14 @@ def indexed_keys(index) -> set:
             if not str((meta := plain_metadata(node.metadata)).get("material_type", "")).startswith(CARD_TYPE)}
 
 
+def is_handbook_url(url):
+    try:
+        parts = urlsplit(str(url or "").strip())
+    except ValueError:
+        return False
+    return parts.hostname == "forrt.org" and parts.path.split("/")[:2] == ["", "replication-handbook"]
+
+
 def check_handbook_base(index, metadata, source, output):
     """FAISS appends. Refuse to mix two editions of the same book or overwrite the serving index."""
     if "material_type" not in metadata or not (metadata["material_type"] == HANDBOOK_TYPE).any():
@@ -46,7 +55,7 @@ def check_handbook_base(index, metadata, source, output):
         raise ValueError("Use a new --output directory for a handbook build")
     for node in index.docstore.docs.values():
         meta = plain_metadata(node.metadata)
-        if meta.get("material_type") == HANDBOOK_TYPE or "forrt.org/replication-handbook/" in str(meta.get("link_to_resource")):
+        if meta.get("material_type") == HANDBOOK_TYPE or is_handbook_url(meta.get("link_to_resource")):
             raise ValueError("Handbook already present. Start from a library without handbook pages or sections.")
 
 
