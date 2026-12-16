@@ -12,8 +12,8 @@ add the topic check's own. Output: eval/results/pairs_<YYMMDD-HHMM>.csv and a Ma
 Counting: a question that should be refused counts as correct only when the topic check refused it. When the
 check sent it to the papers or the FORRT pages and the search found nothing ("no sources"), no answer was
 shown, but the check got it wrong: such questions are counted in no_sources_refuse, not as refusals or correct.
-A "both" decision is scored from the papers run (the app adds FORRT pages next to the papers, which neither
-forced run has); both_as_papers counts those questions.
+A "both" decision is estimated from the library run, which can itself contain pages. both_as_papers counts
+substitutions. Use eval/run.py --mixed-only to observe chat on the mixed questions.
 """
 
 import argparse
@@ -79,7 +79,7 @@ def score(decisions, papers, forrt):
         answered = row is not None and outcome == "answered"
         # a should-refuse question is right only when refused on purpose: "no sources" after an answer route
         # was the search's miss, not the topic check's decision
-        right = outcome == "answered" if expect == "answer" else outcome in ("refused", "small_talk")
+        right = outcome == "answered" if expect == "answer" else outcome == "refused"
         rows.append({"expect": expect, "outcome": outcome, "both": route == "both",
                      "correct": int(right),
                      "hit": num(row.get("hit")) if answered else None,

@@ -24,7 +24,7 @@ from pathlib import Path
 from statistics import mean
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from config.settings import DEFAULT_CONFIG, get_config  # noqa: E402
+from config.settings import get_config  # noqa: E402
 from just_os.eval_report import REFUSE_LABELS, TASK  # noqa: E402
 from just_os import questions as bank  # noqa: E402
 from just_os.qualle import OpenAIClientManager, QueryProcessor  # noqa: E402
@@ -66,8 +66,8 @@ def gold(question: dict, intent: bool):
     if intent:
         if question.get("intent"):
             return _norm_intent_label(question["intent"])
-        if question.get("route"):
-            route = question["route"]
+        route = question.get("accepted_routes") or question.get("route")
+        if route:
             if isinstance(route, list):
                 return tuple(_norm_intent_label(r) for r in route)
             return _norm_intent_label(route)
@@ -109,11 +109,13 @@ TO_ROUTE = {"off_topic": "neither", "forrt_lookup": "forrt", "small_talk": "neit
 _qualle = None
 
 
-def route_gold(question: dict) -> str:
+def route_gold(question: dict):
     """The route label; without one (a file outside the bank) from expect, else forrt; TASK for a
     task the bot should decline on an in-scope topic (kind decline_task)."""
     if question.get("kind") == TASK:
         return TASK
+    if question.get("accepted_routes"):
+        return tuple(TO_ROUTE.get(r, r) for r in question["accepted_routes"])
     return question.get("route") or {"answer": "open_science", "refuse": "neither"}.get(question.get("expect"), "forrt")
 
 
@@ -174,7 +176,7 @@ def main():
         results = run_router(name, questions)
         label = f"router: {name}"
         middle = _qualle.config.get("BAND_MIDDLE_ROUTER")
-        if name == "banded" and middle != DEFAULT_CONFIG["BAND_MIDDLE_ROUTER"]:
+        if name == "banded" and middle != "jev":
             # another middle band is another topic check: its own /eval row, never taken for the default "banded"
             label += f", middle {middle}" + (f" ({_qualle.config['GENERAL_MODEL']})" if middle == "llm" else "")
         print(summarize(label, results), flush=True)

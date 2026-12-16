@@ -53,6 +53,9 @@ FIELDS = [
     "citations_valid", "seconds", "classify_s", "search_s", "rerank_s", "answer_s",
     "prompt_tokens", "completion_tokens", "cost_usd", "retrieval",
     "retrieved_dois", "question", "answer", "passages", "sources",
+    "prediction", "planned_route", "effective_route", "matched_by", "reference_lookup",
+    "doi_hit", "url_hit", "joint_hit", "cited_doi_hit", "cited_url_hit", "cited_joint_hit",
+    "page_numbers", "cited_numbers", "suggestions", "task_review",
 ]
 
 
@@ -99,22 +102,44 @@ def answer_source(seen, refs):
     return ("papers" if seen["ranked"] else ""), all(0 <= r < len(seen["ranked"]) for r in refs)
 
 
+def source_hits(q, dois, urls):
+    """Blank means no target of this kind. Joint coverage requires both kinds of target."""
+    expected = {normalize_doi(d) or d.lower() for d in q.get("expected_dois", []) if d}
+    targets = {u.rstrip("/").lower() for u in q.get("expected_urls", []) if u}
+    doi = int(bool(expected.intersection(dois))) if expected else ""
+    url = int(any(u and u.rstrip("/").lower() in targets for u in urls)) if targets else ""
+    return {"doi_hit": doi, "url_hit": url, "joint_hit": min(doi, url) if "" not in (doi, url) else ""}
+
+
 def hit_of(q, ranked_dois, forrt, ranked=()):
-    """1 when an expected DOI is among the ranked papers or an expected URL among the FORRT pages the
-    answer used (the forrt set has expected_urls only): the FORRT route's pages or the
-    FORRT_IN_PAPERS pages among the ranked sources; "" when the question expects neither."""
-    expected = [d.lower() for d in q.get("expected_dois", [])]
-    urls = {u.rstrip("/").lower() for u in q.get("expected_urls", [])}
-    if not expected and not urls:
-        return ""
-    pages = {s["url"].rstrip("/").lower() for s in (forrt or {}).get("sources", [])}
-    pages |= {str(plain_metadata(n.metadata).get("link_to_resource") or "").rstrip("/").lower() for n in ranked}
-    return int(any(d in ranked_dois for d in expected) or bool(urls & pages))
+    """Legacy any-source hit, retained for comparisons with saved runs."""
+    urls = [s["url"] for s in (forrt or {}).get("sources", [])]
+    urls.extend(plain_metadata(n.metadata).get("link_to_resource") for n in ranked)
+    hits = source_hits(q, ranked_dois, urls)
+    return max((v for v in hits.values() if v != ""), default="")
 
 
 def turn_record(evidence):
-    """seen (what the answer was made from) from Qualle.get_response's evidence dict."""
-    return {"ranked": list(evidence.get("nodes") or []), "raw": evidence.get("raw"), "forrt": evidence.get("forrt")}
+    """Keep the actual turn, including the final list after named papers and pages were merged."""
+    return {**evidence, "ranked": list(evidence.get("nodes") or []),
+            "raw": evidence.get("raw") or evidence.get("answer"), "forrt": evidence.get("forrt")}
+
+
+def evidence_columns(q, seen, sources, refs, final):
+    """Numbers use the writer's prompt numbering, before the client groups passages by document."""
+    page_ids = {id(n) for n in seen.get("page_sources", [])}
+    pages = ([s["n"] for s in sources] if seen.get("forrt") is not None else
+             [i for i, n in enumerate(seen["ranked"]) if id(n) in page_ids])
+    cited = [s for s in sources if s["n"] in refs]
+    columns = {k: seen.get(k) or "" for k in ("prediction", "planned_route", "matched_by")}
+    columns.update(effective_route=seen.get("route") or "", reference_lookup=int(bool(seen.get("reference_lookup"))),
+                   page_numbers=json.dumps(pages), cited_numbers=json.dumps([s["n"] for s in cited]),
+                   suggestions=json.dumps((final.get("metadata") or {}).get("suggestions") or seen.get("suggestions") or []),
+                   task_review=int(q.get("kind") == "decline_task"))
+    for prefix, items in (("", sources), ("cited_", cited)):
+        hits = source_hits(q, [s.get("doi") for s in items], [s.get("url") for s in items])
+        columns.update({prefix + name: value for name, value in hits.items()})
+    return columns
 
 
 def passages_of(seen, limit=800):
@@ -268,6 +293,10 @@ def run_row(q, final, seen, seconds, config, answer_model, truncate=False):
     answer = shown_answer(seen["raw"] or "")
     refs = [int(n) for n in re.findall(r"\[(\d+)\]", answer)]
     answered_from, valid = answer_source(seen, refs)
+    sources = sources_of(seen)
+    expected_outcome = "answered" if q["expect"] == "answer" else "refused"
+    if q.get("route") == "small_talk":
+        expected_outcome = "small_talk"
     return {
         "id": q["id"],
         "answer_model": answer_model,  # what answered, with an @provider pin (#54)
@@ -278,7 +307,7 @@ def run_row(q, final, seen, seconds, config, answer_model, truncate=False):
         "expect": q["expect"],
         "outcome": outcome,
         "answered_from": answered_from if outcome == "answered" else "",
-        "correct": int((outcome == "answered") == (q["expect"] == "answer") and outcome != "error"),
+        "correct": int(outcome == expected_outcome),
         "hit": hit_of(q, ranked_dois, seen["forrt"], seen["ranked"]),
         "n_citations": len(refs),
         "citations_valid": int(valid) if refs else "",
@@ -295,7 +324,8 @@ def run_row(q, final, seen, seconds, config, answer_model, truncate=False):
         # what the answer model saw, for eval/judge.py
         "passages": json.dumps(passages_of(seen, 800 if truncate else 0)),
         # per passage its title and DOI or URL, numbered as the answer cites them (human review)
-        "sources": json.dumps(sources_of(seen)),
+        "sources": json.dumps(sources),
+        **evidence_columns(q, seen, sources, refs, final),
     }
 
 
@@ -312,6 +342,8 @@ def build_parser():
                         help="keep the first 2000 characters of each answer and 800 of each passage (default: whole)")
     parser.add_argument("--full-answers", action="store_true", help=argparse.SUPPRESS)  # the default since Nov 2026
     parser.add_argument("--out", help="output CSV (default eval/results/run_<time>_<model>.csv)")
+    parser.add_argument("--mixed-only", action="store_true",
+                        help="replay questions labelled both through normal chat, including history and overrides")
     parser.add_argument("--skip-classifier", action="store_true", help="treat every question as open science")
     parser.add_argument("--route", choices=["open_science", "forrt"], help="send every question this way (no topic check)")
     parser.add_argument("--cache-retrieval", action="store_true", help="reuse ranked chunks across runs (eval/.retrieval_cache)")
@@ -332,7 +364,10 @@ def run_config(config, args):
 
 
 def main():
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.mixed_only and (args.route or args.skip_classifier or args.no_retrieval):
+        parser.error("--mixed-only requires normal chat routing")
 
     config, provider = run_config(get_config(), args)
     qualle = create_rag_service(config, ChatManager())
@@ -359,10 +394,16 @@ def main():
     qualle.client_manager.create_chat_completion = record_complete
 
     questions = bank.read(args.questions, tests=args.tests.split(",") if args.tests else None)
+    if args.mixed_only:
+        questions = [q for q in questions if q.get("route") == "both"]
+        if not questions:
+            parser.error("no mixed questions in the requested set")
     questions = questions[: args.limit] if args.limit else questions
 
     forced = args.route or ("open_science" if args.skip_classifier else None)
     out = Path(args.out) if args.out else default_out(args.model or config["CITATION_MODEL"], args.no_retrieval, forced)
+    if args.mixed_only and not args.out:
+        out = out.with_name("mixed_" + out.name.removeprefix("run_"))
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=FIELDS)

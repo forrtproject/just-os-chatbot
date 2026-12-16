@@ -1,6 +1,6 @@
 """Follow-up questions (#14): how well does each context method answer what the user meant?
 
-    docker compose exec web python eval/context_eval.py                       # none,rephrase,history,oracle; 2 runs
+    docker compose exec web python eval/context_eval.py                       # none,rephrase,history,hybrid,oracle; 2 runs
     docker compose exec web python eval/context_eval.py --methods rephrase,hybrid --runs 1 --limit 5
     docker compose exec web python eval/context_eval.py --model meta-llama/llama-3.1-8b-instruct@groq
 
@@ -35,7 +35,7 @@ from config.settings import get_config  # noqa: E402
 from just_os.chat_manager import ChatManager  # noqa: E402
 from just_os import questions as bank  # noqa: E402
 from just_os.rag_service import create_rag_service  # noqa: E402
-from run import doi_of, outcome_of, pin_provider, split_provider  # noqa: E402
+from run import outcome_of, pin_provider, sources_of, split_provider, turn_record  # noqa: E402
 
 JUDGE = """You grade one answer from an open-science chatbot. The user asked a follow-up question in a chat.
 
@@ -128,7 +128,7 @@ def answer_text(raw, final):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--methods", default="none,rephrase,history,oracle")
+    p.add_argument("--methods", default="none,rephrase,history,hybrid,oracle")
     p.add_argument("--runs", type=int, default=2, help="answers vary between runs: repeat to see the noise")
     p.add_argument("--questions", default="context", help="sets of the question bank or .jsonl files")
     p.add_argument("--split", choices=["tune", "report"], help="only the chats of this split: improve a method on "
@@ -152,25 +152,13 @@ def main():
         pin_provider(qualle, config["CITATION_MODEL"], provider)
 
     seen = {}  # what the scored turn did, recorded without changing the pipeline
-    route, retrieve = qualle.route, qualle.document_retriever.retrieve_and_rerank
-    generate, complete = qualle.response_generator.generate_response, qualle.client_manager.create_chat_completion
-    # **kw: the turn passes its question embedding (query_vector) to both
-    qualle.route = lambda query, router=None, **kw: seen.update(route=route(query, router, **kw)) or seen["route"]
-    qualle.document_retriever.retrieve_and_rerank = lambda query, *a, **kw: seen.update(
-        ranked=retrieve(query, *a, **kw)[0]) or (seen["ranked"], [])
-    qualle.response_generator.generate_response = lambda *a, **kw: seen.update(raw=generate(*a, **kw)) or seen["raw"]
-    rephrase = qualle.query_processor.rephrase_query
-    qualle.query_processor.rephrase_query = lambda *a, **kw: seen.update(rewrite=rephrase(*a, **kw)) or seen["rewrite"]
+    complete = qualle.client_manager.create_chat_completion
 
     def counted(**kw):
         response = complete(**kw)
         seen["cost"] = seen.get("cost", 0) + (getattr(getattr(response, "usage", None), "cost", 0) or 0)
         return response
     qualle.client_manager.create_chat_completion = counted
-    if qualle.forrt_pages is not None:
-        forrt = qualle.forrt_pages.answer
-        qualle.forrt_pages.answer = lambda *a, **kw: seen.update(forrt=forrt(*a, **kw)) or seen["forrt"]
-
     rows = []
     for run in range(1, args.runs + 1):
         for method in methods:
@@ -183,12 +171,15 @@ def main():
                         list(qualle.get_response(turn, chat_id))
                 seen.clear()
                 start = time.time()
-                final = list(qualle.get_response(q["gold"] if method == "oracle" else q["question"], chat_id))[-1]
-                pages = [s["url"] for s in (seen.get("forrt") or {}).get("sources", [])]
+                evidence = {}
+                question = q["gold"] if method == "oracle" else q["question"]
+                final = list(qualle.get_response(question, chat_id, evidence=evidence))[-1]
+                seen.update(turn_record(evidence))
+                sources = [s.get("doi") or s.get("url") for s in sources_of(seen)]
                 rows.append({"run": run, "method": method, "id": q["id"], "group": q["group"], "route": seen.get("route") or "",
                              "rewrite": seen.get("rewrite", ""),
                              "route_ok": int(seen.get("route") in q["accepted_routes"]), "outcome": outcome_of(final),
-                             "sources": " ".join(pages + [doi_of(n) for n in seen.get("ranked", [])]),
+                             "sources": " ".join(s for s in sources if s),
                              "answer": answer_text(seen.get("raw"), final),
                              "seconds": round(time.time() - start, 1), "cost_usd": round(seen.get("cost", 0), 6)})
                 print(f"run {run} {method:9} {q['id']} {rows[-1]['route']:13} {rows[-1]['outcome']}")
