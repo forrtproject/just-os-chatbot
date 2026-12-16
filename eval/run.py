@@ -194,6 +194,13 @@ def skip_classifier(qualle, route="open_science"):
     if route != "open_science":
         qualle.references = None
 
+        # A forced website baseline must also bypass chat's definition override.
+        def website_only(query, user_query, router, vectors, found, matched_by, turn):
+            turn["prediction"] = route
+            return route, [], []
+
+        qualle.decide_turn = website_only
+
 
 def index_stamp(config):
     """Size and mtime of the index's docstore: an index changed in place (add_to_index) gets new cache keys."""
@@ -221,17 +228,24 @@ def cache_retrieval(qualle, config, folder=Path("eval/.retrieval_cache")):
     (4-15 s per question on CPU) runs once for all answer models. Cached questions have no
     search_s/rerank_s, so their seconds are answer time only. FORRT_IN_PAPERS pages are not cached
     (they are added after this step), but the setting is in the key."""
+    from just_os.qualle import LazyQueryVector
+
     retrieve = qualle.document_retriever.retrieve_and_rerank
-    settings = retrieval_settings(config)
+    settings = "vector-v1:" + retrieval_settings(config)
     folder.mkdir(parents=True, exist_ok=True)
 
     def cached(query, *args, **kwargs):
         # a hit calls nothing: a lazy query_vector (QueryEmbeddings.lazy) in kwargs is never made
         path = folder / f"{hashlib.sha1((settings + query).encode('utf-8')).hexdigest()}.pkl"
+        lazy = kwargs.get("query_vector")
         if path.exists():
-            return pickle.loads(path.read_bytes())
+            result, vector = pickle.loads(path.read_bytes())
+            if isinstance(lazy, LazyQueryVector):
+                lazy.restore(vector)
+            return result
         result = retrieve(query, *args, **kwargs)
-        write_atomic(path, pickle.dumps(result))
+        vector = lazy.existing() if isinstance(lazy, LazyQueryVector) else None
+        write_atomic(path, pickle.dumps((result, vector)))
         return result
 
     qualle.document_retriever.retrieve_and_rerank = cached

@@ -69,7 +69,8 @@ def main():
     config = get_config()
     embed = create_embedding_model(config)
     clients = OpenAIClientManager(config)
-    labelled = [q for q in bank.read("main,forrt,handbook") if q.get("expected_urls")]
+    labelled = [q for q in bank.read("main,forrt,handbook")
+                if q.get("expected_urls") and q.get("route") in ("forrt", "both")]
     papers = [q for q in bank.read("main") if q.get("route") == "open_science" and not q.get("expected_urls")]
     base = ForrtPages(config, embed, clients)
     floor = config.get("FORRT_IN_PAPERS_MIN_SCORE", 0.6)

@@ -216,6 +216,10 @@ def check_page_index(directory: Path, records: List[Dict[str, Any]], vectors: np
                    embedder_size=embedder_size)
 
 
+def news_or_event(rec):
+    return rec.get("section") in ("post", "newsletters", "event", "events") or rec.get("page_kind") == "event_or_news"
+
+
 class ForrtPages:
     def __init__(self, config: Dict[str, Any], embed_model, client_manager, decisions: Optional[DecisionClient] = None):
         self.config = config
@@ -226,8 +230,7 @@ class ForrtPages:
         self.vectors = vectors / np.clip(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-12, None)
         self.lex = [tokens(" ".join([r["title"], r.get("use_when", ""), " ".join(r.get("example_questions", []))]))
                     for r in self.records]
-        self.news_dates = [date.fromisoformat(r["date"]) if r.get("date") and (
-            r.get("section") in ("post", "newsletters") or r.get("page_kind") == "event_or_news") else None
+        self.news_dates = [date.fromisoformat(r["date"]) if r.get("date") and news_or_event(r) else None
             for r in self.records]
         self.embed_model = embed_model
         self.client_manager = client_manager
@@ -246,7 +249,7 @@ class ForrtPages:
     # 1. candidates
     @trace.step("page search", lambda result, *a, **k: {"pages": [
         {"title": c["rec"]["title"], "url": c["rec"]["url"], "score": round(c["score"], 4)} for c in result]})
-    def retrieve(self, question: str, query_vector: Optional[np.ndarray] = None) -> List[Dict[str, Any]]:
+    def retrieve(self, question: str, query_vector: Optional[np.ndarray] = None, *, include_news=True) -> List[Dict[str, Any]]:
         """The FORRT_TOP_K candidate pages. query_vector: the question's embedding when the turn already has it."""
         if query_vector is None:
             query_vector = self.embed_model.get_query_embedding(question)
@@ -256,7 +259,7 @@ class ForrtPages:
         q = tokens(question)
         if q:
             scores = scores + self.config.get("FORRT_LEXICAL_WEIGHT", 0.1) * np.array([len(q & t) / len(q) for t in self.lex])
-        time_question = bool(TIME_WORDS.search(question))
+        time_question = include_news and bool(TIME_WORDS.search(question))
         if time_question:  # recent news first: the boost halves every FORRT_RECENCY_HALF_LIFE days
             today, half = date.today(), max(self.config.get("FORRT_RECENCY_HALF_LIFE", 90), 1)
             scores = scores + np.array([self.config.get("FORRT_RECENCY_WEIGHT", 0.1) * 0.5 ** (max((today - d).days, 0) / half)
@@ -638,6 +641,29 @@ class ForrtPages:
         _stream_summary.set({k2: v for k2, v in (result.get("trace") or {}).items()
                              if k2 in ("fetched", "language", "rewrite", "removed_links")})
         yield {"status": "complete", "result": result}
+
+    def suggestions(self, question, query_vector, references, min_score):
+        """Up to two resources from local descriptions. No fetch, selector or new embedding."""
+        if query_vector is None:
+            return []
+        seen = {checks.url_key(r["url"]) for r in references if r.get("url")}
+        links = []
+        for candidate in self.retrieve(question, query_vector=query_vector, include_news=False):
+            rec = candidate["rec"]
+            url = rec["url"]
+            parsed = urlparse(url)
+            host = parsed.hostname or ""
+            if (not candidate["score"] >= min_score or news_or_event(rec) or url in self.listing_urls
+                    or parsed.scheme != "https" or parsed.username is not None or not self.allowed(url)
+                    or not (host == "forrt.org" or host.endswith(".forrt.org"))):
+                continue
+            key = checks.url_key(url)
+            if key not in seen:
+                links.append({"title": rec["title"], "url": url})
+                seen.add(key)
+                if len(links) == 2:
+                    break
+        return links
 
     def links(self, question: str, limit: int = 3, query_vector: Optional[np.ndarray] = None) -> List[Dict[str, str]]:
         """The best FORRT pages for a question, without fetching or an answer (the "both" route)."""

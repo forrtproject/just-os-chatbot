@@ -1,4 +1,4 @@
-import { renderSources, setupReferenceHandlers } from "./references.js";
+import { renderSuggestions, renderSources, setupReferenceHandlers } from "./references.js";
 import { addDebugTurn, debugEnabled, initDebug, resetDebug } from "./debug.js";
 import { markdownToHtml, sanitizeAnswer } from "./sanitize.js";
 
@@ -75,7 +75,7 @@ function removeDraft() {
 }
 
 // retryQuestion: the question to ask again when this answer is an error (model or network failure)
-function addMessage(message, sender, sources = null, turnId = null, retryQuestion = null) {
+function addMessage(message, sender, sources = null, turnId = null, retryQuestion = null, suggestions = []) {
   const chatMessages = document.getElementById("chat-messages");
 
   const messageDiv = document.createElement("div");
@@ -94,6 +94,7 @@ function addMessage(message, sender, sources = null, turnId = null, retryQuestio
   if (sources && sources.length) {
     messageDiv.appendChild(renderSources(sources));
   }
+  renderSuggestions(messageDiv, suggestions);
   if (retryQuestion) {
     const retry = document.createElement("button");
     retry.type = "button";
@@ -204,7 +205,7 @@ async function sendMessage(message, { repeat = false } = {}) {
     if (current) removeDraft();
     if (!isSameChat()) return;
     const failed = data.status === "error" || data.outcome === "error";
-    const shown = addMessage(data.message, "bot", data.metadata?.references, data.turn_id, failed ? question : null);
+    const shown = addMessage(data.message, "bot", data.metadata?.references, data.turn_id, failed ? question : null, data.metadata?.suggestions);
     addDebugTurn(shown, data, question);
   }
 
