@@ -79,6 +79,22 @@ EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
 VECTOR_STORE=data/processed/vs_latest_bge-small-en-v1.5
 ```
 
+### Trial library with handbook passages and multilingual definitions
+
+Keep the page descriptions for navigation. For research questions, build a separate library containing the handbook text. Run in the application environment with a clean base index and the same embedding model. Choose fresh staging directories each time.
+
+```sh
+python -m scripts.build_handbook --out data/processed/handbook_sections
+python -m scripts.add_to_index data/processed/handbook_sections data/processed/handbook_sections/metadata.csv \
+    --index data/processed/vs_latest_bge-m3_glossary_fp16 --output data/processed/with_handbook
+```
+
+The exporter reads the 12 published Quarto chapters listed in `config/forrt_extra_urls.txt`. For an offline build give it `--html-dir` pointing to the rendered HTML files. Each introduction and section has a stable URL, a content hash and a title that goes into the embedding. The indexer splits long sections into ordinary passages. Leave quote permissions empty until verified. To refresh, rebuild from the clean base. The importer rejects a base containing handbook sections or pre-existing handbook page URLs because appending cannot replace old vectors.
+
+Set `VECTOR_STORE=data/processed/with_handbook` in the evaluation environment only. Compare the ten handbook cases with the original library, keeping page additions off in both retrieval checks. Count a section URL as part of its chapter and inspect the actual passages. Include the original paper questions and recheck the classifier bands before switching defaults. Keep the previous index for rollback.
+
+Separately test `GLOSSARY_BY_CONCEPT=true`. The first occurrence of each concept determines its rank. Edition choice uses the question language, then English, then the retrieved language. Up to `GLOSSARY_MAX_CONCEPTS` distinct terms (default and maximum three) share the normal seven passages. This trial skips bibliography promotion so translations cannot reorder the papers. Compare one and three on the same questions, including questions with no definitions and comparisons in multiple languages. The default settings retain the previous one-entry policy.
+
 ### FORRT page index (`FORRT_PAGES`)
 
 `vector_data/forrt_pages/` (**in Git**, about 1 MB; `vector_data/` is the folder for small vector indexes kept in Git, while `data/` stays git-ignored; so the FORRT route works without a build; rebuild with `python -m scripts.build_forrt_pages` and commit the result): about 180 forrt.org pages (menu pages, announcements `/post/`, newsletters, Educators' Corner, Pedagogies, Neurodiversity lesson bank, Replication Hub, and the FORRT project sites in `config/forrt_extra_urls.txt`). Not included: the 1,474 curated-resource pages (the same resources as the FORRT sheet; open-science content), cluster pages and glossary terms. **The index holds links and short descriptions, not page content:** `index.json` has one record per page (its `url`, title, date and an LLM-written description: summary, use when, example questions, key links), `vectors.npy` one bge-m3 vector per record (of the description, not the page). The page content is fetched live from forrt.org for every question and is never stored (format: [architecture.md](architecture.md) section 5).

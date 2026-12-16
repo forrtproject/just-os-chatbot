@@ -39,6 +39,7 @@ from llama_index.core.schema import NodeWithScore, TextNode
 
 from just_os.references import (
     GLOSSARY_TYPE,
+    HANDBOOK_TYPE,
     best_snippet,
     is_reference_chunk,
     document_key,
@@ -81,14 +82,20 @@ def glossary_term(title: str) -> str:
     return (bracket.group(1) if bracket else term).strip().lower()
 
 
-def glossary_entries(docs) -> Dict[str, Dict[str, TextNode]]:
+def glossary_concept(meta: Dict) -> str:
+    """Prefer the stable English concept name carried by translated editions."""
+    return str(meta.get("en_title") or "").strip().lower() or glossary_term(meta.get("title", ""))
+
+
+def glossary_entries(docs, by_concept=False) -> Dict[str, Dict[str, TextNode]]:
     """{English term: {language: node}} of the FORRT glossary entries in the docstore. A long entry has several
     chunks: the one that starts with the "# term" heading (the definition)."""
     table: Dict[str, Dict[str, TextNode]] = {}
     for node in docs.values():
         meta = plain_metadata(node.metadata)
         if meta.get("material_type") == GLOSSARY_TYPE:
-            versions = table.setdefault(glossary_term(meta.get("title", "")), {})
+            key = glossary_concept(meta) if by_concept else glossary_term(meta.get("title", ""))
+            versions = table.setdefault(key, {})
             lang = meta.get("language")
             if lang not in versions or (node.text.startswith("#") and not versions[lang].text.startswith("#")):
                 versions[lang] = node
@@ -692,27 +699,28 @@ class DocumentRetriever:
 
     def limit_per_document(self, nodes: List[Any], query: str = "") -> List[Any]:
         """Keep at most MAX_CHUNKS_PER_DOC chunks of one paper (0 = no limit), then MAX_CHUNKS.
-        At most one FORRT glossary entry: the same term in five languages would otherwise fill the slots the
+        By default at most one FORRT glossary entry: the same term in five languages would otherwise fill the slots the
         papers need (scripts/build_glossary.py). It is the best-ranked entry in the question's language, else in
         English (a term such as "HARKing" is spelled alike everywhere, so the best match can be any language).
         The papers that entry cites (reference_dois) come first among the found chunks."""
         nodes = self.without_excluded(nodes)
         if getattr(self, "skip_reference_chunks", False):  # glossary entries and abstract cards are short on purpose
             nodes = [n for n in nodes if str(plain_metadata(n.metadata).get("material_type", "")).startswith(
-                (GLOSSARY_TYPE, "FORRT abstract card")) or not is_reference_chunk(n.text)]
+                (GLOSSARY_TYPE, HANDBOOK_TYPE, "FORRT abstract card")) or not is_reference_chunk(n.text)]
         glossary = [n for n in nodes if plain_metadata(n.metadata).get("material_type") == GLOSSARY_TYPE]
         if glossary:
             wanted = GLOSSARY_LANGUAGES.get(msg.confident_language(query) if query else None, "english")
-            keep = next((n for lang in (wanted, "english") for n in glossary
-                         if plain_metadata(n.metadata).get("language") == lang), glossary[0])
-            entry = self.same_term_in(keep, wanted)
-            nodes = [entry if n is keep else n for n in nodes if n is keep or n not in glossary]
-            glossary = [entry]
-        cited = {normalize_doi(d) for g in glossary
-                 for d in str(plain_metadata(g.metadata).get("reference_dois", "")).split(";")} - {None}
-        if cited:  # stable: the entry and the papers it cites first, the rest in search order
-            nodes = sorted(nodes, key=lambda n: not (any(n is g for g in glossary)
-                                                     or _doi(plain_metadata(n.metadata)) in cited))
+            if getattr(self, "config", {}).get("GLOSSARY_BY_CONCEPT"):
+                nodes = self.select_glossary_concepts(nodes, wanted)
+            else:
+                keep = next((n for lang in (wanted, "english") for n in glossary
+                             if plain_metadata(n.metadata).get("language") == lang), glossary[0])
+                entry = self.same_term_in(keep, wanted)
+                nodes = [entry if n is keep else n for n in nodes if n is keep or n not in glossary]
+                cited = {normalize_doi(d) for d in str(plain_metadata(entry.metadata).get(
+                    "reference_dois", "")).split(";")} - {None}
+                if cited:
+                    nodes = sorted(nodes, key=lambda n: not (n is entry or _doi(plain_metadata(n.metadata)) in cited))
         if self.max_per_doc > 0:
             counts: Dict[str, int] = {}
             kept = []
@@ -724,12 +732,33 @@ class DocumentRetriever:
             nodes = kept
         return nodes[: self.n_context_items]
 
-    def same_term_in(self, entry, wanted: str):
+    def select_glossary_concepts(self, nodes, wanted):
+        """Preserve search order and the paper budget. A translated entry inherits the first hit's rank.
+        Do not promote every paper in up to three bibliographies, or change paper order with language.
+        """
+        limit = max(0, min(self.config.get("GLOSSARY_MAX_CONCEPTS", 3), 3))
+        selected = set()
+        result = []
+        for node in nodes:
+            meta = plain_metadata(node.metadata)
+            if meta.get("material_type") == GLOSSARY_TYPE:
+                key = glossary_concept(meta)
+                if not key or key in selected or len(selected) >= limit:
+                    continue
+                selected.add(key)
+                node = self.same_term_in(node, wanted, definition=True)
+            result.append(node)
+        return result
+
+    def same_term_in(self, entry, wanted: str, definition=False):
         """The search picks the term, the language comes from the question: the entry of the same term in the
         wanted language, else in English, else the one found (glossary_terms, built from the docstore)."""
         meta = plain_metadata(entry.metadata)
-        versions = getattr(self, "glossary_terms", {}).get(glossary_term(meta.get("title", "")), {})
-        for lang in (wanted, "english"):
+        key = glossary_concept(meta) if definition else glossary_term(meta.get("title", ""))
+        versions = getattr(self, "glossary_terms", {}).get(key, {})
+        for lang in (wanted, "english", meta.get("language")):
+            if definition and lang in versions and versions[lang] is not getattr(entry, "node", entry):
+                return NodeWithScore(node=versions[lang], score=getattr(entry, "score", None))
             if meta.get("language") == lang:
                 return entry
             if lang in versions:
@@ -1822,7 +1851,7 @@ class Qualle:
         try:  # the glossary entry of the found term in the question's language (limit_per_document)
             if docs is None:
                 docs = index.docstore.docs
-            self.document_retriever.glossary_terms = glossary_entries(docs)
+            self.document_retriever.glossary_terms = glossary_entries(docs, config.get("GLOSSARY_BY_CONCEPT", False))
         except Exception as e:  # no docstore (tests, other retrievers): keep the entry the search found
             logger.warning(f"Glossary terms not loaded ({e})")
         if index is not None:  # here, not in the first question (it reads every chunk)

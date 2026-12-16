@@ -161,3 +161,36 @@ def test_reference_list_chunks_are_skipped_but_short_glossary_and_cards_kept():
     r.skip_reference_chunks = True
     assert r.limit_per_document([reference_list, paper, glossary, card]) == [paper, glossary, card]
     assert qualle.is_reference_chunk(refs) and not qualle.is_reference_chunk(prose)
+
+
+def test_glossary_selection_picks_concepts_before_editions_and_respects_the_total_cap(monkeypatch):
+    def term(concept, language, title):
+        return TextNode(text="# definition", metadata={"material_type": "FORRT Glossary", "title": title,
+                        "en_title": concept, "language": language, "reference_dois": "10.1111/last"})
+
+    de = term("Preprint", "german", "Vorabdruck [Preprint]")
+    en = term("Preprint", "english", "Preprint")
+    tr = term("Preprint", "turkish", "Ön baskı (Preprint)")
+    other = [term(name, "english", name) for name in ("Replication", "Reproduction", "HARKing")]
+    r = retriever(2, max_chunks=5)
+    r.config = {"GLOSSARY_BY_CONCEPT": True}
+    r.glossary_terms = qualle.glossary_entries(dict(enumerate([de, en, tr, *other])), by_concept=True)
+    first, last = chunk("10.1111/first"), chunk("10.1111/last")
+    nodes = [NodeWithScore(node=tr, score=0.2), first, *other, de, last]
+    for lang, edition in (("de", de), ("fr", en), ("tr", tr)):
+        monkeypatch.setattr(qualle.msg, "confident_language", lambda q: lang)
+        kept = r.limit_per_document(nodes, "question")
+        assert kept[0].node is edition and kept[0].score == 0.2
+        assert kept[1:] == [first, *other[:2], last]
+    r.config["GLOSSARY_MAX_CONCEPTS"] = 1
+    assert r.limit_per_document(nodes, "question")[1:] == [first, last]
+    assert r.limit_per_document([first, last], "question") == [first, last]
+    r.config["GLOSSARY_MAX_CONCEPTS"] = 0
+    assert r.limit_per_document(nodes, "question") == [first, last]
+
+
+def test_short_handbook_checklist_is_not_a_reference_list():
+    r = retriever(2)
+    r.skip_reference_chunks = True
+    item = TextNode(text="Check your sample size.", metadata={"material_type": qualle.HANDBOOK_TYPE})
+    assert r.limit_per_document([item]) == [item]
