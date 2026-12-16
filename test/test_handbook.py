@@ -64,12 +64,15 @@ def test_import_requires_a_clean_base_and_a_separate_output(tmp_path):
 
 
 def test_embedding_includes_the_chapter_and_section_on_every_chunk(tmp_path):
-    html = HTML.replace("Request access.", "Request the data from the authors. " * 80)
+    html = HTML.replace("Request access.", "Request the data from the authors.\n" * 80)
     out = tmp_path / "sections"
     build_handbook.export(build_handbook.sections(html, URL), out)
     metadata = pd.read_csv(out / "metadata.csv").set_index("doi_hash")
     docs = add_to_index.new_documents(out, metadata, set())
-    nodes = SentenceSplitter(chunk_size=120, chunk_overlap=10).get_nodes_from_documents(docs)
+    # The fixture has one sentence per line. Keep this metadata test independent of NLTK and token downloads.
+    splitter = SentenceSplitter(chunk_size=120, chunk_overlap=10, tokenizer=str.split,
+                                chunking_tokenizer_fn=lambda text: text.splitlines(keepends=True))
+    nodes = splitter.get_nodes_from_documents(docs)
     first = [n for n in nodes if n.metadata["link_to_resource"] == URL + "#first"]
     assert len(first) > 1
     hit, = KeywordRetriever(nodes, top_k=1).retrieve("Prerequisites")
