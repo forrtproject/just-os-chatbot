@@ -658,3 +658,11 @@ def test_mixed_subset_runs_normal_history_and_keeps_actual_route(tmp_path, monke
     with out.open() as f:
         row, = csv.DictReader(f)
     assert row["route"] == "both" and row["effective_route"] == "open_science"
+
+
+def test_handbook_section_counts_for_a_chapter_target_but_not_the_reverse():
+    chapter = "https://forrt.org/replication-handbook/planning.html"
+    section = chapter + "#planning"
+    assert run.source_hits({"expected_urls": [chapter]}, [], [section])["url_hit"] == 1
+    assert run.source_hits({"expected_urls": [section]}, [], [chapter])["url_hit"] == 0
+    assert run.source_hits({"expected_urls": [section]}, [], [chapter + "#other"])["url_hit"] == 0

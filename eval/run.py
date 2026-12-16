@@ -107,7 +107,10 @@ def source_hits(q, dois, urls):
     expected = {normalize_doi(d) or d.lower() for d in q.get("expected_dois", []) if d}
     targets = {u.rstrip("/").lower() for u in q.get("expected_urls", []) if u}
     doi = int(bool(expected.intersection(dois))) if expected else ""
-    url = int(any(u and u.rstrip("/").lower() in targets for u in urls)) if targets else ""
+    # A section satisfies a chapter target. A chapter alone cannot satisfy a specific section target.
+    found = {u.rstrip("/").lower() for u in urls if u}
+    found.update(u.split("#", 1)[0].rstrip("/") for u in list(found) if "#" in u)
+    url = int(bool(found & targets)) if targets else ""
     return {"doi_hit": doi, "url_hit": url, "joint_hit": min(doi, url) if "" not in (doi, url) else ""}
 
 
