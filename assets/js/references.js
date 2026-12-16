@@ -148,3 +148,30 @@ export function renderSources(references, fallbackText = "") {
   box.append(heading, list);
   return box;
 }
+
+// Suggested reading is separate from the numbered evidence and has no citation handlers.
+export function renderSuggestions(parent, suggestions) {
+  if (!Array.isArray(suggestions) || !suggestions.length) return;
+  const box = document.createElement("aside");
+  box.className = "suggestions";
+  const heading = document.createElement("strong");
+  heading.textContent = "Learn more at FORRT";
+  box.append(heading);
+  for (const item of suggestions) {
+    if (!item?.title) continue;
+    let url;
+    try {
+      url = new URL(item.url);
+    } catch {
+      continue;
+    }
+    if (url.protocol !== "https:" || url.username || !/(^|\.)forrt\.org$/.test(url.hostname)) continue;
+    const link = document.createElement("a");
+    link.textContent = item.title;
+    link.href = url.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    box.append(link);
+  }
+  if (box.childElementCount > 1) parent.append(box);
+}

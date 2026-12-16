@@ -639,6 +639,29 @@ class ForrtPages:
                              if k2 in ("fetched", "language", "rewrite", "removed_links")})
         yield {"status": "complete", "result": result}
 
+    def suggestions(self, question, query_vector, references, min_score):
+        """Up to two resources from local descriptions. No fetch, selector or new embedding."""
+        if query_vector is None:
+            return []
+        seen = {checks.url_key(r["url"]) for r in references if r.get("url")}
+        links = []
+        for candidate in self.retrieve(question, query_vector=query_vector):
+            rec = candidate["rec"]
+            url = rec["url"]
+            parsed = urlparse(url)
+            host = parsed.hostname or ""
+            if (not candidate["score"] >= min_score or rec.get("section") in ("post", "event", "events")
+                    or parsed.scheme != "https" or parsed.username is not None or not self.allowed(url)
+                    or not (host == "forrt.org" or host.endswith(".forrt.org"))):
+                continue
+            key = checks.url_key(url)
+            if key not in seen:
+                links.append({"title": rec["title"], "url": url})
+                seen.add(key)
+                if len(links) == 2:
+                    break
+        return links
+
     def links(self, question: str, limit: int = 3, query_vector: Optional[np.ndarray] = None) -> List[Dict[str, str]]:
         """The best FORRT pages for a question, without fetching or an answer (the "both" route)."""
         chosen = self.select(question, self._candidates(question, query_vector))[:limit]

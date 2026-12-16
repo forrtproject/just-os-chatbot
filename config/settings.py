@@ -133,6 +133,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # papers are; pages with a search score >= FORRT_IN_PAPERS_MIN_SCORE that the decision model clearly
     # picks (FORRT_DECISION_THRESHOLD, no fallback) join the paper chunks as sources. The `both` route
     # skips the score floor. Measured in docs/evaluation.md 3.14.
+    # Trial after indexing the handbook and checking the similarity bands. Overrides FORRT_IN_PAPERS:
+    # only explicit mixed questions read pages alongside the library. Suggestions use the local page index.
+    "EVIDENCE_ROUTING": False,
+    "MIXED_CONTEXT_CHARS": 14000,
+    "FORRT_SUGGESTION_MIN_SCORE": 0.6,
     "FORRT_IN_PAPERS": True,
     "FORRT_IN_PAPERS_MIN_SCORE": 0.6,
     "FORRT_IN_PAPERS_MAX_PAGES": 2,

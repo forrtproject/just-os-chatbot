@@ -51,6 +51,22 @@ ROUTES = {
 }
 
 
+def routes_for(config):
+    """One set of instructions for the decision model and the fallback classifier."""
+    if not config.get("EVIDENCE_ROUTING"):
+        return ROUTES
+    return {
+        "open_science": "Questions answered by research, methods, replication findings, handbook guidance or "
+                        "definitions, including how the FORRT glossary defines a term. A useful further reading "
+                        "link alone does not require website evidence.",
+        "forrt": "Questions about FORRT itself, its teams, events, news, joining, using its tools or finding "
+                 "a resource such as the glossary or replication handbook on its website.",
+        "both": "The answer needs both library evidence and FORRT website facts, for example explaining a "
+                "method AND locating FORRT teaching materials, or interpreting a study AND using a FORRT tool.",
+        "neither": ROUTES["neither"],
+    }
+
+
 DEFAULT_DECISION_URL = "https://openrouter.ai/api/alpha/decisions"
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -98,6 +114,7 @@ def decision_api_key(config: Dict[str, Any], url: str) -> str:
 
 class DecisionClient:
     def __init__(self, config: Dict[str, Any]):
+        self.criteria = routes_for(config)
         self.url = config.get("DECISION_URL", DEFAULT_DECISION_URL)
         # its own key: with BASE_URL on another provider (uniGPT), the decision models stay on OpenRouter
         self.api_key = decision_api_key(config, self.url)
@@ -128,7 +145,7 @@ class DecisionClient:
         answers, info = self.decide(model, f"Question typed into the chat assistant on forrt.org: {question}",
                                     {"route": {"type": "choice",
                                                "instructions": "Which kind of question is this?",
-                                               "criteria": ROUTES}})
+                                               "criteria": self.criteria}})
         best = (answers or {}).get("route") or {}
         route = best.get("choice") if isinstance(best, dict) else None
         if route not in ROUTES:

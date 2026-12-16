@@ -1463,3 +1463,14 @@ button#send-button:disabled {
 }
 .debug-settings dt { color: var(--dbg-muted); }
 .debug-settings dd { margin: 0; word-break: break-all; }
+
+.bot-message .suggestions {
+    display: grid;
+    gap: 4px;
+    margin-top: 12px;
+    padding: 10px 12px;
+    background: #edf5f3;
+    color: #004055;
+    font: small/1.45 Helvetica, sans-serif;
+    overflow-wrap: anywhere;
+}

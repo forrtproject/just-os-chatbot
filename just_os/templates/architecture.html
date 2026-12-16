@@ -161,6 +161,11 @@
             or one surname or corporate author phrase plus its year). More than {{ c.max_matches }} matching papers is too vague:
             the normal search runs.</p>
         <ul>
+        {% if trial %}
+            <li>Classify even when a DOI or title matches. Keep the named paper for library and mixed answers.
+                A matched DOI can rescue an off-topic prediction. For mixed requests, reserve space for the paper
+                and read relevant pages even in exclusive mode.</li>
+        {% else %}
             <li>Explicit DOI match: <b>no topic check</b>; goes straight to paper retrieval.</li>
             <li>Title or author match: the topic check still runs. If it says FORRT or both, the paper match is dropped (so FORRT's
                 pages are not hijacked); if it says off topic, it is overruled.</li>
@@ -168,6 +173,7 @@
                 <code>REFERENCE_LOOKUP_SLOTS</code> chunks (round-robin across matched papers by cosine) ahead of deduplicated normal
                 search + <code>FORRT_IN_PAPERS</code>; <b>exclusive</b> answers from the matched paper(s)' chunks only, up to
                 <code>MAX_CHUNKS</code> without the similarity floor.</li>
+        {% endif %}
         </ul>
         {{ cfg(["REFERENCE_LOOKUP", "REFERENCE_LOOKUP_MODE", "REFERENCE_LOOKUP_SLOTS"]) }}
         {% endcall %}
@@ -229,9 +235,15 @@
         <table class="plain"><tr><th>Outcome</th><th>What the user gets</th></tr>
             <tr><td><code>small_talk</code></td><td>The self-introduction (step 2).</td></tr>
             <tr><td><code>off_topic</code></td><td>The refusal "only questions related to Open Science", in the question's language. No search.</td></tr>
+        {% if trial %}
+            <tr><td><code>forrt</code></td><td>Use FORRT pages or the configured lookup. If neither is available, report missing sources.</td></tr>
+            <tr><td><code>open_science</code></td><td>Use only library passages, including glossary definitions and indexed handbook sections.</td></tr>
+            <tr><td><code>both</code></td><td>Read library and website evidence together. Report which side was missing if retrieval was incomplete.</td></tr>
+        {% else %}
             <tr><td><code>forrt</code> / <code>forrt_lookup</code></td><td>An answer from forrt.org's own pages (step 8). If no FORRT page index is loaded: the FORRT sheet search when <code>FORRT_LOOKUP</code> is on (outcome <code>forrt_lookup</code>), else the papers answer.</td></tr>
             <tr><td><code>open_science</code> → <code>answered</code></td><td>An answer from the papers (steps 9–13), with FORRT pages next to them when they clearly help (step 11).</td></tr>
             <tr><td><code>both</code></td><td>The papers answer; if no FORRT page joined the sources, up to three forrt.org page links are added to the Sources box (no extra answer call).</td></tr>
+        {% endif %}
             <tr><td><code>no_sources</code></td><td>"I couldn't find any relevant information": the search found nothing close enough, or no FORRT page could be read.</td></tr>
             <tr><td><code>error</code></td><td>"Model unavailable" (the topic check failed), "error while generating" (no answer after all retries) or "unexpected error".</td></tr>
         </table>
@@ -300,11 +312,20 @@
             <li><b>Reference lists out</b> (<code>SKIP_REFERENCE_CHUNKS</code> = {{ s.value('SKIP_REFERENCE_CHUNKS') }}): a chunk with
                 more than {{ c.citations_per_100_words }} citation patterns ("(2013)", "et al.", "12(3)", page ranges) per 100 words, or
                 fewer than {{ c.min_words }} words, is dropped. Glossary entries and abstract cards are short on purpose and stay.</li>
+            {% if s.running.get('GLOSSARY_BY_CONCEPT') %}
+            <li>Rank glossary concepts first, then select the edition in the question's language or English.
+                Keep up to {{ s.running.get('GLOSSARY_MAX_CONCEPTS', 3) }} distinct terms.</li>
+            {% else %}
             <li><b>One glossary entry</b>: the FORRT glossary has the same term in five languages, which would fill the slots. Only one
                 stays: the best-ranked entry in the question's language, else in English, else the best one. Then the search picks
                 the term and the question picks the language (<code>same_term_in</code>): the found entry is swapped for the same
                 term in the question's language, else English. Language map: {{ c.glossary_languages | tojson }}.
                 The entry and the papers it cites move to the front.</li>
+            {% endif %}
+            {% if trial %}
+            <li>For definition requests, reserve library slots for up to three exact glossary matches, even
+                when the vector search missed them.</li>
+            {% endif %}
             <li><b>At most <code>MAX_CHUNKS_PER_DOC</code> ({{ s.value('MAX_CHUNKS_PER_DOC') }}) chunks per document</b>, for variety.</li>
             <li><b>Cut to <code>MAX_CHUNKS</code> ({{ s.value('MAX_CHUNKS') }})</b>.</li>
         </ol>
@@ -325,13 +346,19 @@
         {% endcall %}
 
         {% call step("q-forrt-in-papers", "11. FORRT pages next to the papers", "both") %}
+        {% if trial %}
+        <p>Only mixed questions add website excerpts. The combined passage budget is
+            {{ s.value('MIXED_CONTEXT_CHARS') }} characters. For ordinary library answers the local page index
+            can suggest up to two further reading links after generation. These appear separately from citations.</p>
+        {% else %}
         <p>With <code>FORRT_IN_PAPERS</code> on, the page index is searched while the papers are. Pages with a search score of at
             least <code>FORRT_IN_PAPERS_MIN_SCORE</code> (no floor for <code>both</code>) go to the decision model, which must clearly
             say yes (<code>FORRT_DECISION_THRESHOLD</code>, no fallback). At most <code>FORRT_IN_PAPERS_MAX_PAGES</code> pages, each cut
             to the <code>FORRT_IN_PAPERS_MAX_CHARS</code> characters that best match, join the passages after the paper chunks and are
             cited like papers. If this takes longer than <code>FORRT_IN_PAPERS_TIMEOUT</code> s after the paper search, the papers
             answer alone. Not for a question that names a library paper (step 5).</p>
-        {{ cfg(["FORRT_IN_PAPERS", "FORRT_IN_PAPERS_MIN_SCORE", "FORRT_IN_PAPERS_MAX_PAGES", "FORRT_IN_PAPERS_MAX_CHARS", "FORRT_IN_PAPERS_TIMEOUT"]) }}
+        {% endif %}
+        {{ cfg(["EVIDENCE_ROUTING", "MIXED_CONTEXT_CHARS", "FORRT_SUGGESTION_MIN_SCORE", "FORRT_IN_PAPERS", "FORRT_IN_PAPERS_MIN_SCORE", "FORRT_IN_PAPERS_MAX_PAGES", "FORRT_IN_PAPERS_MAX_CHARS", "FORRT_IN_PAPERS_TIMEOUT"]) }}
         {% endcall %}
 
         {% call step("q-answer", "12. What the answer model gets", "both") %}
