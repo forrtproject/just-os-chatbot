@@ -59,6 +59,9 @@ MODELS = {
     "E11": {"name": "mongodb/voyage-4-large", "api": True, "voyage": True, "query": "",
             "query_model": {"name": "MongoDB/voyage-4-nano", "trust_remote_code": True,
                             "query": "Represent the query for retrieving supporting documents: "}},
+    # 16 Dec: the bot's bge-m3 through OpenRouter instead of on the server (3.37 built the index this way):
+    # chunks and every question go to the API, no model in the image
+    "E12": {"name": "baai/bge-m3", "api": True, "query": ""},
 }
 
 
@@ -116,7 +119,10 @@ class ApiModel:
             try:
                 r = self.client.embeddings.create(model=self.spec["name"], input=texts, **extra)
                 self.cost += getattr(r.usage, "cost", 0) or 0
-                return [d.embedding for d in r.data]
+                # 16 Dec: baai/bge-m3 sometimes returned fewer vectors than texts, which shifted every later chunk
+                if len(r.data) != len(texts):
+                    raise ValueError(f"{len(r.data)} vectors for {len(texts)} texts")
+                return [d.embedding for d in sorted(r.data, key=lambda d: d.index)]
             except Exception as e:
                 print(f"  API error (try {attempt + 1}): {e}")
                 time.sleep(2**attempt)
@@ -151,6 +157,8 @@ def chunk_vectors(key, spec, ids, texts):
     model = ApiModel(spec) if spec.get("api") else local_model(spec, "cuda" if torch.cuda.is_available() else "cpu")
     t = time.time()
     vectors = normalize(model.get_text_embedding_batch(texts, show_progress=True))
+    if len(vectors) != len(texts):  # a vector per chunk, else every later chunk gets its neighbour's vector
+        raise RuntimeError(f"{len(vectors)} vectors for {len(texts)} chunks")
     print(f"  embedded {len(texts)} chunks in {(time.time() - t) / 60:.1f} min"
           + (f", cost {model.cost:.3f} USD" if spec.get("api") else ""))
     np.save(path, vectors.astype(np.float16))
@@ -264,12 +272,13 @@ if __name__ == "__main__":
     ranks = pd.DataFrame(ranks_out)
     if ranks_file.exists():
         old = pd.read_csv(ranks_file)
-        ranks = pd.concat([old[~old.model.isin(keys)], ranks])
+        ranks = pd.concat([old[~old.model.isin(keys)], ranks], ignore_index=True)
     ranks.to_csv(ranks_file, index=False)
     df = pd.DataFrame(rows)
     if out.exists():  # keep results of models not run this time
         old = pd.read_csv(out)
-        df = pd.concat([old[~old.model.isin(keys)], df])
+        # ignore_index: repeated row labels made df.loc below write one model's interval into several rows
+        df = pd.concat([old[~old.model.isin(keys)], df], ignore_index=True)
     # 95% bootstrap intervals for hit@5, and the paired difference to bge-m3 (E3) on the same questions
     hit5 = {m: g.set_index("id")["rank"].le(5).astype(float) for m, g in ranks.groupby("model")}
     for i, r in df.iterrows():

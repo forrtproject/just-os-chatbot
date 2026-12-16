@@ -171,6 +171,7 @@ EMBEDDING_INFO = {
     "E1": (False, None), "E2": (True, None), "E3": (True, None), "E4": (True, None),
     "E5": (True, 0.02), "E6": (True, 0.01), "E7": (False, None), "E8": (False, None), "E9": (True, None),
     "E10": (True, 0.12), "E11": (True, 0.12),  # E11: library with -large, questions with local voyage-4-nano
+    "E12": (True, 0.01),  # bge-m3 on OpenRouter (evaluation.md 3.37)
 }
 
 
@@ -191,6 +192,8 @@ EMBEDDING_WHY = {
     "E10": "Best search alone, but in the full bot lower than bge-m3 for 4 of 5 answer models (3.21); "
            "every question goes to an API.",
     "E11": "Half of Voyage's gain with questions embedded locally; needs custom model code in the image.",
+    "E12": "bge-m3 itself through OpenRouter: the same results as on the server (one question of 474 apart), but "
+           "every question goes to an API and takes longer; useful to build the index without a GPU (3.37).",
 }
 
 # One line per answer model for /eval's "Why" column (docs/evaluation.md 3.20, 3.21, deployment-checklist task 2)

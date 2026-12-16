@@ -1005,6 +1005,10 @@ There is no better size than 350. 300 to 400 are a plateau: against 350, 300 win
 
 OpenRouter returns the local model's vectors: cosine 0.9999996 on test sentences, and over all 166,464 chunks against the GPU build median 0.999999, minimum 0.99914; both builds find the same papers for every question. About 1.3 requests a second of 128 chunks (60 chunks a second), with no rate-limit error; 0.55 USD is about 55 million tokens at 0.01 USD per million (chunk text with its embedded metadata). Requests in parallel would be faster; not tried. So the index can be rebuilt on any machine with an OpenRouter key in under an hour for well under a dollar, and the bot keeps embedding questions locally. The GPU rebuild differs from the live index by 15 chunks (the documents are put back together from the live chunks, 3.33) and 1-4 questions at k=7: CPU and GPU embedding do not change the results of 3.35-3.36.
 
+**In the embedding comparison** (16 December, `eval/compare_embeddings.py E12`, `eval/results/embeddings_261216.csv`; the other models' rows copied from `embeddings_261125.csv`): OpenRouter's `baai/bge-m3` for the 59,473 chunks and every one of the 474 questions, against the local bge-m3 (E3) on the same chunks and questions. hit@5 **0.502** (0.46-0.54) against 0.504, paired difference -0.002 (-0.006 to 0.000): one question of 474; hit@20 0.696 both. A question takes 445 ms through the API against 263 ms on the server's CPU (one at a time; ~0.2 s of it is the network), and costs about 0.01 USD per million tokens; embedding the chunks took 2.2 min and 0.20 USD. So OpenRouter is a way to build the index, not a reason to send questions there: the local model is as good, faster and keeps questions on the server. Shown on `/eval` as `baai/bge-m3`.
+
+*A bug the first run found:* OpenRouter once returned fewer vectors than texts in a batch (59,412 for 59,473 chunks), and `ApiModel` kept the shorter list, so every later chunk got another chunk's vector: hit@5 0.333. `ApiModel._embed` now retries a reply without one vector per text, and `chunk_vectors` stops when the counts differ; the misaligned cache is kept as `data/processed/emb_cache/baai__bge-m3.npy.misaligned-261216`. The caches of the earlier API models have 59,473 vectors each. Merging a run into the same day's results file (`pd.concat`) repeated row labels, so the 95% interval written for one row also landed in others; fixed with `ignore_index`.
+
 
 ### 3.38 Thinking off for the OpenRouter ids; Gemma 4, DeepSeek V4 Flash and Qwen 3.8 rerun (10 December 2026, 172 questions)
 
@@ -1048,6 +1052,20 @@ An expected page is among the 12 candidates for 45 of the 50 questions; Clef fin
 3. **The search order alone is worse:** it reads 4 pages for 0.86 (precision 0.30) or 1 page for 0.74, and adds pages to half the papers answers.
 
 **So `FORRT_SELECT_MODEL=llm` with `BAND_MIDDLE_ROUTER=llm` would keep every question off OpenRouter** at the cost of 3.32 (about 3 more off-topic questions answered in 172) and one `both` question here. Clef stays the default while OpenRouter is used anyway (the Contabo plan answers on OpenRouter, `docs/deploy-contabo.md`). Not measured: answer quality with the `llm` choice, and its speed on uniGPT.
+
+**Jev instead of Clef** (16 December, `eval/forrt_select.py --selectors cloudflare/clef,typesafe/jev-1.14,llm`, `eval/results/forrt_select_261216-1346.csv`). Jev already decides the middle band of the topic check; one decision model for both jobs would be simpler. In November it picked the right page for 29 of 32 questions against Clef's 30 (page selector table of 3.6), 4x faster.
+
+| Selector | FORRT route hit (43) | precision | pages | `both` hit (7) | `both` with no page | Papers answers with a page added (103) | Mean / p95 ms (FORRT route) |
+|---|---|---|---|---|---|---|---|
+| Clef | **0.884** | **0.486** | 2.67 | **6/7** | 0 | 20 | 551 / 767 |
+| Jev | **0.884** | 0.421 | 3.00 | 4/7 | 2 | 14 | **261 / 344** |
+| Gemma 4 (`llm`) | **0.884** | 0.456 | 2.72 | **6/7** | 0 | 23 | 570 / 1041 |
+
+1. **On the FORRT route Jev finds the same 38 of 43**, reading a third of a page more for it (precision 0.42 against 0.49), in half the time.
+2. **Where a clear yes is needed (`both`, pages next to the papers), Jev holds back:** for "Has the ego depletion effect been replicated?" and the pen-in-mouth question it picks no page, and for the anchoring effect FLoRA's landing page instead of the Replication Atlas, where Clef picks the Atlas each time. Replication questions are the ones FORRT's own tools answer best. Next to the papers it drops pages Clef adds that fit the question (the Transparency Checklist lesson for `gl23`, Peer Community In for `new55`, the Replication Handbook's reproductions chapter for `new62`).
+3. **Run-to-run noise:** Clef's `both` result moved from 7/7 (14 Dec) to 6/7 (`new46`, a glossary question: `/glossary/english/` with a Replication Handbook page instead of with `/glossary/`), so one question is within the noise; Jev's three replication misses are not.
+
+**Clef stays.** Jev's speed gain (~0.3 s) matters little: next to the papers the page choice runs while the papers are searched (`FORRT_IN_PAPERS_TIMEOUT`). Lowering `FORRT_DECISION_THRESHOLD` for Jev might bring back the replication pages; not tried.
 
 ### 3.40 Vectors as float16 (14 December 2026, #82)
 
