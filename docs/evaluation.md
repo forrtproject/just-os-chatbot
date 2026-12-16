@@ -10,6 +10,14 @@ The bot first checks the topic of a question (open science, FORRT, both or neith
 
 A wrong refusal or a missing source in the answering eval can come from either step: the topic check turning a question away or sending a paper question to the FORRT pages, or the search finding nothing above the relevance threshold ("no sources"). Read a drop in the answering eval's Correct together with a topic check run on the same questions.
 
+### Checking routing changes
+
+Run `python eval/run.py --questions main,forrt --mixed-only` in the application environment to replay the seven historical mixed questions through chat. Add `,arena` to the set list for five further two-part requests. These are single-turn cases. Use `eval/context_eval.py` for follow-ups where several routes are acceptable. The mixed run selects only primary `both` labels and writes `mixed_*.csv` outside the dashboard’s full runs. The pairs table still estimates mixed answers from the library run. Its “Mixed as library” column counts these substitutions.
+
+In new answer CSVs, `route` is the expected label, `prediction` is the router response (blank on a bypass), `planned_route` includes named-paper and definition overrides and `effective_route` includes service fallbacks. A forced run records the forced choice. `answered_from` names the writer. Inspect `sources`, `page_numbers` and `cited_numbers` to see what it received and cited, using the prompt’s numbering. Suggestions are separate. `doi_hit` and `url_hit` measure each target separately. `joint_hit` requires both, and is blank unless both were specified. The `cited_` versions cover only cited passages. The older `hit` gives credit for either kind of match. Follow-up edits inherit citations from the previous answer. The retained references appear in `inherited_sources`. Their retrieval hits and citation validity stay blank because no passages were retrieved. A follow-up that requested new information still fails the route check if the bot only edited the earlier answer.
+
+`correct` measures the expected response type. For partial mixed answers, inspect `missing_evidence` even when the bot answered. An empty search no longer counts as a correct refusal. Inspect `task_review=1` separately for requests to decline personal work while offering appropriate guidance. The score cannot establish whether the answer handled that boundary. Historical CSVs retain their original scores.
+
 ## 1. Tools
 
 | Tool | Command | Output |

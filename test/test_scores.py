@@ -27,12 +27,14 @@ def test_run_rows_give_gold_decision_metrics_and_judges(tmp_path):
          "rubric_scores": json.dumps({"r1": 5, "r2": 1}), "rubric_coverage": "0.5"},
         {"id": "b", "expect": "refuse", "outcome": "answered"},
         {"id": "c", "expect": "answer", "outcome": "no_sources"},
+        {"id": "d", "expect": "refuse", "outcome": "no_sources"},
     ])
     rows = scores.run_rows(run)
     got = {(r["answer_id"], r["criterion"], r["scorer"]): r["score"] for r in rows}
     assert got[("run_x#a", "decision", "outcome vs expect")] == "right"
     assert got[("run_x#b", "decision", "outcome vs expect")] == "should_refuse"
     assert got[("run_x#c", "decision", "outcome vs expect")] == "should_answer"
+    assert got[("run_x#d", "decision", "outcome vs expect")] == "should_refuse"
     assert got[("run_x#a", "source_relevance", "hit@7")] == 1
     assert got[("run_x#a", "citation_support", "support judge")] == 0.5
     assert got[("run_x#a", "rubric:r1", "rubric judge")] == 5 and got[("run_x#a", "completeness", "rubric judge")] == 0.5

@@ -2018,6 +2018,9 @@ class Qualle:
         debug: the final message also gets "debug", the trace of the turn (just_os/trace.py).
         evidence: a dict the turn fills with what the answer was made from (eval/run.py), per call, so
         concurrent requests never share it:
+          prediction   classifier result before named-paper overrides (absent for a DOI bypass)
+          planned_route  route requested before backend availability checks
+          suggestions  unread links offered after generation
           route        the route taken (open_science, both, forrt, ...; missing when the turn stopped before)
           nodes        the exact source nodes the answer model saw, numbered [0]..: paper chunks or the reference
                        lookup's chunks, then the FORRT_IN_PAPERS pages
@@ -2082,6 +2085,13 @@ class Qualle:
             """Keep the question and the answer for follow-ups, in one transaction, once the final message is built
             (a failure while building it keeps nothing). Failed answers are never remembered: Try again asks anew.
             outcome and citations (#79) let a later "make it shorter" edit this answer with its sources."""
+            turn.setdefault("answer", answer)  # includes edits and notices with no raw generation
+            if evidence is not None and turn.get("route") == "transform_only" and citations:
+                # The editor saw the previous answer. Keep its retained references separate from new passages.
+                entries = citations.get("pages") or {k: v["tooltip"] for k, v in citations.get("chunks", {}).items()}
+                turn["inherited_sources"] = [
+                    {"n": int(n), "title": item.get("title"), "url": item.get("url")} for n, item in entries.items()
+                ]
             extra = {k: v for k, v in (("outcome", outcome), ("citations", citations)) if v is not None}
             if extra:
                 self.chat_manager.add_turn(chat_id, user_query, answer, extra)
@@ -2090,6 +2100,7 @@ class Qualle:
 
         try:
             if small_talk(user_query):  # before rephrasing: the history must not turn "thanks" into a question
+                turn["route"] = "small_talk"
                 about = msg.message("about", user_query)
                 remember(about, outcome="small_talk")
                 yield {"status": "complete", "message": render_markdown(about), "outcome": "small_talk"}
@@ -2102,7 +2113,7 @@ class Qualle:
             if use_cache:
                 cached = self.answer_cache.lookup(query, model, router=router, **with_vector(vectors.get_or_none(query)))
                 if cached:
-                    turn.update(cached=True, answer=cached["text"])
+                    turn.update(route="cache", cached=True, answer=cached["text"])
                     remember(cached["text"], outcome=(cached.get("response") or {}).get("outcome"),
                              citations=cached.get("citations"))
                     response = dict(cached["response"])
@@ -2135,7 +2146,9 @@ class Qualle:
                     else:
                         query = self.query_processor.rephrase_query(query, chat_id)
                     logger.debug(f"Rephrased query ({rephrase_mode}): {loggable(query, self.config)}")
+                    turn["rewrite"] = query
                     if rephrase_mode == "transform_only":
+                        turn["route"] = "transform_only"
                         yield from self._handle_transform_followup(
                             conversation_history, user_query, model, timings, remember
                         )
@@ -2164,12 +2177,13 @@ class Qualle:
                 # lazy: a route replaced for the run (eval/run.py --route) embeds nothing
                 intent = self.route(query, router, **with_vector(vectors.lazy(query) if by_similarity else None))
                 timings["classify_s"] = time.time() - step
+                turn["prediction"] = intent
                 if found and intent in ("forrt", "forrt_lookup", "both"):
                     found = []  # FORRT question or FORRT page takes precedence over a paper title/author hit
                 elif found and intent == "off_topic":
                     intent = "open_science"  # a library paper was named by title or authors
             logger.debug(f"Query intent: {intent}")
-            turn["route"] = intent
+            turn.update(planned_route=intent, route=intent, matched_by=matched_by)
 
             if intent is None:
                 yield {
@@ -2219,7 +2233,9 @@ class Qualle:
                 return
 
             if intent in ("forrt", "forrt_lookup") and self.forrt_lookup is not None:
+                turn["route"] = "forrt_lookup"
                 answer = self.forrt_lookup.answer(user_query if history_for_answer else query)
+                turn["answer"] = answer
                 final = {"status": "complete", "message": render_markdown(answer), "outcome": "forrt_lookup"}
                 remember(answer, outcome="forrt_lookup")
                 yield final
@@ -2410,6 +2426,7 @@ class Qualle:
                     logger.warning(f"FORRT page links skipped: {e.__class__.__name__}: {e}")
                     links = []
                 if links:
+                    turn["suggestions"] = links
                     extra_links = links
                     refs = final["metadata"]["references"]
                     extra = page_references(links, start=len(refs) + 1)
