@@ -25,7 +25,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
-from just_os.references import DOI_PATTERN, GLOSSARY_TYPE, is_reference_chunk, normalize_doi, plain_metadata
+from just_os.references import DOI_PATTERN, GLOSSARY_TYPE, HANDBOOK_TYPE, is_reference_chunk, normalize_doi, plain_metadata
 
 TITLE_COVERAGE = 0.8
 MIN_TITLE_WORDS = 4
@@ -229,7 +229,7 @@ class ReferenceLookup:
         chunks: Dict[str, List] = {}
         for node_id, node in (index.docstore.docs if docs is None else docs).items():
             meta = plain_metadata(node.metadata)
-            if meta.get("material_type") == GLOSSARY_TYPE or node_id not in row_of:
+            if meta.get("material_type") in (GLOSSARY_TYPE, HANDBOOK_TYPE) or node_id not in row_of:
                 continue
             if (normalize_doi(meta.get("doi")) or normalize_doi(meta.get("link_to_resource")) or "") in excluded:
                 continue  # text of another work (config/index_corrections.json)

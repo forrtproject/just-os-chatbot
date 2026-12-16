@@ -12,6 +12,7 @@ new folder to keep the old index. Example: scripts/fetch_web_resources.py output
 
 import argparse
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pandas as pd
 from llama_index.core import Document, Settings, StorageContext, load_index_from_storage
@@ -19,7 +20,7 @@ from llama_index.vector_stores.faiss import FaissVectorStore
 
 from config import settings as justos_settings
 from just_os.manifest import check_index_dir, embedder_dimension, index_counts, read_manifest, write_manifest
-from just_os.references import document_key, plain_metadata
+from just_os.references import HANDBOOK_TYPE, document_key, plain_metadata
 from scripts.build_abstract_cards import CARD_TYPE
 from scripts.embed import cleanup_markdown, excluded_keys, unique_metadata
 
@@ -38,6 +39,26 @@ def indexed_keys(index) -> set:
             if not str((meta := plain_metadata(node.metadata)).get("material_type", "")).startswith(CARD_TYPE)}
 
 
+def is_handbook_url(url):
+    try:
+        parts = urlsplit(str(url or "").strip())
+    except ValueError:
+        return False
+    return parts.hostname == "forrt.org" and parts.path.split("/")[:2] == ["", "replication-handbook"]
+
+
+def check_handbook_base(index, metadata, source, output):
+    """FAISS appends. Refuse to mix two editions of the same book or overwrite the serving index."""
+    if "material_type" not in metadata or not (metadata["material_type"] == HANDBOOK_TYPE).any():
+        return
+    if not output or Path(source).resolve() == Path(output).resolve() or Path(output).exists():
+        raise ValueError("Use a new --output directory for a handbook build")
+    for node in index.docstore.docs.values():
+        meta = plain_metadata(node.metadata)
+        if meta.get("material_type") == HANDBOOK_TYPE or is_handbook_url(meta.get("link_to_resource")):
+            raise ValueError("Handbook already present. Start from a library without handbook pages or sections.")
+
+
 def new_documents(markdown_dir: Path, metadata: pd.DataFrame, known: set) -> list:
     """Documents for the Markdown files with metadata that are not in the index yet."""
     excluded = excluded_keys(metadata)
@@ -52,7 +73,9 @@ def new_documents(markdown_dir: Path, metadata: pd.DataFrame, known: set) -> lis
         documents.append(Document(
             text=cleanup_markdown(path.read_text(encoding="utf-8")),
             metadata=meta,
-            text_template="{content}",
+            # Handbook headings live in the title column. Keep them on every split passage
+            # for embedding. The default for other imports remains the original body only.
+            text_template="{metadata_str}\n\n{content}" if meta.get("material_type") == HANDBOOK_TYPE else "{content}",
             excluded_llm_metadata_keys=excluded,
             excluded_embed_metadata_keys=excluded,
         ))
@@ -101,6 +124,7 @@ if __name__ == "__main__":
     check_index(index, args.index, justos_settings.EMBEDDING_MODEL, embed_model)  # never a mixed index
     # doi_hash as text: file names such as 0011 are not numbers
     metadata = unique_metadata(pd.read_csv(args.metadata_csv, dtype={"doi_hash": str}).set_index("doi_hash"))
+    check_handbook_base(index, metadata, args.index, args.output)
     added = add_documents(index, new_documents(args.markdown_dir, metadata, indexed_keys(index)))
     output = args.output or args.index
     index.storage_context.persist(output)

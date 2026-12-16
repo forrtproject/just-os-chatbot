@@ -299,18 +299,24 @@
                 text is another work) are dropped.</li>
             <li><b>Reference lists out</b> (<code>SKIP_REFERENCE_CHUNKS</code> = {{ s.value('SKIP_REFERENCE_CHUNKS') }}): a chunk with
                 more than {{ c.citations_per_100_words }} citation patterns ("(2013)", "et al.", "12(3)", page ranges) per 100 words, or
-                fewer than {{ c.min_words }} words, is dropped. Glossary entries and abstract cards are short on purpose and stay.</li>
+                fewer than {{ c.min_words }} words, is dropped. Glossary entries, handbook sections and abstract cards stay even when short.</li>
+            {% if s.running.get('GLOSSARY_BY_CONCEPT') %}
+            <li>Keep up to {{ [s.running.get('GLOSSARY_MAX_CONCEPTS', 3), 3] | min }} distinct glossary concepts in search order.
+                Choose the edition in the question’s language when available, then English, then the edition found.
+                Paper order stays unchanged.</li>
+            {% else %}
             <li><b>One glossary entry</b>: the FORRT glossary has the same term in five languages, which would fill the slots. Only one
                 stays: the best-ranked entry in the question's language, else in English, else the best one. Then the search picks
                 the term and the question picks the language (<code>same_term_in</code>): the found entry is swapped for the same
                 term in the question's language, else English. Language map: {{ c.glossary_languages | tojson }}.
                 The entry and the papers it cites move to the front.</li>
+            {% endif %}
             <li><b>At most <code>MAX_CHUNKS_PER_DOC</code> ({{ s.value('MAX_CHUNKS_PER_DOC') }}) chunks per document</b>, for variety.</li>
             <li><b>Cut to <code>MAX_CHUNKS</code> ({{ s.value('MAX_CHUNKS') }})</b>.</li>
         </ol>
         <p>Nothing left: "no sources".</p>
         {{ cfg(["CLUSTER_BOOST", "CLUSTER_BOOST_MARGIN", "CLUSTERS_FILE", "INDEX_CORRECTIONS_FILE", "SKIP_REFERENCE_CHUNKS",
-                "MAX_CHUNKS_PER_DOC", "MAX_CHUNKS"]) }}
+                "GLOSSARY_BY_CONCEPT", "GLOSSARY_MAX_CONCEPTS", "MAX_CHUNKS_PER_DOC", "MAX_CHUNKS"]) }}
         {% if example and example.error %}<p class="note">Worked example failed: {{ example.error }}</p>
         {% elif example %}
         <details><summary>Worked example: the {{ example.hits | length }} candidates for "{{ question }}" on this server</summary>
@@ -483,6 +489,7 @@
         <p>Each document is split into chunks of about <code>CHUNK_SIZE</code> = {{ s.value('CHUNK_SIZE') }} tokens, at sentence
             boundaries, overlapping by {{ c.chunk_overlap }} tokens (llama-index SentenceSplitter). Every chunk keeps its document's
             metadata (title, creators, DOI, link, licence, material type, language, …).
+            For handbook passages, both vector and keyword search include the chapter and section headings.
             {% if example and example.chunk %}Only what the chunk's text template <code>{{ example.chunk.template }}</code> contains is
             embedded{% if example.chunk.template == "{content}" %}: the chunk text alone, so a title, author or DOI in the question does
             not find its paper (that is why step 5 of Flow 1 exists){% endif %}.{% endif %}</p>

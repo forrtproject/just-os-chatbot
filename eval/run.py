@@ -207,6 +207,7 @@ def index_stamp(config):
 def retrieval_settings(config):
     """Everything that changes the ranked chunks of a question: the cache key of cache_retrieval."""
     return json.dumps([retrieval_label(config), config.get("VECTOR_STORE"), config.get("RETRIEVER_TOP_K"),
+                       config.get("GLOSSARY_BY_CONCEPT"), config.get("GLOSSARY_MAX_CONCEPTS"),
                        config.get("MAX_CHUNKS"), config.get("MIN_RELEVANCE"), config.get("MAX_CHUNKS_PER_DOC"),
                        config.get("ADAPTIVE_TOP_K"), config.get("EMBEDDING_MODEL"),
                        config.get("ADAPTIVE_TOP_K_RATIO"), config.get("ADAPTIVE_TOP_K_MIN"),

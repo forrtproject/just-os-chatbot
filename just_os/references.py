@@ -28,6 +28,7 @@ RESTRICTED = re.compile(
 # the OpenAlex licence recorded next to it (scripts/convert_cluster_pdfs.py), which belongs to one open-access copy
 # (best_oa_location), not necessarily to the PDF in FORRT's cluster folder
 CLUSTER_PDF = re.compile(r"forrt cluster pdf")
+HANDBOOK_TYPE = "FORRT Replication Handbook"
 GLOSSARY_TYPE = "FORRT Glossary"  # material_type of the glossary documents (scripts/build_glossary.py)
 
 # Reference-list chunk: many "(2013)", "2013.", "et al.", "12(3)" or "123-130." per 100 words (eval/topic_map,
@@ -121,6 +122,8 @@ def normalize_url(url: Optional[str]) -> str:
 def document_key(metadata: Dict) -> str:
     """One key per paper, so chunks of the same paper share one reference number: the DOI, else the title, else (a
     web page or recommendation with neither) "url:" and its normalized link, so two untitled links stay apart."""
+    if metadata.get("material_type") == HANDBOOK_TYPE and metadata.get("link_to_resource"):
+        return "url:" + normalize_url(metadata["link_to_resource"])
     title = re.sub(r"[^a-z0-9]", "", str(metadata.get("title") or "").lower())
     if doi := _doi(metadata):
         return doi
@@ -133,6 +136,8 @@ def document_key(metadata: Dict) -> str:
 def paper_key(metadata: Dict) -> str:
     """One reference number per paper in an answer: the title, so a preprint without DOI
     and its journal version (same title) share a number; document_key without a title."""
+    if metadata.get("material_type") == HANDBOOK_TYPE and metadata.get("link_to_resource"):
+        return "url:" + normalize_url(metadata["link_to_resource"])
     title = re.sub(r"[^a-z0-9]", "", str(metadata.get("title") or "").lower())
     return title or document_key(metadata)
 

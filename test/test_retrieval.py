@@ -17,6 +17,7 @@ def chunk(doi):
 
 def retriever(max_per_doc, max_chunks=7):
     r = object.__new__(qualle.DocumentRetriever)
+    r.config = qualle.DEFAULT_CONFIG.copy()
     r.n_context_items, r.max_per_doc = max_chunks, max_per_doc
     return r
 
@@ -32,19 +33,22 @@ def test_no_cap_by_default():
     assert len(retriever(0).limit_per_document(nodes)) == 7
 
 
-def test_one_glossary_entry_per_answer():
+def test_legacy_one_glossary_entry_per_answer():
+    r = retriever(0)
+    r.config = {"GLOSSARY_BY_CONCEPT": False}
+
     def entry(lang):
         return SimpleNamespace(text="t", metadata={"title": f"Preregistration (FORRT Glossary, {lang})",
                                                      "material_type": "FORRT Glossary"})
     en, de, tr = entry("English"), entry("German"), entry("Turkish")
     nodes = [en, chunk("10.1234/a"), de, chunk("10.1234/b"), tr]
-    assert retriever(0).limit_per_document(nodes) == [en, nodes[1], nodes[3]]  # the best entry, then papers
+    assert r.limit_per_document(nodes) == [en, nodes[1], nodes[3]]  # the best entry, then papers
     for e, lang in ((en, "english"), (de, "german"), (tr, "turkish")):
         e.metadata["language"] = lang
     turkish_first = [tr, chunk("10.1234/a"), en, de]
 
     def kept(query):
-        (entry,) = [n for n in retriever(0).limit_per_document(turkish_first, query) if n in (en, de, tr)]
+        (entry,) = [n for n in r.limit_per_document(turkish_first, query) if n in (en, de, tr)]
         return entry
 
     assert kept("What is HARKing?") is en  # too short to tell the language: English
@@ -139,12 +143,14 @@ def test_found_glossary_term_is_swapped_to_the_question_language():
     assert r.limit_per_document([only_de], "What is HARKing and why is it a problem?")[0] is only_de
 
 
-def test_papers_cited_by_the_glossary_entry_come_first():
+def test_legacy_papers_cited_by_the_glossary_entry_come_first():
     entry = SimpleNamespace(text="t", metadata={"title": "HARKing (FORRT Glossary, English)", "language": "english",
                                                 "material_type": "FORRT Glossary",
                                                 "reference_dois": "10.1207/s15327957pspr0203_4; 10.1037/gpr0000128"})
     a, kerr, nodoi, rubin = chunk("10.1234/a"), chunk("https://doi.org/10.1207/S15327957PSPR0203_4"), chunk(""), chunk("10.1037/gpr0000128")
-    kept = retriever(0, max_chunks=4).limit_per_document([a, nodoi, entry, kerr, rubin])
+    r = retriever(0, max_chunks=4)
+    r.config = {"GLOSSARY_BY_CONCEPT": False}
+    kept = r.limit_per_document([a, nodoi, entry, kerr, rubin])
     assert kept == [entry, kerr, rubin, a]  # the entry and the papers it cites, then search order
     assert retriever(0).limit_per_document([a, kerr]) == [a, kerr]  # no glossary entry: search order
 
@@ -154,10 +160,52 @@ def test_reference_list_chunks_are_skipped_but_short_glossary_and_cards_kept():
     refs = "Nosek, B. A. (2018). The preregistration revolution. PNAS, 115(11), 2600-2606. " * 4
     text = lambda t, **m: SimpleNamespace(text=t, metadata={"doi": t[:9], **m})  # noqa: E731
     paper, reference_list = text(prose), text(refs)
-    glossary = text("HARKing: hypothesising after the results are known.", material_type="FORRT Glossary")
+    glossary = text("HARKing: hypothesising after the results are known.", title="HARKing", material_type="FORRT Glossary")
     card = text("Short card", material_type="FORRT abstract card: Reading")
     r = retriever(0)
     assert r.limit_per_document([reference_list, paper]) == [reference_list, paper]  # off by default
     r.skip_reference_chunks = True
     assert r.limit_per_document([reference_list, paper, glossary, card]) == [paper, glossary, card]
     assert qualle.is_reference_chunk(refs) and not qualle.is_reference_chunk(prose)
+
+
+def test_glossary_selection_picks_concepts_before_editions_and_respects_the_total_cap(monkeypatch):
+    def term(concept, language, title):
+        return TextNode(text="# definition", metadata={"material_type": "FORRT Glossary", "title": title,
+                        "en_title": concept, "language": language, "reference_dois": "10.1111/last"})
+
+    de = term("Preprint", "german", "Vorabdruck [Preprint]")
+    en = term("Preprint", "english", "Preprint")
+    tr = term("Preprint", "turkish", "Ön baskı (Preprint)")
+    other = [term(name, "english", name) for name in ("Replication", "Reproduction", "HARKing")]
+    r = retriever(2, max_chunks=5)
+    assert r.config["GLOSSARY_BY_CONCEPT"] and r.config["GLOSSARY_MAX_CONCEPTS"] == 3
+    r.glossary_terms = qualle.glossary_entries(dict(enumerate([de, en, tr, *other])))
+    first, last = chunk("10.1111/first"), chunk("10.1111/last")
+    nodes = [NodeWithScore(node=tr, score=0.2), first, *other, de, last]
+    for lang, edition in (("de", de), ("fr", en), ("tr", tr)):
+        monkeypatch.setattr(qualle.msg, "confident_language", lambda q: lang)
+        kept = r.limit_per_document(nodes, "question")
+        assert kept[0].node is edition and kept[0].score == 0.2
+        assert kept[1:] == [first, *other[:2], last]
+    r.config["GLOSSARY_MAX_CONCEPTS"] = 1
+    assert r.limit_per_document(nodes, "question")[1:] == [first, last]
+    assert r.limit_per_document([first, last], "question") == [first, last]
+    r.config["GLOSSARY_MAX_CONCEPTS"] = 0
+    assert r.limit_per_document(nodes, "question") == [first, last]
+
+
+def test_short_handbook_checklist_is_not_a_reference_list():
+    r = retriever(2)
+    r.skip_reference_chunks = True
+    item = TextNode(text="Check your sample size.", metadata={"material_type": qualle.HANDBOOK_TYPE})
+    assert r.limit_per_document([item]) == [item]
+
+
+def test_cluster_boost_uses_the_same_glossary_limit_as_chat():
+    from eval.cluster_boost import boost_limiter
+
+    limiter = boost_limiter({**qualle.DEFAULT_CONFIG, "GLOSSARY_MAX_CONCEPTS": 1}, set())
+    terms = [TextNode(text="# Definition", metadata={"material_type": qualle.GLOSSARY_TYPE, "title": title,
+                      "language": "english"}) for title in ("Preprint", "Replication")]
+    assert limiter.limit_per_document(terms) == terms[:1]

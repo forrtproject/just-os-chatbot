@@ -79,6 +79,22 @@ EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
 VECTOR_STORE=data/processed/vs_latest_bge-small-en-v1.5
 ```
 
+### Adding handbook passages and choosing multilingual definitions
+
+Keep the page descriptions for navigation. For research questions, build a separate library containing the handbook text. Run in the application environment with a clean base index and the same embedding model. Choose fresh staging directories each time.
+
+```sh
+python -m scripts.build_handbook --out data/processed/handbook_sections
+python -m scripts.add_to_index data/processed/handbook_sections data/processed/handbook_sections/metadata.csv \
+    --index data/processed/vs_latest_bge-m3_glossary_fp16 --output data/processed/vs_bge-m3_glossary_handbook_fp16
+```
+
+The exporter reads the 12 published Quarto chapters listed in `config/forrt_extra_urls.txt`. For an offline build give it `--html-dir` pointing to the rendered HTML files. Each introduction and section has a stable URL, a content hash and a title that goes into the embedding. The indexer splits long sections into passages. Both keyword and vector search include the headings on each passage. Citations follow the [handbook’s How to Cite entry](https://forrt.org/replication-handbook/#how-to-cite) and link to the specific section. Leave quote permissions empty until verified. To refresh, rebuild from the clean base. The importer rejects a base containing handbook sections or pre-existing handbook page URLs because appending cannot replace old vectors.
+
+Set `VECTOR_STORE=data/processed/vs_bge-m3_glossary_handbook_fp16` in the service environment and recreate the web service after verifying the new index. Keep the original folder for rollback. Use the evaluation changes in #85 so a section counts towards its chapter. Check the ten handbook cases, ordinary paper questions and the classifier bands. Check how often multiple sections of one chapter fill the passage limit. Compare the actual passages with page additions disabled in both retrieval runs. A section URL counts towards its chapter.
+
+`GLOSSARY_BY_CONCEPT=true` is the default. Each concept keeps the rank of its first hit. Edition choice uses the question language, then English, then the retrieved language. Up to `GLOSSARY_MAX_CONCEPTS` distinct terms (default and maximum three) share the normal seven passages. Glossary bibliographies no longer move papers up the ranking. Set `GLOSSARY_BY_CONCEPT=false` to restore the earlier single-entry search and bibliography promotion.
+
 ### FORRT page index (`FORRT_PAGES`)
 
 `vector_data/forrt_pages/` (**in Git**, about 1 MB; `vector_data/` is the folder for small vector indexes kept in Git, while `data/` stays git-ignored; so the FORRT route works without a build; rebuild with `python -m scripts.build_forrt_pages` and commit the result): about 180 forrt.org pages (menu pages, announcements `/post/`, newsletters, Educators' Corner, Pedagogies, Neurodiversity lesson bank, Replication Hub, and the FORRT project sites in `config/forrt_extra_urls.txt`). Not included: the 1,474 curated-resource pages (the same resources as the FORRT sheet; open-science content), cluster pages and glossary terms. **The index holds links and short descriptions, not page content:** `index.json` has one record per page (its `url`, title, date and an LLM-written description: summary, use when, example questions, key links), `vectors.npy` one bge-m3 vector per record (of the description, not the page). The page content is fetched live from forrt.org for every question and is never stored (format: [architecture.md](architecture.md) section 5).

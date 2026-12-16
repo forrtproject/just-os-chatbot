@@ -19,10 +19,10 @@ from typing import Any, Collection, Iterable, List, Optional
 
 import numpy as np
 from llama_index.core.base.base_retriever import BaseRetriever
-from llama_index.core.schema import NodeWithScore, QueryBundle
+from llama_index.core.schema import MetadataMode, NodeWithScore, QueryBundle
 from sklearn.feature_extraction.text import CountVectorizer
 
-from just_os.references import document_key, plain_metadata
+from just_os.references import HANDBOOK_TYPE, document_key, plain_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +98,13 @@ class ExcludingRetriever:
         return without_ids(retrieve_with_vector(self.vector_retriever, query, query_vector), self.excluded_ids, self.top_k)
 
 
+def keyword_text(node):
+    """Include the same chapter and section headings as the handbook vectors."""
+    if node.metadata.get("material_type") == HANDBOOK_TYPE:
+        return node.get_content(metadata_mode=MetadataMode.EMBED)
+    return node.get_content()
+
+
 class HybridRetriever:
     """Same interface as a llama-index retriever: retrieve(query) -> [NodeWithScore]."""
 
@@ -108,7 +115,7 @@ class HybridRetriever:
         self.by_id = {node.node_id: node for node in self.nodes}
         self.top_k = top_k
         logger.info(f"Building the BM25 keyword index over {len(self.nodes)} chunks")
-        self.bm25 = BM25([node.get_content() for node in self.nodes]) if self.nodes else None
+        self.bm25 = BM25([keyword_text(node) for node in self.nodes]) if self.nodes else None
 
     def retrieve(self, query: str, query_vector: Optional[np.ndarray] = None) -> List[NodeWithScore]:
         # both lists without excluded chunks and cut to top_k before the fusion, so ranks and BM25 stats ignore them
@@ -132,7 +139,7 @@ class KeywordRetriever:
         self.nodes = [node for node in nodes if node.node_id not in excluded_ids]
         self.top_k = top_k
         logger.info(f"Building the BM25 keyword index over {len(self.nodes)} chunks")
-        self.bm25 = BM25([node.get_content() for node in self.nodes]) if self.nodes else None
+        self.bm25 = BM25([keyword_text(node) for node in self.nodes]) if self.nodes else None
 
     def retrieve(self, query: str, query_vector: Optional[np.ndarray] = None) -> List[NodeWithScore]:
         if not self.bm25:
