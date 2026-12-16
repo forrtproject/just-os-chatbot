@@ -2085,6 +2085,7 @@ class Qualle:
             """Keep the question and the answer for follow-ups, in one transaction, once the final message is built
             (a failure while building it keeps nothing). Failed answers are never remembered: Try again asks anew.
             outcome and citations (#79) let a later "make it shorter" edit this answer with its sources."""
+            turn.setdefault("answer", answer)  # includes edits and notices with no raw generation
             extra = {k: v for k, v in (("outcome", outcome), ("citations", citations)) if v is not None}
             if extra:
                 self.chat_manager.add_turn(chat_id, user_query, answer, extra)

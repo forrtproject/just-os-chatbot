@@ -46,7 +46,7 @@ from just_os import questions as bank  # noqa: E402
 from just_os.messages import all_texts  # noqa: E402
 from just_os.rag_service import create_rag_service  # noqa: E402
 from just_os.answer_cache import file_hash  # noqa: E402
-from just_os.references import normalize_doi, plain_metadata  # noqa: E402
+from just_os.references import _doi, normalize_doi, normalize_url, plain_metadata  # noqa: E402
 
 FIELDS = [
     "id", "answer_model", "lang", "cluster", "type", "route", "expect", "outcome", "answered_from", "correct", "hit", "n_citations",
@@ -105,10 +105,10 @@ def answer_source(seen, refs):
 def source_hits(q, dois, urls):
     """Blank means no target of this kind. Joint coverage requires both kinds of target."""
     expected = {normalize_doi(d) or d.lower() for d in q.get("expected_dois", []) if d}
-    targets = {u.rstrip("/").lower() for u in q.get("expected_urls", []) if u}
+    targets = {normalize_url(u) for u in q.get("expected_urls", []) if u}
     doi = int(bool(expected.intersection(dois))) if expected else ""
     # A section satisfies a chapter target. A chapter alone cannot satisfy a specific section target.
-    found = {u.rstrip("/").lower() for u in urls if u}
+    found = {normalize_url(u) for u in urls if u}
     found.update(u.split("#", 1)[0].rstrip("/") for u in list(found) if "#" in u)
     url = int(bool(found & targets)) if targets else ""
     return {"doi_hit": doi, "url_hit": url, "joint_hit": min(doi, url) if "" not in (doi, url) else ""}
@@ -142,6 +142,11 @@ def evidence_columns(q, seen, sources, refs, final):
     for prefix, items in (("", sources), ("cited_", cited)):
         hits = source_hits(q, [s.get("doi") for s in items], [s.get("url") for s in items])
         columns.update({prefix + name: value for name, value in hits.items()})
+    if seen.get("route") == "transform_only":
+        # The edit inherits citations from chat history. No numbered passages were retrieved this turn.
+        for key in columns:
+            if key.endswith("_hit"):
+                columns[key] = ""
     return columns
 
 
@@ -168,7 +173,7 @@ def sources_of(seen):
 def doi_of(node) -> str:
     """The node's bare DOI, or "". Unwraps the dict values of the 10 documents from #24,
     which would otherwise never match an expected DOI and contain a space."""
-    return normalize_doi(plain_metadata(node.metadata).get("doi")) or ""
+    return _doi(plain_metadata(node.metadata)) or ""
 
 
 DIRECT_PROMPT = (
@@ -293,8 +298,8 @@ def run_row(q, final, seen, seconds, config, answer_model, truncate=False):
     ranked_dois = [doi_of(n) for n in seen["ranked"]]
     # the answer as the app shows it: [n] the model wrote outside [Response_Start]..[Response_End]
     # (echoed passages) are not citations, and the judges read this text
-    answer = shown_answer(seen["raw"] or "")
-    refs = [int(n) for n in re.findall(r"\[(\d+)\]", answer)]
+    answer = shown_answer(seen.get("answer") or seen["raw"] or "")
+    refs = [int(n) for n in re.findall(r"\[(\d+)\](?!\()", answer)]
     answered_from, valid = answer_source(seen, refs)
     sources = sources_of(seen)
     expected_outcome = "answered" if q["expect"] == "answer" else "refused"
@@ -311,9 +316,9 @@ def run_row(q, final, seen, seconds, config, answer_model, truncate=False):
         "outcome": outcome,
         "answered_from": answered_from if outcome == "answered" else "",
         "correct": int(outcome == expected_outcome),
-        "hit": hit_of(q, ranked_dois, seen["forrt"], seen["ranked"]),
+        "hit": "" if seen.get("route") == "transform_only" else hit_of(q, ranked_dois, seen["forrt"], seen["ranked"]),
         "n_citations": len(refs),
-        "citations_valid": int(valid) if refs else "",
+        "citations_valid": int(valid) if refs and seen.get("route") != "transform_only" else "",
         "seconds": round(seconds, 1),
         # the bot's own step times (Qualle.get_response "timings"); empty when a step did not run
         **{k: final.get("timings", {}).get(k, "") for k in ("classify_s", "search_s", "rerank_s", "answer_s")},

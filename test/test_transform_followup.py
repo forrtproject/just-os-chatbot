@@ -112,6 +112,7 @@ def test_paper_transform_preserves_multi_chunk_tooltips_drops_unused_strips_unkn
     evidence = {}
     events = list(q.get_response("Bullet points please", "chat1", stream=True, debug=True, evidence=evidence))
     assert evidence["route"] == "transform_only" and evidence["rewrite"] == "Bullet points please"
+    assert "Hypotheses" in evidence["answer"] and "[9]" not in evidence["answer"]
     assert "nodes" not in evidence
     t2 = events[-1]
     assert t2["status"] == "complete" and t2["outcome"] == "answered"

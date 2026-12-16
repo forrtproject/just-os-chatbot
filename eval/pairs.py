@@ -30,7 +30,7 @@ from run_batches import run_stamp  # noqa: E402  same folder
 csv.field_size_limit(2**31 - 1)  # passages can pass csv's 131,072-character default (evaluation.md 3.34)
 
 RESULTS = Path(__file__).resolve().parent / "results"
-REFUSE = {"neither", "off_topic", "small_talk"}
+REFUSE = {"neither", "off_topic"}
 FIELDS = ["topic_check", "answer_model", "n", "correct", "answered", "should_answer", "refused", "should_refuse",
           "no_sources_refuse", "both_as_papers", "hit", "citations_valid", "judge_support", "mean_s", "usd_per_1k"]
 
@@ -71,6 +71,8 @@ def score(decisions, papers, forrt):
         expect = papers[qid]["expect"]
         if route is None:
             row, outcome = None, "error"
+        elif route == "small_talk":
+            row, outcome = None, "small_talk"
         elif route in REFUSE:
             row, outcome = None, "refused"
         else:
@@ -79,7 +81,10 @@ def score(decisions, papers, forrt):
         answered = row is not None and outcome == "answered"
         # a should-refuse question is right only when refused on purpose: "no sources" after an answer route
         # was the search's miss, not the topic check's decision
-        right = outcome == "answered" if expect == "answer" else outcome == "refused"
+        expected = "answered" if expect == "answer" else "refused"
+        if papers[qid].get("route") == "small_talk":
+            expected = "small_talk"
+        right = outcome == expected
         rows.append({"expect": expect, "outcome": outcome, "both": route == "both",
                      "correct": int(right),
                      "hit": num(row.get("hit")) if answered else None,

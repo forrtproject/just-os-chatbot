@@ -666,3 +666,32 @@ def test_handbook_section_counts_for_a_chapter_target_but_not_the_reverse():
     assert run.source_hits({"expected_urls": [chapter]}, [], [section])["url_hit"] == 1
     assert run.source_hits({"expected_urls": [section]}, [], [chapter])["url_hit"] == 0
     assert run.source_hits({"expected_urls": [section]}, [], [chapter + "#other"])["url_hit"] == 0
+
+
+def test_evidence_matches_chat_doi_links_and_ignores_numeric_markdown_links():
+    paper = SimpleNamespace(metadata={"link_to_resource": "https://doi.org/10.1234/Foo"}, text="Test")
+    q = {"id": "p", "expect": "answer", "question": "Study?", "expected_dois": ["10.1234/foo"]}
+    seen = run.turn_record({"nodes": [paper], "raw": "[0](https://example.org)"})
+    row = run.run_row(q, {"outcome": "answered"}, seen, 1, {}, "test")
+    assert row["doi_hit"] == row["hit"] == 1 and row["cited_doi_hit"] == row["n_citations"] == 0
+    target = {"expected_urls": ["https://FORRT.org/Tools#About"]}
+    assert run.source_hits(target, [], ["https://forrt.org/Tools/#About"])["url_hit"] == 1
+    assert run.source_hits(target, [], ["https://forrt.org/tools/#about"])["url_hit"] == 0
+
+
+def test_edits_keep_the_answer_without_scoring_inherited_citations_as_retrieval():
+    q = {"id": "p", "expect": "answer", "question": "Shorter?", "expected_dois": ["10.1234/foo"]}
+    seen = run.turn_record({"route": "transform_only", "answer": "Shorter [0]."})
+    row = run.run_row(q, {"outcome": "answered"}, seen, 1, {}, "test")
+    assert row["answer"] == "Shorter [0]." and row["sources"] == "[]"
+    assert row["citations_valid"] == row["doi_hit"] == row["cited_doi_hit"] == row["hit"] == ""
+
+
+def test_small_talk_is_its_own_response_type_in_router_and_pairs(monkeypatch):
+    question = {"id": "hi", "route": "small_talk", "expect": "answer", "question": "Hi!"}
+    fake = SimpleNamespace(cost={}, route=lambda *a: "small_talk")
+    monkeypatch.setattr(classify, "_qualle", fake)
+    gold, predicted, *_ = classify.run_router("banded", [question])[0]
+    assert gold == predicted == "small_talk"
+    assert pairs.score({"hi": (predicted, 0, 0)}, {"hi": question}, {})["correct"] == 1
+    assert pairs.score({"hi": (predicted, 0, 0)}, {"hi": {"expect": "refuse"}}, {})["correct"] == 0

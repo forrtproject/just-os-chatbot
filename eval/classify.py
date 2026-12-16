@@ -105,7 +105,7 @@ def summarize(model: str, results: list) -> str:
 
 
 # Qualle.route answers off_topic (and forrt_lookup with FORRT_LOOKUP); the gold labels are the router's
-TO_ROUTE = {"off_topic": "neither", "forrt_lookup": "forrt", "small_talk": "neither"}  # small talk is not answered
+TO_ROUTE = {"off_topic": "neither", "forrt_lookup": "forrt"}
 _qualle = None
 
 
@@ -116,7 +116,8 @@ def route_gold(question: dict):
         return TASK
     if question.get("accepted_routes"):
         return tuple(TO_ROUTE.get(r, r) for r in question["accepted_routes"])
-    return question.get("route") or {"answer": "open_science", "refuse": "neither"}.get(question.get("expect"), "forrt")
+    route = question.get("route") or {"answer": "open_science", "refuse": "neither"}.get(question.get("expect"), "forrt")
+    return TO_ROUTE.get(route, route)
 
 
 def run_router(name: str, questions: list) -> list:
