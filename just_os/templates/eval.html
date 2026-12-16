@@ -261,7 +261,7 @@
                     <dt>Judge</dt><dd>Citation judge: of the answer's sentences with a citation [n], the share whose cited passage supports them (0-1), averaged over the answers.</dd>
                     <dt>Rubric coverage</dt><dd>Rubric judge: for the questions with a rubric, how much of each rubric point the answer covers (1 none to 5 fully, minus 1, divided by 4), averaged.</dd>
                     <dt>Citations valid</dt><dd>Share of answers in which every [n] points to a passage that exists (no invented numbers).</dd>
-                    <dt>hit@7</dt><dd>Share with an expected DOI or URL among the supplied passages. Runs can include extra pages beyond the seven library passages. A hit does not require a citation.</dd>
+                    <dt>hit@7</dt><dd>Share with an expected DOI or URL among the supplied passages. Mixed answers and older runs can include website excerpts. Suggestions are excluded. A hit does not require a citation.</dd>
                     <dt>Errors</dt><dd>Questions where the model failed or returned an empty answer.</dd>
                     <dt>Mean s, USD / 1k q</dt><dd>Seconds per answer (the shared search not counted) and the cost of 1,000 questions as OpenRouter reports it.</dd>
                     <dt>hit (page)</dt><dd>FORRT-page answers: share of the FORRT website questions whose answer used one of the expected forrt.org pages.</dd>
@@ -331,8 +331,8 @@
                     <h3>What was tested</h3>
                     <p>These estimates combine classifier decisions with saved forced answers.
                         A mixed prediction uses the library answer as a proxy. The table counts those substitutions.
-                        Run <code>python eval/run.py --questions main,forrt --mixed-only</code> to check what chat
-                        actually does on mixed questions, including follow-ups.</p>
+                        Run <code>python eval/run.py --questions main,forrt,arena --mixed-only</code> to check what chat
+                        actually does on seven historical cases and five further two-part questions. The context evaluation covers follow-ups.</p>
                 </div>
                 <div>
                     <h3>How the best pair is chosen</h3>

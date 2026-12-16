@@ -695,3 +695,25 @@ def test_small_talk_is_its_own_response_type_in_router_and_pairs(monkeypatch):
     assert gold == predicted == "small_talk"
     assert pairs.score({"hi": (predicted, 0, 0)}, {"hi": question}, {})["correct"] == 1
     assert pairs.score({"hi": (predicted, 0, 0)}, {"hi": {"expect": "refuse"}}, {})["correct"] == 0
+
+
+def test_partial_mixed_records_missing_half_even_without_gold_identifiers():
+    seen = run.turn_record({"planned_route": "both", "route": "open_science", "answer": "Study [0].",
+                            "nodes": [SimpleNamespace(metadata={}, text="Study")]})
+    q = {"id": "mixed", "question": "Study and tool?", "route": "both", "expect": "answer"}
+    final = {"outcome": "answered", "metadata": {"missing_evidence": ["FORRT website"]}}
+    row = run.run_row(q, final, seen, 1, {}, "test")
+    assert json.loads(row["missing_evidence"]) == ["FORRT website"]
+    assert row["joint_hit"] == "" and row["effective_route"] == "open_science"
+    assert set(row) == set(run.FIELDS)
+
+
+def test_website_and_lookup_writers_are_identifiable():
+    url = "https://forrt.org/about/"
+    q = {"id": "site", "question": "About?", "expect": "answer", "expected_urls": [url]}
+    seen = run.turn_record({"route": "forrt", "forrt": {"sources": [{"n": 1, "url": url, "title": "About"}]},
+                            "answer": "See [1]."})
+    row = run.run_row(q, {"outcome": "forrt"}, seen, 1, {}, "test")
+    assert row["page_numbers"] == row["cited_numbers"] == "[1]" and row["cited_url_hit"] == 1
+    assert run.answer_source(run.turn_record({"route": "forrt_lookup"}), [])[0] == "forrt lookup"
+    assert run.source_hits({"expected_dois": ["10.1234/test"]}, ["https://doi.org/10.1234/TEST"], [])["doi_hit"] == 1

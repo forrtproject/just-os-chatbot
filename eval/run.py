@@ -55,7 +55,7 @@ FIELDS = [
     "retrieved_dois", "question", "answer", "passages", "sources",
     "prediction", "planned_route", "effective_route", "matched_by", "reference_lookup",
     "doi_hit", "url_hit", "joint_hit", "cited_doi_hit", "cited_url_hit", "cited_joint_hit",
-    "page_numbers", "cited_numbers", "suggestions", "task_review",
+    "page_numbers", "cited_numbers", "suggestions", "task_review", "missing_evidence", "inherited_sources",
 ]
 
 
@@ -99,6 +99,8 @@ def answer_source(seen, refs):
     sees the papers numbered 0..len-1."""
     if seen.get("forrt") is not None:
         return "forrt pages", all(1 <= r <= len(seen["forrt"]["sources"]) for r in refs)
+    if seen.get("route") in ("forrt_lookup", "transform_only"):
+        return ("forrt lookup" if seen["route"] == "forrt_lookup" else "edit"), not refs
     return ("papers" if seen["ranked"] else ""), all(0 <= r < len(seen["ranked"]) for r in refs)
 
 
@@ -106,7 +108,8 @@ def source_hits(q, dois, urls):
     """Blank means no target of this kind. Joint coverage requires both kinds of target."""
     expected = {normalize_doi(d) or d.lower() for d in q.get("expected_dois", []) if d}
     targets = {normalize_url(u) for u in q.get("expected_urls", []) if u}
-    doi = int(bool(expected.intersection(dois))) if expected else ""
+    found_dois = {normalize_doi(d) or d.lower() for d in dois if d}
+    doi = int(bool(expected & found_dois)) if expected else ""
     # A section satisfies a chapter target. A chapter alone cannot satisfy a specific section target.
     found = {normalize_url(u) for u in urls if u}
     found.update(u.split("#", 1)[0].rstrip("/") for u in list(found) if "#" in u)
@@ -135,9 +138,12 @@ def evidence_columns(q, seen, sources, refs, final):
              [i for i, n in enumerate(seen["ranked"]) if id(n) in page_ids])
     cited = [s for s in sources if s["n"] in refs]
     columns = {k: seen.get(k) or "" for k in ("prediction", "planned_route", "matched_by")}
+    metadata = final.get("metadata") or {}
     columns.update(effective_route=seen.get("route") or "", reference_lookup=int(bool(seen.get("reference_lookup"))),
                    page_numbers=json.dumps(pages), cited_numbers=json.dumps([s["n"] for s in cited]),
-                   suggestions=json.dumps((final.get("metadata") or {}).get("suggestions") or seen.get("suggestions") or []),
+                   suggestions=json.dumps(metadata.get("suggestions") or seen.get("suggestions") or []),
+                   missing_evidence=json.dumps(metadata.get("missing_evidence") or seen.get("missing_evidence") or []),
+                   inherited_sources=json.dumps(seen.get("inherited_sources") or []),
                    task_review=int(q.get("kind") == "decline_task"))
     for prefix, items in (("", sources), ("cited_", cited)):
         hits = source_hits(q, [s.get("doi") for s in items], [s.get("url") for s in items])
@@ -302,9 +308,6 @@ def run_row(q, final, seen, seconds, config, answer_model, truncate=False):
     refs = [int(n) for n in re.findall(r"\[(\d+)\](?!\()", answer)]
     answered_from, valid = answer_source(seen, refs)
     sources = sources_of(seen)
-    expected_outcome = "answered" if q["expect"] == "answer" else "refused"
-    if q.get("route") == "small_talk":
-        expected_outcome = "small_talk"
     return {
         "id": q["id"],
         "answer_model": answer_model,  # what answered, with an @provider pin (#54)
@@ -315,7 +318,7 @@ def run_row(q, final, seen, seconds, config, answer_model, truncate=False):
         "expect": q["expect"],
         "outcome": outcome,
         "answered_from": answered_from if outcome == "answered" else "",
-        "correct": int(outcome == expected_outcome),
+        "correct": int(outcome == bank.expected_outcome(q)),
         "hit": "" if seen.get("route") == "transform_only" else hit_of(q, ranked_dois, seen["forrt"], seen["ranked"]),
         "n_citations": len(refs),
         "citations_valid": int(valid) if refs and seen.get("route") != "transform_only" else "",

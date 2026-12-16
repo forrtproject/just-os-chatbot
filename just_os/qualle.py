@@ -2086,6 +2086,12 @@ class Qualle:
             (a failure while building it keeps nothing). Failed answers are never remembered: Try again asks anew.
             outcome and citations (#79) let a later "make it shorter" edit this answer with its sources."""
             turn.setdefault("answer", answer)  # includes edits and notices with no raw generation
+            if evidence is not None and turn.get("route") == "transform_only" and citations:
+                # The editor saw the previous answer. Keep its retained references separate from new passages.
+                entries = citations.get("pages") or {k: v["tooltip"] for k, v in citations.get("chunks", {}).items()}
+                turn["inherited_sources"] = [
+                    {"n": int(n), "title": item.get("title"), "url": item.get("url")} for n, item in entries.items()
+                ]
             extra = {k: v for k, v in (("outcome", outcome), ("citations", citations)) if v is not None}
             if extra:
                 self.chat_manager.add_turn(chat_id, user_query, answer, extra)

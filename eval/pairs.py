@@ -25,6 +25,8 @@ from pathlib import Path
 from statistics import mean
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from just_os.questions import expected_outcome  # noqa: E402
 from run_batches import run_stamp  # noqa: E402  same folder
 
 csv.field_size_limit(2**31 - 1)  # passages can pass csv's 131,072-character default (evaluation.md 3.34)
@@ -81,10 +83,7 @@ def score(decisions, papers, forrt):
         answered = row is not None and outcome == "answered"
         # a should-refuse question is right only when refused on purpose: "no sources" after an answer route
         # was the search's miss, not the topic check's decision
-        expected = "answered" if expect == "answer" else "refused"
-        if papers[qid].get("route") == "small_talk":
-            expected = "small_talk"
-        right = outcome == expected
+        right = outcome == expected_outcome(papers[qid])
         rows.append({"expect": expect, "outcome": outcome, "both": route == "both",
                      "correct": int(right),
                      "hit": num(row.get("hit")) if answered else None,

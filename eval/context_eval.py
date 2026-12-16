@@ -35,6 +35,7 @@ from config.settings import get_config  # noqa: E402
 from just_os.chat_manager import ChatManager  # noqa: E402
 from just_os import questions as bank  # noqa: E402
 from just_os.rag_service import create_rag_service  # noqa: E402
+from just_os.references import normalize_doi  # noqa: E402
 from run import outcome_of, pin_provider, sources_of, split_provider, turn_record  # noqa: E402
 
 JUDGE = """You grade one answer from an open-science chatbot. The user asked a follow-up question in a chat.
@@ -175,12 +176,13 @@ def main():
                 question = q["gold"] if method == "oracle" else q["question"]
                 final = list(qualle.get_response(question, chat_id, evidence=evidence))[-1]
                 seen.update(turn_record(evidence))
-                sources = [s.get("doi") or s.get("url") for s in sources_of(seen)]
+                references = seen.get("inherited_sources") or sources_of(seen)
+                sources = [s.get("doi") or normalize_doi(s.get("url")) or s.get("url") for s in references]
                 rows.append({"run": run, "method": method, "id": q["id"], "group": q["group"], "route": seen.get("route") or "",
                              "rewrite": seen.get("rewrite", ""),
                              "route_ok": int(seen.get("route") in q["accepted_routes"]), "outcome": outcome_of(final),
                              "sources": " ".join(s for s in sources if s),
-                             "answer": answer_text(seen.get("raw"), final),
+                             "answer": answer_text(seen.get("answer") or seen.get("raw"), final),
                              "seconds": round(time.time() - start, 1), "cost_usd": round(seen.get("cost", 0), 6)})
                 print(f"run {run} {method:9} {q['id']} {rows[-1]['route']:13} {rows[-1]['outcome']}")
 

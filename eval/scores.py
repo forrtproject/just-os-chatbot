@@ -29,16 +29,16 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from just_os.questions import expected_outcome  # noqa: E402
 from just_os import criteria  # noqa: E402
 from just_os.scores import SCALE, UNIT, load, ranks, row, spearman, weighted_kappa, agreement  # noqa: E402,F401
 
 
 def gold_decision(r):
     """The decision a reviewer should give, from the run's outcome and the question's expect."""
-    answered = r["outcome"] == "answered"
-    if answered == (r["expect"] == "answer"):
+    if r["outcome"] == expected_outcome(r):
         return "right"
-    return "should_refuse" if answered else "should_answer"
+    return "should_refuse" if r["expect"] == "refuse" else "should_answer"
 
 
 def run_rows(run_csv):
@@ -46,7 +46,7 @@ def run_rows(run_csv):
     run, out = Path(run_csv).stem, []
     for r in csv.DictReader(open(run_csv, encoding="utf-8")):
         a = f"{run}#{r['id']}"
-        if r.get("outcome") in ("answered", "refused", "no_sources"):
+        if r.get("outcome") in ("answered", "refused", "no_sources", "small_talk"):
             out.append(row(a, r["id"], "decision", gold_decision(r), None, "metric", "outcome vs expect"))
         if r.get("hit") not in (None, ""):
             out.append(row(a, r["id"], "source_relevance", int(float(r["hit"])), UNIT, "metric", "hit@7"))
