@@ -87,7 +87,7 @@ def glossary_concept(meta: Dict) -> str:
     return str(meta.get("en_title") or "").strip().lower() or glossary_term(meta.get("title", ""))
 
 
-def glossary_entries(docs, by_concept=False) -> Dict[str, Dict[str, TextNode]]:
+def glossary_entries(docs, by_concept=True) -> Dict[str, Dict[str, TextNode]]:
     """{English term: {language: node}} of the FORRT glossary entries in the docstore. A long entry has several
     chunks: the one that starts with the "# term" heading (the definition)."""
     table: Dict[str, Dict[str, TextNode]] = {}
@@ -699,10 +699,8 @@ class DocumentRetriever:
 
     def limit_per_document(self, nodes: List[Any], query: str = "") -> List[Any]:
         """Keep at most MAX_CHUNKS_PER_DOC chunks of one paper (0 = no limit), then MAX_CHUNKS.
-        By default at most one FORRT glossary entry: the same term in five languages would otherwise fill the slots the
-        papers need (scripts/build_glossary.py). It is the best-ranked entry in the question's language, else in
-        English (a term such as "HARKing" is spelled alike everywhere, so the best match can be any language).
-        The papers that entry cites (reference_dois) come first among the found chunks."""
+        Keep up to three distinct glossary concepts in rank order. Choose the language within
+        each concept. The legacy single-entry policy also promotes papers the entry cites."""
         nodes = self.without_excluded(nodes)
         if getattr(self, "skip_reference_chunks", False):  # glossary entries and abstract cards are short on purpose
             nodes = [n for n in nodes if str(plain_metadata(n.metadata).get("material_type", "")).startswith(
@@ -710,7 +708,7 @@ class DocumentRetriever:
         glossary = [n for n in nodes if plain_metadata(n.metadata).get("material_type") == GLOSSARY_TYPE]
         if glossary:
             wanted = GLOSSARY_LANGUAGES.get(msg.confident_language(query) if query else None, "english")
-            if getattr(self, "config", {}).get("GLOSSARY_BY_CONCEPT"):
+            if self.config.get("GLOSSARY_BY_CONCEPT", DEFAULT_CONFIG["GLOSSARY_BY_CONCEPT"]):
                 nodes = self.select_glossary_concepts(nodes, wanted)
             else:
                 keep = next((n for lang in (wanted, "english") for n in glossary
@@ -1851,7 +1849,8 @@ class Qualle:
         try:  # the glossary entry of the found term in the question's language (limit_per_document)
             if docs is None:
                 docs = index.docstore.docs
-            self.document_retriever.glossary_terms = glossary_entries(docs, config.get("GLOSSARY_BY_CONCEPT", False))
+            by_concept = config.get("GLOSSARY_BY_CONCEPT", DEFAULT_CONFIG["GLOSSARY_BY_CONCEPT"])
+            self.document_retriever.glossary_terms = glossary_entries(docs, by_concept)
         except Exception as e:  # no docstore (tests, other retrievers): keep the entry the search found
             logger.warning(f"Glossary terms not loaded ({e})")
         if index is not None:  # here, not in the first question (it reads every chunk)

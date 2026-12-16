@@ -171,8 +171,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # RANKING SETTINGS
     "MIN_RELEVANCE": 0.1,
     "MAX_CHUNKS": 7,
-    # Trial: rank distinct glossary concepts before picking the edition of each. Share MAX_CHUNKS.
-    "GLOSSARY_BY_CONCEPT": False,
+    # Rank distinct glossary concepts before picking the edition of each. Share MAX_CHUNKS.
+    "GLOSSARY_BY_CONCEPT": True,
     "GLOSSARY_MAX_CONCEPTS": 3,
     # Adaptive top-k (N5, #33): keep the re-ranked chunks that score at least ADAPTIVE_TOP_K_RATIO
     # of the best chunk's score, but at least ADAPTIVE_TOP_K_MIN; MAX_CHUNKS stays the maximum

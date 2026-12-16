@@ -79,21 +79,21 @@ EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
 VECTOR_STORE=data/processed/vs_latest_bge-small-en-v1.5
 ```
 
-### Trial library with handbook passages and multilingual definitions
+### Adding handbook passages and choosing multilingual definitions
 
 Keep the page descriptions for navigation. For research questions, build a separate library containing the handbook text. Run in the application environment with a clean base index and the same embedding model. Choose fresh staging directories each time.
 
 ```sh
 python -m scripts.build_handbook --out data/processed/handbook_sections
 python -m scripts.add_to_index data/processed/handbook_sections data/processed/handbook_sections/metadata.csv \
-    --index data/processed/vs_latest_bge-m3_glossary_fp16 --output data/processed/with_handbook
+    --index data/processed/vs_latest_bge-m3_glossary_fp16 --output data/processed/vs_bge-m3_glossary_handbook_fp16
 ```
 
 The exporter reads the 12 published Quarto chapters listed in `config/forrt_extra_urls.txt`. For an offline build give it `--html-dir` pointing to the rendered HTML files. Each introduction and section has a stable URL, a content hash and a title that goes into the embedding. The indexer splits long sections into ordinary passages. Leave quote permissions empty until verified. To refresh, rebuild from the clean base. The importer rejects a base containing handbook sections or pre-existing handbook page URLs because appending cannot replace old vectors.
 
-Set `VECTOR_STORE=data/processed/with_handbook` in the evaluation environment only. Compare the ten handbook cases with the original library, keeping page additions off in both retrieval checks. Count a section URL as part of its chapter and inspect the actual passages. Include the original paper questions and recheck the classifier bands before switching defaults. Keep the previous index for rollback.
+Set `VECTOR_STORE=data/processed/vs_bge-m3_glossary_handbook_fp16` in the service environment and recreate the web service after verifying the new index. Keep the original folder for rollback. Check the ten handbook cases, ordinary paper questions and the classifier bands. Compare the actual passages with page additions disabled in both retrieval runs. A section URL counts towards its chapter.
 
-Separately test `GLOSSARY_BY_CONCEPT=true`. The first occurrence of each concept determines its rank. Edition choice uses the question language, then English, then the retrieved language. Up to `GLOSSARY_MAX_CONCEPTS` distinct terms (default and maximum three) share the normal seven passages. This trial skips bibliography promotion so translations cannot reorder the papers. Compare one and three on the same questions, including questions with no definitions and comparisons in multiple languages. The default settings retain the previous one-entry policy.
+`GLOSSARY_BY_CONCEPT=true` is the default. Each concept keeps the rank of its first hit. Edition choice uses the question language, then English, then the retrieved language. Up to `GLOSSARY_MAX_CONCEPTS` distinct terms (default and maximum three) share the normal seven passages. Glossary bibliographies no longer move papers up the ranking. Set `GLOSSARY_BY_CONCEPT=false` to restore the earlier single-entry search and bibliography promotion.
 
 ### FORRT page index (`FORRT_PAGES`)
 

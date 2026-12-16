@@ -1071,9 +1071,9 @@ An expected page is among the 12 candidates for 45 of the 50 questions; Clef fin
 
 **Storage.** A chunk's text is 1,374 bytes on average (229 MB for the 166,449 chunks); its bge-m3 vector is 1,024 float32 numbers, 4,096 bytes, so the vectors (682 MB) are 3.0 times the text, as the issue expected. The docstore (782 MB) is mostly not text: each chunk also carries its metadata and node relationships. The three `docstore.json.bak-*` copies in the index folder add 2.2 GB on disk but are never loaded.
 
-**Precision.** `python -m scripts.float16_index data/processed/vs_latest_bge-m3_glossary data/processed/vs_latest_bge-m3_glossary_fp16` stores the vectors as float16 (FAISS `IndexScalarQuantizer` QT_fp16; nothing else changes):
+**Precision.** `python -m scripts.float16_index data/processed/vs_latest_bge-m3_glossary data/processed/vs_latest_bge-m3_glossary_fp16` stores the vectors as float16 (FAISS `IndexScalarQuantizer` QT_fp16, replacing `IndexFlatL2` and keeping the L2 distance metric):
 
-| | float32 (live) | float16 |
+| | float32 (original) | float16 |
 |---|---|---|
 | Vector file | 682 MB | **341 MB** |
 | Peak memory loading the index with the app's `load_index` | +3,452 MB | **+3,126 MB** |
@@ -1083,4 +1083,8 @@ An expected page is among the 12 candidates for 45 of the 50 questions; Clef fin
 | `retrieval` hit@5 / hit@7 / MRR@7 (474 questions) | 0.386 / 0.424 / 0.287 | **0.386 / 0.424 / 0.287** |
 | Search time per query (batch of 500) | 8 ms | 28 ms |
 
-float16 finds exactly the same chunks for every eval question and saves about a third of a gigabyte of memory per web worker; search gets 20 ms slower, against seconds for the answer model. "What is HARKing?" returns the same top chunks through `load_index` with both. `eval/results/chunking_261214-1537.csv`. **Switched on 16 December:** `VECTOR_STORE=data/processed/vs_latest_bge-m3_glossary_fp16` is the default; the float32 folder stays as the rollback.
+The 500 sampled vectors had identical ordered top-ten results. For the two question sets, `eval/results/chunking_261214-1537.csv` records matching aggregate retrieval scores. Those scores alone cannot establish that all retrieved passages were identical. "What is HARKing?" returned the same top chunks through `load_index` with both.
+
+**What the timing measures.** The script submits one batch of 500 queries and divides the elapsed time by 500. The 20 ms difference measures the cost per query in that batch. Chat submits individual queries. [FAISS 1.15.1 switches flat L2 search to matrix multiplication](https://github.com/facebookresearch/faiss/blob/v1.15.1/faiss/utils/distances.cpp#L543-L568) when the batch size times the vector dimension reaches 128,000. At 1,024 dimensions that takes 125 queries. [The scalar quantiser scans the stored codes for each query](https://github.com/facebookresearch/faiss/blob/v1.15.1/faiss/IndexScalarQuantizer.cpp#L59-L84). It halves vector storage but cannot share the same batched computation. Measure single-query latency separately on the serving CPU.
+
+**Switched on 16 December:** `VECTOR_STORE=data/processed/vs_latest_bge-m3_glossary_fp16` is the default; the float32 folder stays as the rollback.
