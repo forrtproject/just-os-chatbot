@@ -236,6 +236,7 @@ def test_a_retrieval_cache_hit_embeds_nothing(tmp_path):
     second = list(q.get_response("Which teams can I join?", "chat-2"))[-1]
     assert embed.calls == {"Which teams can I join?": 1}  # a hit: no embedding at all
     assert first["metadata"]["references"] == second["metadata"]["references"]
+    assert first["metadata"]["suggestions"] == second["metadata"]["suggestions"] != []
     assert not list((tmp_path / "cache").glob("*.tmp"))
 
 

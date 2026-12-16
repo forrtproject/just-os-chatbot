@@ -170,3 +170,93 @@ def test_definition_survives_site_prediction_but_navigation_stays_on_site(tmp_pa
     assert final["outcome"] == "answered"
     final, record = respond(q, "Where is the HARKing entry in the FORRT glossary?")
     assert final["outcome"] == "no_sources" and "nodes" not in record
+    final, record = respond(q, "Where can I find the definition of HARKing?")
+    assert final["outcome"] == "no_sources" and "nodes" not in record
+
+
+@pytest.mark.parametrize("question", ["What is HARKing?", "Was bedeutet HARKing?", "HARKing nedir?",
+                                      "Wie definiert das FORRT-Glossar HARKing?", "What is HARKing in the FORRT glossary?",
+                                      "ما هو HARKing؟", "How does the glossary define HARKing?"])
+def test_definition_uses_library_without_a_live_page_even_after_website_prediction(tmp_path, question):
+    q = default_chat(tmp_path, "forrt", "Definition [0].")
+    q.document_retriever.glossary_terms = {"harking": {"english": entry("HARKing")}}
+    final, record = respond(q, question)
+    assert record["route"] == "open_science" and not q.forrt_pages.http.calls
+    assert "missing_evidence" not in final["metadata"]
+    assert record["nodes"][0].metadata["title"] == "HARKing"
+
+
+def test_chinese_term_does_not_need_whitespace():
+    definition = entry("预印本 [Preprint]", "chinese")
+    terms = {"preprint": {"chinese": definition}}
+    assert evidence.requested_definitions("什么是预印本？", terms, "chinese", 3) == [definition]
+    assert evidence.requested_definitions("什么是Preprint？", terms, "chinese", 3) == [definition]
+
+
+def test_forrt_as_publisher_is_not_a_requested_definition():
+    terms = {name: {"english": entry(name)} for name in ("forrt", "harking")}
+    for q in ("What is FORRT?", "What is new at FORRT?", "What are the FORRT clusters?"):
+        assert evidence.requested_definitions(q, terms, "english", 3) == []
+    matches = evidence.requested_definitions("How does FORRT define HARKing?", terms, "english", 3)
+    assert matches == [terms["harking"]["english"]]
+
+
+def test_forced_website_eval_cannot_switch_to_library_for_a_glossary_term(tmp_path):
+    from eval.run import skip_classifier
+
+    q = default_chat(tmp_path, "open_science")
+    q.document_retriever.glossary_terms = {"harking": {"english": entry("HARKing")}}
+    q.forrt_pages, _ = make_pages(tmp_path, ["See the teams page [1]."], [0.95, 0.1])
+    skip_classifier(q, "forrt")
+    final, record = respond(q, "How does the glossary define HARKing?")
+    assert record["route"] == "forrt" and "nodes" not in record and record["forrt"]["sources"]
+
+
+def test_newsletters_events_and_news_listings_are_never_suggested(tmp_path):
+    pages, _ = make_pages(tmp_path, [], [])
+    pages.config["FORRT_TOP_K"] = 1
+    pages.listing_urls = [pages.records[1]["url"]]
+    assert pages.suggestions("Recent workshops", [1, 0], [], 0.6)[0]["title"] == "Teams"
+    for metadata in ({"section": "newsletters"}, {"section": "other", "page_kind": "event_or_news"}):
+        pages.records[0].update(metadata)
+        assert pages.suggestions("Recent workshops", [1, 0], [], 0.6) == []
+
+
+def test_exact_and_semantic_definitions_share_slots_and_keep_paper_order(tmp_path):
+    q = default_chat(tmp_path, "open_science", "See [0][1].")
+    terms = {x: {"english": entry(x)} for x in ["registered report", "report", "preprint", "replication"]}
+    q.document_retriever.glossary_terms = terms
+    nodes = [entry("Report"), node("Study"), entry("Preprint"), entry("Replication"), node("Other")]
+    q.document_retriever.retrieve_and_rerank = lambda *a: (nodes, [])
+    question = "What is a registered report and report?"
+    _, record = respond(q, question)
+    assert [n.metadata["title"] for n in record["nodes"]] == ["registered report", "report", "Study", "Preprint", "Other"]
+    q.config["GLOSSARY_BY_CONCEPT"] = False
+    _, record = respond(q, question)
+    assert [n.metadata["title"] for n in record["nodes"]] == ["registered report", "Study", "Other"]
+
+
+def test_exclusive_paper_lookup_has_no_extra_glossary_slots(tmp_path):
+    q = default_chat(tmp_path, "open_science", "The study [0].")
+    q.config["REFERENCE_LOOKUP_MODE"] = "exclusive"
+    q.document_retriever.glossary_terms = {"harking": {"english": entry("HARKing")}}
+    paper = node("Paper")
+    q.references = SimpleNamespace(match=lambda *a: ([SimpleNamespace(title="Paper")], "DOI"),
+                                   chunks=lambda *a, **kw: [paper])
+    _, record = respond(q, "How does the paper define HARKing?")
+    assert record["nodes"] == [paper]
+
+
+def test_no_check_does_not_require_both_sources(tmp_path):
+    q = default_chat(tmp_path, "both", "The study [0].")
+    q.forrt_pages = None
+    final, record = respond(q, "What did the study show?", router="none")
+    assert record["route"] == "open_science" and final["outcome"] == "answered"
+    assert "missing_evidence" not in final["metadata"]
+    assert "No FORRT website evidence" not in q.response_generator.client_manager.calls[0]["messages"][-1]["content"]
+
+
+def test_mixed_retry_ignores_text_outside_answer_markers(tmp_path):
+    q = default_chat(tmp_path, "both", "Upcoming event on 1 October 2020. [Response_Start]Study [0].[Response_End]")
+    final, _ = respond(q, "What is the event and what is replication?")
+    assert len(q.response_generator.client_manager.calls) == 1 and "Upcoming" not in final["message"]

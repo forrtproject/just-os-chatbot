@@ -312,23 +312,18 @@
             <li><b>Reference lists out</b> (<code>SKIP_REFERENCE_CHUNKS</code> = {{ s.value('SKIP_REFERENCE_CHUNKS') }}): a chunk with
                 more than {{ c.citations_per_100_words }} citation patterns ("(2013)", "et al.", "12(3)", page ranges) per 100 words, or
                 fewer than {{ c.min_words }} words, is dropped. Glossary entries and abstract cards are short on purpose and stay.</li>
-            {% if s.running.get('GLOSSARY_BY_CONCEPT') %}
-            <li>Rank glossary concepts first, then select the edition in the question's language or English.
-                Keep up to {{ s.running.get('GLOSSARY_MAX_CONCEPTS', 3) }} distinct terms.</li>
-            {% else %}
             <li><b>One glossary entry</b>: the FORRT glossary has the same term in five languages, which would fill the slots. Only one
                 stays: the best-ranked entry in the question's language, else in English, else the best one. Then the search picks
                 the term and the question picks the language (<code>same_term_in</code>): the found entry is swapped for the same
                 term in the question's language, else English. Language map: {{ c.glossary_languages | tojson }}.
                 The entry and the papers it cites move to the front.</li>
-            {% endif %}
-            {% if separate_evidence %}
-            <li>For definition requests, reserve library slots for up to three exact glossary matches, even
-                when the vector search missed them.</li>
-            {% endif %}
             <li><b>At most <code>MAX_CHUNKS_PER_DOC</code> ({{ s.value('MAX_CHUNKS_PER_DOC') }}) chunks per document</b>, for variety.</li>
             <li><b>Cut to <code>MAX_CHUNKS</code> ({{ s.value('MAX_CHUNKS') }})</b>.</li>
         </ol>
+        {% if separate_evidence %}
+        <p>A requested definition can reserve a library slot even when search missed it.
+            Exact and semantic matches share the glossary limit. Exclusive paper lookups keep only the named papers.</p>
+        {% endif %}
         <p>Nothing left: "no sources".</p>
         {{ cfg(["CLUSTER_BOOST", "CLUSTER_BOOST_MARGIN", "CLUSTERS_FILE", "INDEX_CORRECTIONS_FILE", "SKIP_REFERENCE_CHUNKS",
                 "MAX_CHUNKS_PER_DOC", "MAX_CHUNKS"]) }}

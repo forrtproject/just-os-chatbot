@@ -6,31 +6,49 @@ from just_os.references import GLOSSARY_TYPE, plain_metadata
 
 
 # Exact lookup complements semantic retrieval for short questions and explicit glossary requests.
-DEFINITION = re.compile(r"\b(glossary|glossar|sözlük|define[sd]?|definitions?|what (?:is|are)|was (?:ist|sind))\b|术语表|المسرد", re.I)
+DEFINITION = re.compile(
+    r"\b(define[sd]?|definitions?|meaning|what (?:is|are)|was (?:ist|sind|bedeutet)|definiert|nedir|ما (?:هو|هي))\b|什么是|是什么意思|如何定义",
+    re.I,
+)
+GLOSSARY = re.compile(r"\b(glossary|glossar|sözlük)\b|术语表|المسرد", re.I)
+
+
+def asks_for_definition(query):
+    """A question about finding or editing an entry still needs the website."""
+    navigation = re.search(
+        r"^\s*(?:where\b|wo\b|أين|在哪里)|\b(?:link to|url of|edit the|contribute to|link zur|nerede)\b", query, re.I,
+    )
+    return bool(DEFINITION.search(query) and not navigation)
 
 
 def requested_definitions(query, terms, language, limit):
     """Match full names, including translated titles. Prefer the longest match for overlapping names."""
-    if not terms or not DEFINITION.search(query) or limit <= 0:
+    if not terms or limit <= 0 or not (DEFINITION.search(query) or GLOSSARY.search(query)):
         return []
     matches = []
     text = query.casefold()
     for concept, versions in terms.items():
+        # FORRT has its own entry. In "How does FORRT define X?" it names the publisher.
+        if concept.casefold() == "forrt" and not re.search(r"\b(?:define|definition of) forrt\b", text):
+            continue
         names = {concept}
         for node in versions.values():
             title = plain_metadata(node.metadata).get("title", "")
             names.add(re.split(r" \[| \(FORRT Glossary", title)[0])
         for name in names:
-            if name:
-                match = re.search(r"(?<!\w)" + re.escape(name.casefold()) + r"(?!\w)", text)
-                if match:
-                    matches.append((match.start(), -len(name), concept))
+            name = name.casefold()
+            if not name or name not in text:
+                continue
+            # Chinese names are not separated from the rest of the sentence by spaces.
+            boundary = r"[^\W\u4e00-\u9fff]"
+            for match in re.finditer(rf"(?<!{boundary}){re.escape(name)}(?!{boundary})", text):
+                matches.append((match.start(), -match.end(), concept))
     selected = {}
     end = 0
-    for start, negative_length, concept in sorted(matches):
+    for start, negative_end, concept in sorted(matches):
         if start < end or concept in selected:
             continue
-        end = start - negative_length
+        end = -negative_end
         versions = terms[concept]
         selected[concept] = versions.get(language) or versions.get("english") or next(iter(versions.values()))
         if len(selected) >= limit:
@@ -38,12 +56,22 @@ def requested_definitions(query, terms, language, limit):
     return list(selected.values())
 
 
-def with_definitions(nodes, definitions, limit):
-    """For a named lookup replace incidental glossary hits, preserving the order of the other evidence."""
+def with_definitions(nodes, definitions, limit, concept_limit, term_from_title):
+    """Reserve exact matches, then keep distinct semantic matches and papers in search order."""
     if not definitions:
         return nodes
-    other = [n for n in nodes if plain_metadata(n.metadata).get("material_type") != GLOSSARY_TYPE]
-    return (definitions + other)[:limit]
+    result, concepts = [], set()
+    for node in [*definitions, *nodes]:
+        if len(result) >= limit:
+            break
+        meta = plain_metadata(node.metadata)
+        if meta.get("material_type") == GLOSSARY_TYPE:
+            key = str(meta.get("en_title") or "").strip().lower() or term_from_title(meta.get("title", ""))
+            if key in concepts or len(concepts) >= concept_limit:
+                continue
+            concepts.add(key)
+        result.append(node)
+    return result
 
 
 def mixed_context(library, pages, max_chars, format_node):

@@ -12,7 +12,9 @@ Chat and the end-to-end evaluation use these rules by default (`EVIDENCE_ROUTING
 
 An explicit DOI still goes through classification. A matched DOI can rescue an off-topic prediction. Mixed answers retain named papers, including title matches. The banded router sends invalid measurements and explicit FORRT mentions to its middle classifier. The separate arena remains a comparison of writers on library passages.
 
-For library answers, chat can show up to two **Learn more at FORRT** links. It reuses the question vector to rank local descriptions, skipping dated posts, events and cited links. The initial minimum score is 0.6. If the vector or index is absent, it skips suggestions. No pages are fetched for suggestions. Clients can render `metadata.suggestions` as a list of titles and URLs. Only the existing source fields participate in citation numbering and follow-up edits.
+An exact definition can correct a website prediction. Requests to find an entry stay with the website. Exact and semantic glossary matches share the same limit. A forced website evaluation bypasses this correction. The no-check option searches both sources without requiring both to return a result.
+
+For library answers, chat can show up to two **Learn more at FORRT** links. It reuses the question vector to rank local descriptions, skipping posts, newsletters, events, news listings and cited links. The initial minimum score is 0.6. If the vector or index is absent, it skips suggestions. No pages are fetched for suggestions. Clients can render `metadata.suggestions` as a list of titles and URLs. Only the existing source fields participate in citation numbering and follow-up edits.
 
 ## Deployment checks
 
