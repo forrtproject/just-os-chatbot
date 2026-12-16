@@ -36,7 +36,7 @@ def new_seen():
 # --- eval/run.py records the turn itself
 
 
-def test_run_records_the_forrt_pages_read_next_to_the_papers(tmp_path):
+def test_run_records_the_legacy_forrt_pages_read_next_to_the_papers(tmp_path):
     q = forrt_in_papers_qualle(tmp_path, "open_science")
     evidence = {}
     final = list(q.get_response("Which teams can I join?", "chat", evidence=evidence))[-1]
@@ -66,7 +66,7 @@ def test_evidence_of_a_named_paper_and_of_the_forrt_route(tmp_path):
     from test_qualle import make_qualle, node
     from test_reference_lookup import PAPERS
 
-    q = make_qualle(False, [], [], "They showed it [0].")
+    q = make_qualle(True, [], [], "They showed it [0].")
     q.document_retriever.n_context_items = 7
     q.references = SimpleNamespace(match=lambda *questions: ([PAPERS[0]], "title"),
                                    chunks=lambda query, found, n, **kw: [node("False-Positive Psychology")])

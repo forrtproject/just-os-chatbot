@@ -1,4 +1,4 @@
-"""Opt-in evidence policy. The page index, network and clients are local doubles."""
+"""Default evidence policy. The page index, network and clients are local doubles."""
 
 from types import SimpleNamespace
 
@@ -13,9 +13,10 @@ from test_qualle import completion, node
 from test_query_embeddings import CountingEmbed, full_turn_qualle
 
 
-def trial(tmp_path, route, answer="The study [0] and the team [1]."):
+def default_chat(tmp_path, route, answer="The study [0] and the team [1]."):
     q = forrt_in_papers_qualle(tmp_path, route, answer)
-    q.config.update(EVIDENCE_ROUTING=True, FORRT_IN_PAPERS=False)
+    q.config.pop("EVIDENCE_ROUTING", None)
+    q.config["FORRT_IN_PAPERS"] = False
     return q
 
 
@@ -29,7 +30,7 @@ def respond(q, question, **kwargs):
 def test_library_suggestions_never_enter_the_answer_or_citations(tmp_path):
     embed = CountingEmbed()
     q = full_turn_qualle(tmp_path, embed, "The finding [0].")
-    q.config.update(EVIDENCE_ROUTING=True)  # existing FORRT_IN_PAPERS remains on
+    q.config.pop("EVIDENCE_ROUTING", None)  # existing FORRT_IN_PAPERS remains on
     question = "How do research teams share data?"
     final, record = respond(q, question)
     assert embed.calls == {question: 1} and not q.forrt_pages.http.calls
@@ -61,7 +62,7 @@ def test_suggestions_skip_cited_weak_duplicate_dated_and_external_pages(tmp_path
 
 @pytest.mark.parametrize("match", ["DOI", "title"])
 def test_mixed_keeps_named_paper_and_checks_page_links(tmp_path, match):
-    q = trial(tmp_path, "both", "See [this](https://forrt.org/invented/) [1] and the study [0].")
+    q = default_chat(tmp_path, "both", "See [this](https://forrt.org/invented/) [1] and the study [0].")
     q.config.update(REFERENCE_LOOKUP_MODE="exclusive", ROUTER="banded")
     named = node("Named study")
     q.references = SimpleNamespace(match=lambda *a: ([SimpleNamespace(title="Named study")], match),
@@ -76,7 +77,7 @@ def test_mixed_keeps_named_paper_and_checks_page_links(tmp_path, match):
 
 
 def test_incomplete_mixed_answer_does_not_masquerade_as_both(tmp_path):
-    q = trial(tmp_path, "both", "The study [0].")
+    q = default_chat(tmp_path, "both", "The study [0].")
     q.forrt_pages.extra_sources = lambda *a: []
     q.forrt_pages.links = lambda *a: pytest.fail("must not select again")
     final, record = respond(q, "What did the study find, and where can I check it?")
@@ -87,7 +88,7 @@ def test_incomplete_mixed_answer_does_not_masquerade_as_both(tmp_path):
 
 
 def test_mixed_page_only_or_neither(tmp_path):
-    q = trial(tmp_path, "both", "The team [0].")
+    q = default_chat(tmp_path, "both", "The team [0].")
     q.document_retriever.retrieve_and_rerank = lambda *a: ([], [])
     final, record = respond(q, "Explain the idea and show me the teams")
     assert record["route"] == final["outcome"] == "forrt"
@@ -98,7 +99,7 @@ def test_mixed_page_only_or_neither(tmp_path):
 
 
 def test_mixed_dated_answer_is_retried_once(tmp_path):
-    q = trial(tmp_path, "both")
+    q = default_chat(tmp_path, "both")
     client = q.response_generator.client_manager
     client.responses = [completion("Upcoming event on 1 October 2020 [1]."), completion("The event was held [1].")]
     final, _ = respond(q, "What is the event and what is replication?")
@@ -106,7 +107,7 @@ def test_mixed_dated_answer_is_retried_once(tmp_path):
 
 
 def test_no_website_backend_does_not_relabel_a_site_question_as_research(tmp_path):
-    q = trial(tmp_path, "forrt")
+    q = default_chat(tmp_path, "forrt")
     q.forrt_pages = None
     final, record = respond(q, "Where do I join FORRT?")
     assert final["outcome"] == "no_sources" and record["prediction"] == "forrt"
@@ -115,7 +116,7 @@ def test_no_website_backend_does_not_relabel_a_site_question_as_research(tmp_pat
 
 @pytest.mark.parametrize("vector", [[0, 0], [float("nan"), 0]])
 def test_broken_vector_goes_to_middle_router(tmp_path, vector):
-    q = trial(tmp_path, "forrt")
+    q = default_chat(tmp_path, "forrt")
     assert q.route("Where can I join?", "banded", query_vector=np.asarray(vector)) == "forrt"
     q.similarities = lambda query: (0.95, 0.1)
     assert q.route("How do I join FORRT?", "banded") == "forrt"
@@ -128,7 +129,7 @@ def entry(term, language="english"):
 
 
 def test_glossary_definitions_available_even_if_semantic_search_misses(tmp_path):
-    q = trial(tmp_path, "open_science", "They differ [0][1].")
+    q = default_chat(tmp_path, "open_science", "They differ [0][1].")
     q.document_retriever.glossary_terms = {x: {"english": entry(x)} for x in ["report", "registered report", "harking"]}
     final, record = respond(q, "How does the FORRT glossary define HARKing and registered report?")
     assert [n.metadata["title"] for n in record["nodes"]] == ["harking", "registered report", "Paper"]
@@ -156,12 +157,12 @@ def test_labels_distinguish_navigation_and_content():
     assert bank["h01"]["route"] == "forrt"
     for key in ["g01", "g02", *(f"h{i:02d}" for i in range(2, 11))]:
         assert bank[key]["route"] == "open_science" and "answer_papers" in bank[key]["tests"]
-    assert decisions.routes_for({}) == decisions.ROUTES
-    assert "glossary" in decisions.routes_for({"EVIDENCE_ROUTING": True})["open_science"]
+    assert decisions.routes_for({"EVIDENCE_ROUTING": False}) == decisions.ROUTES
+    assert "glossary" in decisions.routes_for({})["open_science"]
 
 
 def test_definition_survives_site_prediction_but_navigation_stays_on_site(tmp_path):
-    q = trial(tmp_path, "forrt", "The term [0].")
+    q = default_chat(tmp_path, "forrt", "The term [0].")
     q.document_retriever.glossary_terms = {"harking": {"english": entry("HARKing")}}
     q.forrt_pages = None
     final, record = respond(q, "How does the FORRT glossary define HARKing?")

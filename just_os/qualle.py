@@ -27,7 +27,7 @@ from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
-from just_os.decisions import DECISION_ROUTERS, DEFAULT_BASE_URL, DecisionClient, is_unigpt_model, origin, routes_for
+from just_os.decisions import DECISION_ROUTERS, DEFAULT_BASE_URL, DecisionClient, evidence_routing, is_unigpt_model, origin, routes_for
 from just_os.evidence import mixed_context, requested_definitions, with_definitions
 from just_os.forrt_lookup import ForrtLookup
 from just_os import forrt_checks as checks
@@ -1946,7 +1946,7 @@ class Qualle:
         paper, page = self.similarities(query, **with_vector(query_vector))
         c = {**DEFAULT_CONFIG, **self.config}
         measured = self.forrt_pages is not None  # without FORRT pages, page is -1, not a similarity
-        if c["EVIDENCE_ROUTING"] and (
+        if evidence_routing(c) and (
             not math.isfinite(paper) or not math.isfinite(page) or paper == -1.0
             or (measured and page == -1.0) or re.search(r"\bFORRT\b", query, re.I)
         ):
@@ -1967,7 +1967,7 @@ class Qualle:
         return "jev" if middle in ("banded", "") else middle
 
     def decide_turn(self, query, user_query, router, vectors, found, matched_by, turn):
-        """One classification for the trial. A named paper is evidence, even when a tool is also needed."""
+        """Classify a turn once. A named paper is evidence, even when a tool is also needed."""
         strategy = router or self.config.get("ROUTER")
         if found and strategy == "banded":
             strategy = self.middle_router()
@@ -2022,7 +2022,7 @@ class Qualle:
             logger.info(f"Timing: decision router {info.get('ms')} ms -> {route} (p={p:.2f})")
             if route and p >= self.config.get("DECISION_ROUTER_MIN_CONFIDENCE", 0.5):
                 return "off_topic" if route == "neither" else route
-        if (self.config.get("EVIDENCE_ROUTING") or self.forrt_pages is not None
+        if (evidence_routing(self.config) or self.forrt_pages is not None
                 or (self.config.get("FORRT_LOOKUP") and self.forrt_lookup is not None)):
             return self.query_processor.classify_intent(query)
         is_open_science = self.query_processor.classify_query(query)
@@ -2195,8 +2195,8 @@ class Qualle:
                           else [p.title[:60] for p in found])  # the titles would tell what was asked
                 logger.info(f"Reference lookup ({matched_by}): {titles}")
                 trace.note(reference_lookup={"matched_by": matched_by, "papers": [p.title for p in found]})
-            trial = self.config.get("EVIDENCE_ROUTING", False)
-            if trial:
+            separate_evidence = evidence_routing(self.config)
+            if separate_evidence:
                 yield {"status": "in-progress", "message": "Classifying question"}
                 step = time.time()
                 intent, found, definitions = self.decide_turn(
@@ -2273,7 +2273,7 @@ class Qualle:
                 yield final
                 return
 
-            if trial and intent in ("forrt", "forrt_lookup"):
+            if separate_evidence and intent in ("forrt", "forrt_lookup"):
                 turn["route"] = "no_sources"
                 yield from self.no_relevant_nodes_handler(user_query, chat_id)
                 return
@@ -2300,7 +2300,7 @@ class Qualle:
             if ref_mode not in ("boost", "exclusive"):
                 logger.warning(f"Unknown REFERENCE_LOOKUP_MODE={ref_mode!r}, using 'boost'")
                 ref_mode = "boost"
-            mixed = trial and intent == "both"
+            mixed = separate_evidence and intent == "both"
             if found and ref_mode == "exclusive" and not mixed:
                 step = time.time()
                 skip = getattr(self.document_retriever, "skip_reference_chunks", False)
@@ -2358,7 +2358,7 @@ class Qualle:
                     ranked_nodes = merged
                 page_sources = self.forrt_in_papers_result(pages_job, timings)
             missing = []
-            if trial:
+            if separate_evidence:
                 ranked_nodes = with_definitions(ranked_nodes, definitions, max_chunks)
             if mixed:
                 ranked_nodes, page_sources = mixed_context(
@@ -2491,7 +2491,7 @@ class Qualle:
                 },
             }
             extra_links: List[Dict[str, str]] = []
-            if trial:
+            if separate_evidence:
                 if mixed:
                     final["outcome"] = "both" if not missing else ("forrt" if page_sources else "answered")
                     if missing:
@@ -2641,7 +2641,7 @@ class Qualle:
         """FORRT_IN_PAPERS: look for forrt.org pages that add to a papers answer while the papers are
         searched (a future, or None when off). The `both` route skips the score floor. A lazy query_vector
         (QueryEmbeddings.lazy) is made inside the job: a failed embedding drops the pages, not the answer."""
-        enabled = intent == "both" if self.config.get("EVIDENCE_ROUTING") else self.config.get("FORRT_IN_PAPERS")
+        enabled = intent == "both" if evidence_routing(self.config) else self.config.get("FORRT_IN_PAPERS")
         if getattr(self, "forrt_pages", None) is None or not enabled:
             return None
         min_score = None if intent == "both" else self.config.get("FORRT_IN_PAPERS_MIN_SCORE", 0.6)

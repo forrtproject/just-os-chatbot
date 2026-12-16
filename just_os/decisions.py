@@ -16,6 +16,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from config.settings import DEFAULT_CONFIG
 from just_os import trace
 
 logger = logging.getLogger(__name__)
@@ -51,9 +52,13 @@ ROUTES = {
 }
 
 
+def evidence_routing(config):
+    return config.get("EVIDENCE_ROUTING", DEFAULT_CONFIG["EVIDENCE_ROUTING"])
+
+
 def routes_for(config):
     """One set of instructions for the decision model and the fallback classifier."""
-    if not config.get("EVIDENCE_ROUTING"):
+    if not evidence_routing(config):
         return ROUTES
     return {
         "open_science": "Questions answered by research, methods, replication findings, handbook guidance or "

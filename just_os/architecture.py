@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional
 
 import yaml
 
-from just_os.decisions import DecisionClient, ROUTERS, routes_for
+from just_os.decisions import DecisionClient, ROUTERS, evidence_routing, routes_for
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ ROUTER_TEXT = {
     "banded": "Similarity first, a model only when unsure: clearly far from everything is refused, clearly close to "
               "the papers (and not to a FORRT page) goes to the papers, everything in between goes to "
               "BAND_MIDDLE_ROUTER.",
-    "none": "No check: every question is treated as 'both' (papers plus FORRT page links); only the similarity floor "
+    "none": "No check: every question is treated as 'both' (library and FORRT pages); only the similarity floor "
             "can still say 'no sources'.",
 }
 
@@ -281,6 +281,7 @@ def constants(config: Dict[str, Any]) -> SimpleNamespace:
 def page(config: Dict[str, Any], rag=None) -> Dict[str, Any]:
     """Everything templates/architecture.html shows."""
     return {"s": Settings(config), "c": constants(config), "routers": ROUTERS, "router_text": ROUTER_TEXT,
-            "routes": routes_for(config), "trial": config.get("EVIDENCE_ROUTING"), "search_modes": SEARCH_MODE_TEXT, "prompts": prompts(config, rag),
+            "routes": routes_for(config), "separate_evidence": evidence_routing(config),
+            "search_modes": SEARCH_MODE_TEXT, "prompts": prompts(config, rag),
             "example": worked_example(rag), "question": EXAMPLE_QUESTION, "follow_up": EXAMPLE_FOLLOW_UP,
             "history": EXAMPLE_HISTORY}

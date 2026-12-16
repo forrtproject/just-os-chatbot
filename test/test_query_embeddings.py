@@ -84,9 +84,10 @@ def full_turn_qualle(tmp_path, embed, answer="Join a team [3] and read the paper
     return q
 
 
-def test_a_paper_route_turn_embeds_the_question_once(tmp_path):
+def test_legacy_paper_route_turn_embeds_the_question_once(tmp_path):
     embed = CountingEmbed()
     q = full_turn_qualle(tmp_path, embed)
+    q.config["EVIDENCE_ROUTING"] = False
     evidence = {}
     final = list(q.get_response("Which teams can I join?", "chat", evidence=evidence))[-1]
 

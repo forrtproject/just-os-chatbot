@@ -161,7 +161,7 @@
             or one surname or corporate author phrase plus its year). More than {{ c.max_matches }} matching papers is too vague:
             the normal search runs.</p>
         <ul>
-        {% if trial %}
+        {% if separate_evidence %}
             <li>Classify even when a DOI or title matches. Keep the named paper for library and mixed answers.
                 A matched DOI can rescue an off-topic prediction. For mixed requests, reserve space for the paper
                 and read relevant pages even in exclusive mode.</li>
@@ -235,7 +235,7 @@
         <table class="plain"><tr><th>Outcome</th><th>What the user gets</th></tr>
             <tr><td><code>small_talk</code></td><td>The self-introduction (step 2).</td></tr>
             <tr><td><code>off_topic</code></td><td>The refusal "only questions related to Open Science", in the question's language. No search.</td></tr>
-        {% if trial %}
+        {% if separate_evidence %}
             <tr><td><code>forrt</code></td><td>Use FORRT pages or the configured lookup. If neither is available, report missing sources.</td></tr>
             <tr><td><code>open_science</code></td><td>Use only library passages, including glossary definitions and indexed handbook sections.</td></tr>
             <tr><td><code>both</code></td><td>Read library and website evidence together. Report which side was missing if retrieval was incomplete.</td></tr>
@@ -322,7 +322,7 @@
                 term in the question's language, else English. Language map: {{ c.glossary_languages | tojson }}.
                 The entry and the papers it cites move to the front.</li>
             {% endif %}
-            {% if trial %}
+            {% if separate_evidence %}
             <li>For definition requests, reserve library slots for up to three exact glossary matches, even
                 when the vector search missed them.</li>
             {% endif %}
@@ -346,7 +346,7 @@
         {% endcall %}
 
         {% call step("q-forrt-in-papers", "11. FORRT pages next to the papers", "both") %}
-        {% if trial %}
+        {% if separate_evidence %}
         <p>Only mixed questions add website excerpts. The combined passage budget is
             {{ s.value('MIXED_CONTEXT_CHARS') }} characters. For ordinary library answers the local page index
             can suggest up to two further reading links after generation. These appear separately from citations.</p>

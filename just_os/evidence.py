@@ -1,4 +1,4 @@
-"""Evidence selection for the opt-in chat policy. Keep source nodes intact for citations."""
+"""Evidence selection for chat. Keep source nodes intact for citations."""
 
 import re
 
