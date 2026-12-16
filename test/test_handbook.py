@@ -2,6 +2,8 @@
 
 import pandas as pd
 import pytest
+from llama_index.core.node_parser import SentenceSplitter
+from llama_index.core.schema import MetadataMode
 
 from just_os.references import document_key, paper_key, reference_url, metadata_passage_allowed
 from scripts import add_to_index, build_handbook
@@ -55,3 +57,19 @@ def test_import_requires_a_clean_base_and_a_separate_output(tmp_path):
     index.docstore.docs["old"] = SimpleNamespace(metadata={"link_to_resource": URL})
     with pytest.raises(ValueError, match="already present"):
         add_to_index.check_handbook_base(index, metadata, tmp_path, tmp_path / "new")
+
+
+def test_embedding_includes_the_chapter_and_section_on_every_chunk(tmp_path):
+    html = HTML.replace("Request access.", "Request the data from the authors. " * 80)
+    out = tmp_path / "sections"
+    build_handbook.export(build_handbook.sections(html, URL), out)
+    metadata = pd.read_csv(out / "metadata.csv").set_index("doi_hash")
+    docs = add_to_index.new_documents(out, metadata, set())
+    nodes = SentenceSplitter(chunk_size=120, chunk_overlap=10).get_nodes_from_documents(docs)
+    first = [n for n in nodes if n.metadata["link_to_resource"] == URL + "#first"]
+    assert len(first) > 1
+    for node in first:
+        text = node.get_content(metadata_mode=MetadataMode.EMBED)
+        assert "Planning · Prerequisites" in text and node.text in text
+        assert URL not in text and "content_sha256" not in text
+        assert "Planning · Prerequisites" not in node.text  # chat already formats the title

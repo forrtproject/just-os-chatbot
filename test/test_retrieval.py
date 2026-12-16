@@ -200,3 +200,12 @@ def test_short_handbook_checklist_is_not_a_reference_list():
     r.skip_reference_chunks = True
     item = TextNode(text="Check your sample size.", metadata={"material_type": qualle.HANDBOOK_TYPE})
     assert r.limit_per_document([item]) == [item]
+
+
+def test_cluster_boost_uses_the_same_glossary_limit_as_chat():
+    from eval.cluster_boost import boost_limiter
+
+    limiter = boost_limiter({**qualle.DEFAULT_CONFIG, "GLOSSARY_MAX_CONCEPTS": 1}, set())
+    terms = [TextNode(text="# Definition", metadata={"material_type": qualle.GLOSSARY_TYPE, "title": title,
+                      "language": "english"}) for title in ("Preprint", "Replication")]
+    assert limiter.limit_per_document(terms) == terms[:1]

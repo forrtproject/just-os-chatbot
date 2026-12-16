@@ -64,7 +64,9 @@ def new_documents(markdown_dir: Path, metadata: pd.DataFrame, known: set) -> lis
         documents.append(Document(
             text=cleanup_markdown(path.read_text(encoding="utf-8")),
             metadata=meta,
-            text_template="{content}",
+            # Handbook headings live in the title column. Keep them on every split passage
+            # for embedding. The default for other imports remains the original body only.
+            text_template="{metadata_str}\n\n{content}" if meta.get("material_type") == HANDBOOK_TYPE else "{content}",
             excluded_llm_metadata_keys=excluded,
             excluded_embed_metadata_keys=excluded,
         ))
