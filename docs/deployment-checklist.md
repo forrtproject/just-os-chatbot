@@ -224,7 +224,7 @@ Checked on 25 November:
 **Default since 14 November: plain vector search** (`SEARCH_MODE=vector`, `RERANK=false` in `config/settings.py` and `.env`). **Already evaluated (3.17, 172 questions, three answer models):** plain vector search found an expected paper most often (hit@7 0.63-0.68 against 0.61-0.66 for hybrid and 0.41-0.44 for BM25 alone), with judge support and rubric coverage level within noise, and without the 15-38 s of the re-ranker. Hence `SEARCH_MODE=vector`, `RERANK=false` since 14 November (3.18). This matches the earlier finding that vector search is as good and faster.
 
 - [ ] Not needed for launch. Optional later: a keyword boost only for acronyms and glossary terms (HARKing, QRP, SIPS, HiTOP: #68 lists two names bge-m3 does not know), which the glossary documents of task 7 may already cover.
-- [ ] Optional: `BAND_MIDDLE_ROUTER=llm` with Gemma 4 31B (topic check without OpenRouter), if keeping all question text on university hardware becomes a requirement.
+- [ ] Optional: `BAND_MIDDLE_ROUTER=llm` and `FORRT_SELECT_MODEL=llm` with Gemma 4 31B (topic check and FORRT page choice without OpenRouter), if keeping all question text on university hardware becomes a requirement. Measured (#69): topic check 0.878 against Jev's 0.913 (evaluation.md 3.32); page choice as good as Clef on the FORRT route, one `both` question of 7 missed (3.39).
 
 ### 11. Speed and reliability
 

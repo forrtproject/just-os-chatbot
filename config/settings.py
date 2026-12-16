@@ -124,7 +124,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # index from scripts/build_forrt_pages.py in FORRT_PAGES_DIR.
     "FORRT_PAGES": True,
     "FORRT_PAGES_DIR": "vector_data/forrt_pages",  # in Git (~1 MB); rebuild with scripts/build_forrt_pages.py
-    "FORRT_SELECT_MODEL": "cloudflare/clef",  # decision model that picks the pages
+    "FORRT_SELECT_MODEL": "cloudflare/clef",  # picks the pages: a decision model, "llm" (GENERAL_MODEL, no OpenRouter) or "search" (#69, evaluation.md 3.39)
     "FORRT_ANSWER_MODEL": "",  # empty = CITATION_MODEL
     "FORRT_DESCRIBE_MODEL": "openai/gpt-oss-20b",  # writes the page descriptions (build script)
     "FORRT_TOP_K": 12,  # candidate pages from the search

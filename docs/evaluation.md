@@ -1028,3 +1028,41 @@ FORRT route (judge): Gemma 0.81, DeepSeek 0.83, Qwen 0.94 on OpenRouter; DeepSee
 4. **Gemma 4 31B on OpenRouter is now the top score** (0.957) and stays the default with the banded topic check (`pairs_261210-1736.csv`, `best_pair`). It has not been run on uniGPT (not on the test key).
 
 `eval/pairs.py` now raises the CSV field limit, like `eval/judge.py`: the 7 Dec OpenRouter FORRT run has a 1.4 MB passages cell (the FORRT page bug of 3.34).
+
+### 3.39 FORRT page choice without OpenRouter: Gemma 4 or the search order instead of Clef (14 December 2026, 50 + 103 questions, #69)
+
+The second question of #69 (3.32 answered the first): could forrt.org pages be picked without OpenRouter's decisions API? `FORRT_SELECT_MODEL` now also takes `llm` (`GENERAL_MODEL` gets the candidate pages, as Clef does, and replies with the numbers of the pages that help; one chat call) and `search` (the top `FORRT_MAX_PAGES` candidates in search order; no call). `eval/forrt_select.py` runs every selector on the same 12 candidates per question: the 50 questions with `expected_urls` (43 on the FORRT route, 7 `both`), and the 103 papers-route `main` questions for `FORRT_IN_PAPERS` (strict choice among candidates scoring ≥ 0.6; there is no label, so only the number of pages added is counted). Gemma 4 31B on OpenRouter (production would run it on uniGPT); `eval/results/forrt_select_261214-1534.csv`.
+
+| Selector | FORRT route hit (43) | precision | pages | `both` hit (7) | Pages added to papers answers (103) | Mean / p95 ms (FORRT route) |
+|---|---|---|---|---|---|---|
+| Clef (as now) | **0.884** | **0.475** | 2.79 | **1.000** | 0.28 (83 none) | 528 / 727 |
+| Gemma 4 (`llm`) | **0.884** | 0.472 | 2.67 | 0.857 | 0.34 (80 none) | 560 / 791 |
+| search, 4 pages | 0.860 | 0.297 | 4 | 0.714 | 0.55 (68 none) | 0 |
+| search, 2 pages | 0.814 | 0.512 | 2 | 0.714 | 0.55 | 0 |
+| search, 1 page | 0.744 | 0.744 | 1 | 0.714 | 0.34 | 0 |
+
+An expected page is among the 12 candidates for 45 of the 50 questions; Clef finds all 45, so the search, not the choice, limits it.
+
+1. **Gemma 4 picks as well as Clef on the FORRT route:** the same 38 of 43 questions, the same precision, at the same speed (one short call). On `both` it misses one of seven (`new31` "What is FORRT and Open Science?": the teaching and mapping pages instead of the mission page).
+2. **Next to the papers Gemma adds a page a little more often** (23 of 103 answers against 20): for "What is transparency?" the Transparency Checklist lesson, for "How can I integrate preregistration into an undergraduate research methods course?" a Replication Handbook chapter; plausible, but not checked by the judge. It drops one Clef adds (`new62`, reproducible code).
+3. **The search order alone is worse:** it reads 4 pages for 0.86 (precision 0.30) or 1 page for 0.74, and adds pages to half the papers answers.
+
+**So `FORRT_SELECT_MODEL=llm` with `BAND_MIDDLE_ROUTER=llm` would keep every question off OpenRouter** at the cost of 3.32 (about 3 more off-topic questions answered in 172) and one `both` question here. Clef stays the default while OpenRouter is used anyway (the Contabo plan answers on OpenRouter, `docs/deploy-contabo.md`). Not measured: answer quality with the `llm` choice, and its speed on uniGPT.
+
+### 3.40 Vectors as float16 (14 December 2026, #82)
+
+**Storage.** A chunk's text is 1,374 bytes on average (229 MB for the 166,449 chunks); its bge-m3 vector is 1,024 float32 numbers, 4,096 bytes, so the vectors (682 MB) are 3.0 times the text, as the issue expected. The docstore (782 MB) is mostly not text: each chunk also carries its metadata and node relationships. The three `docstore.json.bak-*` copies in the index folder add 2.2 GB on disk but are never loaded.
+
+**Precision.** `python -m scripts.float16_index data/processed/vs_latest_bge-m3_glossary data/processed/vs_latest_bge-m3_glossary_fp16` stores the vectors as float16 (FAISS `IndexScalarQuantizer` QT_fp16; nothing else changes):
+
+| | float32 (live) | float16 |
+|---|---|---|
+| Vector file | 682 MB | **341 MB** |
+| Peak memory loading the index with the app's `load_index` | +3,452 MB | **+3,126 MB** |
+| Largest error of one number (500 vectors) | – | 1.1e-4 |
+| Same top-10 chunks (500 of the index's own vectors as queries) | – | **500 of 500** |
+| `compare_chunking.py` `main` hit@5 / hit@7 / MRR@7 (108 questions) | 0.537 / 0.630 / 0.335 | **0.537 / 0.630 / 0.335** |
+| `retrieval` hit@5 / hit@7 / MRR@7 (474 questions) | 0.386 / 0.424 / 0.287 | **0.386 / 0.424 / 0.287** |
+| Search time per query (batch of 500) | 8 ms | 28 ms |
+
+float16 finds exactly the same chunks for every eval question and saves about a third of a gigabyte of memory per web worker; search gets 20 ms slower, against seconds for the answer model. "What is HARKing?" returns the same top chunks through `load_index` with both. `eval/results/chunking_261214-1537.csv`. Not switched yet: `VECTOR_STORE=data/processed/vs_latest_bge-m3_glossary_fp16` would make it the default.

@@ -687,3 +687,20 @@ def test_forrt_pages_conditional_304_freshness_ttl_and_refresh_stale(tmp_path):
     pages.config = {**pages.config, "FORRT_MAX_ANSWER_TOKENS": 0, "FORRT_CACHE_TTL": 600, "FORRT_DYNAMIC_CACHE_TTL": 3600}
     assert pages._max_answer_tokens() == 0
     assert pages._ttl_for("https://forrt.org/post/2026-10-presentations/") == 600.0
+
+
+def test_page_selection_without_openrouter_llm_and_search(tmp_path):
+    """FORRT_SELECT_MODEL "llm" asks GENERAL_MODEL for page numbers, "search" keeps the search order; neither calls
+    the decision API (#69)."""
+    pages, client = make_pages(tmp_path, ["2", "none"], [0.9, 0.9])
+    pages.decisions = SimpleNamespace(decide=lambda *a: (_ for _ in ()).throw(AssertionError("no decision call")))
+    candidates = pages.retrieve("Which teams can I join?")
+    pages.config = {**pages.config, "FORRT_SELECT_MODEL": "llm"}
+    assert [r["title"] for r in pages.select("Which teams?", candidates)] == ["FORRT at BTSCON2026"]
+    assert client.calls[0]["model"] == "general" and "1. Teams (https://forrt.org/about/teams/)" in client.calls[0]["messages"][1]["content"]
+    assert pages.select("What is the weather?", candidates) == []  # "none": no page, as a clear no from the decision model
+    pages.client_manager = SimpleNamespace(create_chat_completion=lambda **k: (_ for _ in ()).throw(ConnectionError()))
+    assert len(pages.select("Which teams?", candidates)) == 2  # failed call: the top search results, as before
+    assert pages.select("Which teams?", candidates, strict=True) == []  # next to the papers: nothing when it failed
+    pages.config = {**pages.config, "FORRT_SELECT_MODEL": "search", "FORRT_MAX_PAGES": 1}
+    assert [r["title"] for r in pages.select("Which teams?", candidates)] == ["Teams"]

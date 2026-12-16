@@ -272,27 +272,54 @@ class ForrtPages:
         """retrieve, passing query_vector only when there is one (a replaced retrieve may not take it)."""
         return self.retrieve(question) if query_vector is None else self.retrieve(question, query_vector=query_vector)
 
-    # 2. selection (decision model; falls back to the top search results)
+    @staticmethod
+    def _page_line(rec: Dict[str, Any]) -> str:
+        dated = f", published {rec['date']}" if rec.get("date") and rec.get("section") == "post" else ""
+        return f"{rec['title']} ({rec['url']}{dated}). {rec.get('summary', '')} Use when: {rec.get('use_when', '')}"[:700]
+
+    def _page_probs(self, question: str, candidates: List[Dict[str, Any]]) -> Optional[List[float]]:
+        """P(page helps) per candidate, from FORRT_SELECT_MODEL: a decision model (e.g. cloudflare/clef), "llm"
+        (GENERAL_MODEL lists the page numbers: 1.0 listed, 0.0 not; no OpenRouter call, #69) or "search" (the
+        search order alone: 1.0 for the top FORRT_MAX_PAGES). None when the call fails."""
+        model = self.config.get("FORRT_SELECT_MODEL", "cloudflare/clef")
+        today = f"Today's date: {date.today().isoformat()}\nUser question: {question}"
+        if model == "search":
+            top = self.config.get("FORRT_MAX_PAGES", 4)
+            return [1.0 if n < top else 0.0 for n in range(len(candidates))]
+        if model == "llm":
+            pages = "\n".join(f"{n}. {self._page_line(c['rec'])}" for n, c in enumerate(candidates, 1))
+            system = ("You pick forrt.org pages for a chat assistant. Reply with only the numbers of the pages whose "
+                      "reading would help answer the user's question, comma separated, best first; reply none if none would.")
+            try:
+                reply = self._chat(self.config["GENERAL_MODEL"], system, f"{today}\n\nPages:\n{pages}")
+            except Exception as exc:  # the caller falls back as for a failed decision call
+                logger.error(f"FORRT page selection with {self.config.get('GENERAL_MODEL')} failed: {exc}")
+                return None
+            if not reply:
+                return None
+            picked = {int(n) for n in re.findall(r"\d+", reply)}
+            return [1.0 if n in picked else 0.0 for n in range(1, len(candidates) + 1)]
+        questions = {f"page_{n}": {"type": "noul", "instructions": "Would reading this forrt.org page help answer "
+                                   f"the user's question? Page: {self._page_line(c['rec'])}"}
+                     for n, c in enumerate(candidates, 1)}
+        answers, _ = self.decisions.decide(model, today, questions)
+        if answers is None:
+            return None
+        probs = []
+        for n in range(1, len(candidates) + 1):
+            a = answers.get(f"page_{n}")
+            p = a.get("noul") if isinstance(a, dict) else a
+            probs.append(float(p) if isinstance(p, (int, float)) else 0.0)
+        return probs
+
+    # 2. selection (FORRT_SELECT_MODEL; falls back to the top search results)
     def select(self, question: str, candidates: List[Dict[str, Any]], strict: bool = False) -> List[Dict[str, Any]]:
         """strict (pages next to the papers): only a clear yes counts; no fallback when unsure or failed."""
         max_pages = self.config.get("FORRT_MAX_PAGES", 4)
-        questions = {}
-        for n, c in enumerate(candidates, 1):
-            r = c["rec"]
-            dated = f", published {r['date']}" if r.get("date") and r.get("section") == "post" else ""
-            page = f"{r['title']} ({r['url']}{dated}). {r.get('summary', '')} Use when: {r.get('use_when', '')}"[:700]
-            questions[f"page_{n}"] = {"type": "noul",
-                                      "instructions": f"Would reading this forrt.org page help answer the user's question? Page: {page}"}
-        answers, info = self.decisions.decide(self.config.get("FORRT_SELECT_MODEL", "cloudflare/clef"),
-                                              f"Today's date: {date.today().isoformat()}\nUser question: {question}", questions)
-        if answers is None:
+        probs = self._page_probs(question, candidates)
+        if probs is None:
             chosen = [] if strict else list(range(min(max_pages, len(candidates))))
         else:
-            probs = []
-            for n in range(1, len(candidates) + 1):
-                a = answers.get(f"page_{n}")
-                p = a.get("noul") if isinstance(a, dict) else a
-                probs.append(float(p) if isinstance(p, (int, float)) else 0.0)
             order = sorted(range(len(probs)), key=lambda i: -probs[i])
             threshold, floor = self.config.get("FORRT_DECISION_THRESHOLD", 0.7), self.config.get("FORRT_DECISION_FLOOR", 0.2)
             chosen = [i for i in order if probs[i] >= threshold][:max_pages]

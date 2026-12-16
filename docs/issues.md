@@ -58,7 +58,8 @@ Rules for every issue: [project-plan.md](project-plan.md) section 8 (small PR, a
 - **Done when:** five configurations have scorecard rows from the same question set (E1), each made with one command.
 
 
-### E5. Answer store: one format and complete records (#68)
+### E5. Answer store: one format and complete records (#68) — closed 14 Dec
+- **Done** (b748bc9, 5 Dec; stored answers rebuilt 14 Dec with `eval/answers.py`): chat and arena answers are stored as Markdown with `[n]` (`markdown_of`); runs without a `sources` column keep their passages; arena answers are `answered` from the papers or `error`; chat `both` counts as papers (the `open_science` mapping is gone). Tests in `test/test_answers.py`. The hybrid point is not fixed: search is vector-only (`SEARCH_MODE=vector`), so it only matters if hybrid without the re-ranker comes back.
 - **Now:** eval runs store answers as markdown with `[n]` markers, chat and arena answers as HTML; `/review` shows "no sources" for older runs without a `sources` column; stored arena answers have no status; chat answers routed to `both` get no `answered_from`. Also kept here: with `SEARCH_MODE=hybrid` and `RERANK=false`, "no sources" depends on the vector similarity alone, so "What is SIPS?" and "What is HiTOP?" get none although BM25 finds them.
 - **Files:** `eval/answers.py`, `just_os/scores.py`, `/review` in `just_os/app.py`; `search_order` in `just_os/qualle.py`.
 - **Done when:** each point is fixed with a test that fails before it, or closed with the reason (from the automated reviews of #48 and #60).

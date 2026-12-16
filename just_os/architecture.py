@@ -192,8 +192,8 @@ def prompts(config: Dict[str, Any], rag=None) -> Dict[str, Any]:
         {"rec": {"title": "<page title>", "url": "https://forrt.org/<page>/", "summary": "<summary>",
                  "use_when": "<use when>"}, "score": 0.0}]
     c = Capture()
-    forrt_pages.ForrtPages.select(SimpleNamespace(config=config, decisions=c, listing_urls=[]), EXAMPLE_QUESTION,
-                                  candidates)
+    page_maker = SimpleNamespace(config=config, decisions=c, _page_line=forrt_pages.ForrtPages._page_line)
+    forrt_pages.ForrtPages._page_probs(page_maker, EXAMPLE_QUESTION, candidates)
     out["select"] = c.calls[0]
     generator = ResponseGenerator(None, config, None)
     out["answer_system"] = generator.system_prompt
