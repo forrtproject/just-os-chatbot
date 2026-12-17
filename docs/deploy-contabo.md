@@ -36,6 +36,7 @@ At 1,000 questions a month the whole bot costs under €10/month.
 |---|---|
 | Merge PR #83 (start-up reads the docstore once, ~0.7 GB less memory) | tested on dev 13 Dec: start-up 47 s → 33 s, first question 13.6 s → 4.2 s, normal, DOI and greeting questions answered |
 | [`compose.contabo.yaml`](../compose.contabo.yaml): `web-prod` answers on OpenRouter (`BASE_URL`, `LLM_API_KEY`, `CITATION_MODEL`/`GENERAL_MODEL` = `google/gemma-4-31b-it`, `MAX_CONCURRENT_LLM_CALLS` 4) | added; `docker compose config` checked |
+| `LLM_PROVIDER_ROUTING` in the same file: OpenRouter chooses the Gemma 4 provider by rules and switches to the next one when a provider fails (see below) | added; `just_os/qualle.py` `OpenAIClientManager.provider_routing`, unit test `test_provider_routing_goes_only_to_openrouter_calls_and_a_bad_value_stops_the_start` |
 | Nothing else: the image, `PROD_MODE`, the banded topic check, Redis and the rate limit are those of `web-prod` in `compose.yaml` | — |
 
 Why an override file: `web-prod` sets its uniGPT settings in `environment:`, which wins over `.env.prod`, so they can only be replaced by a second compose file. When the bot moves to Münster, stop using `compose.contabo.yaml`; nothing else needs undoing.
@@ -137,6 +138,22 @@ Then, on forrt.org: "Hello" gets the greeting, "What is a registered report?" ge
 - **Rotate the key:** new key on openrouter.ai, put it in `.env`, `docker compose up -d web-prod`, ask one question, revoke the old key.
 - **Backups:** nothing on the server is unique (code in Git, index on the dev machine, no chats saved). Rebuilding from this guide replaces a backup; no Contabo backup add-on needed.
 - **Monitoring:** a free uptime check on `https://www.just-os.org/up` (e.g. UptimeRobot) that emails the team.
+
+## Choosing and switching the LLM provider
+
+OpenRouter already moves a request to another provider of the same model when one fails. `LLM_PROVIDER_ROUTING` (set in `compose.contabo.yaml`, sent with every OpenRouter call) adds the rules, using OpenRouter's own `provider` options, so there is no switching code of ours:
+
+| Rule | Setting | Value | Hard or soft |
+|---|---|---|---|
+| Private: no logging or training on questions | `zdr`, `data_collection` | `true`, `deny` | hard: only zero-data-retention providers |
+| Cost ceiling | `max_price` | 0.20 USD in, 0.50 USD out per 1M tokens | hard: a provider above it is never used |
+| About 99% uptime | `ignore` | `open-inference` (about 90% in the last day, 16 Dec 2026) | hard, a fixed list: OpenRouter has no uptime filter; it already stops sending traffic to a provider that is failing |
+| Latency | `preferred_max_latency` | p90 5 s | soft: slower providers come last, are not excluded |
+| Low cost | (default balancing) | OpenRouter's default | soft |
+
+On 16 Dec 2026 this left 10 providers for Gemma 4 31B (CoreWeave, Makora, NextBit, ModelRun, Amazon Bedrock, Crusoe, Friendli, Parasail, PrimeIntellect, DeepInfra). Provider lists and prices change: re-check them (`https://openrouter.ai/api/v1/models/google/gemma-4-31b-it/endpoints`, `https://openrouter.ai/api/v1/endpoints/zdr`) before changing the rules. If no provider meets the hard rules, the call fails and the user sees the usual error with **Try again**.
+
+Not covered: an outage of OpenRouter itself (there is no second service). Not measured: whether answers stay the same with this provider set (the evaluation runs used OpenRouter's default routing). Not checked: whether the rules also apply to the topic-check and FORRT-page calls (the decision models, `DECISION_URL`); those models do have zero-retention endpoints. An account-level setting for zero data retention at https://openrouter.ai/settings/privacy covers every call; the OpenRouter account's own input/output logging should be off.
 
 ## Before it goes live
 

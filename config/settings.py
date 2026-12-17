@@ -29,6 +29,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # whose answers take minutes. All tries share LLM_DEADLINE. With MAX_CONCURRENT_LLM_CALLS a try may first
     # wait for a free slot; a try that gets none within LLM_TIMEOUT ends the retries
     "LLM_RETRIES": 3,
+    # OpenRouter's `provider` request field as a JSON object, sent with every call to OpenRouter (empty = none, OpenRouter's
+    # default routing). OpenRouter then picks the provider by these rules and switches to the next one when one fails.
+    # compose.contabo.yaml sets it for Gemma 4 31B (zero data retention, price cap, no OpenInference); the prices in it fit
+    # that model only. docs/deploy-contabo.md
+    "LLM_PROVIDER_ROUTING": "",
     # Seconds before an LLM call gives up (the answer then shows an error, not a hang)
     "LLM_TIMEOUT": 60,
     # Seconds for all tries of one call (slot waits, requests, pauses, Retry-After), and for the whole answer step

@@ -1105,6 +1105,7 @@ class OpenAIClientManager:
         slots = int(config.get("MAX_CONCURRENT_LLM_CALLS") or 0)
         self._llm_slots = threading.BoundedSemaphore(slots) if slots > 0 else None
         self._slot_state = threading.local()
+        self.provider_routing()  # a wrong LLM_PROVIDER_ROUTING stops the start; it must not silently drop the privacy rules
 
     def last_call_timed_out_for_slot(self) -> bool:
         state = getattr(self, "_slot_state", None)
@@ -1192,6 +1193,21 @@ class OpenAIClientManager:
             return {"extra_body": {"reasoning": {"enabled": False}}}
         return {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}}
 
+    def provider_routing(self, client: Optional[OpenAI] = None) -> Dict[str, Any]:
+        """LLM_PROVIDER_ROUTING (a JSON object: OpenRouter's `provider` field, e.g. zdr, data_collection, max_price,
+        ignore) as an extra_body part. OpenRouter then picks and switches providers by these rules. Empty on other
+        servers and when the setting is empty. Raises ValueError when the setting is not a JSON object."""
+        raw = (self.config.get("LLM_PROVIDER_ROUTING") or "").strip()
+        if not raw or (client is not None and not self._is_openrouter(client)):
+            return {}
+        try:
+            rules = json.loads(raw)
+        except ValueError as e:
+            raise ValueError(f"LLM_PROVIDER_ROUTING is not valid JSON: {e}") from None
+        if not isinstance(rules, dict):
+            raise ValueError("LLM_PROVIDER_ROUTING must be a JSON object")
+        return {"provider": rules}
+
     def create_chat_completion(
         self,
         model: str,
@@ -1225,6 +1241,8 @@ class OpenAIClientManager:
             return None
 
         kwargs = {"model": model, "messages": messages, "temperature": temperature, **self.no_reasoning(model, client)}
+        if self.provider_routing(client):
+            kwargs["extra_body"] = {**kwargs.get("extra_body", {}), **self.provider_routing(client)}
         if max_tokens:
             kwargs["max_tokens"] = max_tokens
         if tools:
@@ -1322,6 +1340,8 @@ class OpenAIClientManager:
         if deadline is None:
             deadline = time.monotonic() + total
         options = {**({"max_tokens": max_tokens} if max_tokens else {}), **self.no_reasoning(model, client)}
+        if self.provider_routing(client):
+            options["extra_body"] = {**options.get("extra_body", {}), **self.provider_routing(client)}
         traced = trace.active() is not None
         if traced:  # debug trace: the last chunk then carries the token counts (and the cost on OpenRouter)
             body = {**options.get("extra_body", {}), **self.usage_request(client)}

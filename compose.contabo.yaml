@@ -9,5 +9,9 @@ services:
       GENERAL_MODEL: "google/gemma-4-31b-it"
       # OpenRouter has no 4-requests-per-key limit like uniGPT; one container, so this is the whole bot's limit
       MAX_CONCURRENT_LLM_CALLS: "4"
+      # OpenRouter picks and switches the Gemma 4 provider by these rules: zero data retention and no data collection
+      # (no logging or training on questions), at most 0.20 USD in / 0.50 USD out per million tokens (a hard block),
+      # no OpenInference (about 90% uptime), providers slower than 5 s to the first token (p90) come last
+      LLM_PROVIDER_ROUTING: '{"zdr": true, "data_collection": "deny", "max_price": {"prompt": 0.2, "completion": 0.5}, "ignore": ["open-inference"], "preferred_max_latency": {"p90": 5}}'
     # restart on its own after a reboot or crash
     restart: "unless-stopped"

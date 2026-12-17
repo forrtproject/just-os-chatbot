@@ -1135,3 +1135,34 @@ def test_no_reasoning_uses_enable_thinking_false_on_non_openrouter_servers():
     resp = unigpt.create_chat_completion("unlisted-thinker", [{"role": "user", "content": "q"}])
     assert resp is not None and resp.choices[0].message.content == "Answer [0]."
     assert seen == [None, {"chat_template_kwargs": {"enable_thinking": False}}]
+
+
+def test_provider_routing_goes_only_to_openrouter_calls_and_a_bad_value_stops_the_start():
+    from types import SimpleNamespace
+
+    rules = '{"zdr": true, "max_price": {"prompt": 0.2, "completion": 0.5}}'
+    base = {"LLM_API_KEY": "k", "OPENSCHOLAR_BASE_URL": "", "NO_REASONING_MODELS": "qwen/qwen3.7-flash"}
+    manager = qualle.OpenAIClientManager({**base, "BASE_URL": "https://openrouter.ai/api/v1", "LLM_PROVIDER_ROUTING": rules})
+    assert manager.provider_routing(manager.client) == {"provider": {"zdr": True, "max_price": {"prompt": 0.2, "completion": 0.5}}}
+
+    seen = []
+
+    def fake_create(**kwargs):
+        seen.append(kwargs.get("extra_body"))
+        message = SimpleNamespace(content="Answer [0].")
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="stop")], usage=None)
+
+    manager.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)), base_url="https://openrouter.ai/api/v1"
+    )
+    manager.create_chat_completion("qwen/qwen3.7-flash", [{"role": "user", "content": "q"}])
+    # next to the reasoning switch, not instead of it
+    assert seen == [{"reasoning": {"enabled": False}, "provider": {"zdr": True, "max_price": {"prompt": 0.2, "completion": 0.5}}}]
+
+    unigpt = qualle.OpenAIClientManager({**base, "BASE_URL": "https://gpt.uni-muenster.de/v1", "LLM_PROVIDER_ROUTING": rules})
+    assert unigpt.provider_routing(unigpt.client) == {}
+    assert qualle.OpenAIClientManager({**base, "BASE_URL": "https://openrouter.ai/api/v1"}).provider_routing() == {}
+
+    for bad in ("{not json", "[1, 2]"):
+        with pytest.raises(ValueError, match="LLM_PROVIDER_ROUTING"):
+            qualle.OpenAIClientManager({**base, "BASE_URL": "https://openrouter.ai/api/v1", "LLM_PROVIDER_ROUTING": bad})
