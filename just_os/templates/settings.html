@@ -20,6 +20,12 @@
         #cfg th { background: #f3f5f7; }
         #cfg tr.changed td { background: #fff4e5; }
         #cfg code { font-size: 0.82em; color: #5a6270; }
+        details.more { margin: 6px 0 14px; }
+        details.more summary { cursor: pointer; color: #004055; font-size: 0.92rem; }
+        details.more .opened, details.more[open] .closed { display: none; }
+        details.more[open] .opened { display: inline; }
+        #cfg h4 { margin: 12px 0 4px; font-size: 0.95rem; }
+        #cfg li { font-size: 0.85rem; line-height: 1.5; overflow-wrap: anywhere; }
         .summary { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
         .summary div { background: white; border: 2px solid #8fc9a5; border-radius: 4px; padding: 8px 14px; }
         .summary small { display: block; color: #5a6270; }
@@ -64,13 +70,66 @@
             <tr><th>Last generated</th><td>{{ v.generated }}</td></tr>
             <tr><th>Size on disk</th><td>{{ v.size }}</td></tr>
             {% if v.documents is defined %}<tr><th>Documents</th><td>{{ v.documents }}</td></tr>{% endif %}
-            {% if v.chunks is defined %}<tr><th>Chunks</th><td>{{ v.chunks }}</td></tr>
+            {% if v.chunks is defined %}<tr><th>Chunks (passages of text the search compares)</th><td>{{ v.chunks }}</td></tr>
             <tr><th>Vector dimension</th><td>{{ v.dimension }}</td></tr>
-            <tr><th>Chunk size recorded with the index</th><td>{{ v.chunk_size }}</td></tr>{% endif %}
-            {% if v.sites %}<tr><th>Pages per site</th><td>{% for site, n in v.sites %}{{ site }}: {{ n }}<br>{% endfor %}</td></tr>{% endif %}
-            {% if v.types %}<tr><th>Contents by type</th><td>{% for name, n in v.types %}{{ name }}: {{ n }}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>{% endif %}
-            {% if v.languages %}<tr><th>Contents by language</th><td>{% for name, n in v.languages %}{{ name }}: {{ n }}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>{% endif %}
+            <tr><th>Chunk size recorded with the index (tokens)</th><td>{{ v.chunk_size }}</td></tr>{% endif %}
         </table></div>
+
+        {% if v.sources %}
+        <details class="more"><summary><span class="closed">Show more</span><span class="opened">Show less</span>:
+            where the documents come from and what was kept</summary>
+            <div class="scroll"><table>
+                <tr><th>Source</th><th>PDF files on disk</th><th>Markdown files</th><th>Documents in the index</th>
+                    <th>How the text was made</th><th>What is kept</th></tr>
+                {% for r in v.sources %}<tr><td>{{ r.name }}</td><td>{{ r.pdfs }}</td><td>{{ r.markdown }}</td><td>{{ r.documents }}</td>
+                    <td>{{ r.how }}</td><td>{{ r.keeps }}</td></tr>{% endfor %}
+                <tr><th>Total</th><th></th><th></th><th>{{ v.sources | sum(attribute="documents") }}</th><th></th><th></th></tr>
+            </table></div>
+            <p>File counts are what is on disk now, so they differ from the documents in the index: the same paper can sit
+                in several cluster folders, some files were not converted or were already in the index, and not every
+                converted file was kept.</p>
+        </details>
+        {% endif %}
+        {% if v.labels %}
+        <details class="more"><summary><span class="closed">Show more</span><span class="opened">Show less</span>:
+            resource types</summary>
+            <p>The type is FORRT's own label from its resource list, so one resource can carry several, such as
+                "Primary Source, Reading, Paper". An <strong>abstract card</strong> stands for a resource we have no full
+                text of: the index holds only its title, authors, FORRT's summary, the abstract and the link. "Reading"
+                under abstract cards is therefore a card for something FORRT labels as a reading.</p>
+            <div class="scroll"><table>
+                <tr><th>FORRT type</th><th>With full text</th><th>Abstract card only</th></tr>
+                {% for label, full, card in v.labels %}<tr><td>{{ label }}</td><td>{{ full }}</td><td>{{ card }}</td></tr>{% endfor %}
+            </table></div>
+        </details>
+        {% endif %}
+        {% if v.sites %}
+        <details class="more"><summary><span class="closed">Show more</span><span class="opened">Show less</span>:
+            which FORRT pages are stored</summary>
+            <div class="scroll"><table>
+                <tr><th>Site</th><th>Pages or entries</th></tr>
+                {% for url, site, n in v.sites %}<tr><td>{% if url %}<a href="{{ url }}" target="_blank" rel="noopener">{{ site }}</a>{% else %}{{ site }}{% endif %}</td><td>{{ n }}</td></tr>{% endfor %}
+            </table></div>
+            <h4>Stored pages ({{ v.links | length }})</h4>
+            <ul>{% for title, url in v.links %}<li><a href="{{ url }}" target="_blank" rel="noopener">{{ title }}</a> <code>{{ url }}</code></li>{% endfor %}</ul>
+            <h4>Glossary entries per language</h4>
+            <div class="scroll"><table>
+                <tr><th>Language</th><th>Entries</th></tr>
+                {% for language, n in v.languages %}<tr><td>{{ language | title }}</td><td>{{ n }}</td></tr>{% endfor %}
+            </table></div>
+            <p>Own Markdown files added: {{ v.own }}.</p>
+        </details>
+        {% endif %}
+        {% if v.kinds %}
+        <details class="more"><summary><span class="closed">Show more</span><span class="opened">Show less</span>:
+            which FORRT links are used ({{ v.links | length }})</summary>
+            <div class="scroll"><table>
+                <tr><th>Kind of page</th><th>Meaning</th><th>Links</th></tr>
+                {% for kind, meaning, n in v.kinds %}<tr><td>{{ kind }}</td><td>{{ meaning }}</td><td>{{ n }}</td></tr>{% endfor %}
+            </table></div>
+            <ul>{% for title, url in v.links %}<li><a href="{{ url }}" target="_blank" rel="noopener">{{ title }}</a> <code>{{ url }}</code></li>{% endfor %}</ul>
+        </details>
+        {% endif %}
         {% endfor %}
         {% if others %}
         <h3>Other index folders on disk (not used by the app)</h3>

@@ -768,3 +768,21 @@ def test_settings_page_names_only_settings_that_exist():
     known = architecture.code_defaults()
     names = [name for rows in settings_page.SECTIONS.values() for _, name in rows]
     assert [name for name in names if name not in known] == []
+
+
+def test_settings_page_says_where_the_papers_come_from(tmp_path):
+    from just_os import settings_page
+
+    (tmp_path / "curation" / "261201_lukas").mkdir(parents=True)
+    (tmp_path / "curation" / "261201_lukas" / "metadata.csv").write_text("title,doi\nHand Paper,10.1/h\n", encoding="utf-8")
+    metas = [{"title": "A", "material_type": "Reading", "timestamp": "x"},
+             {"title": "B", "material_type": "", "source_file": "b.pdf"},
+             {"title": "Hand Paper", "doi": "10.1/h", "material_type": "Reading"},
+             {"title": "C", "material_type": "FORRT abstract card: Reading"},
+             {"title": "D", "material_type": "Reading"}]
+    tables = settings_page.paper_tables(metas, tmp_path)
+    assert {r["name"]: r["documents"] for r in tables["sources"]} == {
+        "JUST-OS papers": 1, "FORRT cluster papers": 1, "Files downloaded by hand": 1,
+        "Abstract cards (no full text)": 1, "Source not recorded": 1}
+    assert ("Reading", 3, 1) in tables["labels"] and ("not recorded", 1, 0) in tables["labels"]
+    assert settings_page.web_link("javascript:alert(1)") == ""

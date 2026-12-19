@@ -5,6 +5,7 @@ set, and passwords inside URLs are removed. Values come from config/settings.py 
 and deploy/kubernetes/just-os.yaml (public deployment), as on /architecture.
 """
 
+import csv
 import json
 import logging
 import re
@@ -17,10 +18,12 @@ from urllib.parse import urlsplit
 from just_os import architecture
 from just_os.decisions import is_unigpt_model
 from just_os.manifest import read_manifest
+from just_os.references import GLOSSARY_TYPE, plain_metadata
 
 logger = logging.getLogger(__name__)
 
 NOT_RECORDED = "not recorded"
+CARD_TYPE = "FORRT abstract card"  # scripts/build_abstract_cards.py
 URL_PASSWORD = re.compile(r"(://)[^/@\s]+@")
 URL_QUERY = re.compile(r"(://[^?\s]*)\?\S*")
 
@@ -163,24 +166,113 @@ def files_info(directory: Path) -> Dict[str, str]:
 _contents: Dict[int, Dict[str, Any]] = {}  # per loaded service: counting 166,000 chunks once is enough
 
 
-def count(nodes) -> Dict[str, Any]:
-    """Documents and their types and languages of (node id, node) pairs."""
-    documents = {}
+# source of a paper -> (name, how its text was made, what is kept from the original)
+GROBID_KEEPS = ("Title, abstract, section headings and paragraphs, figure and table captions. Figures, the contents of "
+                "tables and the reference list are left out")
+SOURCES = {
+    "justos": ("JUST-OS papers", "PDF converted with marker", "Text, headings and tables. Images are left out"),
+    "cluster": ("FORRT cluster papers", "PDF converted with GROBID (a few with pymupdf4llm)", GROBID_KEEPS),
+    "curated": ("Full texts added later (./run curate)", "PDF converted with GROBID", GROBID_KEEPS),
+    "hand": ("Files downloaded by hand", "File converted with GROBID", GROBID_KEEPS),
+    "web": ("Web pages", "Downloaded page, no PDF", "The main text of the page"),
+    "card": ("Abstract cards (no full text)", "Written from FORRT's resource list, no PDF",
+             "Title, authors, year, type, cluster, FORRT's summary, the abstract and the link"),
+    "unknown": ("Source not recorded", NOT_RECORDED, NOT_RECORDED),
+}
+
+
+def plain(metadata: Dict[str, Any]) -> Dict[str, str]:
+    """Metadata as text (10 documents hold every value wrapped in a dict, issue #24)."""
+    return {k: str((next(iter(v.values()), "") if isinstance(v, dict) else v) or "")
+            for k, v in plain_metadata(metadata).items()}
+
+
+def documents(nodes) -> List[Dict[str, str]]:
+    """The metadata of each document of (node id, node) pairs, once."""
+    found = {}
     for node_id, node in nodes:
-        documents.setdefault(node.ref_doc_id or node_id, node.metadata)
-    types, languages = Counter(), Counter()
-    for meta in documents.values():
-        for counter, field in ((types, "material_type"), (languages, "language")):
-            value = meta.get(field)
-            if isinstance(value, dict):  # the 10 documents with every value wrapped (issue #24)
-                value = next(iter(value.values()), "")
-            counter[str(value or "") or NOT_RECORDED] += 1
-    return {"documents": len(documents), "types": types.most_common(8), "languages": languages.most_common(8)}
+        found.setdefault(node.ref_doc_id or node_id, node.metadata)
+    return [plain(meta) for meta in found.values()]
+
+
+def title_key(title: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", title.lower())
+
+
+def curation_runs(data: Path) -> Dict[str, str]:
+    """{DOI or title: the ./run curate run that added it}, from each run's metadata.csv."""
+    runs: Dict[str, str] = {}
+    for path in sorted(data.glob("curation/*/metadata.csv")):
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            for row in csv.DictReader(f):
+                for key in ((row.get("doi") or "").lower().strip(), title_key(row.get("title") or "")):
+                    if key:
+                        runs.setdefault(key, path.parent.name)
+    return runs
+
+
+def source_of(meta: Dict[str, str], runs: Dict[str, str], data: Path) -> str:
+    if meta.get("material_type", "").startswith(CARD_TYPE):
+        return "card"
+    if "source_file" in meta:  # scripts/convert_cluster_pdfs.py
+        return "cluster"
+    if "timestamp" in meta:  # the JUST-OS sheet's columns
+        return "justos"
+    run = runs.get(meta.get("doi", "").lower().strip()) or runs.get(title_key(meta.get("title", "")))
+    if not run:
+        return "unknown"
+    if "lukas" in run:
+        return "hand"
+    return "curated" if (data / "pdfs" / "curation" / run).is_dir() else "web"
+
+
+def files(pattern_folders, suffix: str):
+    """Number of files with this ending under the folders; NOT_RECORDED when none of them is here."""
+    folders = [f for f in pattern_folders if f.is_dir()]
+    if not folders:
+        return NOT_RECORDED
+    return sum(p.suffix.lower() == suffix for folder in folders for p in folder.rglob("*"))
+
+
+def paper_tables(metas: List[Dict[str, str]], data: Path = Path("data")) -> Dict[str, Any]:
+    """Where the papers come from, and FORRT's type labels split into full texts and abstract cards."""
+    runs = curation_runs(data)
+    counts = Counter(source_of(meta, runs, data) for meta in metas)
+    run_names = sorted(set(runs.values()))
+    by_hand = [r for r in run_names if "lukas" in r]
+    downloaded = [r for r in run_names if r not in by_hand and (data / "pdfs" / "curation" / r).is_dir()]
+    pages = [r for r in run_names if r not in by_hand and r not in downloaded]
+    folders = {  # source -> (PDF folders, Markdown folders)
+        "justos": ([data / "pdfs/justos_content"], [data / "markdown/justos"]),
+        "cluster": ([data / "pdfs/forrt_clusters"], [data / "markdown/forrt_clusters"]),
+        "curated": ([data / "pdfs/curation" / r for r in downloaded], [data / "markdown/curation" / r for r in downloaded]),
+        "hand": ([data / "pdfs/curation" / r for r in by_hand], [data / "markdown/curation" / r for r in by_hand]),
+        "web": ([], [data / "markdown/curation" / r for r in pages]),
+        "card": ([], [data / "markdown/abstract_cards"]),
+    }
+    sources = []
+    for key, (name, how, keeps) in SOURCES.items():
+        if counts[key]:
+            pdfs, markdown = folders.get(key, ([], []))
+            sources.append({"name": name, "how": how, "keeps": keeps, "documents": counts[key],
+                            "pdfs": files(pdfs, ".pdf") if pdfs else "none",
+                            "markdown": files(markdown, ".md")})
+    labels: Dict[str, List[int]] = {}
+    for meta in metas:
+        kind = meta.get("material_type", "")
+        card = kind.startswith(CARD_TYPE)
+        label = kind[len(CARD_TYPE):].lstrip(": ") if card else kind
+        labels.setdefault(label or NOT_RECORDED, [0, 0])[card] += 1
+    return {"sources": sources,
+            "labels": [(label, full, card) for label, (full, card) in sorted(labels.items(), key=lambda x: -sum(x[1]))]}
+
+
+_contents: Dict[int, Dict[str, Any]] = {}  # per loaded service: counting 183,000 chunks once is enough
 
 
 def index_contents(rag) -> Optional[Dict[str, Any]]:
-    """Chunks, documents and their types and languages of the loaded paper index, without the FORRT content chunks
-    added to it at start; None while it is not loaded."""
+    """Chunks, documents, sources and type labels of the loaded paper index, without the FORRT content chunks added
+    to it at start; None while it is not loaded."""
     if not hasattr(rag, "document_retriever"):
         return None
     if id(rag) not in _contents:
@@ -188,14 +280,40 @@ def index_contents(rag) -> Optional[Dict[str, Any]]:
             index = getattr(rag._retriever, "vector_retriever", rag._retriever)._index
             content = getattr(rag, "forrt_content", None)
             added = {node.node_id for node in content.nodes} if content else set()
+            metas = documents((node_id, node) for node_id, node in index.docstore.docs.items() if node_id not in added)
             _contents[id(rag)] = {
-                **count((node_id, node) for node_id, node in index.docstore.docs.items() if node_id not in added),
+                **paper_tables(metas), "documents": len(metas),
                 "chunks": int(index.vector_store._faiss_index.ntotal) - len(added),
                 "dimension": int(index.vector_store._faiss_index.d)}
         except Exception as e:  # the page must still show the rest
             logger.warning(f"/settings could not read the index: {e}")
             return None
     return _contents[id(rag)]
+
+
+def web_link(url: str) -> str:
+    return url if url.startswith(("https://", "http://")) else ""
+
+
+def content_tables(content) -> Dict[str, Any]:
+    """The stored FORRT pages (title, link) and the glossary entries per language."""
+    metas = documents((node.node_id, node) for node in content.nodes) if content else []
+    languages = Counter(m.get("language") or NOT_RECORDED for m in metas if m.get("material_type") == GLOSSARY_TYPE)
+    return {
+        "links": sorted({(m.get("title", ""), web_link(m.get("link_to_resource", "")))
+                         for m in metas if m.get("material_type") == "FORRT page"}, key=lambda x: x[1]),
+        "languages": languages.most_common(),
+        "own": sum(m.get("material_type") == "FORRT document" for m in metas),
+        "sites": [(web_link(site.split(" ")[0]), site, n) for site, n in content.info.get("sites", {}).items()]
+                 if content else []}
+
+
+PAGE_KINDS = {  # page_kind of scripts/build_forrt_pages.py
+    "org_info": "About FORRT", "get_involved": "How to take part", "team_or_project": "A team or project",
+    "event_or_news": "An event, news item or newsletter", "teaching_material": "Teaching material",
+    "listing": "A list or overview page", "tool": "A tool or web app", "curated_resource": "A curated resource",
+    "other": "Anything else",
+}
 
 
 def vector_spaces(config: Dict[str, Any], rag=None) -> List[Dict[str, Any]]:
@@ -215,8 +333,8 @@ def vector_spaces(config: Dict[str, Any], rag=None) -> List[Dict[str, Any]]:
         "stores": "Text chunks of the documents and one vector per chunk (FAISS)",
         "model": config.get("EMBEDDING_MODEL"), "chunk_size": manifest.get("chunk_size") or NOT_RECORDED,
         "documents": known("documents", "document_count"), "chunks": known("chunks", "vector_count"),
-        "dimension": known("dimension", "dimension"), "types": contents.get("types", []),
-        "languages": contents.get("languages", []), **files_info(store)}
+        "dimension": known("dimension", "dimension"), "sources": contents.get("sources", []),
+        "labels": contents.get("labels", []), **files_info(store)}
 
     content_dir = Path(config.get("FORRT_CONTENT_STORE") or "")
     content = getattr(rag, "forrt_content", None)
@@ -224,14 +342,12 @@ def vector_spaces(config: Dict[str, Any], rag=None) -> List[Dict[str, Any]]:
         stored = read_manifest(content_dir) or {}
     except (OSError, ValueError):
         stored = {}
-    counted = count((node.node_id, node) for node in content.nodes) if content else {}
     forrt = {
         "name": "FORRT content", "file": shown_path(str(content_dir)), "in_use": content is not None,
         "stores": "Text chunks and vectors of downloaded forrt.org pages, the glossary and own Markdown files",
         "model": config.get("EMBEDDING_MODEL"), "documents": stored.get("document_count", NOT_RECORDED),
         "chunks": stored.get("vector_count", NOT_RECORDED), "dimension": stored.get("dimension", NOT_RECORDED),
-        "chunk_size": stored.get("chunk_size") or NOT_RECORDED, "types": counted.get("types", []),
-        "languages": counted.get("languages", []), "sites": list(content.info.get("sites", {}).items()) if content else [],
+        "chunk_size": stored.get("chunk_size") or NOT_RECORDED, **content_tables(content),
         **files_info(content_dir)}
 
     pages_dir = Path(config.get("FORRT_PAGES_DIR") or "")
@@ -243,13 +359,15 @@ def vector_spaces(config: Dict[str, Any], rag=None) -> List[Dict[str, Any]]:
         "name": "FORRT web pages", "file": shown_path(str(pages_dir)), "in_use": bool(config.get("FORRT_PAGES")),
         "stores": "One description and vector per forrt.org page, not the page text",
         "model": config.get("EMBEDDING_MODEL"), "documents": len(records) or NOT_RECORDED,
-        "types": Counter(r.get("page_kind") or r.get("section") or NOT_RECORDED for r in records).most_common(8),
+        "kinds": [(kind, PAGE_KINDS.get(kind, ""), n) for kind, n in
+                  Counter(r.get("page_kind") or NOT_RECORDED for r in records).most_common()],
+        "links": sorted(((r.get("title", ""), web_link(r.get("url", ""))) for r in records), key=lambda x: x[1]),
         **files_info(pages_dir)}
 
     cache = {
         "name": "Answer cache", "file": "Redis", "in_use": bool(config.get("ANSWER_CACHE_TTL")),
         "stores": "Vectors of answered questions and their answers", "model": config.get("EMBEDDING_MODEL"),
-        "size": NOT_RECORDED, "generated": "while running", "types": []}
+        "size": NOT_RECORDED, "generated": "while running"}
     return [paper, forrt, pages, cache]
 
 
