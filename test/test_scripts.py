@@ -534,3 +534,11 @@ def test_forrt_content_of_another_vector_size_is_left_out():
     assert content.merge_into(index) is False and added == []
     index.vector_store._faiss_index = faiss.IndexFlatL2(4)
     assert content.merge_into(index) is True and added == ["node"]
+
+
+def test_forrt_texts_are_quoted_whatever_their_licence():
+    from just_os.references import metadata_passage_allowed
+
+    assert metadata_passage_allowed({"material_type": "FORRT page", "conditions_of_use": ""})
+    assert metadata_passage_allowed({"material_type": "FORRT Glossary", "conditions_of_use": "CC BY-NC-SA 4.0"})
+    assert not metadata_passage_allowed({"material_type": "Reading", "conditions_of_use": "CC BY-NC"})

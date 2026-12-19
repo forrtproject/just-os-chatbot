@@ -26,7 +26,7 @@ from just_os.forrt_pages import extract, refresh_target  # noqa: E402
 
 PAGES_LIST = Path("config/forrt_content_pages.txt")
 MARKDOWN = Path("data/markdown/forrt_content")
-# Licence of the pages; an empty one means the bot shows title and link but quotes no passage
+# Licence recorded with each page; FORRT's own pages are quoted whatever it says (references.FORRT_TEXTS)
 LICENCES = {"/open-research-course/": "CC BY 4.0", "/replication-handbook/": "", "/": "CC BY-NC-SA 4.0"}
 DATA_URI = re.compile(r"data:[^\"')\s]{200,}")  # the course pages carry 26 MB of inline images and fonts
 LINK = re.compile(r"<a\b[^>]*\bhref=[\"']([^\"']+)[\"']", re.I)

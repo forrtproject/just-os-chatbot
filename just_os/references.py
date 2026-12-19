@@ -148,6 +148,10 @@ def licence_vetoes(text: Optional[str]) -> bool:
     return bool(RESTRICTED.search(words) or CLUSTER_PDF.search(words))
 
 
+# material types of the FORRT content index that are FORRT's own text (scripts/build_forrt_content.py)
+FORRT_TEXTS = ("FORRT page", GLOSSARY_TYPE)
+
+
 def passage_allowed(conditions_of_use: Union[str, Dict, None]) -> bool:
     """True for CC BY (and SA), CC0 and public domain; False for NC/ND, negated, closed or unknown licences and the
     FORRT cluster PDF label. A metadata dict is checked with metadata_passage_allowed."""
@@ -163,6 +167,8 @@ def metadata_passage_allowed(meta: Dict) -> bool:
     copy, not of the cluster PDF in the index. So a cluster PDF shows no passage until its conditions_of_use is set
     to a licence checked for that copy."""
     meta = plain_metadata(meta or {})
+    if meta.get("material_type") in FORRT_TEXTS:  # FORRT's own texts: the bot is a FORRT project (19 Dec 2026)
+        return True
     if str(meta.get("oa_status") or "").strip().lower() == "closed":
         return False
     if any(licence_vetoes(meta.get(key)) for key in ("licence", "conditions_of_use")):
