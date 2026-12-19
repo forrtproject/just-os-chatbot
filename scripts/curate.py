@@ -14,7 +14,7 @@ RECOMMENDATIONS_FILE), or by default both FORRT sheets. Per resource:
      Semantic Scholar, Europe PMC, publisher page) -> GROBID -> Markdown, kept only when its title matches
   3. no DOI -> the web page's main text (scripts/fetch_web_resources.py)
 Then scripts/add_to_index.py adds the new Markdown to a copy of the index,
-data/indexes/<model>/vs_curated_<YYMMDD> (--in-place: VECTOR_STORE itself), and skips what the index has.
+data/indexes_other/<model>/vs_curated_<YYMMDD> (--in-place: VECTOR_STORE itself), and skips what the index has.
 Report: data/curation/<YYMMDD>/report.csv, one row per resource with its outcome; see docs/curators.md.
 """
 

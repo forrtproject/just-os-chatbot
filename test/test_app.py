@@ -750,7 +750,7 @@ def test_no_chat_id_reaches_the_feedback_turns(app):
 def test_settings_page_shows_the_running_values_and_no_secret(app):
     app.config.update(SEARCH_MODE="hybrid", CITATION_MODEL="example/answer-model", OPENROUTER_API_KEY="sk-or-SECRET-1",
                       UNIGPT_API_KEY="SECRET-2", BASE_URL="https://user:SECRET-3@llm.example/v1?token=SECRET-4",
-                      VECTOR_STORE="data/indexes/bge-m3/missing")
+                      VECTOR_STORE="data/indexes_other/bge-m3/missing")
     client = app.app.test_client()
     response = client.get("/settings")
     html = response.get_data(as_text=True)

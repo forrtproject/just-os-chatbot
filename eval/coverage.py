@@ -138,7 +138,7 @@ def svg_bars(counts: pd.Series) -> str:
 
 
 if __name__ == "__main__":
-    index_dir = sys.argv[1] if len(sys.argv) > 1 else "data/indexes/bge-m3/vs_latest_bge-m3"
+    index_dir = sys.argv[1] if len(sys.argv) > 1 else "data/indexes_other/bge-m3/vs_latest_bge-m3"
     rows = load_sheets()
     indexed = index_keys(index_dir)
     seen, oa = snapshot_dois()

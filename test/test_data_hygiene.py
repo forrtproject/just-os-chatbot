@@ -461,8 +461,8 @@ def test_share_bundle_leaves_out_env_by_default_and_has_the_default_index(tmp_pa
     parts, with_env = make_share_bundle.options(["make_share_bundle.py"], root=tmp_path)
     assert with_env is False
     paths = [p for p, _ in parts]
-    assert "data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16" in paths and "data/lists/resources/forrt_article_list.csv" in paths
-    assert "data/indexes/bge-m3/vs_latest_bge-m3" not in paths
+    assert {"data/indexes/open_science_papers", "data/indexes/forrt_content", "data/indexes/forrt_pages"} <= set(paths) and "data/lists/resources/forrt_article_list.csv" in paths
+    assert "data/indexes_other/bge-m3/vs_latest_bge-m3" not in paths
     assert make_share_bundle.options(["x", "--include-env"], root=tmp_path)[1] is True
     assert make_share_bundle.options(["x", "--include-env"], root=tmp_path / "no_env")[1] is False
     minimal, _ = make_share_bundle.options(["x", "--minimal"], root=tmp_path)

@@ -74,12 +74,14 @@ services:
     ports:
       - "${DOCKER_WEB_PORT_FORWARD:-127.0.0.1:8000}:${PORT:-8000}"
     volumes:
+      # Read-only for the app; ./run curate and ./run forrt-content set DATA_WRITE=rw
       # Only these data/ folders: data/private (admin files, logins) and data/zips are never mounted
-      - "./data/indexes:/app/data/indexes:ro"
+      - "./data/indexes:/app/data/indexes:${DATA_WRITE:-ro}"
+      - "./data/indexes_other:/app/data/indexes_other:${DATA_WRITE:-ro}"
       - "./data/lists:/app/data/lists:ro"
-      - "./data/pdfs:/app/data/pdfs:ro"
-      - "./data/markdown:/app/data/markdown:ro"
-      - "./data/cache:/app/data/cache:ro"
+      - "./data/pdfs:/app/data/pdfs:${DATA_WRITE:-ro}"
+      - "./data/markdown:/app/data/markdown:${DATA_WRITE:-ro}"
+      - "./data/cache:/app/data/cache:${DATA_WRITE:-ro}"
       - "./data/reviews:/app/data/reviews:ro"
       - "./data/answers:/app/data/answers:ro"
       # Writable: arena ratings are appended here (ARENA_RATINGS_FILE)

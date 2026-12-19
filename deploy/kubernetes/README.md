@@ -36,7 +36,9 @@ The web pods wait (startup probe on `/ready`) until step 4 has filled the two vo
 
 | Path in the volume | From this repository | Size |
 |---|---|---|
-| `indexes/bge-m3/vs_latest_bge-m3_glossary_fp16/` | `data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16/` (papers + FORRT glossary with float16 vectors, the default `VECTOR_STORE`; git-ignored) | 1.1 GB |
+| `indexes/open_science_papers/` | `data/indexes/open_science_papers/` (the papers, `VECTOR_STORE`; git-ignored) | 1.2 GB |
+| `indexes/forrt_content/` | `data/indexes/forrt_content/` (downloaded FORRT pages and glossary; git-ignored) | small |
+| `indexes/forrt_pages/` | `data/indexes/forrt_pages/` (page links; in Git) | 1 MB |
 | `lists/resources/pub_years.csv` | `data/lists/resources/pub_years.csv` | 36 KB |
 | `lists/resources/forrt_sheet1_261028.csv` | `data/lists/resources/forrt_sheet1_261028.csv` | small |
 | `lists/resources/forrt_article_list.csv` | `data/lists/resources/forrt_article_list.csv` (FORRT cluster of each resource, `CLUSTER_BOOST`; without it the search runs without the boost) | 4 MB |
@@ -47,7 +49,7 @@ Both claims are `ReadWriteMany`, so a helper pod can write them while the web po
 
 ```bash
 kubectl -n just-os run copy --image=busybox --restart=Never --overrides='{"spec":{"containers":[{"name":"copy","image":"busybox","command":["sleep","3600"],"volumeMounts":[{"name":"data","mountPath":"/data"},{"name":"models","mountPath":"/models"}]}],"volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"just-os-data"}},{"name":"models","persistentVolumeClaim":{"claimName":"just-os-models"}}]}}'
-kubectl -n just-os cp data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16 copy:/data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16
+kubectl -n just-os cp data/indexes copy:/data/indexes
 kubectl -n just-os cp data/lists/resources/pub_years.csv copy:/data/lists/resources/pub_years.csv
 kubectl -n just-os cp data/lists/resources/forrt_sheet1_261028.csv copy:/data/lists/resources/forrt_sheet1_261028.csv
 kubectl -n just-os cp data/lists/resources/forrt_article_list.csv copy:/data/lists/resources/forrt_article_list.csv
@@ -78,5 +80,5 @@ Probes: `startupProbe` and `readinessProbe` call `/ready` with a 5 s timeout (20
 
 - **Code:** build and push a new image tag, set it in the Deployment, `kubectl apply`. If an earlier version installed the optional 4-replica HPA, delete it first (`kubectl -n just-os delete hpa just-os-web --ignore-not-found`) so `kubectl apply` does not leave it active. The rolling update replaces one pod at a time without a third pod (`maxSurge: 0`, `maxUnavailable: 1`, `terminationGracePeriodSeconds: 30`): the terminating pod drains before the replacement pod finishes loading models (~60 s) and passes `/ready`, keeping active pods within uniGPT's 4-call limit.
 - **More pods:** only after uniGPT raises the 4 parallel requests per key, or with `MAX_CONCURRENT_LLM_CALLS: "1"` (up to 4 pods). Keep (replicas + `maxSurge`) × `MAX_CONCURRENT_LLM_CALLS` and an HPA's `maxReplicas` × `MAX_CONCURRENT_LLM_CALLS` within the limit; `test/test_deploy_config.py` checks both.
-- **Index** (glossary, new papers): copy the new `vs_latest_bge-m3_glossary_fp16` into the data volume as in step 4, then `kubectl rollout restart deployment/just-os-web`.
+- **Index** (glossary, new papers): copy the changed folder of `data/indexes/` into the data volume as in step 4, then `kubectl rollout restart deployment/just-os-web`.
 - **Model or settings:** edit the ConfigMap, apply, restart the Deployment.

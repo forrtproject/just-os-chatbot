@@ -18,14 +18,16 @@ OUT = ROOT / "share" / "just-os-team-bundle.zip"
 
 # (path, needed for) — the index is what the app loads (VECTOR_STORE)
 RUN = [
-    ("data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16", "the bot: default index, papers + FORRT glossary (VECTOR_STORE)"),
+    ("data/indexes/open_science_papers", "the bot: the papers (VECTOR_STORE)"),
+    ("data/indexes/forrt_content", "the bot: downloaded FORRT pages and glossary (FORRT_CONTENT_STORE)"),
+    ("data/indexes/forrt_pages", "the bot: forrt.org page links (FORRT_PAGES_DIR)"),
     ("data/lists/resources/forrt_article_list.csv", "the bot: FORRT cluster of each resource (CLUSTERS_FILE, cluster boost)"),
     ("data/lists/resources/pub_years.csv", "the bot: publication years in the references (PUB_YEARS_FILE)"),
     ("data/lists/resources/forrt_sheet1_261028.csv", "the bot: FORRT lookup mode (FORRT_SHEET_FILE)"),
 ]
 COMPARE = [
-    ("data/indexes/bge-small-en-v1.5/vs_261111_bge-small-en-v1.5_before_clusters", "embedding comparison: E1 index + chunk texts"),
-    ("data/indexes/bge-m3/vs_261111_bge-m3_before_clusters", "embedding comparison: E3 index"),
+    ("data/indexes_other/bge-small-en-v1.5/vs_261111_bge-small-en-v1.5_before_clusters", "embedding comparison: E1 index + chunk texts"),
+    ("data/indexes_other/bge-m3/vs_261111_bge-m3_before_clusters", "embedding comparison: E3 index"),
     ("data/cache/emb_cache", "embedding comparison: E2, E4, E5, E6 vectors"),
     ("data/lists/resources/forrt_sheet2_261028.csv", "coverage audit and cluster PDF matching"),
     ("data/lists/resources/forrt_db_250627.csv", "coverage audit: the sheet the index was built from"),
@@ -45,9 +47,9 @@ The paths inside the zip start at the repository root, so unzipping in the clone
 ```
 just-os-chatbot/                     <- unzip here (the folder with compose.yaml)
   data/
-    processed/vs_latest_bge-m3_glossary_fp16/   default__vector_store.json, docstore.json, index_store.json, graph_store.json
-    curation/forrt_article_list.csv
-    raw/pub_years.csv, raw/forrt_sheet1_261028.csv
+    indexes/open_science_papers/, indexes/forrt_content/, indexes/forrt_pages/
+    lists/resources/forrt_article_list.csv
+    lists/resources/pub_years.csv, lists/resources/forrt_sheet1_261028.csv
 ```
 
 Do not unzip into a subfolder (`just-os-chatbot/just-os-team-bundle/data/...` is not found).

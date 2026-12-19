@@ -1,4 +1,4 @@
-"""Download the vector index and unpack it into data/indexes/<embedding model>/.
+"""Download the vector index and unpack it into data/indexes_other/<embedding model>/.
 
     python scripts/get_index.py <direct-download-URL-of-the-zip>
     INDEX_URL=<url> python scripts/get_index.py

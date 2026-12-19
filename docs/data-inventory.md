@@ -141,9 +141,9 @@ This agrees with the [Meta Science Arena](https://metasciencearena.app/arenas/pd
 
 ## 6. Things to know
 
-- **Frozen copies.** `data/indexes/<model>/vs_261111_*_before_clusters/` are the indexes before any cluster paper. `eval/compare_embeddings.py` and `eval/make_retrieval_set.py` read them, so the E1–E6 results stay comparable.
+- **Frozen copies.** `data/indexes_other/<model>/vs_261111_*_before_clusters/` are the indexes before any cluster paper. `eval/compare_embeddings.py` and `eval/make_retrieval_set.py` read them, so the E1–E6 results stay comparable.
 - **Size.** The bge-m3 index is 1.3 GB on disk (was 679 MB); the web container loads all of it into memory.
-- **Shares.** `data/indexes/bge-m3/vs_latest_bge-m3.zip` still holds the 513-document index. `share/just-os-team-bundle.zip` is rebuilt with `python scripts/make_share_bundle.py`.
+- **Shares.** `data/indexes_other/bge-m3/vs_latest_bge-m3.zip` still holds the 513-document index. `share/just-os-team-bundle.zip` is rebuilt with `python scripts/make_share_bundle.py`.
 - **Publication years.** `data/lists/resources/pub_years.csv` has a year for 1,156 DOIs of the index; the rest show "n.d.".
 - **Licences.** The bot shows passages for CC BY (incl. SA), CC0 and public domain, when `conditions_of_use` says so; NC/ND, a negation ("Not open access"), "closed", reserved rights or copyright in `conditions_of_use` or `licence` deny it, as does closed access (`metadata_passage_allowed`). Cluster PDFs show no passage for now (their OpenAlex licence may be another copy's).
 - **Metadata defect.** 10 JUST-OS documents still store their metadata as one-item dicts (#24); the code unwraps them, and a full `scripts/embed.py` rebuild removes them.

@@ -8,7 +8,7 @@ OpenRouter (about 0.12 USD per 1M tokens). The bot embeds the chunk text only (t
 "{content}"), so the text is all that is sent.
 
     python -m scripts.build_voyage_index
-Output: data/indexes/voyage-4-large/vs_latest_voyage-4-large/ and vector_data/forrt_pages_voyage-4-large/
+Output: data/indexes_other/voyage-4-large/vs_latest_voyage-4-large/ and vector_data/forrt_pages_voyage-4-large/
 """
 
 import json
@@ -24,10 +24,10 @@ from just_os.voyage import Voyage
 from scripts.build_forrt_pages import embed_text
 
 MODEL = "mongodb/voyage-4-large"
-SRC, DST = Path("data/indexes/bge-m3/vs_latest_bge-m3_glossary"), Path("data/indexes/voyage-4-large/vs_latest_voyage-4-large")
-CACHE_INDEX = Path("data/indexes/bge-small-en-v1.5/vs_261111_bge-small-en-v1.5_before_clusters")  # the emb_cache chunk order
+SRC, DST = Path("data/indexes_other/bge-m3/vs_latest_bge-m3_glossary"), Path("data/indexes_other/voyage-4-large/vs_latest_voyage-4-large")
+CACHE_INDEX = Path("data/indexes_other/bge-small-en-v1.5/vs_261111_bge-small-en-v1.5_before_clusters")  # the emb_cache chunk order
 CACHE = Path("data/cache/emb_cache/mongodb__voyage-4-large.npy")
-PAGES_SRC, PAGES_DST = Path("vector_data/forrt_pages"), Path("vector_data/forrt_pages_voyage-4-large")
+PAGES_SRC, PAGES_DST = Path("data/indexes/forrt_pages"), Path("vector_data/forrt_pages_voyage-4-large")
 
 
 def docstore_texts(folder: Path) -> dict:

@@ -482,3 +482,55 @@ def test_a_full_text_can_join_its_abstract_card():
         "b": node(doi="10.1234/carded", material_type="FORRT abstract card: Reading")}))
     keys = add_to_index.indexed_keys(index)
     assert any("paper" in k for k in keys) and not any("carded" in k for k in keys)
+
+
+def test_open_science_build_leaves_out_the_glossary_and_renumbers_the_vectors():
+    from scripts import build_open_science
+
+    def node(kind, doc):
+        return {"__data__": {"metadata": {"material_type": kind}, "relationships": {"1": {"node_id": doc}}}}
+
+    docstore = {"docstore/data": {"a": node("Paper", "d1"), "g": node("FORRT Glossary", "d2"), "b": node("Paper", "d3")},
+                "docstore/metadata": {"a": 1, "g": 1, "b": 1, "d1": 1, "d2": 1, "d3": 1},
+                "docstore/ref_doc_info": {"d1": {"node_ids": ["a"]}, "d2": {"node_ids": ["g"]}, "d3": {"node_ids": ["b"]}}}
+    store = {"index_store/data": {"i": {"__data__": json.dumps({"nodes_dict": {"0": "a", "1": "g", "2": "b"}})}}}
+    docstore, store, kept = build_open_science.without_glossary(docstore, store)
+    assert kept == [0, 2]
+    assert json.loads(store["index_store/data"]["i"]["__data__"])["nodes_dict"] == {"0": "a", "1": "b"}
+    assert set(docstore["docstore/data"]) == {"a", "b"} and set(docstore["docstore/metadata"]) == {"a", "b", "d1", "d3"}
+    assert set(docstore["docstore/ref_doc_info"]) == {"d1", "d3"}
+
+
+def test_forrt_content_crawls_sub_pages_once_and_search_keeps_to_the_floor(tmp_path):
+    from scripts import build_forrt_content as build
+
+    root = "https://forrt.org/book/"
+    html = ('<a href="./index.html">home</a><a href="ch1.html#a">1</a><a href="book.pdf">pdf</a>'
+            '<a href="https://forrt.org/other/">out</a>')
+    assert build.sub_pages(html, root, root) == [root, root + "ch1.html"]
+    pages = tmp_path / "pages.txt"
+    pages.write_text("# c\nhttps://forrt.org/book/*\nhttps://forrt.org/coc/\n", encoding="utf-8")
+    assert build.read_list(pages) == [(root, True), ("https://forrt.org/coc/", False)]
+    assert build.licence(root + "ch1.html") == "CC BY-NC-SA 4.0"
+    assert build.licence("https://forrt.org/replication-handbook/planning.html") == ""
+
+
+def test_forrt_content_is_skipped_when_it_is_missing(tmp_path):
+    from just_os import forrt_content
+
+    assert forrt_content.load({"FORRT_CONTENT_STORE": str(tmp_path / "none")}, None) is None
+    assert forrt_content.load({"FORRT_CONTENT_STORE": ""}, None) is None
+
+
+def test_forrt_content_of_another_vector_size_is_left_out():
+    from types import SimpleNamespace
+
+    from just_os.forrt_content import ForrtContent
+
+    content = ForrtContent.__new__(ForrtContent)
+    content.faiss, content.nodes = faiss.IndexFlatL2(4), ["node"]
+    added = []
+    index = SimpleNamespace(vector_store=SimpleNamespace(_faiss_index=faiss.IndexFlatL2(8)), insert_nodes=added.extend)
+    assert content.merge_into(index) is False and added == []
+    index.vector_store._faiss_index = faiss.IndexFlatL2(4)
+    assert content.merge_into(index) is True and added == ["node"]

@@ -54,7 +54,7 @@ The LLM provider is any OpenAI-compatible API, by default [OpenRouter](https://o
 |---|---|
 | `CITATION_MODEL` | writes the answer (default `meta-llama/llama-3.1-8b-instruct`); the chat page can pick another model per question |
 | `GENERAL_MODEL` | rewrites follow-up questions into stand-alone ones, and is the topic check's fallback (default `google/gemma-4-31b-it` since 25 Nov 2026; Llama 3.1 8B copied the previous answer into rewrites) |
-| `EMBEDDING_MODEL` + `VECTOR_STORE` | search; the two must match (default `BAAI/bge-m3` and `data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16`: the papers plus the FORRT glossary) |
+| `EMBEDDING_MODEL` + `VECTOR_STORE` | search; the two must match (default `BAAI/bge-m3` and `data/indexes/open_science_papers`; the FORRT content in `FORRT_CONTENT_STORE` is searched with it, see [data/README.md](data/README.md)) |
 | `ARENA_MODELS` | models offered on `/arena` and in the chat's model list, comma separated (default: the 9 OpenRouter candidates + `openscholar-8b`); with `AUTO_DEFAULTS` replaced by the eval's top 10 |
 | `OPENSCHOLAR_TIMEOUT` | seconds for one OpenScholar answer (default 600, no retry): the self-hosted CPU server needs minutes for the chatbot's long prompt |
 | `LLM_TIMEOUT` | seconds before an LLM call gives up (default 120); a slow model then shows an error instead of holding up the answer |

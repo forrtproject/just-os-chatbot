@@ -1,6 +1,6 @@
 """Does another chunk size find the right papers more often? Retrieval only, no answer model (#36).
 
-    python eval/compare_chunking.py data/indexes/bge-m3/vs_latest_bge-m3_glossary data/indexes/bge-m3/vs_chunk512_<date> [--k 7]
+    python eval/compare_chunking.py data/indexes_other/bge-m3/vs_latest_bge-m3_glossary data/indexes_other/bge-m3/vs_chunk512_<date> [--k 7]
 
 Per index, as the bot picks its sources (SEARCH_MODE=vector, RERANK=false): the nearest chunks, reference-list
 chunks left out (SKIP_REFERENCE_CHUNKS), at most MAX_CHUNKS_PER_DOC per paper, the first k. Two question sets:
@@ -43,7 +43,20 @@ def question_sets():
     return {"main": main, "retrieval": retrieval}
 
 
-def load_chunks(index_dir):
+def load_chunks(index_dirs):
+    """One FAISS index and its chunks; "a+b" searches the folders together, as the app does with two vector spaces."""
+    import faiss
+    parts = [_load(d) for d in str(index_dirs).split("+")]
+    if len(parts) == 1:
+        return parts[0]
+    merged = faiss.IndexFlatL2(parts[0][0].d)
+    for index, _ in parts:
+        for start in range(0, index.ntotal, 20000):
+            merged.add(index.reconstruct_n(start, min(20000, index.ntotal - start)))
+    return merged, [chunk for _, chunks in parts for chunk in chunks]
+
+
+def _load(index_dir):
     """FAISS index and per FAISS row (doi, title key, document id, text)."""
     import faiss
     store = json.load(open(Path(index_dir) / "index_store.json", encoding="utf-8"))["index_store/data"]
@@ -103,10 +116,10 @@ def main():
             for k in ks:
                 scores = [score(pick(order, chunks, k, per_doc), chunks, targets, 0 if name == "main" else 1)
                           for order, (_, _, targets) in zip(found, qs)]
-                rows += [{"index": Path(index_dir).name, "set": name, "k": k, "id": qid, "hit": h, "rr": round(rr, 3),
+                rows += [{"index": "+".join(Path(d).name for d in index_dir.split("+")), "set": name, "k": k, "id": qid, "hit": h, "rr": round(rr, 3),
                           "chars": c} for (qid, _, _), (h, rr, c) in zip(qs, scores)]
                 hit, rr, chars = (float(np.mean([s[j] for s in scores])) for j in range(3))
-                table.append(f"| {Path(index_dir).name} | {len(chunks):,} | {name} | {len(qs)} | {k} | {hit:.3f} | "
+                table.append(f"| {'+'.join(Path(d).name for d in index_dir.split('+'))} | {len(chunks):,} | {name} | {len(qs)} | {k} | {hit:.3f} | "
                              f"{rr:.3f} | {chars:,.0f} |")
         del faiss_index, chunks
     with open(out, "w", newline="", encoding="utf-8") as f:

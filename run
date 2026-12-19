@@ -171,10 +171,16 @@ yarn:build:css() {
   tailwindcss -i css/app.css -o ../public/css/app.css "${args[@]}"
 }
 
+forrt-content() {
+  # Download the FORRT pages again and rebuild the FORRT content index if a text changed (docs/data.md)
+  mkdir -p data/indexes data/markdown/forrt_content/own
+  DATA_WRITE=rw MSYS_NO_PATHCONV=1 DC="run" _dc --rm -T     -e OMP_NUM_THREADS="${CONTENT_THREADS:-8}"     web python -m scripts.build_forrt_content "${@}"
+}
+
 curate() {
   # Add new FORRT resources to (a copy of) the index; see docs/curators.md (#25)
   mkdir -p data/curation data/indexes data/pdfs data/markdown data/cache
-  MSYS_NO_PATHCONV=1 DC="run" _dc --rm -T     -v ./data/curation:/app/data/curation:rw     -v ./data/indexes:/app/data/indexes:rw     -v ./data/pdfs:/app/data/pdfs:rw     -v ./data/markdown:/app/data/markdown:rw     -v ./data/cache:/app/data/cache:rw     -e GROBID_URL="${GROBID_URL:-http://host.docker.internal:8070}"     -e OMP_NUM_THREADS="${CURATE_THREADS:-8}"     web python -m scripts.curate "${@}"
+  DATA_WRITE=rw MSYS_NO_PATHCONV=1 DC="run" _dc --rm -T     -e GROBID_URL="${GROBID_URL:-http://host.docker.internal:8070}"     -e OMP_NUM_THREADS="${CURATE_THREADS:-8}"     web python -m scripts.curate "${@}"
 }
 
 clean() {

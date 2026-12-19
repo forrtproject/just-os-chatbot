@@ -17,7 +17,7 @@
 Counts are rows (a few rows point to the same paper, so a count can be higher than the number of files). The index was **not** built from these live sheets directly: it was built from the June 2025 JUST-OS copy of FORRT Database 2.0 (`data/lists/resources/forrt_db_250627.csv`, with the "JUST-OS internal identifier") plus 44 papers that `add_new_resources.py` added by DOI. The PDFs for `clusters_panos` are in `data/pdfs/forrt_clusters/`; 133 of them were added to the index on 11 Nov 2026 (issue #17, see "FORRT Clusters pdfs" below).
 
 
-The default index `data/indexes/bge-m3/vs_latest_bge-m3/` has **1,354 documents → 146,899 chunks** (chunk size 350 tokens, 12 Nov 2026): 706 JUST-OS documents (79,860 chunks; 163 of them are not open access and show only title + link) plus 648 FORRT cluster papers (67,039 chunks). The index `vs_latest_bge-small-en-v1.5` has the same chunks. Earlier states are kept: `vs_261111_*_before_clusters` (the 513 open-access JUST-OS documents; bge-small first built 26 Aug 2025, bge-m3 made from it by `scripts/reembed.py`) and `vs_261111_*_646_documents` (11 Nov, with the first 133 cluster papers). All counts and reasons: [data-inventory.md](data-inventory.md).
+The default index `data/indexes_other/bge-m3/vs_latest_bge-m3/` has **1,354 documents → 146,899 chunks** (chunk size 350 tokens, 12 Nov 2026): 706 JUST-OS documents (79,860 chunks; 163 of them are not open access and show only title + link) plus 648 FORRT cluster papers (67,039 chunks). The index `vs_latest_bge-small-en-v1.5` has the same chunks. Earlier states are kept: `vs_261111_*_before_clusters` (the 513 open-access JUST-OS documents; bge-small first built 26 Aug 2025, bge-m3 made from it by `scripts/reembed.py`) and `vs_261111_*_646_documents` (11 Nov, with the first 133 cluster papers). All counts and reasons: [data-inventory.md](data-inventory.md).
 
 The list of the 513 documents of the first build is in [indexed_documents.csv](indexed_documents.csv) (`just_os_id, title, doi, pdf_path, chunks, licence`). It was made by matching the index metadata (title, then DOI) to `data/lists/resources/forrt_db_250627.csv`:
 
@@ -48,17 +48,20 @@ Licence (field `conditions_of_use`, free text from the form; "Not open access (U
 
 ## 2. Indexes and vector files
 
+Since 19 Dec 2026 the bot uses three vector spaces in `data/indexes/`: `open_science_papers/` (papers; the earlier index plus Lukas's 209 documents, without the glossary: 2,841 documents, 183,490 chunks), `forrt_content/` (downloaded FORRT pages, glossary, own Markdown; `./run forrt-content`) and `forrt_pages/` (links only). The papers and FORRT content are searched together. The folders in the table below are in `data/indexes_other/`; see [data/README.md](../data/README.md).
+
+
 Indexes are grouped by embedding model. Old rollback copies, chunk-size experiments (`vs_chunk*`, their results stay on `/eval`), `storage_m3` and the index backups are no longer in `data/`: since 19 Dec 2026 they are in `data_old/processed/` (git-ignored) until deleted.
 
 | Path | What | Size | Status |
 |---|---|---|---|
-| `data/indexes/bge-m3/vs_latest_bge-m3_glossary/` | The default index from 25 Nov to 16 Dec 2026 and the source of the float16 copy below: `vs_latest_bge-m3` plus the 1,298 FORRT glossary entries (`scripts/build_glossary.py` + `add_to_index`; `docs/evaluation.md` 3.23); since 26 Nov also the 141 full texts of `data/curation/261125/`, 818 abstract cards and 318 FORRT web pages (`data/curation/261126/`, #18), and 1 full text from the 26 Nov retry (`data/curation/261126_need_pdf_retry/`; 166,449 chunks). Backups of its docstore: `docstore.json.bak-<YYMMDD>` (`scripts/fix_index_titles.py`) | 1.4 GB | float32 original: rollback, and where `scripts/float16_index.py` reads from |
-| `data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16/` | **Default index since 16 Dec 2026** (`VECTOR_STORE`): `vs_latest_bge-m3_glossary` with its vectors as float16 (`scripts/float16_index.py`, 14 Dec 2026, #82): the same 166,449 chunks and docstore; vectors 341 MB instead of 682 MB; same top-10 for 500 of 500 sample queries (`docs/evaluation.md` 3.40) | 1.1 GB | Used by the app |
-| `data/indexes/bge-m3/vs_curated_261201/` | The default index plus 209 documents from Lukas's 270 hand-downloaded files of 1 Dec 2026 (`./run curate --local`, `data/curation/261201_lukas/`; 185,273 chunks). Of his 270 files: 224 converted, 31 wrong document, 13 not converted, 2 DOCX/PPTX; the 46 are listed in `for_lukas_to_check.csv` | 3.7 GB (with 3 copied `docstore.json.bak-*`) | Not used yet: set `VECTOR_STORE` after the eval |
-| `data/indexes/bge-m3/vs_latest_bge-m3/` | The paper index (FAISS, 1024 dims), 1,354 documents; the glossary copy is built from it | 1.3 GB | Used by the app (`VECTOR_STORE`) |
-| `data/indexes/bge-small-en-v1.5/vs_latest_bge-small-en-v1.5/` | Old production model (FAISS, 384 dims), 1,354 documents | 897 MB | English-only option for the app |
-| `data/indexes/bge-m3/vs_261111_bge-m3_before_clusters/` | bge-m3 index before the cluster papers (513 documents, 59,473 chunks) | 531 MB | E3 in `compare_embeddings.py`; before/after comparisons |
-| `data/indexes/bge-small-en-v1.5/vs_261111_bge-small-en-v1.5_before_clusters/` | bge-small index before the cluster papers | 387 MB | E1 + chunk texts for `compare_embeddings.py` and `make_retrieval_set.py` (the `emb_cache` rows are these chunks) |
+| `data/indexes_other/bge-m3/vs_latest_bge-m3_glossary/` | The default index from 25 Nov to 16 Dec 2026 and the source of the float16 copy below: `vs_latest_bge-m3` plus the 1,298 FORRT glossary entries (`scripts/build_glossary.py` + `add_to_index`; `docs/evaluation.md` 3.23); since 26 Nov also the 141 full texts of `data/curation/261125/`, 818 abstract cards and 318 FORRT web pages (`data/curation/261126/`, #18), and 1 full text from the 26 Nov retry (`data/curation/261126_need_pdf_retry/`; 166,449 chunks). Backups of its docstore: `docstore.json.bak-<YYMMDD>` (`scripts/fix_index_titles.py`) | 1.4 GB | float32 original: rollback, and where `scripts/float16_index.py` reads from |
+| `data/indexes_other/bge-m3/vs_latest_bge-m3_glossary_fp16/` | Default index 16 to 19 Dec 2026, now the fallback: `vs_latest_bge-m3_glossary` with its vectors as float16 (`scripts/float16_index.py`, 14 Dec 2026, #82): the same 166,449 chunks and docstore; vectors 341 MB instead of 682 MB; same top-10 for 500 of 500 sample queries (`docs/evaluation.md` 3.40) | 1.1 GB | Used by the app |
+| `data/indexes_other/bge-m3/vs_curated_261201/` | The default index plus 209 documents from Lukas's 270 hand-downloaded files of 1 Dec 2026 (`./run curate --local`, `data/curation/261201_lukas/`; 185,273 chunks). Of his 270 files: 224 converted, 31 wrong document, 13 not converted, 2 DOCX/PPTX; the 46 are listed in `for_lukas_to_check.csv` | 3.7 GB (with 3 copied `docstore.json.bak-*`) | Not used yet: set `VECTOR_STORE` after the eval |
+| `data/indexes_other/bge-m3/vs_latest_bge-m3/` | The paper index (FAISS, 1024 dims), 1,354 documents; the glossary copy is built from it | 1.3 GB | Used by the app (`VECTOR_STORE`) |
+| `data/indexes_other/bge-small-en-v1.5/vs_latest_bge-small-en-v1.5/` | Old production model (FAISS, 384 dims), 1,354 documents | 897 MB | English-only option for the app |
+| `data/indexes_other/bge-m3/vs_261111_bge-m3_before_clusters/` | bge-m3 index before the cluster papers (513 documents, 59,473 chunks) | 531 MB | E3 in `compare_embeddings.py`; before/after comparisons |
+| `data/indexes_other/bge-small-en-v1.5/vs_261111_bge-small-en-v1.5_before_clusters/` | bge-small index before the cluster papers | 387 MB | E1 + chunk texts for `compare_embeddings.py` and `make_retrieval_set.py` (the `emb_cache` rows are these chunks) |
 | `data/markdown/forrt_clusters/` | Markdown of the 753 cluster papers (GROBID; 20 by pymupdf4llm), `metadata.csv` (with `oa_status`, `licence`, `source_file`), `rejected.csv` | 49 MB | Input of `add_to_index.py` (#17) |
 | `data/lists/resources/forrt_article_list.xlsx` / `.csv` | Every resource of the FORRT lists in `data/lists/resources/forrt_clusters` (+ `List/`), once each (3,104), with where it is listed (list and row), DOI, cluster / sub-cluster, open access (Unpaywall), in the index and how (full text, web page, abstract card), the last download outcome, PDF on disk; 7 sheets (all, with / without DOI, books, websites, in the index but in no list, need a PDF). Made by `python -m scripts.forrt_article_list` (rebuilt 26 Nov 2026); shown on the dev app's `/articles` page | ~4 MB | Curation, task 5 of the deployment checklist |
 | `data/markdown/abstract_cards/` | 908 abstract cards (FORRT resources without full text: 525 web resources, 314 articles, 69 books) and `metadata.csv`; made by `scripts/build_abstract_cards.py` (25 Nov 2026) | ~3 MB | Input of `add_to_index` |
@@ -71,7 +74,7 @@ Indexes are grouped by embedding model. Old rollback copies, chunk-size experime
 To switch the app to the old index, set both lines in `.env` and restart (they must match):
 ```
 EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
-VECTOR_STORE=data/indexes/bge-small-en-v1.5/vs_latest_bge-small-en-v1.5
+VECTOR_STORE=data/indexes_other/bge-small-en-v1.5/vs_latest_bge-small-en-v1.5
 ```
 
 ### FORRT page index (`FORRT_PAGES`)
@@ -156,7 +159,7 @@ Older facts (June 2025 snapshot):
 |---|---|---|---|
 | 1 | `uv run python -m scripts.bootstrap_local_database` | `data/lists/resources/forrt_db_250627.csv` + PDFs in `data/pdfs/by-justos-id/NNNN.pdf` | OA PDFs in `data/pdfs/by-doi/<doi_hash>.pdf` + `data/lists/resources/just-os_db.csv` |
 | 2 | `./scripts/marker.sh` | `data/pdfs/by-doi/` | Markdown in `data/markdown/justos_marker/` (GPU recommended) |
-| 3 | `uv run python -m scripts.embed` | Markdown + metadata CSV | `data/indexes/<model>/vs_latest_<model>/` |
+| 3 | `uv run python -m scripts.embed` | Markdown + metadata CSV | `data/indexes_other/<model>/vs_latest_<model>/` |
 | (alt) | `uv run python -m scripts.reembed <index-dir> <model>` | An existing index | Same chunks, new embedding model |
 
 **How the index of 12 Nov 2026 was made** (from the frozen 513-document index; run each `add_to_index` once per embedding model, on a GPU if you have one):
@@ -166,7 +169,7 @@ Older facts (June 2025 snapshot):
 | 1 | `python -m scripts.justos_markdown_metadata` | `forrt_db_250627.csv`, `just-os_db_latest.csv`, `data/markdown/justos/` | `data/lists/resources/justos_markdown_metadata.csv` |
 | 2 | `python -m scripts.match_cluster_pdfs` | Cluster PDF names + the newest sheets | `data/lists/resources/cluster_pdf_metadata.csv` |
 | 3 | `docker run -d --name grobid -p 8070:8070 -m 6g grobid/grobid:0.8.2-crf`, then `python -m scripts.convert_cluster_pdfs` (host: `pip install pymupdf4llm requests`) | The cluster PDFs | `data/markdown/forrt_clusters/` (about 30 minutes; a second run uses the cache) |
-| 4 | `python -m scripts.add_to_index "data/markdown/justos" data/lists/resources/justos_markdown_metadata.csv --index data/indexes/bge-m3/vs_261111_bge-m3_before_clusters --output data/indexes/bge-m3/vs_latest_bge-m3` | Steps 1 | 193 documents added |
+| 4 | `python -m scripts.add_to_index "data/markdown/justos" data/lists/resources/justos_markdown_metadata.csv --index data/indexes_other/bge-m3/vs_261111_bge-m3_before_clusters --output data/indexes_other/bge-m3/vs_latest_bge-m3` | Steps 1 | 193 documents added |
 | 5 | `python -m scripts.add_to_index data/markdown/forrt_clusters data/markdown/forrt_clusters/metadata.csv` | Step 3 | 648 documents added (16 minutes for bge-m3 on an 8 GB GPU) |
 | 6 | `python -m scripts.get_pub_years` | The new index | `data/lists/resources/pub_years.csv` |
 
@@ -176,12 +179,12 @@ Limits: step 1 does not download PDFs and reads the June 2025 snapshot; step 3 r
 
 ## 6. What to share with a teammate (not in Git)
 
-`python scripts/make_share_bundle.py` puts all of it in one file: `share/just-os-team-bundle.zip` (the `share/` folder is git- and docker-ignored). It holds the default index `vs_latest_bge-m3_glossary_fp16`, `forrt_article_list.csv` (cluster boost), `pub_years.csv` and the FORRT sheet 1 (all read by the bot), the bge-small index, `emb_cache/`, FORRT sheet 2, `forrt_db_250627.csv`, `questions_and_text.csv` and `cluster_pdf_metadata.csv`, plus `TEAM_SETUP.md` (where each file goes, branch `dev`, how to run). `--minimal` keeps only what the bot reads; your `.env` and its keys go in only with `--include-env`. The embedding/re-ranker model weights are not in it: Docker downloads them one time (README step 5).
+`python scripts/make_share_bundle.py` puts all of it in one file: `share/just-os-team-bundle.zip` (the `share/` folder is git- and docker-ignored). It holds the three vector spaces in `data/indexes/`, `forrt_article_list.csv` (cluster boost), `pub_years.csv` and the FORRT sheet 1 (all read by the bot), the bge-small index, `emb_cache/`, FORRT sheet 2, `forrt_db_250627.csv`, `questions_and_text.csv` and `cluster_pdf_metadata.csv`, plus `TEAM_SETUP.md` (where each file goes, branch `dev`, how to run). `--minimal` keeps only what the bot reads; your `.env` and its keys go in only with `--include-env`. The embedding/re-ranker model weights are not in it: Docker downloads them one time (README step 5).
 
 
 | Need | Item | How |
 |---|---|---|
 | Run the bot | `.env` values: own `OPENROUTER_API_KEY`; `OPENSCHOLAR_API_KEY` only if they use OpenScholar | One-to-one, never in chat or issues |
-| Run the bot | `data/indexes/bge-m3/vs_latest_bge-m3.zip` (173 MB) | Upload (SURFdrive / HF dataset), then `python scripts/get_index.py <url>` |
+| Run the bot | `data/indexes_other/bge-m3/vs_latest_bge-m3.zip` (173 MB) | Upload (SURFdrive / HF dataset), then `python scripts/get_index.py <url>` |
 | Embedding comparison | `emb_cache/` (959 MB) + `vs_latest_bge-small-en-v1.5/` (406 MB) | Same |
 | Coverage / ingestion | `data/markdown/justos/`, `data/pdfs/justos_content/`, cluster PDFs + xlsx, `just-os_db_latest.csv`, `credentials.json` (Drive upload) | Shared drive; **never** the private admin files |

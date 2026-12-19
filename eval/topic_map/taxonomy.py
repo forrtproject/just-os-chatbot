@@ -50,7 +50,7 @@ def main():
     ap.add_argument("--work", type=Path, default=WORK / "latest")
     ap.add_argument("--pdfs", type=Path, default=Path("data/pdfs/forrt_clusters"))
     ap.add_argument("--questions", default="main", help="sets of the question bank or .jsonl files")
-    ap.add_argument("--pages", type=Path, default=Path("vector_data/forrt_pages/vectors.npy"))
+    ap.add_argument("--pages", type=Path, default=Path("data/indexes/forrt_pages/vectors.npy"))
     args = ap.parse_args()
 
     X = np.load(args.work / "vectors.npy")

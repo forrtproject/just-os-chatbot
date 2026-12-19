@@ -9,20 +9,21 @@ For the people who keep JUST-OS running on the University of Münster servers. S
 3. Set the new tag in `deploy/kubernetes/just-os.yaml` and `kubectl -n just-os apply -f deploy/kubernetes/just-os.yaml`. The rolling update keeps one pod serving.
 4. Check: `kubectl -n just-os get pods` (all ready), `curl https://<host>/up` (`ok`) and `curl https://<host>/ready` (`"status": "ready"`), one question on the forrt.org widget that cites papers, and `https://<host>/eval` gives 404.
 
-## Update the index (new papers, glossary, abstract cards)
+## Update the index (new papers, abstract cards, FORRT content)
 
-The live index is `data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16`: the papers, the FORRT glossary and the abstract cards. Build on a copy, never on the live folder:
+**FORRT pages and glossary:** `./run forrt-content`, then restart the web container. It rebuilds only when a text changed. Run it weekly once a server is up.
 
-1. `cp -r data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16 data/indexes/bge-m3/vs_<YYMMDD>` (keep the old one: it is the rollback).
+**Papers:** the live index is `data/indexes/open_science_papers`. Build on a copy, never on the live folder:
+
+1. `cp -r data/indexes/open_science_papers data/indexes_other/bge-m3/vs_<YYMMDD>` (keep the old one: it is the rollback).
 2. Add what is new, in this order (full text first, so it wins over a card):
-   - full texts: `./run curate --csv rows.csv --no-index`, then `python -m scripts.add_to_index data/curation/<YYMMDD>/markdown data/curation/<YYMMDD>/metadata.csv --index data/indexes/bge-m3/vs_<YYMMDD>` ([curators.md](curators.md));
-   - glossary changes: `python -m scripts.build_glossary`, then `add_to_index` with `data/markdown/glossary`;
+   - full texts: `./run curate --csv rows.csv --no-index`, then `python -m scripts.add_to_index data/curation/<YYMMDD>/markdown data/curation/<YYMMDD>/metadata.csv --index data/indexes_other/bge-m3/vs_<YYMMDD>` ([curators.md](curators.md));
    - abstract cards: `python -m scripts.forrt_article_list`, `python -m scripts.build_abstract_cards`, then `add_to_index` with `data/markdown/abstract_cards`.
-3. `python -m scripts.fix_index_titles data/indexes/bge-m3/vs_<YYMMDD>` (corrected titles of `config/index_corrections.json`).
-4. Run the eval on the copy (`python eval/scorecard.py <config with VECTOR_STORE=data/indexes/bge-m3/vs_<YYMMDD>> --route open_science`) and compare with the last run ([evaluation.md](evaluation.md)).
+3. `python -m scripts.fix_index_titles data/indexes_other/bge-m3/vs_<YYMMDD>` (corrected titles of `config/index_corrections.json`).
+4. Run the eval on the copy (`python eval/scorecard.py <config with VECTOR_STORE=data/indexes_other/bge-m3/vs_<YYMMDD>> --route open_science`) and compare with the last run ([evaluation.md](evaluation.md)).
 5. Copy the folder into the data volume ([deploy/kubernetes/README.md](../deploy/kubernetes/README.md) step 4), set `VECTOR_STORE` in the ConfigMap, apply, `kubectl -n just-os rollout restart deployment/just-os-web`.
 
-Embedding is slow on one CPU core, and the web service sets `OMP_NUM_THREADS=1` for its containers: run `add_to_index` with `-e OMP_NUM_THREADS=8` (`docker compose run --rm -T --no-deps -e OMP_NUM_THREADS=8 -v ./data/processed:/app/data/processed web python -m scripts.add_to_index …`). On one core, 141 full papers (~4,600 chunks) took about 4 hours.
+Embedding is slow on one CPU core, and the web service sets `OMP_NUM_THREADS=1` for its containers: run `add_to_index` with `DATA_WRITE=rw` set and `-e OMP_NUM_THREADS=8` (`docker compose run --rm -T --no-deps -e OMP_NUM_THREADS=8 -v ./data/processed:/app/data/processed web python -m scripts.add_to_index …`). On one core, 141 full papers (~4,600 chunks) took about 4 hours.
 
 A document whose text turns out to be another work: add its DOI to `exclude` in `config/index_corrections.json` and deploy (no index change needed).
 

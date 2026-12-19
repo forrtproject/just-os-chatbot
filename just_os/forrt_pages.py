@@ -5,7 +5,7 @@
              -> fetch those pages live from forrt.org (in-memory cache FORRT_CACHE_TTL s; no stored copies)
              -> answer model with the page excerpts -> checks in code (forrt_checks) -> Markdown + sources
 
-The page index (FORRT_PAGES_DIR = vector_data/forrt_pages/, built by scripts/build_forrt_pages.py) holds
+The page index (FORRT_PAGES_DIR = data/indexes/forrt_pages/, built by scripts/build_forrt_pages.py) holds
 LINKS AND SHORT DESCRIPTIONS ONLY, NOT PAGE CONTENT: index.json has one record per page (its url, title,
 date and an LLM-written summary / "use when" / example questions / key links, used to pick the page) and
 vectors.npy one vector per record (of the description). The content of the chosen pages is always fetched
@@ -217,6 +217,8 @@ def check_page_index(directory: Path, records: List[Dict[str, Any]], vectors: np
 
 
 class ForrtPages:
+    content = None  # ForrtContent, set at start: its stored pages are not fetched, and questions search them too
+
     def __init__(self, config: Dict[str, Any], embed_model, client_manager, decisions: Optional[DecisionClient] = None):
         self.config = config
         self.dir = Path(config["FORRT_PAGES_DIR"])
@@ -341,7 +343,8 @@ class ForrtPages:
         floor, for the `both` route), then a clear yes from the decision model (strict select), at most
         FORRT_IN_PAPERS_MAX_PAGES, each cut to the FORRT_IN_PAPERS_MAX_CHARS that best match the question.
         No page close enough: no decision call."""
-        candidates = [c for c in self._candidates(question, query_vector) if min_score is None or c["score"] >= min_score]
+        candidates = [c for c in self._candidates(question, query_vector) if (min_score is None or c["score"] >= min_score)
+                      and not (self.content and c["rec"]["url"] in self.content.pages)]  # searched with the papers already
         if not candidates:
             return []
         chosen = self.select(question, candidates, strict=True)[: self.config.get("FORRT_IN_PAPERS_MAX_PAGES", 2)]
@@ -461,6 +464,8 @@ class ForrtPages:
     def fetch(self, url: str) -> Dict[str, Any]:
         if not self.allowed(url):
             return {"markdown": "", "status": "failed"}
+        if self.content is not None and url in self.content.pages:
+            return {"markdown": self.content.pages[url]["markdown"], "status": "stored"}
         with self.lock:
             hit = self.cache.get(url)
         ttl = self._ttl_for(url)
@@ -526,6 +531,10 @@ class ForrtPages:
         language = checks.language_name(language_code)
         candidates = self._candidates(question, query_vector)
         chosen = self.select(question, candidates)
+        if self.content is not None:
+            vector = query_vector if query_vector is not None else self.embed_model.get_query_embedding(question)
+            urls = {r["url"] for r in chosen}
+            chosen = chosen + [hit for hit in self.content.search(vector) if hit["url"] not in urls]
         with ThreadPoolExecutor(max(1, len(chosen))) as pool:
             fetched = list(pool.map(lambda r: {**self.fetch(r["url"]), "rec": r}, chosen))
         pages = []

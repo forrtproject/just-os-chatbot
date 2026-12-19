@@ -83,7 +83,8 @@ SECTIONS = {
     ],
     "Chunking and index": [
         ("Chunk size for new builds (tokens)", "CHUNK_SIZE"),
-        ("Index in use", "VECTOR_STORE"),
+        ("Paper index in use", "VECTOR_STORE"),
+        ("FORRT content index", "FORRT_CONTENT_STORE"),
         ("Embedding model", "EMBEDDING_MODEL"),
         ("FORRT page index", "FORRT_PAGES_DIR"),
     ],
@@ -162,27 +163,35 @@ def files_info(directory: Path) -> Dict[str, str]:
 _contents: Dict[int, Dict[str, Any]] = {}  # per loaded service: counting 166,000 chunks once is enough
 
 
+def count(nodes) -> Dict[str, Any]:
+    """Documents and their types and languages of (node id, node) pairs."""
+    documents = {}
+    for node_id, node in nodes:
+        documents.setdefault(node.ref_doc_id or node_id, node.metadata)
+    types, languages = Counter(), Counter()
+    for meta in documents.values():
+        for counter, field in ((types, "material_type"), (languages, "language")):
+            value = meta.get(field)
+            if isinstance(value, dict):  # the 10 documents with every value wrapped (issue #24)
+                value = next(iter(value.values()), "")
+            counter[str(value or "") or NOT_RECORDED] += 1
+    return {"documents": len(documents), "types": types.most_common(8), "languages": languages.most_common(8)}
+
+
 def index_contents(rag) -> Optional[Dict[str, Any]]:
-    """Chunks, documents and their types and languages of the loaded paper index; None while it is not loaded."""
+    """Chunks, documents and their types and languages of the loaded paper index, without the FORRT content chunks
+    added to it at start; None while it is not loaded."""
     if not hasattr(rag, "document_retriever"):
         return None
     if id(rag) not in _contents:
         try:
             index = getattr(rag._retriever, "vector_retriever", rag._retriever)._index
-            documents = {}
-            for node_id, node in index.docstore.docs.items():
-                documents.setdefault(node.ref_doc_id or node_id, node.metadata)
-            types, languages = Counter(), Counter()
-            for meta in documents.values():
-                for counter, field in ((types, "material_type"), (languages, "language")):
-                    value = meta.get(field)
-                    if isinstance(value, dict):  # the 10 documents with every value wrapped (issue #24)
-                        value = next(iter(value.values()), "")
-                    counter[str(value or "") or NOT_RECORDED] += 1
+            content = getattr(rag, "forrt_content", None)
+            added = {node.node_id for node in content.nodes} if content else set()
             _contents[id(rag)] = {
-                "documents": len(documents), "chunks": int(index.vector_store._faiss_index.ntotal),
-                "dimension": int(index.vector_store._faiss_index.d),
-                "types": types.most_common(8), "languages": languages.most_common(8)}
+                **count((node_id, node) for node_id, node in index.docstore.docs.items() if node_id not in added),
+                "chunks": int(index.vector_store._faiss_index.ntotal) - len(added),
+                "dimension": int(index.vector_store._faiss_index.d)}
         except Exception as e:  # the page must still show the rest
             logger.warning(f"/settings could not read the index: {e}")
             return None
@@ -202,12 +211,28 @@ def vector_spaces(config: Dict[str, Any], rag=None) -> List[Dict[str, Any]]:
         return contents.get(name, manifest.get(manifest_name, NOT_RECORDED))
 
     paper = {
-        "name": "Open science papers and glossary", "file": shown_path(str(store)), "in_use": True,
+        "name": "Open science papers", "file": shown_path(str(store)), "in_use": True,
         "stores": "Text chunks of the documents and one vector per chunk (FAISS)",
         "model": config.get("EMBEDDING_MODEL"), "chunk_size": manifest.get("chunk_size") or NOT_RECORDED,
         "documents": known("documents", "document_count"), "chunks": known("chunks", "vector_count"),
         "dimension": known("dimension", "dimension"), "types": contents.get("types", []),
         "languages": contents.get("languages", []), **files_info(store)}
+
+    content_dir = Path(config.get("FORRT_CONTENT_STORE") or "")
+    content = getattr(rag, "forrt_content", None)
+    try:
+        stored = read_manifest(content_dir) or {}
+    except (OSError, ValueError):
+        stored = {}
+    counted = count((node.node_id, node) for node in content.nodes) if content else {}
+    forrt = {
+        "name": "FORRT content", "file": shown_path(str(content_dir)), "in_use": content is not None,
+        "stores": "Text chunks and vectors of downloaded forrt.org pages, the glossary and own Markdown files",
+        "model": config.get("EMBEDDING_MODEL"), "documents": stored.get("document_count", NOT_RECORDED),
+        "chunks": stored.get("vector_count", NOT_RECORDED), "dimension": stored.get("dimension", NOT_RECORDED),
+        "chunk_size": stored.get("chunk_size") or NOT_RECORDED, "types": counted.get("types", []),
+        "languages": counted.get("languages", []), "sites": list(content.info.get("sites", {}).items()) if content else [],
+        **files_info(content_dir)}
 
     pages_dir = Path(config.get("FORRT_PAGES_DIR") or "")
     try:
@@ -225,10 +250,10 @@ def vector_spaces(config: Dict[str, Any], rag=None) -> List[Dict[str, Any]]:
         "name": "Answer cache", "file": "Redis", "in_use": bool(config.get("ANSWER_CACHE_TTL")),
         "stores": "Vectors of answered questions and their answers", "model": config.get("EMBEDDING_MODEL"),
         "size": NOT_RECORDED, "generated": "while running", "types": []}
-    return [paper, pages, cache]
+    return [paper, forrt, pages, cache]
 
 
-def other_indexes(config: Dict[str, Any], root: Path = Path("data/indexes")) -> List[Dict[str, str]]:
+def other_indexes(config: Dict[str, Any], root: Path = Path("data/indexes_other")) -> List[Dict[str, str]]:
     """Index folders on disk that the app does not use."""
     in_use = Path(config.get("VECTOR_STORE") or "").resolve()
     return [{"model": folder.parent.name, "name": folder.name, **files_info(folder)}

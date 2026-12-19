@@ -1,8 +1,8 @@
 """Abstract cards: FORRT resources the index has no text for, as one short document each, for scripts/add_to_index.py.
 
     python -m scripts.build_abstract_cards                 # host, after python -m scripts.forrt_article_list
-    docker compose run --rm -T --no-deps -v ./data/indexes:/app/data/indexes web python -m scripts.add_to_index \\
-        data/markdown/abstract_cards data/markdown/abstract_cards/metadata.csv --index data/indexes/bge-m3/vs_latest_bge-m3_glossary
+    DATA_WRITE=rw docker compose run --rm -T --no-deps web python -m scripts.add_to_index \\
+        data/markdown/abstract_cards data/markdown/abstract_cards/metadata.csv --index data/indexes_other/bge-m3/vs_latest_bge-m3_glossary
 
 Reads data/lists/resources/forrt_article_list.csv and takes every resource not in the index (and not excluded in its list)
 whose FORRT summary and abstract together have at least MIN_CHARS characters (paywalled papers, books, web resources;

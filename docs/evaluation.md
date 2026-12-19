@@ -690,7 +690,7 @@ Limits: retrieval is the 3.17 setting (hybrid + re-ranker), not today's default 
 | Mistral Small 4 | 0.675 | 0.65 | 0.73 | 0.15 / 0.2 |
 | gpt-oss-120b @ Groq | 0.671 | 0.62 | 0.77 | 0.15 / 0.6 |
 
-**Voyage-4-large** for the top five: the same chunks and FORRT pages with Voyage vectors (`scripts/build_voyage_index.py`: `data/indexes/voyage-4-large/vs_latest_voyage-4-large`, `vector_data/forrt_pages_voyage-4-large`; 59,485 chunk vectors reused from `emb_cache`, 87,320 chunks and 177 pages embedded, 3.31 USD), `EMBEDDING_MODEL=mongodb/voyage-4-large` (`just_os/voyage.py`). Voyage cosines are lower than bge-m3's, so the two thresholds are matched by quantile over the 172 questions (`eval/calibrate_embedding.py`): `MIN_VECTOR_SIMILARITY` 0.55 -> **0.397** (8.7% of questions below), `FORRT_IN_PAPERS_MIN_SCORE` 0.6 -> **0.453** (60.5% below). Configurations `voyage+<model>` in `eval/configs.json`, run with `eval/scorecard.py --route ...` (labels `cfg-voyage+<model>__route-...`).
+**Voyage-4-large** for the top five: the same chunks and FORRT pages with Voyage vectors (`scripts/build_voyage_index.py`: `data/indexes_other/voyage-4-large/vs_latest_voyage-4-large`, `vector_data/forrt_pages_voyage-4-large`; 59,485 chunk vectors reused from `emb_cache`, 87,320 chunks and 177 pages embedded, 3.31 USD), `EMBEDDING_MODEL=mongodb/voyage-4-large` (`just_os/voyage.py`). Voyage cosines are lower than bge-m3's, so the two thresholds are matched by quantile over the 172 questions (`eval/calibrate_embedding.py`): `MIN_VECTOR_SIMILARITY` 0.55 -> **0.397** (8.7% of questions below), `FORRT_IN_PAPERS_MIN_SCORE` 0.6 -> **0.453** (60.5% below). Configurations `voyage+<model>` in `eval/configs.json`, run with `eval/scorecard.py --route ...` (labels `cfg-voyage+<model>__route-...`).
 
 | Answer model | Score bge-m3 | Score Voyage | Judge bge-m3 / Voyage | Rubric bge-m3 / Voyage | No sources bge-m3 / Voyage |
 |---|---|---|---|---|---|
@@ -759,7 +759,7 @@ Findings:
 3. **The glossary helps the definition questions and costs nothing elsewhere:** rubric coverage 0.72 → 0.80 and the score 0.729 → 0.764; on the 147 other questions judge support is level (0.716 vs 0.701) and hit@7 level, so the glossary did not push papers out (at most one entry per answer). 50 of 172 answers list a glossary entry among their sources. **Caveat:** the 25 rubric questions were written from FORRT glossary definitions (3.9), so this measure favours the glossary; the level judge score on the other questions is the fairer sign that nothing got worse.
 4. Times are not comparable with 3.21 (another day on OpenRouter).
 
-**Proposed:** switch the index to the glossary copy (`VECTOR_STORE=data/indexes/bge-m3/vs_latest_bge-m3_glossary`) and turn on the cap (`MAX_CHUNKS_PER_DOC=2`); keep adaptive top-k off.
+**Proposed:** switch the index to the glossary copy (`VECTOR_STORE=data/indexes_other/bge-m3/vs_latest_bge-m3_glossary`) and turn on the cap (`MAX_CHUNKS_PER_DOC=2`); keep adaptive top-k off.
 
 ### 3.24 The best topic check + answer model pair on several factors (25 November 2026)
 
@@ -919,7 +919,7 @@ Of the 12 questions they label differently, Jev is right on 10: Gemma lets four 
 
 ### 3.33 Chunk size: 350 against 512 tokens (6 December 2026, retrieval only, #36)
 
-`python -m scripts.rechunk data/indexes/bge-m3/vs_latest_bge-m3_glossary 512` rebuilt every document of the live index from its chunks (0 of 166,449 chunks disagreed with their overlap) and split it again at 512 tokens (default overlap), same bge-m3 embeddings and metadata: 77,328 chunks in `data/processed/vs_chunk512_261206` (about 9.5 hours on the CPU). `eval/compare_chunking.py ... --k 5,7` picks the sources as the bot does (vector search, no reference-list chunks, at most 2 chunks per paper):
+`python -m scripts.rechunk data/indexes_other/bge-m3/vs_latest_bge-m3_glossary 512` rebuilt every document of the live index from its chunks (0 of 166,449 chunks disagreed with their overlap) and split it again at 512 tokens (default overlap), same bge-m3 embeddings and metadata: 77,328 chunks in `data/processed/vs_chunk512_261206` (about 9.5 hours on the CPU). `eval/compare_chunking.py ... --k 5,7` picks the sources as the bot does (vector search, no reference-list chunks, at most 2 chunks per paper):
 
 | Index | Chunks | Questions | n | k | hit@k | MRR | Characters to the model |
 |---|---|---|---|---|---|---|---|
@@ -957,7 +957,7 @@ On the papers route uniGPT gives the same answers' quality at less than half the
 
 ### 3.35 Chunk overlap: 200 against 0, 10 and 50 tokens (9 December 2026, retrieval only, #36)
 
-The live index splits 350-token chunks with llama-index's default overlap of 200 tokens, so each chunk adds only about 150 new tokens: 166,449 chunks, 1.47 GB (vectors 0.68 GB, docstore 0.78 GB; the `docstore.json.bak-*` copies in the same folder add 2.2 GB but are not loaded). `python -m scripts.rechunk data/indexes/bge-m3/vs_latest_bge-m3_glossary 350 --overlap N` rebuilt it at overlap 0, 10 and 50, on the RTX 5060 laptop GPU (about 50 min each; the CPU took 9.5 h for 512 in 3.33). `pyproject.gpu.toml` pins CUDA 11.8 wheels, which do not run on this GPU; the run used the `uv.lock` versions with `torch==2.14.1+cu130`. `eval/compare_chunking.py ... --k 5,7`:
+The live index splits 350-token chunks with llama-index's default overlap of 200 tokens, so each chunk adds only about 150 new tokens: 166,449 chunks, 1.47 GB (vectors 0.68 GB, docstore 0.78 GB; the `docstore.json.bak-*` copies in the same folder add 2.2 GB but are not loaded). `python -m scripts.rechunk data/indexes_other/bge-m3/vs_latest_bge-m3_glossary 350 --overlap N` rebuilt it at overlap 0, 10 and 50, on the RTX 5060 laptop GPU (about 50 min each; the CPU took 9.5 h for 512 in 3.33). `pyproject.gpu.toml` pins CUDA 11.8 wheels, which do not run on this GPU; the run used the `uv.lock` versions with `torch==2.14.1+cu130`. `eval/compare_chunking.py ... --k 5,7`:
 
 | Overlap | Chunks | Size | main hit@5 | main hit@7 | main MRR@7 | retrieval hit@5 | retrieval hit@7 | retrieval MRR@7 |
 |---|---|---|---|---|---|---|---|---|
@@ -981,7 +981,7 @@ At k=7 on `main` overlap 100 loses 12 and wins 8 questions against 200 (p = 0.5)
 
 ### 3.36 Chunk size between 300 and 512 tokens, overlap 200 (10 December 2026, retrieval only, #36)
 
-After 3.35 the overlap stays at 200. `python -m scripts.rechunk data/indexes/bge-m3/vs_latest_bge-m3_glossary <size> --overlap 200` at 300, 400 and 450 (GPU, 1.3-2.2 h each), compared with the live 350 index and the 512 index of 3.33 (`eval/compare_chunking.py ... --k 5,7`):
+After 3.35 the overlap stays at 200. `python -m scripts.rechunk data/indexes_other/bge-m3/vs_latest_bge-m3_glossary <size> --overlap 200` at 300, 400 and 450 (GPU, 1.3-2.2 h each), compared with the live 350 index and the 512 index of 3.33 (`eval/compare_chunking.py ... --k 5,7`):
 
 | Size | Chunks | Size on disk | main hit@5 | main hit@7 | main MRR@7 | retrieval hit@5 | retrieval hit@7 | retrieval MRR@7 | Characters at k=7 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -995,7 +995,7 @@ There is no better size than 350. 300 to 400 are a plateau: against 350, 300 win
 
 ### 3.37 Building the index through OpenRouter instead of a local bge-m3 (10 December 2026)
 
-`python -m scripts.rechunk data/indexes/bge-m3/vs_latest_bge-m3_glossary 350 --overlap 200 --openrouter` builds the live settings with OpenRouter's `baai/bge-m3` (`OpenAIEmbedding`, batches of 128, one request at a time) instead of the local model: no GPU and no model download. The same command without `--openrouter` on the RTX 5060 laptop GPU, and the live index (CPU, Docker), for comparison; `eval/compare_chunking.py ... --k 5,7` (`eval/results/chunking_261210-1519.csv`):
+`python -m scripts.rechunk data/indexes_other/bge-m3/vs_latest_bge-m3_glossary 350 --overlap 200 --openrouter` builds the live settings with OpenRouter's `baai/bge-m3` (`OpenAIEmbedding`, batches of 128, one request at a time) instead of the local model: no GPU and no model download. The same command without `--openrouter` on the RTX 5060 laptop GPU, and the live index (CPU, Docker), for comparison; `eval/compare_chunking.py ... --k 5,7` (`eval/results/chunking_261210-1519.csv`):
 
 | Build | Chunks | Time to split and embed | Cost | main hit@7 | main MRR@7 | retrieval hit@7 | retrieval MRR@7 |
 |---|---|---|---|---|---|---|---|
@@ -1071,7 +1071,7 @@ An expected page is among the 12 candidates for 45 of the 50 questions; Clef fin
 
 **Storage.** A chunk's text is 1,374 bytes on average (229 MB for the 166,449 chunks); its bge-m3 vector is 1,024 float32 numbers, 4,096 bytes, so the vectors (682 MB) are 3.0 times the text, as the issue expected. The docstore (782 MB) is mostly not text: each chunk also carries its metadata and node relationships. The three `docstore.json.bak-*` copies in the index folder add 2.2 GB on disk but are never loaded.
 
-**Precision.** `python -m scripts.float16_index data/indexes/bge-m3/vs_latest_bge-m3_glossary data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16` stores the vectors as float16 (FAISS `IndexScalarQuantizer` QT_fp16; nothing else changes):
+**Precision.** `python -m scripts.float16_index data/indexes_other/bge-m3/vs_latest_bge-m3_glossary data/indexes_other/bge-m3/vs_latest_bge-m3_glossary_fp16` stores the vectors as float16 (FAISS `IndexScalarQuantizer` QT_fp16; nothing else changes):
 
 | | float32 (live) | float16 |
 |---|---|---|
@@ -1083,4 +1083,4 @@ An expected page is among the 12 candidates for 45 of the 50 questions; Clef fin
 | `retrieval` hit@5 / hit@7 / MRR@7 (474 questions) | 0.386 / 0.424 / 0.287 | **0.386 / 0.424 / 0.287** |
 | Search time per query (batch of 500) | 8 ms | 28 ms |
 
-float16 finds exactly the same chunks for every eval question and saves about a third of a gigabyte of memory per web worker; search gets 20 ms slower, against seconds for the answer model. "What is HARKing?" returns the same top chunks through `load_index` with both. `eval/results/chunking_261214-1537.csv`. **Switched on 16 December:** `VECTOR_STORE=data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16` is the default; the float32 folder stays as the rollback.
+float16 finds exactly the same chunks for every eval question and saves about a third of a gigabyte of memory per web worker; search gets 20 ms slower, against seconds for the answer model. "What is HARKing?" returns the same top chunks through `load_index` with both. `eval/results/chunking_261214-1537.csv`. **Switched on 16 December:** `VECTOR_STORE=data/indexes_other/bge-m3/vs_latest_bge-m3_glossary_fp16` is the default; the float32 folder stays as the rollback.

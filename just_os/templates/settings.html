@@ -67,6 +67,7 @@
             {% if v.chunks is defined %}<tr><th>Chunks</th><td>{{ v.chunks }}</td></tr>
             <tr><th>Vector dimension</th><td>{{ v.dimension }}</td></tr>
             <tr><th>Chunk size recorded with the index</th><td>{{ v.chunk_size }}</td></tr>{% endif %}
+            {% if v.sites %}<tr><th>Pages per site</th><td>{% for site, n in v.sites %}{{ site }}: {{ n }}<br>{% endfor %}</td></tr>{% endif %}
             {% if v.types %}<tr><th>Contents by type</th><td>{% for name, n in v.types %}{{ name }}: {{ n }}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>{% endif %}
             {% if v.languages %}<tr><th>Contents by language</th><td>{% for name, n in v.languages %}{{ name }}: {{ n }}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>{% endif %}
         </table></div>

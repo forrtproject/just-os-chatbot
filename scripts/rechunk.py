@@ -1,12 +1,12 @@
 """A copy of an index with another chunk size (#36): the same documents, metadata and embedding model.
 
-    python -m scripts.rechunk data/indexes/bge-m3/vs_latest_bge-m3_glossary 512 [--overlap 50] [--openrouter] [--limit 20]
+    python -m scripts.rechunk data/indexes_other/bge-m3/vs_latest_bge-m3_glossary 512 [--overlap 50] [--openrouter] [--limit 20]
 
 Each document's text is put back together from its chunks (start_char_idx points into it), then split again
 with SentenceSplitter(chunk_size=..., chunk_overlap=...; llama-index's default overlap is 200 tokens) and embedded,
 as scripts/embed.py builds an index. --openrouter embeds through OpenRouter (baai/bge-m3, the same vectors;
 needs OPENROUTER_API_KEY) instead of the local model, and prints the time and the key's spend.
-Output: data/indexes/<model>/vs_chunk<size>[_o<overlap>]_<YYMMDD>, with a manifest. Compare with eval/compare_chunking.py.
+Output: data/indexes_other/<model>/vs_chunk<size>[_o<overlap>]_<YYMMDD>, with a manifest. Compare with eval/compare_chunking.py.
 """
 
 import argparse

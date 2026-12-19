@@ -277,7 +277,7 @@ def test_every_answer_run_names_its_setting_and_today_comes_first():
     cap = {"run": "261125-1347", "model": "gemma4+cap2", "config": "gemma4+cap2"}
     assert eval_report.setting(cap, configs)["setting"] == "bge-m3 · vector · ≤ 2 chunks per paper"
     glossary = {"run": "261125-1800", "model": "g", "config": "g"}
-    assert eval_report.setting(glossary, {"g": {"VECTOR_STORE": "data/indexes/bge-m3/vs_latest_bge-m3_glossary"}})["setting"] ==         "bge-m3 + FORRT glossary · vector"
+    assert eval_report.setting(glossary, {"g": {"VECTOR_STORE": "data/indexes_other/bge-m3/vs_latest_bge-m3_glossary"}})["setting"] ==         "bge-m3 + FORRT glossary · vector"
     runs = [{"run": "261126-1643", "model": "google/gemma-4-31b-it", "config": "", "kind": "papers", "score": None},  # A/B
             {"run": "261119-1900", "model": "google/gemma-4-31b-it", "config": "", "kind": "papers", "score": 0.73},
             {"run": "261113-1200", "model": "google/gemma-4-31b-it", "config": "", "kind": "papers", "score": 0.70},

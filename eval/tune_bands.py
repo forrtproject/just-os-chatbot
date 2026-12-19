@@ -128,7 +128,7 @@ def main():
 
     qualle = create_rag_service(get_config(), None)
     if qualle.forrt_pages is None:  # every page similarity would be -1, and so would the page thresholds
-        raise SystemExit("No FORRT page index loaded (vector_data/forrt_pages); the page thresholds need it.")
+        raise SystemExit("No FORRT page index loaded (data/indexes/forrt_pages); the page thresholds need it.")
     rows = []
     for kind, questions in (("tune", tuning_questions()), ("report", report_questions())):
         for source, qid, label, question in questions:

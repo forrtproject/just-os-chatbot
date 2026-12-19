@@ -30,7 +30,7 @@ from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 from openai import OpenAI
 
 # Frozen copies from before the cluster PDFs (#17): the emb_cache vectors are for these 59,473 chunks
-SOURCE_INDEX = "data/indexes/bge-small-en-v1.5/vs_261111_bge-small-en-v1.5_before_clusters"
+SOURCE_INDEX = "data/indexes_other/bge-small-en-v1.5/vs_261111_bge-small-en-v1.5_before_clusters"
 QUESTIONS = "eval/retrieval_questions.jsonl"
 REAL_QUESTIONS = "main"  # a set of the question bank
 CACHE = Path("data/cache/emb_cache")
@@ -41,7 +41,7 @@ TOP_K = 20
 MODELS = {
     "E1": {"name": "BAAI/bge-small-en-v1.5", "index": SOURCE_INDEX},
     "E2": {"name": "intfloat/multilingual-e5-small", "query": "query: ", "text": "passage: "},
-    "E3": {"name": "BAAI/bge-m3", "index": "data/indexes/bge-m3/vs_261111_bge-m3_before_clusters"},
+    "E3": {"name": "BAAI/bge-m3", "index": "data/indexes_other/bge-m3/vs_261111_bge-m3_before_clusters"},
     "E4": {"name": "Qwen/Qwen3-Embedding-0.6B", "query": QWEN_QUERY},
     "E5": {"name": "qwen/qwen3-embedding-4b", "api": True, "query": QWEN_QUERY},
     "E6": {"name": "qwen/qwen3-embedding-8b", "api": True, "query": QWEN_QUERY},

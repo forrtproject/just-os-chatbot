@@ -39,7 +39,7 @@ Rules for every issue: [project-plan.md](project-plan.md) section 8 (small PR, a
 
 ### E1. Grow `eval/questions.jsonl` to 40–60 reviewed questions
 - **Now:** 44 seed questions (24 answer, 17 refuse, 3 non-English), only 5 with `expected_dois`.
-- **Add:** `expected_dois` for most answer questions (search `data/indexes/bge-m3/vs_latest_bge-m3/docstore.json` or the FORRT sheets); ~5 questions with no answer in the sources; follow-up (multi-turn) questions for the context-method work (M5).
+- **Add:** `expected_dois` for most answer questions (search `data/indexes_other/bge-m3/vs_latest_bge-m3/docstore.json` or the FORRT sheets); ~5 questions with no answer in the sources; follow-up (multi-turn) questions for the context-method work (M5).
 - **Done when:** two people reviewed each item; `python eval/run.py --limit 5` still runs.
 - **Status (12 Nov 2026):** 101 questions with the new fields (cluster, type, route, format, history, expected_urls; [evaluation.md](evaluation.md) section 1) after merging the question bank of Meltem and Mohit. Open: review of the drafted cluster/type/route labels, `expected_dois`/`expected_urls` for the new questions, questions for clusters 5 and 9.
 
@@ -182,7 +182,7 @@ Rules for every issue: [project-plan.md](project-plan.md) section 8 (small PR, a
 
 ### O1. Publish the index for the team — closed 12 Nov (#26)
 - **Result:** `python scripts/make_share_bundle.py` makes the team bundle; the project lead hands it over one-to-one. No public link, because the zip holds `.env` with the keys.
-- `scripts/get_index.py` exists, but there is no download link. Upload `data/indexes/bge-m3/vs_latest_bge-m3.zip` (173 MB) to SURFdrive or a Hugging Face dataset and put the link in the README.
+- `scripts/get_index.py` exists, but there is no download link. Upload `data/indexes_other/bge-m3/vs_latest_bge-m3.zip` (173 MB) to SURFdrive or a Hugging Face dataset and put the link in the README.
 
 ### O2. CI: tests and lint on each PR
 - No `.github/workflows/` yet. Run `pytest test/` and `ruff check --select E,F --ignore E501 just_os test eval` on each PR (CPU image, no index needed).

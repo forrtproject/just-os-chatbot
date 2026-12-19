@@ -10,6 +10,7 @@ from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 from llama_index.vector_stores.faiss import FaissVectorStore
 
 from config.settings import get_config
+from just_os import forrt_content
 from just_os.reference_lookup import ReferenceLookup
 from just_os.chat_manager import ChatManager
 from just_os.manifest import check_index_dir, embedder_dimension
@@ -188,6 +189,9 @@ def _build_rag_service(config: Optional[Dict[str, Any]], chat_manager: Optional[
 
     # Initialize retriever
     index = load_index(config, embed_model)
+    content = forrt_content.load(config, embed_model)  # None when off or not built: the papers still work
+    if content is not None and not content.merge_into(index):
+        content = None
     docs = index_docs(index)  # read once; released when start-up ends
     retriever = create_retriever(config, embed_model, index, docs)
     # Questions about one specific paper (by DOI, title or authors) are answered from it alone
@@ -195,4 +199,8 @@ def _build_rag_service(config: Optional[Dict[str, Any]], chat_manager: Optional[
                                              excluded_documents(config.get("INDEX_CORRECTIONS_FILE")), docs=docs)
                   if config.get("REFERENCE_LOOKUP", True) else None)
 
-    return Qualle(config, chat_manager, embed_model, retriever, references, docs=docs)
+    service = Qualle(config, chat_manager, embed_model, retriever, references, docs=docs)
+    service.forrt_content = content
+    if content is not None and service.forrt_pages is not None:
+        service.forrt_pages.content = content  # stored pages are read from it, not fetched
+    return service

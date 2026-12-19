@@ -61,7 +61,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "UNIGPT_BASE_URL": "https://gpt.uni-muenster.de/v1",
     "UNIGPT_API_KEY": os.getenv("UNIGPT_API_KEY"),
     # Multilingual; must match VECTOR_STORE. English-only option: BAAI/bge-small-en-v1.5
-    # with data/indexes/bge-small-en-v1.5/vs_latest_bge-small-en-v1.5
+    # with data/indexes_other/bge-small-en-v1.5/vs_latest_bge-small-en-v1.5
     "EMBEDDING_MODEL": "BAAI/bge-m3",
     # Local CrossEncoder on CPU; multilingual (bge-reranker-base is English-focused and
     # dropped German/Spanish questions as "no sources", eval 5 Nov)
@@ -128,7 +128,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # own pages; "both" questions get the paper answer plus links to FORRT pages. Needs the page
     # index from scripts/build_forrt_pages.py in FORRT_PAGES_DIR.
     "FORRT_PAGES": True,
-    "FORRT_PAGES_DIR": "vector_data/forrt_pages",  # in Git (~1 MB); rebuild with scripts/build_forrt_pages.py
+    "FORRT_PAGES_DIR": "data/indexes/forrt_pages",  # in Git (~1 MB); rebuild with scripts/build_forrt_pages.py
     "FORRT_SELECT_MODEL": "cloudflare/clef",  # picks the pages: a decision model, "llm" (GENERAL_MODEL, no OpenRouter) or "search" (#69, evaluation.md 3.39)
     "FORRT_ANSWER_MODEL": "",  # empty = CITATION_MODEL
     "FORRT_DESCRIBE_MODEL": "openai/gpt-oss-20b",  # writes the page descriptions (build script)
@@ -169,9 +169,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "TEMPERATURE": 0.3,
     "TEMPERATURE_GENERAL": 0.15,
     # Vector store settings
-    # The paper index plus the 1,298 FORRT glossary entries (scripts/build_glossary.py; docs/evaluation.md 3.23,
-    # since 25 Nov 2026); the paper-only index stays at data/indexes/bge-m3/vs_latest_bge-m3
-    "VECTOR_STORE": "data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16",  # float16 vectors since 16 Dec (#82, evaluation.md 3.40)
+    # Three vector spaces in data/indexes/: the papers (VECTOR_STORE), the downloaded FORRT content
+    # (FORRT_CONTENT_STORE, scripts/build_forrt_content.py) and the forrt.org page links (FORRT_PAGES_DIR).
+    # Papers and FORRT content are searched together (just_os/forrt_content.py); empty FORRT_CONTENT_STORE = papers only.
+    # Fallback, the single index used until 19 Dec 2026:
+    # data/indexes_other/bge-m3/vs_latest_bge-m3_glossary_fp16 with FORRT_CONTENT_STORE empty
+    "VECTOR_STORE": "data/indexes/open_science_papers",
+    "FORRT_CONTENT_STORE": "data/indexes/forrt_content",
     "RETRIEVER_TOP_K": 20,
     # RANKING SETTINGS
     "MIN_RELEVANCE": 0.1,

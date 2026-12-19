@@ -72,8 +72,8 @@ if __name__ == "__main__":
         show_progress=True,
     )
     model = justos_settings.EMBEDDING_MODEL.split('/')[-1]
-    dated_path = f"data/indexes/{model}/vs_{datetime.now().strftime('%y%m%d')}_{model}"
-    output_path = f"data/indexes/{model}/vs_latest_{model}"
+    dated_path = f"data/indexes_other/{model}/vs_{datetime.now().strftime('%y%m%d')}_{model}"
+    output_path = f"data/indexes_other/{model}/vs_latest_{model}"
     for path in (dated_path, output_path):
         index.storage_context.persist(path)
         write_manifest(path, justos_settings.EMBEDDING_MODEL, len(probe), justos_settings.CHUNK_SIZE,

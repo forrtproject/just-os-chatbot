@@ -6,7 +6,7 @@ the value of the other model at the same quantile over the questions, so both mo
 share of questions to "no sources" and the comparison is about which passages they find.
 
     docker compose run --rm -T web python eval/calibrate_embedding.py EMBEDDING_MODEL=mongodb/voyage-4-large \
-        VECTOR_STORE=data/indexes/voyage-4-large/vs_latest_voyage-4-large FORRT_PAGES_DIR=vector_data/forrt_pages_voyage-4-large
+        VECTOR_STORE=data/indexes_other/voyage-4-large/vs_latest_voyage-4-large FORRT_PAGES_DIR=vector_data/forrt_pages_voyage-4-large
 """
 
 import sys

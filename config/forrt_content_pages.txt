@@ -1,0 +1,24 @@
+# FORRT pages whose text is downloaded into the FORRT content index (data/indexes/forrt_content), rebuilt with
+# `./run forrt-content`. One URL per line; a trailing * also takes every sub-page linked under that address.
+# The FORRT glossary (all entries, all languages) is always included.
+
+https://forrt.org/replication-handbook/*
+https://forrt.org/open-research-course/*
+
+# Stable pages
+https://forrt.org/about/mission/
+https://forrt.org/about/principles/
+https://forrt.org/about/get-involved/
+https://forrt.org/about/cite-us/
+https://forrt.org/coc/
+https://forrt.org/dei/
+https://forrt.org/adopting/
+https://forrt.org/teaching-os/
+https://forrt.org/syllabus/
+https://forrt.org/resources/
+https://forrt.org/nexus/
+https://forrt.org/replication-hub/
+https://forrt.org/replication-hub/flora/
+https://forrt.org/replication-hub/fred/
+https://forrt.org/replication-hub/submit/
+https://forrt.org/flora-zotero/documentation/*

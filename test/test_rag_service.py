@@ -163,7 +163,7 @@ def test_start_up_and_the_first_question_rebuild_the_docstore_nodes_once(tmp_pat
     config = get_config()
     config.update(INDEX_CORRECTIONS_FILE=str(corrections), CLUSTERS_FILE=str(clusters), CLUSTER_BOOST=0.02,
                   REFERENCE_LOOKUP=True, SEARCH_MODE="vector", FORRT_PAGES=False, DECISION_ROUTER=False,
-                  ANSWER_CACHE_TTL=0, RERANK=False, VERIFY_CITATIONS=False, FORRT_LOOKUP=False)  # whatever the shell sets
+                  ANSWER_CACHE_TTL=0, RERANK=False, VERIFY_CITATIONS=False, FORRT_LOOKUP=False, FORRT_CONTENT_STORE="")  # whatever the shell sets
     rag = rag_service._build_rag_service(config, SimpleNamespace())
     assert len(reads) == 1
     assert rag.excluded_rows(None) == {0}  # built at start-up: FAISS row of the excluded document
