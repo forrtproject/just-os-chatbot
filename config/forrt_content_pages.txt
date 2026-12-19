@@ -1,6 +1,7 @@
 # FORRT pages whose text is downloaded into the FORRT content index (data/indexes/forrt_content), rebuilt with
 # `./run forrt-content`. One URL per line; a trailing * also takes every sub-page linked under that address.
-# The FORRT glossary (all entries, all languages) is always included.
+# The FORRT glossary (all entries, all languages) is always included. Resource and cluster pages are never taken
+# (EXCLUDE_PREFIXES of scripts/build_forrt_pages.py).
 
 https://forrt.org/replication-handbook/*
 https://forrt.org/open-research-course/*
@@ -15,7 +16,6 @@ https://forrt.org/dei/
 https://forrt.org/adopting/
 https://forrt.org/teaching-os/
 https://forrt.org/syllabus/
-https://forrt.org/resources/
 https://forrt.org/nexus/
 https://forrt.org/replication-hub/
 https://forrt.org/replication-hub/flora/

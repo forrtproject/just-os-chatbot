@@ -177,6 +177,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "VECTOR_STORE": "data/indexes/open_science_papers",
     "FORRT_CONTENT_STORE": "data/indexes/forrt_content",
     "RETRIEVER_TOP_K": 20,
+    # Replication atlas pages (data/indexes/forrt_content/atlas.json, ./run forrt-content): extra sources next to the
+    # papers and FORRT pages when a study's description is at least this close to the question, or its DOI is named
+    "ATLAS_MIN_SIMILARITY": 0.6,  # sample questions: matches 0.55-0.72, others mostly below 0.6
+    "ATLAS_MAX_PAGES": 2,  # 0 = off
+    "ATLAS_MAX_CHARS": 4000,  # per page
     # RANKING SETTINGS
     "MIN_RELEVANCE": 0.1,
     "MAX_CHUNKS": 7,

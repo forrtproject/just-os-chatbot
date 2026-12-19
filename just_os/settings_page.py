@@ -66,6 +66,8 @@ SECTIONS = {
         ("How it boosts", "REFERENCE_LOOKUP_MODE"),
         ("FORRT pages also used in paper answers", "FORRT_IN_PAPERS"),
         ("FORRT pages read for one answer", "FORRT_MAX_PAGES"),
+        ("Replication atlas pages added when they match (0 = off)", "ATLAS_MAX_PAGES"),
+        ("How close a study must be to the question", "ATLAS_MIN_SIMILARITY"),
         ("FORRT resource sheet search", "FORRT_LOOKUP"),
     ],
     "Hallucination and quality": [
@@ -226,6 +228,23 @@ def source_of(meta: Dict[str, str], runs: Dict[str, str], data: Path) -> str:
     return "curated" if (data / "pdfs" / "curation" / run).is_dir() else "web"
 
 
+# counted when the cluster papers were added (12 Nov 2026, docs/data.md); the build wrote no file with them
+CLUSTER_DUPLICATES = "247 identical files, 58 further copies of a paper, 105 already among the JUST-OS papers"
+
+
+def skipped_as_duplicate(data: Path, runs: List[str]):
+    """Resources a ./run curate run left out because the index had them (its report.csv)."""
+    reports = [data / "curation" / run / "report.csv" for run in runs]
+    reports = [path for path in reports if path.is_file()]
+    if not reports:
+        return NOT_RECORDED
+    found = 0
+    for path in reports:
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            found += sum(row.get("outcome") in ("duplicate", "already_indexed") for row in csv.DictReader(f))
+    return f"{found} already in the index, skipped"
+
+
 def files(pattern_folders, suffix: str):
     """Number of files with this ending under the folders; NOT_RECORDED when none of them is here."""
     folders = [f for f in pattern_folders if f.is_dir()]
@@ -250,11 +269,14 @@ def paper_tables(metas: List[Dict[str, str]], data: Path = Path("data")) -> Dict
         "web": ([], [data / "markdown/curation" / r for r in pages]),
         "card": ([], [data / "markdown/abstract_cards"]),
     }
+    duplicates = {"cluster": CLUSTER_DUPLICATES, "curated": skipped_as_duplicate(data, downloaded),
+                  "hand": skipped_as_duplicate(data, by_hand), "web": skipped_as_duplicate(data, pages)}
     sources = []
     for key, (name, how, keeps) in SOURCES.items():
         if counts[key]:
             pdfs, markdown = folders.get(key, ([], []))
             sources.append({"name": name, "how": how, "keeps": keeps, "documents": counts[key],
+                            "duplicates": duplicates.get(key, NOT_RECORDED),
                             "pdfs": files(pdfs, ".pdf") if pdfs else "none",
                             "markdown": files(markdown, ".md")})
     labels: Dict[str, List[int]] = {}
@@ -361,7 +383,8 @@ def vector_spaces(config: Dict[str, Any], rag=None) -> List[Dict[str, Any]]:
         "model": config.get("EMBEDDING_MODEL"), "documents": len(records) or NOT_RECORDED,
         "kinds": [(kind, PAGE_KINDS.get(kind, ""), n) for kind, n in
                   Counter(r.get("page_kind") or NOT_RECORDED for r in records).most_common()],
-        "links": sorted(((r.get("title", ""), web_link(r.get("url", ""))) for r in records), key=lambda x: x[1]),
+        "links": sorted(((r.get("title", ""), web_link(r.get("url", "")), r.get("page_kind") or NOT_RECORDED)
+                         for r in records), key=lambda x: x[1]),
         **files_info(pages_dir)}
 
     cache = {

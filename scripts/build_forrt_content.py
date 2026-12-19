@@ -23,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config import settings  # noqa: E402
 from just_os.forrt_content import PAGES_FILE  # noqa: E402
 from just_os.forrt_pages import extract, refresh_target  # noqa: E402
+from scripts import build_atlas  # noqa: E402
+from scripts.build_forrt_pages import EXCLUDE_PREFIXES  # noqa: E402
 
 PAGES_LIST = Path("config/forrt_content_pages.txt")
 MARKDOWN = Path("data/markdown/forrt_content")
@@ -76,7 +78,7 @@ def crawl(client, entries: list) -> list:
         queue = [root]
         while queue:
             url = queue.pop(0)
-            if page_key(url) in seen:
+            if page_key(url) in seen or urlparse(url).path.startswith(EXCLUDE_PREFIXES):
                 continue
             seen.add(page_key(url))
             try:
@@ -195,6 +197,7 @@ def main():
     parser.add_argument("--out", type=Path, default=Path(settings.FORRT_CONTENT_STORE))
     args = parser.parse_args()
     with httpx.Client(follow_redirects=True, headers={"User-Agent": "JUST-OS content builder"}) as client:
+        build_atlas.build(client, args.out)  # the replication atlas list, checked on its own
         documents, pages, sites = collect(client, read_list(PAGES_LIST), MARKDOWN / "own")
 
     print("\nPages per site:")

@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 
 import faiss
+import numpy as np
 import pandas as pd
 from llama_index.core import Document, StorageContext, VectorStoreIndex
 from llama_index.core.embeddings import MockEmbedding
@@ -542,3 +543,37 @@ def test_forrt_texts_are_quoted_whatever_their_licence():
     assert metadata_passage_allowed({"material_type": "FORRT page", "conditions_of_use": ""})
     assert metadata_passage_allowed({"material_type": "FORRT Glossary", "conditions_of_use": "CC BY-NC-SA 4.0"})
     assert not metadata_passage_allowed({"material_type": "Reading", "conditions_of_use": "CC BY-NC"})
+
+
+def test_atlas_record_keeps_outcomes_and_the_page_address():
+    from scripts import build_atlas
+
+    sitemap = ("<loc>https://forrt.org/flora-replication-atlas/doi/10.1/a%3Cb/</loc>"
+               "<loc>https://forrt.org/flora-replication-atlas/browse/</loc>")
+    assert build_atlas.page_urls(sitemap) == {"10.1/a<b": "https://forrt.org/flora-replication-atlas/doi/10.1/a%3Cb/"}
+    entry = {"title": "Power Posing", "authors": [{"family": "Carney"}], "year": 2010, "journal": "Psych Sci",
+             "record": {"replications": [{"outcome": "failed", "outcome_quote": "no effect", "title": "Rep 1"},
+                                         {"outcome": "failed", "title": "Rep 2"}], "reproductions": []}}
+    made = build_atlas.record("10.1/p", entry, "https://forrt.org/x/")
+    assert "2 (2 failed)" in made["summary"] and '"no effect"' in made["summary"] and made["embedded"] == "Power Posing"
+
+
+def test_atlas_search_takes_a_named_doi_first_then_close_studies():
+    from types import SimpleNamespace
+
+    from just_os.forrt_content import ForrtContent
+    from just_os.forrt_pages import ForrtPages
+
+    content = ForrtContent.__new__(ForrtContent)
+    content.atlas = [{"doi": d, "url": f"https://forrt.org/{d}", "title": d, "summary": f"stored {d}"}
+                     for d in ("10.1000/near", "10.1000/named", "10.1000/far")]
+    content.atlas_by_doi = {r["doi"]: i for i, r in enumerate(content.atlas)}
+    content.atlas_vectors = np.asarray([[1, 0], [0, 1], [-1, 0]], dtype=np.float32)
+    content.atlas_floor, content.pages = 0.6, {}
+    found = content.atlas_search("Was 10.1000/named. replicated?", [1, 0], 2)
+    assert [r["doi"] for r in found] == ["10.1000/named", "10.1000/near"]
+    assert content.atlas_search("something else", [0, -1], 2) == []
+    assert content.atlas_search("10.1000/named", [1, 0], 0) == []
+    pages = SimpleNamespace(content=content, config={}, fetch=lambda url: {"markdown": ""},
+                            embed_model=SimpleNamespace(get_query_embedding=lambda q: [1, 0]))
+    assert ForrtPages.atlas_sources(pages, "q")[0]["text"] == "stored 10.1000/near"  # page unreadable: the backup

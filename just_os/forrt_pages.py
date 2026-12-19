@@ -337,6 +337,22 @@ class ForrtPages:
         return [candidates[i]["rec"] for i in chosen]
 
     # 2b. pages next to the papers (FORRT_IN_PAPERS): a papers answer can also read forrt.org pages
+    def atlas_sources(self, question: str, query_vector: Optional[np.ndarray] = None) -> List[Dict[str, Any]]:
+        """[{title, url, date, text}] of the replication atlas studies matching the question (ForrtContent.atlas_search),
+        in places of their own; each page is read live, the stored description when that fails."""
+        if self.content is None or not self.content.atlas:
+            return []
+        if query_vector is None:
+            query_vector = self.embed_model.get_query_embedding(question)
+        hits = self.content.atlas_search(question, query_vector, self.config.get("ATLAS_MAX_PAGES", 2))
+        if not hits:
+            return []
+        with ThreadPoolExecutor(len(hits)) as pool:
+            pages = list(pool.map(lambda r: self.fetch(r["url"])["markdown"], hits))
+        return [{"title": r["title"], "url": r["url"], "date": None,
+                 "text": trim(page, question, self.config.get("ATLAS_MAX_CHARS", 4000)) or r["summary"]}
+                for r, page in zip(hits, pages)]
+
     def extra_sources(self, question: str, min_score: Optional[float],
                       query_vector: Optional[np.ndarray] = None) -> List[Dict[str, Any]]:
         """[{title, url, date, text}] for the papers route: pages with a search score >= min_score (None: no
@@ -345,8 +361,9 @@ class ForrtPages:
         No page close enough: no decision call."""
         candidates = [c for c in self._candidates(question, query_vector) if (min_score is None or c["score"] >= min_score)
                       and not (self.content and c["rec"]["url"] in self.content.pages)]  # searched with the papers already
+        atlas = self.atlas_sources(question, query_vector)
         if not candidates:
-            return []
+            return atlas
         chosen = self.select(question, candidates, strict=True)[: self.config.get("FORRT_IN_PAPERS_MAX_PAGES", 2)]
         found = []
         for rec in chosen:
@@ -354,7 +371,7 @@ class ForrtPages:
             if markdown:
                 found.append({"title": rec["title"], "url": rec["url"], "date": rec.get("date"),
                               "text": trim(markdown, question, self.config.get("FORRT_IN_PAPERS_MAX_CHARS", 3000))})
-        return found
+        return found + [a for a in atlas if a["url"] not in {f["url"] for f in found}]
 
     # 3. fetch: live from forrt.org through get() (allowed hosts on every redirect hop, one deadline, a size cap);
     # conditional HTTP (ETag / Last-Modified -> 304) with a freshness-aware TTL and stale-while-revalidate, so slow
@@ -544,6 +561,10 @@ class ForrtPages:
             if excerpt.strip() and all(excerpt != p["excerpt"] for p in pages):
                 pages.append({"n": len(pages) + 1, "url": f["rec"]["url"], "title": f["rec"]["title"],
                               "date": f["rec"].get("date"), "excerpt": excerpt, "status": f["status"]})
+        for hit in self.atlas_sources(question, query_vector):  # places of their own, after the FORRT pages
+            if all(hit["url"] != p["url"] for p in pages):
+                pages.append({"n": len(pages) + 1, "url": hit["url"], "title": hit["title"], "date": None,
+                              "excerpt": hit["text"], "status": "atlas"})
         page_trace = {"candidates": [c["rec"]["url"] for c in candidates], "selected": [r["url"] for r in chosen],
                       "fetched": [f"{p['url']} ({p['status']})" for p in pages], "language": language}
         return language_code, language, pages, page_trace

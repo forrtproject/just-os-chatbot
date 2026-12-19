@@ -25,7 +25,9 @@
         details.more .opened, details.more[open] .closed { display: none; }
         details.more[open] .opened { display: inline; }
         #cfg h4 { margin: 12px 0 4px; font-size: 0.95rem; }
-        #cfg li { font-size: 0.85rem; line-height: 1.5; overflow-wrap: anywhere; }
+        #cfg .box { max-height: 360px; overflow: auto; border: 1px solid #e1e4e8; }
+        #cfg .box table { margin: 0; }
+        #cfg .box th { position: sticky; top: 0; }
         .summary { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
         .summary div { background: white; border: 2px solid #8fc9a5; border-radius: 4px; padding: 8px 14px; }
         .summary small { display: block; color: #5a6270; }
@@ -79,15 +81,16 @@
         <details class="more"><summary><span class="closed">Show more</span><span class="opened">Show less</span>:
             where the documents come from and what was kept</summary>
             <div class="scroll"><table>
-                <tr><th>Source</th><th>PDF files on disk</th><th>Markdown files</th><th>Documents in the index</th>
+                <tr><th>Source</th><th>PDF files on disk</th><th>Markdown files</th><th>Duplicates found</th><th>Documents in the index</th>
                     <th>How the text was made</th><th>What is kept</th></tr>
-                {% for r in v.sources %}<tr><td>{{ r.name }}</td><td>{{ r.pdfs }}</td><td>{{ r.markdown }}</td><td>{{ r.documents }}</td>
+                {% for r in v.sources %}<tr><td>{{ r.name }}</td><td>{{ r.pdfs }}</td><td>{{ r.markdown }}</td><td>{{ r.duplicates }}</td><td>{{ r.documents }}</td>
                     <td>{{ r.how }}</td><td>{{ r.keeps }}</td></tr>{% endfor %}
-                <tr><th>Total</th><th></th><th></th><th>{{ v.sources | sum(attribute="documents") }}</th><th></th><th></th></tr>
+                <tr><th>Total</th><th></th><th></th><th></th><th>{{ v.sources | sum(attribute="documents") }}</th><th></th><th></th></tr>
             </table></div>
             <p>File counts are what is on disk now, so they differ from the documents in the index: the same paper can sit
                 in several cluster folders, some files were not converted or were already in the index, and not every
-                converted file was kept.</p>
+                converted file was kept. "Not recorded" means the build did not write down how many duplicates it
+                skipped.</p>
         </details>
         {% endif %}
         {% if v.labels %}
@@ -110,8 +113,12 @@
                 <tr><th>Site</th><th>Pages or entries</th></tr>
                 {% for url, site, n in v.sites %}<tr><td>{% if url %}<a href="{{ url }}" target="_blank" rel="noopener">{{ site }}</a>{% else %}{{ site }}{% endif %}</td><td>{{ n }}</td></tr>{% endfor %}
             </table></div>
-            <h4>Stored pages ({{ v.links | length }})</h4>
-            <ul>{% for title, url in v.links %}<li><a href="{{ url }}" target="_blank" rel="noopener">{{ title }}</a> <code>{{ url }}</code></li>{% endfor %}</ul>
+            <details><summary>Stored pages ({{ v.links | length }})</summary>
+                <div class="scroll box"><table>
+                    <tr><th>Title</th><th>Address</th></tr>
+                    {% for title, url in v.links %}<tr><td>{{ title }}</td><td><a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a></td></tr>{% endfor %}
+                </table></div>
+            </details>
             <h4>Glossary entries per language</h4>
             <div class="scroll"><table>
                 <tr><th>Language</th><th>Entries</th></tr>
@@ -127,7 +134,10 @@
                 <tr><th>Kind of page</th><th>Meaning</th><th>Links</th></tr>
                 {% for kind, meaning, n in v.kinds %}<tr><td>{{ kind }}</td><td>{{ meaning }}</td><td>{{ n }}</td></tr>{% endfor %}
             </table></div>
-            <ul>{% for title, url in v.links %}<li><a href="{{ url }}" target="_blank" rel="noopener">{{ title }}</a> <code>{{ url }}</code></li>{% endfor %}</ul>
+            <div class="scroll box"><table>
+                <tr><th>Title</th><th>Address</th><th>Kind of page</th></tr>
+                {% for title, url, kind in v.links %}<tr><td>{{ title }}</td><td><a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a></td><td>{{ kind }}</td></tr>{% endfor %}
+            </table></div>
         </details>
         {% endif %}
         {% endfor %}
