@@ -2,13 +2,13 @@
 (docs/evaluation.md 3.21; built from the paper-only index then).
 
 Same chunks and pages as the bge-m3 ones, only the vectors change, so a run on them differs from a
-bge-m3 run in the embedding alone. Chunk vectors already in data/processed/emb_cache/ (made by
+bge-m3 run in the embedding alone. Chunk vectors already in data/cache/emb_cache/ (made by
 eval/compare_embeddings.py for the same chunk texts) are reused; the rest are embedded through
 OpenRouter (about 0.12 USD per 1M tokens). The bot embeds the chunk text only (text template
 "{content}"), so the text is all that is sent.
 
     python -m scripts.build_voyage_index
-Output: data/processed/vs_latest_voyage-4-large/ and vector_data/forrt_pages_voyage-4-large/
+Output: data/indexes/voyage-4-large/vs_latest_voyage-4-large/ and vector_data/forrt_pages_voyage-4-large/
 """
 
 import json
@@ -24,9 +24,9 @@ from just_os.voyage import Voyage
 from scripts.build_forrt_pages import embed_text
 
 MODEL = "mongodb/voyage-4-large"
-SRC, DST = Path("data/processed/vs_latest_bge-m3_glossary"), Path("data/processed/vs_latest_voyage-4-large")
-CACHE_INDEX = Path("data/processed/vs_261111_bge-small-en-v1.5_before_clusters")  # the emb_cache chunk order
-CACHE = Path("data/processed/emb_cache/mongodb__voyage-4-large.npy")
+SRC, DST = Path("data/indexes/bge-m3/vs_latest_bge-m3_glossary"), Path("data/indexes/voyage-4-large/vs_latest_voyage-4-large")
+CACHE_INDEX = Path("data/indexes/bge-small-en-v1.5/vs_261111_bge-small-en-v1.5_before_clusters")  # the emb_cache chunk order
+CACHE = Path("data/cache/emb_cache/mongodb__voyage-4-large.npy")
 PAGES_SRC, PAGES_DST = Path("vector_data/forrt_pages"), Path("vector_data/forrt_pages_voyage-4-large")
 
 

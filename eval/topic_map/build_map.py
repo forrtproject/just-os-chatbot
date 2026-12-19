@@ -1,6 +1,6 @@
 """Step 1: topics of an index, from the vectors it already has (no LLM, no re-embedding).
 
-    python eval/topic_map/build_map.py [--index data/processed/vs_latest_bge-m3] [--work eval/.topic_map/latest]
+    python eval/topic_map/build_map.py [--index data/indexes/bge-m3/vs_latest_bge-m3] [--work eval/.topic_map/latest]
 
 UMAP (5-d) + HDBSCAN finds the topics (the BERTopic recipe), a 2-d UMAP places every chunk on
 the map, and c-TF-IDF over each topic's cleaned text gives its keywords. Reference lists and
@@ -70,7 +70,7 @@ def keywords(chunks: pd.DataFrame, n_topics: int, n: int = 8):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--index", type=Path, default=Path("data/processed/vs_latest_bge-m3"))
+    ap.add_argument("--index", type=Path, default=Path("data/indexes/bge-m3/vs_latest_bge-m3"))
     ap.add_argument("--work", type=Path, default=WORK / "latest")
     ap.add_argument("--min-topic", type=int, default=100, help="smallest topic, in chunks (100 for ~150k chunks)")
     args = ap.parse_args()

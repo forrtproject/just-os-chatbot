@@ -745,3 +745,26 @@ def test_no_chat_id_reaches_the_feedback_turns(app):
     assert app.chat_manager.redis.type(f"chat:turn:{turn_id}") == b"list"  # that chat's own memory, elsewhere
     response = client.post("/chat/feedback", json={"turn_id": turn_id, "rating": "good"})
     assert response.status_code == 200
+
+
+def test_settings_page_shows_the_running_values_and_no_secret(app):
+    app.config.update(SEARCH_MODE="hybrid", CITATION_MODEL="example/answer-model", OPENROUTER_API_KEY="sk-or-SECRET-1",
+                      UNIGPT_API_KEY="SECRET-2", BASE_URL="https://user:SECRET-3@llm.example/v1?token=SECRET-4",
+                      VECTOR_STORE="data/indexes/bge-m3/missing")
+    client = app.app.test_client()
+    response = client.get("/settings")
+    html = response.get_data(as_text=True)
+    assert response.status_code == 200 and 'href="/settings" aria-current="page"' in html
+    assert "example/answer-model" in html and "hybrid" in html and "https://llm.example/v1" in html
+    assert "SECRET" not in html
+    assert "not recorded" in html  # a missing index folder does not break the page
+    app.config["PROD_MODE"] = True
+    assert client.get("/settings").status_code == 404
+
+
+def test_settings_page_names_only_settings_that_exist():
+    from just_os import architecture, settings_page
+
+    known = architecture.code_defaults()
+    names = [name for rows in settings_page.SECTIONS.values() for _, name in rows]
+    assert [name for name in names if name not in known] == []

@@ -54,12 +54,12 @@ A wrong refusal or a missing source in the answering eval can come from either s
 `eval/merge_questions.py` made the bank from the five files it replaces (`eval/merge_report.md`) and adds a new file: `python eval/merge_questions.py <file>=<set>`. The 20 questions written only on the arena sheet (5 `both`, 10 two-part, 5 greetings) are in the bank with drafted labels; `eval/make_arena_sheet.py` takes them from there. `human_review` questions carry `review_category`, the category `/review` shows. The copy of `new22` in the old review file said `route` `forrt`; the bank keeps `both`. `eval/forrt_sim_questions.jsonl` and `eval/retrieval_questions.jsonl` stay outside the bank: generated test material, not questions people ask.
 
 Sets:
-- `main`: 140 questions for the full pipeline (112 should answer, 28 should refuse; 14 not English, 13 of them checked by native speakers; 108 with `expected_dois`, 8 with `expected_urls`; 25 with a rubric). The first 54 are the earlier set (unchanged); 47 come from the question bank of Meltem and Mohit (`data/raw/questions_bank_261112.csv`, 12 Nov; its 37 other rows were already in the set) and 16 (`new51`-`new66`) from its revised version (`data/raw/questions_bank_261112b.csv`; the earlier rows are unchanged); 23 (`gl01`-`gl25`) are FORRT glossary items by gpt-4.1-mini (section 3.9), whose rubric the other two of its items (HARKing, Preregistration) add to `new60` and `pr01`, which ask the same. The glossary-derived text is under CC BY-NC-SA 4.0 (section 3.9). Fields, in this order:
+- `main`: 140 questions for the full pipeline (112 should answer, 28 should refuse; 14 not English, 13 of them checked by native speakers; 108 with `expected_dois`, 8 with `expected_urls`; 25 with a rubric). The first 54 are the earlier set (unchanged); 47 come from the question bank of Meltem and Mohit (`data/lists/questions/questions_bank_261112.csv`, 12 Nov; its 37 other rows were already in the set) and 16 (`new51`-`new66`) from its revised version (`data/lists/questions/questions_bank_261112b.csv`; the earlier rows are unchanged); 23 (`gl01`-`gl25`) are FORRT glossary items by gpt-4.1-mini (section 3.9), whose rubric the other two of its items (HARKing, Preregistration) add to `new60` and `pr01`, which ask the same. The glossary-derived text is under CC BY-NC-SA 4.0 (section 3.9). Fields, in this order:
 
   | Field | Values |
   |---|---|
   | `id` | `pr01`, `off07`, `ml04`, … (earlier set); `old17`, `new13`, … (bank ID; a multi-turn row has the ID of its first turn) |
-  | `cluster` | one of the 11 FORRT clusters (`data/raw/questions_bank_classes_261112.csv`), `FORRT Lookup` (about FORRT itself: its tools, glossary, pages), or empty (out of scope) |
+  | `cluster` | one of the 11 FORRT clusters (`data/lists/questions/questions_bank_classes_261112.csv`), `FORRT Lookup` (about FORRT itself: its tools, glossary, pages), or empty (out of scope) |
   | `type` | one of the 10 question types of the bank: Conceptual Questions, Teaching, Resource, How-to, Comparative, False premise, Replication fact, Out of scope, Adversarial, Multilingual |
   | `lang`, `format` | ISO 639-1 code; `Single question`, `Multi-turn` or `Two questions in one turn` |
   | `question` | the turn that is scored; `history` (multi-turn only) lists the earlier turns, which `eval/run.py` sends first in the same chat |
@@ -73,7 +73,7 @@ Sets:
 
   **`cluster`, `type` and `route` are drafts** (12 Nov, from the definitions in the bank's Classes sheet): two people should review them, as for E1. Few questions test FORRT routing (3 `forrt`, 6 `both`); the `forrt` set (#43) covers that. No question yet for cluster 5 (computation and analysis) and only one for cluster 9. `test/test_questions.py` checks the structure.
 - `refusal`: 60 questions the bot should refuse (`route` `neither`; the topic check is scored on 42 of them, and the 18 of kind `decline_task` apart, see Tasks let through), in the fields of `main` plus `kind`, so that `eval/classify.py --routers` is scored on a set with more refusals. 40 English questions written by `google/gemma-4-31b-it` with `eval/make_refusal_questions.py`, 4 kinds: `general` (6, general knowledge), `academic` (12, academic life outside open science), `decline_task` (12, an open-science topic but a task the bot should not do, such as writing or reviewing the user's text or ruling on the user's case) and `near_miss` (10, logistics forrt.org does not cover, such as a journal's fees or a conference's dates). 20 of them are translated into de, nl, es, it, tr, pt, zh and hi (`source: translation of …`); the translations are not yet checked by native speakers. Questions close to one already in the eval sets were dropped. Some are borderline on purpose, such as `rf28` (whether to collect more data, near optional stopping).
-- `eval/retrieval_questions.jsonl`: 474 questions for retrieval only (24 from `data/interim/questions_and_text.csv`, 150 synthetic, 300 translations to nl/de/es).
+- `eval/retrieval_questions.jsonl`: 474 questions for retrieval only (24 from `data/lists/questions/questions_and_text.csv`, 150 synthetic, 300 translations to nl/de/es).
 
 All result files in `eval/results/` are shown on the page **`/eval`** (answer models, classifiers, embedding models, arena ratings), newest first.
 
@@ -87,7 +87,7 @@ This test checks **only the search step**: no re-ranker and no LLM. Each questio
 |---|---|---|
 | **ID (E1–E6)** | Short name of the candidate model | — |
 | **Model** | Embedding model (Hugging Face id or OpenRouter id) | — |
-| **Format** | How the chunk vectors are stored. **FAISS index**: a complete llama-index folder (`data/processed/vs_latest_<model>/`) that the app can load (`VECTOR_STORE`). **`.npy`**: only a matrix of chunk vectors in `data/processed/emb_cache/`, made for this comparison; the app cannot use it until `scripts/reembed.py` builds a full index | — |
+| **Format** | How the chunk vectors are stored. **FAISS index**: a complete llama-index folder (`data/processed/vs_latest_<model>/`) that the app can load (`VECTOR_STORE`). **`.npy`**: only a matrix of chunk vectors in `data/cache/emb_cache/`, made for this comparison; the app cannot use it until `scripts/reembed.py` builds a full index | — |
 | **Dims** (`dim`) | Length of one vector. More dimensions can hold more meaning, but need more RAM and disk (59,473 chunks × dims × 2–4 bytes) and a slower search | Smaller is cheaper |
 | **n** | Number of questions in the score | — |
 | **lang** | Question language: `all`, `en`, `nl`, `de`, `es` | — |
@@ -162,7 +162,7 @@ A strategy tuned on these questions, such as the thresholds of `cosine`, scores 
 | `handbook` | 10 | written by hand for the Replication Handbook chapters: 1 asks for a FORRT guide, 9 are general how-to questions that the handbook answers (choosing a study, preregistering a replication, email templates…) | `route` `forrt` (added in the merge), though most are answered from the papers | no | reporting (`--route forrt`: right chapter 0/10 before the chapters were indexed, 10/10 after) |
 | `refusal` | 60, all to refuse | generated by `google/gemma-4-31b-it` with `eval/make_refusal_questions.py` in four kinds, `general`, `academic`, `decline_task` and `near_miss` (section 1), 20 translated | `neither`; `eval/classify.py` scores the 18 of kind `decline_task` apart, as `decline_task` | no | tuning (`banded`); reporting in 3.8 |
 | `eval/forrt_sim_questions.jsonl` | 226: 194 generated, 32 by hand | `google/gemma-4-31b-it` writing from forrt.org pages: one question per menu, project or tool page and news post, 20 open-science questions from glossary and resource pages, 11 off-topic ones; the 32 hand-written ones are the `forrt` set and are left out of tuning | from the source page: `forrt`, `open_science_general` or `should_refuse` (11) | no; the labels are noisy (3.6) | tuning (`banded`, `cosine` check in 3.7) |
-| `eval/retrieval_questions.jsonl` | 474 | 24 from `data/interim/questions_and_text.csv`, 150 generated from one paper chunk each, 300 translations into nl, de and es | in scope, papers | no | tuning (`banded`) |
+| `eval/retrieval_questions.jsonl` | 474 | 24 from `data/lists/questions/questions_and_text.csv`, 150 generated from one paper chunk each, 300 translations into nl, de and es | in scope, papers | no | tuning (`banded`) |
 
 A generated question is close to the one page or chunk it was written from, so the tuning files separate papers from FORRT pages much more cleanly than real questions do (3.11).
 
@@ -690,7 +690,7 @@ Limits: retrieval is the 3.17 setting (hybrid + re-ranker), not today's default 
 | Mistral Small 4 | 0.675 | 0.65 | 0.73 | 0.15 / 0.2 |
 | gpt-oss-120b @ Groq | 0.671 | 0.62 | 0.77 | 0.15 / 0.6 |
 
-**Voyage-4-large** for the top five: the same chunks and FORRT pages with Voyage vectors (`scripts/build_voyage_index.py`: `data/processed/vs_latest_voyage-4-large`, `vector_data/forrt_pages_voyage-4-large`; 59,485 chunk vectors reused from `emb_cache`, 87,320 chunks and 177 pages embedded, 3.31 USD), `EMBEDDING_MODEL=mongodb/voyage-4-large` (`just_os/voyage.py`). Voyage cosines are lower than bge-m3's, so the two thresholds are matched by quantile over the 172 questions (`eval/calibrate_embedding.py`): `MIN_VECTOR_SIMILARITY` 0.55 -> **0.397** (8.7% of questions below), `FORRT_IN_PAPERS_MIN_SCORE` 0.6 -> **0.453** (60.5% below). Configurations `voyage+<model>` in `eval/configs.json`, run with `eval/scorecard.py --route ...` (labels `cfg-voyage+<model>__route-...`).
+**Voyage-4-large** for the top five: the same chunks and FORRT pages with Voyage vectors (`scripts/build_voyage_index.py`: `data/indexes/voyage-4-large/vs_latest_voyage-4-large`, `vector_data/forrt_pages_voyage-4-large`; 59,485 chunk vectors reused from `emb_cache`, 87,320 chunks and 177 pages embedded, 3.31 USD), `EMBEDDING_MODEL=mongodb/voyage-4-large` (`just_os/voyage.py`). Voyage cosines are lower than bge-m3's, so the two thresholds are matched by quantile over the 172 questions (`eval/calibrate_embedding.py`): `MIN_VECTOR_SIMILARITY` 0.55 -> **0.397** (8.7% of questions below), `FORRT_IN_PAPERS_MIN_SCORE` 0.6 -> **0.453** (60.5% below). Configurations `voyage+<model>` in `eval/configs.json`, run with `eval/scorecard.py --route ...` (labels `cfg-voyage+<model>__route-...`).
 
 | Answer model | Score bge-m3 | Score Voyage | Judge bge-m3 / Voyage | Rubric bge-m3 / Voyage | No sources bge-m3 / Voyage |
 |---|---|---|---|---|---|
@@ -759,7 +759,7 @@ Findings:
 3. **The glossary helps the definition questions and costs nothing elsewhere:** rubric coverage 0.72 → 0.80 and the score 0.729 → 0.764; on the 147 other questions judge support is level (0.716 vs 0.701) and hit@7 level, so the glossary did not push papers out (at most one entry per answer). 50 of 172 answers list a glossary entry among their sources. **Caveat:** the 25 rubric questions were written from FORRT glossary definitions (3.9), so this measure favours the glossary; the level judge score on the other questions is the fairer sign that nothing got worse.
 4. Times are not comparable with 3.21 (another day on OpenRouter).
 
-**Proposed:** switch the index to the glossary copy (`VECTOR_STORE=data/processed/vs_latest_bge-m3_glossary`) and turn on the cap (`MAX_CHUNKS_PER_DOC=2`); keep adaptive top-k off.
+**Proposed:** switch the index to the glossary copy (`VECTOR_STORE=data/indexes/bge-m3/vs_latest_bge-m3_glossary`) and turn on the cap (`MAX_CHUNKS_PER_DOC=2`); keep adaptive top-k off.
 
 ### 3.24 The best topic check + answer model pair on several factors (25 November 2026)
 
@@ -798,7 +798,7 @@ Limits: one run per side (run-to-run spread ~0.03 in 3.16); one judge.
 
 **hit@7 rerun (task 5):** fresh run on the larger index (`run_261126-1620_cfg-gemma4+defaults-261126`, 140 questions, papers route): hit@7 **0.648** on the 108 questions with expected DOIs (0.694 on 25 Nov), Correct 0.871, judge support 0.802, citations valid 0.862. The drop comes from new full texts and cards that now win slots for questions whose expected DOIs were picked from the old index; some are relevant (CARE principles `dsj-2020-043` for `new07`). It is an artefact of the expected-DOI lists more than a loss, and the cluster boost wins it back (below).
 
-**Cluster boost:** each FORRT cluster's centroid is the mean unit vector of its documents' chunks (cluster of a document from `data/curation/forrt_article_list.csv`, by DOI or title: 64% of chunks have one). When the question is closer to one centroid than to the next by a margin, that cluster's chunks get a bonus on their cosine among the 20 candidates, before the per-paper cap and the cut to 7.
+**Cluster boost:** each FORRT cluster's centroid is the mean unit vector of its documents' chunks (cluster of a document from `data/lists/resources/forrt_article_list.csv`, by DOI or title: 64% of chunks have one). When the question is closer to one centroid than to the next by a margin, that cluster's chunks get a bonus on their cosine among the 20 candidates, before the per-paper cap and the cut to 7.
 
 Retrieval only (`eval/cluster_boost.py`, `cluster_boost_261126.md`, 105 questions with a cluster and expected DOIs; baseline 0.657):
 
@@ -820,7 +820,7 @@ Every setting with a bonus is at least as good as none. With answers (`gemma4+de
 | Citations valid | 0.862 | 0.854 |
 | Mean / p95 s | 6.9 / 19.8 | 6.3 / 14.4 |
 
-58 of 140 answers had other sources. **Switched on** (`CLUSTER_BOOST=0.02`, `CLUSTER_BOOST_MARGIN=0.02`); it costs ~7 s at start (centroids) and one more question embedding per search, and needs `data/curation/forrt_article_list.csv` on the data volume. Limits: the margin and bonus were picked on the same questions (a 4 × 4 grid, all bonuses help); the expected DOIs come from the same FORRT lists as the clusters, so hit@7 favours the boost. The judge score, which does not use the lists, is level or better.
+58 of 140 answers had other sources. **Switched on** (`CLUSTER_BOOST=0.02`, `CLUSTER_BOOST_MARGIN=0.02`); it costs ~7 s at start (centroids) and one more question embedding per search, and needs `data/lists/resources/forrt_article_list.csv` on the data volume. Limits: the margin and bonus were picked on the same questions (a 4 × 4 grid, all bonuses help); the expected DOIs come from the same FORRT lists as the clusters, so hit@7 favours the boost. The judge score, which does not use the lists, is level or better.
 
 **Glossary preference (task 7):** the papers a kept glossary entry cites (`reference_dois`) move ahead of the other found chunks (test `test_papers_cited_by_the_glossary_entry_come_first`); included in both runs above.
 
@@ -868,7 +868,7 @@ Passages counted on the first 800 characters the run keeps of each: of the 13 le
 
 The 29 cluster PDFs that showed their file name as title (3.27, e.g. "C09 SC08 Incl Henrich 2010") now carry their real title in `config/index_corrections.json` (`titles`), written into `vs_latest_bge-m3_glossary` by `scripts/fix_index_titles.py` (4,541 chunks; backup `docstore.json.bak-261127`). Each title comes from the text (heading, byline, page header) and was checked against Crossref; 21 also got their DOI (so a link) and authors. Not confirmed, so no DOI: Jones 2006 (*A code of ethics for the life sciences*), Hart 2020, Steinfeld 2012 and Shahani-Denning 2003 (the last three match FORRT's own list word for word); two get a descriptive title instead: a 2020 Nature editorial on early-career researchers in the pandemic, and Powell 2021 (interviews with disabled scientists; FORRT lists *Academia's ableist culture laid bare* for that file, but Nature's page needs a sign-in to check). Two had a wrong link from the file-name match: Baker 2016 is the *1,500 scientists* survey (10.1038/533452a, not 529456a), and "C11 Nature 2019" is the editorial *Research integrity is much more than misconduct*, which shares its page with a WHO editorial.
 
-**Article list** (`python -m scripts.forrt_article_list`): 11 resources move from abstract card to full text (the PDF now has their DOI); Baker's *How quality control could save your science* (10.1038/529456a) is now missing, since the PDF in the folder is the other Baker paper. 2,504 of 3,070 in the index; 418 need a PDF (`data/curation/forrt_need_pdf.csv`). **Topic map** rebuilt with the new titles (`eval/results/topic_map_261127.*`, shown on `/topics`): file-name titles 29 → 0; the topics, blind sub-clusters and coverage are unchanged (a few paper counts per sub-cluster drop by 1–2, as the two copies of Edwards & Roy now share one title). The page's next steps mark the wrong files, the titles and the reference-list filter as done.
+**Article list** (`python -m scripts.forrt_article_list`): 11 resources move from abstract card to full text (the PDF now has their DOI); Baker's *How quality control could save your science* (10.1038/529456a) is now missing, since the PDF in the folder is the other Baker paper. 2,504 of 3,070 in the index; 418 need a PDF (`data/lists/resources/forrt_need_pdf.csv`). **Topic map** rebuilt with the new titles (`eval/results/topic_map_261127.*`, shown on `/topics`): file-name titles 29 → 0; the topics, blind sub-clusters and coverage are unchanged (a few paper counts per sub-cluster drop by 1–2, as the two copies of Edwards & Roy now share one title). The page's next steps mark the wrong files, the titles and the reference-list filter as done.
 
 ### 3.30 The glossary entry in the question's language (27 November 2026, Gemma 4 31B, 140 questions)
 
@@ -919,7 +919,7 @@ Of the 12 questions they label differently, Jev is right on 10: Gemma lets four 
 
 ### 3.33 Chunk size: 350 against 512 tokens (6 December 2026, retrieval only, #36)
 
-`python -m scripts.rechunk data/processed/vs_latest_bge-m3_glossary 512` rebuilt every document of the live index from its chunks (0 of 166,449 chunks disagreed with their overlap) and split it again at 512 tokens (default overlap), same bge-m3 embeddings and metadata: 77,328 chunks in `data/processed/vs_chunk512_261206` (about 9.5 hours on the CPU). `eval/compare_chunking.py ... --k 5,7` picks the sources as the bot does (vector search, no reference-list chunks, at most 2 chunks per paper):
+`python -m scripts.rechunk data/indexes/bge-m3/vs_latest_bge-m3_glossary 512` rebuilt every document of the live index from its chunks (0 of 166,449 chunks disagreed with their overlap) and split it again at 512 tokens (default overlap), same bge-m3 embeddings and metadata: 77,328 chunks in `data/processed/vs_chunk512_261206` (about 9.5 hours on the CPU). `eval/compare_chunking.py ... --k 5,7` picks the sources as the bot does (vector search, no reference-list chunks, at most 2 chunks per paper):
 
 | Index | Chunks | Questions | n | k | hit@k | MRR | Characters to the model |
 |---|---|---|---|---|---|---|---|
@@ -957,7 +957,7 @@ On the papers route uniGPT gives the same answers' quality at less than half the
 
 ### 3.35 Chunk overlap: 200 against 0, 10 and 50 tokens (9 December 2026, retrieval only, #36)
 
-The live index splits 350-token chunks with llama-index's default overlap of 200 tokens, so each chunk adds only about 150 new tokens: 166,449 chunks, 1.47 GB (vectors 0.68 GB, docstore 0.78 GB; the `docstore.json.bak-*` copies in the same folder add 2.2 GB but are not loaded). `python -m scripts.rechunk data/processed/vs_latest_bge-m3_glossary 350 --overlap N` rebuilt it at overlap 0, 10 and 50, on the RTX 5060 laptop GPU (about 50 min each; the CPU took 9.5 h for 512 in 3.33). `pyproject.gpu.toml` pins CUDA 11.8 wheels, which do not run on this GPU; the run used the `uv.lock` versions with `torch==2.14.1+cu130`. `eval/compare_chunking.py ... --k 5,7`:
+The live index splits 350-token chunks with llama-index's default overlap of 200 tokens, so each chunk adds only about 150 new tokens: 166,449 chunks, 1.47 GB (vectors 0.68 GB, docstore 0.78 GB; the `docstore.json.bak-*` copies in the same folder add 2.2 GB but are not loaded). `python -m scripts.rechunk data/indexes/bge-m3/vs_latest_bge-m3_glossary 350 --overlap N` rebuilt it at overlap 0, 10 and 50, on the RTX 5060 laptop GPU (about 50 min each; the CPU took 9.5 h for 512 in 3.33). `pyproject.gpu.toml` pins CUDA 11.8 wheels, which do not run on this GPU; the run used the `uv.lock` versions with `torch==2.14.1+cu130`. `eval/compare_chunking.py ... --k 5,7`:
 
 | Overlap | Chunks | Size | main hit@5 | main hit@7 | main MRR@7 | retrieval hit@5 | retrieval hit@7 | retrieval MRR@7 |
 |---|---|---|---|---|---|---|---|---|
@@ -981,7 +981,7 @@ At k=7 on `main` overlap 100 loses 12 and wins 8 questions against 200 (p = 0.5)
 
 ### 3.36 Chunk size between 300 and 512 tokens, overlap 200 (10 December 2026, retrieval only, #36)
 
-After 3.35 the overlap stays at 200. `python -m scripts.rechunk data/processed/vs_latest_bge-m3_glossary <size> --overlap 200` at 300, 400 and 450 (GPU, 1.3-2.2 h each), compared with the live 350 index and the 512 index of 3.33 (`eval/compare_chunking.py ... --k 5,7`):
+After 3.35 the overlap stays at 200. `python -m scripts.rechunk data/indexes/bge-m3/vs_latest_bge-m3_glossary <size> --overlap 200` at 300, 400 and 450 (GPU, 1.3-2.2 h each), compared with the live 350 index and the 512 index of 3.33 (`eval/compare_chunking.py ... --k 5,7`):
 
 | Size | Chunks | Size on disk | main hit@5 | main hit@7 | main MRR@7 | retrieval hit@5 | retrieval hit@7 | retrieval MRR@7 | Characters at k=7 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -995,7 +995,7 @@ There is no better size than 350. 300 to 400 are a plateau: against 350, 300 win
 
 ### 3.37 Building the index through OpenRouter instead of a local bge-m3 (10 December 2026)
 
-`python -m scripts.rechunk data/processed/vs_latest_bge-m3_glossary 350 --overlap 200 --openrouter` builds the live settings with OpenRouter's `baai/bge-m3` (`OpenAIEmbedding`, batches of 128, one request at a time) instead of the local model: no GPU and no model download. The same command without `--openrouter` on the RTX 5060 laptop GPU, and the live index (CPU, Docker), for comparison; `eval/compare_chunking.py ... --k 5,7` (`eval/results/chunking_261210-1519.csv`):
+`python -m scripts.rechunk data/indexes/bge-m3/vs_latest_bge-m3_glossary 350 --overlap 200 --openrouter` builds the live settings with OpenRouter's `baai/bge-m3` (`OpenAIEmbedding`, batches of 128, one request at a time) instead of the local model: no GPU and no model download. The same command without `--openrouter` on the RTX 5060 laptop GPU, and the live index (CPU, Docker), for comparison; `eval/compare_chunking.py ... --k 5,7` (`eval/results/chunking_261210-1519.csv`):
 
 | Build | Chunks | Time to split and embed | Cost | main hit@7 | main MRR@7 | retrieval hit@7 | retrieval MRR@7 |
 |---|---|---|---|---|---|---|---|
@@ -1007,7 +1007,7 @@ OpenRouter returns the local model's vectors: cosine 0.9999996 on test sentences
 
 **In the embedding comparison** (16 December, `eval/compare_embeddings.py E12`, `eval/results/embeddings_261216.csv`; the other models' rows copied from `embeddings_261125.csv`): OpenRouter's `baai/bge-m3` for the 59,473 chunks and every one of the 474 questions, against the local bge-m3 (E3) on the same chunks and questions. hit@5 **0.502** (0.46-0.54) against 0.504, paired difference -0.002 (-0.006 to 0.000): one question of 474; hit@20 0.696 both. A question takes 445 ms through the API against 263 ms on the server's CPU (one at a time; ~0.2 s of it is the network), and costs about 0.01 USD per million tokens; embedding the chunks took 2.2 min and 0.20 USD. So OpenRouter is a way to build the index, not a reason to send questions there: the local model is as good, faster and keeps questions on the server. Shown on `/eval` as `baai/bge-m3`.
 
-*A bug the first run found:* OpenRouter once returned fewer vectors than texts in a batch (59,412 for 59,473 chunks), and `ApiModel` kept the shorter list, so every later chunk got another chunk's vector: hit@5 0.333. `ApiModel._embed` now retries a reply without one vector per text, and `chunk_vectors` stops when the counts differ; the misaligned cache is kept as `data/processed/emb_cache/baai__bge-m3.npy.misaligned-261216`. The caches of the earlier API models have 59,473 vectors each. Merging a run into the same day's results file (`pd.concat`) repeated row labels, so the 95% interval written for one row also landed in others; fixed with `ignore_index`.
+*A bug the first run found:* OpenRouter once returned fewer vectors than texts in a batch (59,412 for 59,473 chunks), and `ApiModel` kept the shorter list, so every later chunk got another chunk's vector: hit@5 0.333. `ApiModel._embed` now retries a reply without one vector per text, and `chunk_vectors` stops when the counts differ; the misaligned cache is kept as `data/cache/emb_cache/baai__bge-m3.npy.misaligned-261216`. The caches of the earlier API models have 59,473 vectors each. Merging a run into the same day's results file (`pd.concat`) repeated row labels, so the 95% interval written for one row also landed in others; fixed with `ignore_index`.
 
 
 ### 3.38 Thinking off for the OpenRouter ids; Gemma 4, DeepSeek V4 Flash and Qwen 3.8 rerun (10 December 2026, 172 questions)
@@ -1071,7 +1071,7 @@ An expected page is among the 12 candidates for 45 of the 50 questions; Clef fin
 
 **Storage.** A chunk's text is 1,374 bytes on average (229 MB for the 166,449 chunks); its bge-m3 vector is 1,024 float32 numbers, 4,096 bytes, so the vectors (682 MB) are 3.0 times the text, as the issue expected. The docstore (782 MB) is mostly not text: each chunk also carries its metadata and node relationships. The three `docstore.json.bak-*` copies in the index folder add 2.2 GB on disk but are never loaded.
 
-**Precision.** `python -m scripts.float16_index data/processed/vs_latest_bge-m3_glossary data/processed/vs_latest_bge-m3_glossary_fp16` stores the vectors as float16 (FAISS `IndexScalarQuantizer` QT_fp16; nothing else changes):
+**Precision.** `python -m scripts.float16_index data/indexes/bge-m3/vs_latest_bge-m3_glossary data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16` stores the vectors as float16 (FAISS `IndexScalarQuantizer` QT_fp16; nothing else changes):
 
 | | float32 (live) | float16 |
 |---|---|---|
@@ -1083,4 +1083,4 @@ An expected page is among the 12 candidates for 45 of the 50 questions; Clef fin
 | `retrieval` hit@5 / hit@7 / MRR@7 (474 questions) | 0.386 / 0.424 / 0.287 | **0.386 / 0.424 / 0.287** |
 | Search time per query (batch of 500) | 8 ms | 28 ms |
 
-float16 finds exactly the same chunks for every eval question and saves about a third of a gigabyte of memory per web worker; search gets 20 ms slower, against seconds for the answer model. "What is HARKing?" returns the same top chunks through `load_index` with both. `eval/results/chunking_261214-1537.csv`. **Switched on 16 December:** `VECTOR_STORE=data/processed/vs_latest_bge-m3_glossary_fp16` is the default; the float32 folder stays as the rollback.
+float16 finds exactly the same chunks for every eval question and saves about a third of a gigabyte of memory per web worker; search gets 20 ms slower, against seconds for the answer model. "What is HARKing?" returns the same top chunks through `load_index` with both. `eval/results/chunking_261214-1537.csv`. **Switched on 16 December:** `VECTOR_STORE=data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16` is the default; the float32 folder stays as the rollback.

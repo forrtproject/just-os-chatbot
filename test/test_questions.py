@@ -16,7 +16,7 @@ import merge_questions  # noqa: E402
 
 BANK = questions.load(use=None)
 MAIN = questions.read("main")
-CLASSES = [r["Question type"] for r in csv.DictReader(open(ROOT / "data/raw/questions_bank_classes_261112.csv", encoding="utf-8"))]
+CLASSES = [r["Question type"] for r in csv.DictReader(open(ROOT / "data/lists/questions/questions_bank_classes_261112.csv", encoding="utf-8"))]
 # The Classes sheet lists the 10 question types, then a "FORRT cluster" header row, then the 11 clusters
 TYPES = set(CLASSES[: CLASSES.index("FORRT cluster")])
 CLUSTERS = set(CLASSES[CLASSES.index("FORRT cluster") + 1:]) | {"FORRT Lookup", ""}

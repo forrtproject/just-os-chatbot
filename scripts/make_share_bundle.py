@@ -18,19 +18,19 @@ OUT = ROOT / "share" / "just-os-team-bundle.zip"
 
 # (path, needed for) — the index is what the app loads (VECTOR_STORE)
 RUN = [
-    ("data/processed/vs_latest_bge-m3_glossary_fp16", "the bot: default index, papers + FORRT glossary (VECTOR_STORE)"),
-    ("data/curation/forrt_article_list.csv", "the bot: FORRT cluster of each resource (CLUSTERS_FILE, cluster boost)"),
-    ("data/raw/pub_years.csv", "the bot: publication years in the references (PUB_YEARS_FILE)"),
-    ("data/raw/forrt_sheet1_261028.csv", "the bot: FORRT lookup mode (FORRT_SHEET_FILE)"),
+    ("data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16", "the bot: default index, papers + FORRT glossary (VECTOR_STORE)"),
+    ("data/lists/resources/forrt_article_list.csv", "the bot: FORRT cluster of each resource (CLUSTERS_FILE, cluster boost)"),
+    ("data/lists/resources/pub_years.csv", "the bot: publication years in the references (PUB_YEARS_FILE)"),
+    ("data/lists/resources/forrt_sheet1_261028.csv", "the bot: FORRT lookup mode (FORRT_SHEET_FILE)"),
 ]
 COMPARE = [
-    ("data/processed/vs_261111_bge-small-en-v1.5_before_clusters", "embedding comparison: E1 index + chunk texts"),
-    ("data/processed/vs_261111_bge-m3_before_clusters", "embedding comparison: E3 index"),
-    ("data/processed/emb_cache", "embedding comparison: E2, E4, E5, E6 vectors"),
-    ("data/raw/forrt_sheet2_261028.csv", "coverage audit and cluster PDF matching"),
-    ("data/raw/forrt_db_250627.csv", "coverage audit: the sheet the index was built from"),
-    ("data/interim/questions_and_text.csv", "eval/make_retrieval_set.py"),
-    ("data/interim/cluster_pdf_metadata.csv", "cluster PDF matches so far (#17)"),
+    ("data/indexes/bge-small-en-v1.5/vs_261111_bge-small-en-v1.5_before_clusters", "embedding comparison: E1 index + chunk texts"),
+    ("data/indexes/bge-m3/vs_261111_bge-m3_before_clusters", "embedding comparison: E3 index"),
+    ("data/cache/emb_cache", "embedding comparison: E2, E4, E5, E6 vectors"),
+    ("data/lists/resources/forrt_sheet2_261028.csv", "coverage audit and cluster PDF matching"),
+    ("data/lists/resources/forrt_db_250627.csv", "coverage audit: the sheet the index was built from"),
+    ("data/lists/questions/questions_and_text.csv", "eval/make_retrieval_set.py"),
+    ("data/lists/resources/cluster_pdf_metadata.csv", "cluster PDF matches so far (#17)"),
 ]
 
 SETUP = """# JUST-OS team bundle

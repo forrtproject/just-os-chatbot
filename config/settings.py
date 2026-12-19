@@ -61,7 +61,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "UNIGPT_BASE_URL": "https://gpt.uni-muenster.de/v1",
     "UNIGPT_API_KEY": os.getenv("UNIGPT_API_KEY"),
     # Multilingual; must match VECTOR_STORE. English-only option: BAAI/bge-small-en-v1.5
-    # with data/processed/vs_latest_bge-small-en-v1.5
+    # with data/indexes/bge-small-en-v1.5/vs_latest_bge-small-en-v1.5
     "EMBEDDING_MODEL": "BAAI/bge-m3",
     # Local CrossEncoder on CPU; multilingual (bge-reranker-base is English-focused and
     # dropped German/Spanish questions as "no sources", eval 5 Nov)
@@ -89,7 +89,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "VERIFY_MIN_SCORE": 0.1,
     # FORRT lookup mode: route "where/how on FORRT" questions to a search of the FORRT sheet
     "FORRT_LOOKUP": False,
-    "FORRT_SHEET_FILE": "data/raw/forrt_sheet1_261028.csv",
+    "FORRT_SHEET_FILE": "data/lists/resources/forrt_sheet1_261028.csv",
     "FORRT_LOOKUP_TOP_K": 5,
     # Decision-model router: one call to a decision model (TypeSafe Jev, Cloudflare Clef or
     # Clef-flash via OpenRouter's decisions API) classifies the question as open_science /
@@ -170,8 +170,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "TEMPERATURE_GENERAL": 0.15,
     # Vector store settings
     # The paper index plus the 1,298 FORRT glossary entries (scripts/build_glossary.py; docs/evaluation.md 3.23,
-    # since 25 Nov 2026); the paper-only index stays at data/processed/vs_latest_bge-m3
-    "VECTOR_STORE": "data/processed/vs_latest_bge-m3_glossary_fp16",  # float16 vectors since 16 Dec (#82, evaluation.md 3.40)
+    # since 25 Nov 2026); the paper-only index stays at data/indexes/bge-m3/vs_latest_bge-m3
+    "VECTOR_STORE": "data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16",  # float16 vectors since 16 Dec (#82, evaluation.md 3.40)
     "RETRIEVER_TOP_K": 20,
     # RANKING SETTINGS
     "MIN_RELEVANCE": 0.1,
@@ -196,9 +196,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # cosine (vector and hybrid search; 0 = no check). 0.55 from docs/evaluation.md 3.4 (#21)
     "MIN_VECTOR_SIMILARITY": 0.55,
     # doi,year table for the reference year (scripts/get_pub_years.py); missing → "n.d."
-    "PUB_YEARS_FILE": "data/raw/pub_years.csv",
+    "PUB_YEARS_FILE": "data/lists/resources/pub_years.csv",
     # FORRT cluster of each resource (scripts/forrt_article_list.py; just_os/clusters.py)
-    "CLUSTERS_FILE": "data/curation/forrt_article_list.csv",
+    "CLUSTERS_FILE": "data/lists/resources/forrt_article_list.csv",
     # Cluster boost (vector search, RERANK=false): when the question is closer to one FORRT cluster's centroid
     # than to the next by CLUSTER_BOOST_MARGIN, that cluster's chunks get CLUSTER_BOOST added to their cosine
     # before the cut to MAX_CHUNKS. 0 = off. On since 26 Nov: hit@7 0.648 -> 0.704, judge support level or better

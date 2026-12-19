@@ -1,10 +1,10 @@
 """FORRT glossary as sources: one Markdown document per term and language, for scripts/add_to_index.py.
 
     docker compose run --rm -v ./data:/app/data web python -m scripts.build_glossary [--glossary FILE]
-    cp -r data/processed/vs_latest_bge-m3 data/processed/vs_glossary_staging_<YYMMDD>   # a fresh copy of the paper index
+    cp -r data/indexes/bge-m3/vs_latest_bge-m3 data/indexes/bge-m3/vs_glossary_staging_<YYMMDD>   # a fresh copy of the paper index
     docker compose run --rm -v ./data:/app/data web python -m scripts.add_to_index \\
-        data/processed/glossary_markdown data/processed/glossary_markdown/metadata.csv \\
-        --index data/processed/vs_glossary_staging_<YYMMDD> --output data/processed/vs_glossary_staging_<YYMMDD>
+        data/markdown/glossary data/markdown/glossary/metadata.csv \\
+        --index data/indexes/bge-m3/vs_glossary_staging_<YYMMDD> --output data/indexes/bge-m3/vs_glossary_staging_<YYMMDD>
 
 Check the staging folder, then point VECTOR_STORE at it (or move it to vs_latest_bge-m3_glossary after a backup):
 never write into the live vs_latest_bge-m3_glossary, which already holds the glossary and the later additions.
@@ -38,7 +38,7 @@ from scripts.build_forrt_pages import read_sitemap
 
 GLOSSARY_URL = "https://raw.githubusercontent.com/forrtproject/forrt/master/content/glossary/_glossaries.json"
 LICENCE = "CC BY-NC-SA 4.0"
-OUT = Path("data/processed/glossary_markdown")
+OUT = Path("data/markdown/glossary")
 
 
 def as_list(value) -> list:

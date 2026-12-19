@@ -2,9 +2,9 @@
 
     python -m scripts.match_cluster_pdfs
 
-The PDFs in data/FORRT Clusters pdfs/ are named C<cluster>_SC<sub>_<topic>_<author>_<year>.pdf.
+The PDFs in data/pdfs/forrt_clusters/ are named C<cluster>_SC<sub>_<topic>_<author>_<year>.pdf.
 Each name is matched to a reference in the two FORRT sheets (first author + year), which
-gives title, DOI and link. Output: data/interim/cluster_pdf_metadata.csv (one row per PDF,
+gives title, DOI and link. Output: data/lists/resources/cluster_pdf_metadata.csv (one row per PDF,
 "matched" 0/1) and the match rate. Unmatched rows need the working lists or a person.
 """
 
@@ -15,11 +15,11 @@ from pathlib import Path
 
 from just_os.references import normalize_doi
 
-PDF_DIR = Path("data/FORRT Clusters pdfs")
-RAW = Path("data/raw")
+PDF_DIR = Path("data/pdfs/forrt_clusters")
+RAW = Path("data/lists/resources")
 # Newest copy of each sheet (forrt_sheet{1,2}_<YYMMDD>.csv) → the column with the APA reference
 SHEETS = {sorted(RAW.glob("forrt_sheet1_*.csv"))[-1]: "APA reference", sorted(RAW.glob("forrt_sheet2_*.csv"))[-1]: "reference"}
-OUT = Path("data/interim/cluster_pdf_metadata.csv")
+OUT = Path("data/lists/resources/cluster_pdf_metadata.csv")
 NAME = re.compile(r"^C(\d+)_SC(\d+)_(.+?)_([^_]+?)_(\d{4})[a-z]?(?:_b)?$", re.I)
 
 

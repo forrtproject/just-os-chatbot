@@ -2,7 +2,7 @@
 
 The chunks and metadata stay the same, so only the embedding model differs.
 
-    python -m scripts.reembed data/processed/vs_latest_bge-small-en-v1.5 BAAI/bge-m3
+    python -m scripts.reembed data/indexes/bge-small-en-v1.5/vs_latest_bge-small-en-v1.5 BAAI/bge-m3
 """
 
 import sys
@@ -18,7 +18,7 @@ from just_os.manifest import write_manifest
 
 if __name__ == "__main__":
     source_dir, model_name = sys.argv[1], sys.argv[2]
-    output_path = f"data/processed/vs_latest_{model_name.split('/')[-1]}"
+    output_path = f"data/indexes/{model_name.split('/')[-1]}/vs_latest_{model_name.split('/')[-1]}"
 
     nodes = list(SimpleDocumentStore.from_persist_dir(source_dir).docs.values())
     for node in nodes:

@@ -2,7 +2,7 @@
 
     python eval/coverage.py [index-dir]
 
-Reads the two FORRT sheets (data/raw/forrt_sheet{1,2}_*.csv, newest copy), the index
+Reads the two FORRT sheets (data/lists/resources/forrt_sheet{1,2}_*.csv, newest copy), the index
 docstore, the June 2025 JUST-OS snapshot and its open-access list. Gives every unique
 resource (by DOI, else title) one reason. Writes, with today's date:
   eval/results/coverage_<YYMMDD>.csv   one row per resource with its reason
@@ -22,8 +22,8 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from just_os.references import normalize_doi  # noqa: E402
 
-RAW = Path("data/raw")
-OA_LIST = Path("data/NWO JUST-OS/BOT/just-os_db_latest.csv")
+RAW = Path("data/lists/resources")
+OA_LIST = Path("data/lists/resources/just-os_db_latest.csv")
 RESULTS = Path("eval/results")
 
 REASONS = {
@@ -138,7 +138,7 @@ def svg_bars(counts: pd.Series) -> str:
 
 
 if __name__ == "__main__":
-    index_dir = sys.argv[1] if len(sys.argv) > 1 else "data/processed/vs_latest_bge-m3"
+    index_dir = sys.argv[1] if len(sys.argv) > 1 else "data/indexes/bge-m3/vs_latest_bge-m3"
     rows = load_sheets()
     indexed = index_keys(index_dir)
     seen, oa = snapshot_dois()

@@ -36,10 +36,10 @@ The web pods wait (startup probe on `/ready`) until step 4 has filled the two vo
 
 | Path in the volume | From this repository | Size |
 |---|---|---|
-| `processed/vs_latest_bge-m3_glossary_fp16/` | `data/processed/vs_latest_bge-m3_glossary_fp16/` (papers + FORRT glossary with float16 vectors, the default `VECTOR_STORE`; git-ignored) | 1.1 GB |
-| `raw/pub_years.csv` | `data/raw/pub_years.csv` | 36 KB |
-| `raw/forrt_sheet1_261028.csv` | `data/raw/forrt_sheet1_261028.csv` | small |
-| `curation/forrt_article_list.csv` | `data/curation/forrt_article_list.csv` (FORRT cluster of each resource, `CLUSTER_BOOST`; without it the search runs without the boost) | 4 MB |
+| `indexes/bge-m3/vs_latest_bge-m3_glossary_fp16/` | `data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16/` (papers + FORRT glossary with float16 vectors, the default `VECTOR_STORE`; git-ignored) | 1.1 GB |
+| `lists/resources/pub_years.csv` | `data/lists/resources/pub_years.csv` | 36 KB |
+| `lists/resources/forrt_sheet1_261028.csv` | `data/lists/resources/forrt_sheet1_261028.csv` | small |
+| `lists/resources/forrt_article_list.csv` | `data/lists/resources/forrt_article_list.csv` (FORRT cluster of each resource, `CLUSTER_BOOST`; without it the search runs without the boost) | 4 MB |
 
 The model volume is mounted at `/home/python/.cache/huggingface` and needs `hub/models--BAAI--bge-m3/` (about 2.3 GB): copy it from the `hf-cache` Docker volume of a machine that ran the bot, or let one pod download it once with `HF_HUB_OFFLINE` removed from the ConfigMap and the volume writable.
 
@@ -47,10 +47,10 @@ Both claims are `ReadWriteMany`, so a helper pod can write them while the web po
 
 ```bash
 kubectl -n just-os run copy --image=busybox --restart=Never --overrides='{"spec":{"containers":[{"name":"copy","image":"busybox","command":["sleep","3600"],"volumeMounts":[{"name":"data","mountPath":"/data"},{"name":"models","mountPath":"/models"}]}],"volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"just-os-data"}},{"name":"models","persistentVolumeClaim":{"claimName":"just-os-models"}}]}}'
-kubectl -n just-os cp data/processed/vs_latest_bge-m3_glossary_fp16 copy:/data/processed/vs_latest_bge-m3_glossary_fp16
-kubectl -n just-os cp data/raw/pub_years.csv copy:/data/raw/pub_years.csv
-kubectl -n just-os cp data/raw/forrt_sheet1_261028.csv copy:/data/raw/forrt_sheet1_261028.csv
-kubectl -n just-os cp data/curation/forrt_article_list.csv copy:/data/curation/forrt_article_list.csv
+kubectl -n just-os cp data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16 copy:/data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16
+kubectl -n just-os cp data/lists/resources/pub_years.csv copy:/data/lists/resources/pub_years.csv
+kubectl -n just-os cp data/lists/resources/forrt_sheet1_261028.csv copy:/data/lists/resources/forrt_sheet1_261028.csv
+kubectl -n just-os cp data/lists/resources/forrt_article_list.csv copy:/data/lists/resources/forrt_article_list.csv
 kubectl -n just-os cp <hf-cache>/hub/models--BAAI--bge-m3 copy:/models/hub/models--BAAI--bge-m3
 kubectl -n just-os delete pod copy
 kubectl -n just-os rollout restart deployment/just-os-web

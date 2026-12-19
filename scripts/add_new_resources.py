@@ -87,9 +87,9 @@ if __name__ == "__main__":
     pd.concat(
         [df_just_os, df_to_append.query("~doi_hash.isin(@df_just_os.doi_hash)")],
         ignore_index=True,
-    ).to_csv("data/processed/just-os_db.csv", index=False)
+    ).to_csv("data/lists/resources/just-os_db.csv", index=False)
 
-    print("wrote data/processed/just-os_db.csv")
+    print("wrote data/lists/resources/just-os_db.csv")
 
     if not Path(CREDENTIALS_FILE).exists():
         # Optional: the team shares the index with scripts/make_share_bundle.py instead
@@ -100,7 +100,7 @@ if __name__ == "__main__":
 
     creds = authenticate(CREDENTIALS_FILE)
     upload_file(
-        "data/processed/just-os_db.csv",
+        "data/lists/resources/just-os_db.csv",
         GDRIVE_FOLDER_ID,
         creds,
         exists_ok=True,

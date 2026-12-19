@@ -11,10 +11,17 @@ public/*
 docker-compose.override.yml
 
 # Data and indexes stay out of Git (plan B2.3). Small seed files are tracked.
+data_old/
 data/**
 !data/*/
-!data/raw/*.csv
-!data/interim/questions_and_text.csv
+!data/lists/*/
+!data/README.md
+!data/lists/resources/forrt_db_*.csv
+!data/lists/resources/forrt_sheet*.csv
+!data/lists/resources/pub_years.csv
+!data/lists/questions/questions_bank_2*.csv
+!data/lists/questions/questions_bank_classes_*.csv
+!data/lists/questions/questions_and_text.csv
 !data/arena/ratings.jsonl
 !data/arena/.gitkeep
 !data/arena/rounds.jsonl
@@ -239,8 +246,8 @@ data/pdfs/by-justos-id/*
 !data/pdfs/by-doi/.gitkeep
 !data/pdfs/by-justos-id/.gitkeep
 
-data/processed/markdown/*
-!data/processed/markdown/.gitkeep
+data/markdown/justos_marker/*
+!data/markdown/justos_marker/.gitkeep
 
 compose.override.yaml
 pyproject.toml

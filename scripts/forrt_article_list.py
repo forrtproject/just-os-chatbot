@@ -1,4 +1,4 @@
-"""One list of every resource FORRT wants in the bot, from all lists in data/FORRT Clusters (and List/).
+"""One list of every resource FORRT wants in the bot, from all lists in data/lists/resources/forrt_clusters (and List/).
 
     python -m scripts.forrt_article_list            # host; reads the index docstore, asks Unpaywall for OA status
 
@@ -13,14 +13,14 @@ The Clusters / Sub-Clusters sheets are lookup tables (sub-cluster -> cluster), n
 
 One row per resource: the same DOI, else the same title as a row with a DOI, else the same link, else the same
 title. found_in lists every list and row (spreadsheet row numbers) where it appears. Open access from Unpaywall
-(DOIs only; cached in data/curation/unpaywall_oa.json; OpenAlex's keyless daily budget is shared per IP and ran out); in_index and pdf_on_disk by DOI, else title, else link, against the bot's index
-(VECTOR_STORE), the cluster PDFs (data/interim/cluster_pdf_metadata.csv, and file names in data/FORRT Clusters
+(DOIs only; cached in data/cache/unpaywall_oa.json; OpenAlex's keyless daily budget is shared per IP and ran out); in_index and pdf_on_disk by DOI, else title, else link, against the bot's index
+(VECTOR_STORE), the cluster PDFs (data/lists/resources/cluster_pdf_metadata.csv, and file names in data/lists/resources/forrt_clusters
 pdfs) and the JUST-OS PDFs (docs/indexed_documents.csv). in_index_as: full text, abstract card or web page (a page
 of a `./run curate` web run). last_try: the newest `./run curate` outcome for the resource (data/curation/*/report.csv).
 
-Output: data/curation/forrt_article_list.csv (all resources) and data/curation/forrt_article_list.xlsx, 7 sheets:
+Output: data/lists/resources/forrt_article_list.csv (all resources) and data/lists/resources/forrt_article_list.xlsx, 7 sheets:
 All resources, With DOI, Without DOI, Books, Websites, In index not in lists, Need a PDF; and
-data/curation/forrt_need_pdf.csv: the "Need a PDF" rows in the columns `./run curate --csv` reads, with the last try,
+data/lists/resources/forrt_need_pdf.csv: the "Need a PDF" rows in the columns `./run curate --csv` reads, with the last try,
 to share with someone who has better access to the PDFs. The dev app's /articles page shows the CSV.
 """
 
@@ -39,9 +39,9 @@ import pandas as pd
 
 from just_os.references import normalize_doi
 
-BASE = Path("data/FORRT Clusters")
-PDF_DIR = Path("data/FORRT Clusters pdfs")
-OUT = Path("data/curation/forrt_article_list")
+BASE = Path("data/lists/resources/forrt_clusters")
+PDF_DIR = Path("data/pdfs/forrt_clusters")
+OUT = Path("data/lists/resources/forrt_article_list")
 CURATION = Path("data/curation")
 INDEX_KINDS = ("full text", "web page", "abstract card")  # one resource in the index several ways: the first wins
 SOURCES = {  # list name -> the files that hold it (the first is read)
@@ -168,7 +168,7 @@ def category(item) -> str:
     return "Website / web resource" if url_key(url) or ARTICLE.search(kind) else "Other"
 
 
-def open_access(dois, cache=Path("data/curation/unpaywall_oa.json")):
+def open_access(dois, cache=Path("data/cache/unpaywall_oa.json")):
     """{doi: (is_oa, oa_status, oa_url, license, year)} from Unpaywall (UNPAYWALL_EMAIL in .env, as ingest/helpers.py),
     8 requests at a time; answers are kept in `cache`, so a rerun asks only for new DOIs. A DOI Unpaywall does not
     know (404) is stored as unknown; a failed request is not stored and is asked again next time."""
@@ -242,7 +242,7 @@ def have():
                 kinds[k] = kind
     index_titles = {title_key(m.get("title")): k for k, m in index.items() if len(title_key(m.get("title"))) >= 20}
     pdfs = {}
-    for r in csv.DictReader(open("data/interim/cluster_pdf_metadata.csv", encoding="utf-8")):
+    for r in csv.DictReader(open("data/lists/resources/cluster_pdf_metadata.csv", encoding="utf-8")):
         for k in (normalize_doi(r["doi"]), title_key(r["title"])):
             if k:
                 pdfs.setdefault(k, (PDF_DIR / r["file"].strip()).as_posix())
@@ -308,7 +308,7 @@ def save(sheets):
     need = sheets["Need a PDF"].rename(columns={"url": "link_to_resource", "authors": "creators",
                                                 "licence": "conditions_of_use", "type": "material_type"})
     need[["title", "doi", "link_to_resource", "creators", "conditions_of_use", "material_type", "year", "oa_url",
-          "last_try", "what_it_means", "clusters"]].to_csv(CURATION / "forrt_need_pdf.csv", index=False, encoding="utf-8-sig")
+          "last_try", "what_it_means", "clusters"]].to_csv(OUT.parent / "forrt_need_pdf.csv", index=False, encoding="utf-8-sig")
     with pd.ExcelWriter(OUT.with_suffix(".xlsx"), engine="openpyxl") as xl:
         for name, frame in sheets.items():
             frame.to_excel(xl, sheet_name=name, index=False)

@@ -11,7 +11,7 @@ import numpy as np
 WORK = Path("eval/.topic_map")  # intermediate files (vectors, chunks); large, not in Git
 API_MODEL = "baai/bge-m3"  # the index model (EMBEDDING_MODEL) on OpenRouter: same vectors, $0.01 per 1M tokens
 
-# The 11 FORRT clusters (folder "Cluster <n>" in data/FORRT Clusters pdfs/)
+# The 11 FORRT clusters (folder "Cluster <n>" in data/pdfs/forrt_clusters/)
 CLUSTERS = {
     1: "Replication Crisis and Credibility Revolution", 2: "Conceptual and Statistical Knowledge",
     3: "Ways of Working", 4: "Pre-analysis Planning", 5: "Reproducible Analyses",

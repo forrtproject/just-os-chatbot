@@ -7,7 +7,7 @@ Counts on 12 Nov 2026, after all FORRT cluster PDFs and the JUST-OS papers that 
 | | Count |
 |---|---|
 | Documents in the index (both `vs_latest_bge-m3` and `vs_latest_bge-small-en-v1.5`) | **1,354** (146,899 chunks) |
-| … from JUST-OS PDFs (`NWO JUST-OS/Content/` + Unpaywall downloads), Markdown by marker | 706 (79,860 chunks) |
+| … from JUST-OS PDFs (`data/pdfs/justos_content/` + Unpaywall downloads), Markdown by marker | 706 (79,860 chunks) |
 | … … of which not open access: the bot answers from them, but shows only title + link | 163 (17,458 chunks) |
 | … from FORRT cluster PDFs, Markdown by GROBID (books: pymupdf4llm) | 648 (67,039 chunks) |
 | Documents whose passage may be shown under the source | 951 |
@@ -22,21 +22,21 @@ Earlier states are kept: `vs_261111_*_before_clusters` (513 documents, 10 Nov) a
 
 | Sheet | File | Rows | Unique | With DOI |
 |---|---|---|---|---|
-| FORRT Database 2.0 (main resource list) | `data/raw/forrt_sheet1_261111.csv` | 1,507 | 1,482 | 843 |
-| clusters_panos (reference list of the FORRT clusters) | `data/raw/forrt_sheet2_261111.csv` | 285 | 265 titles | 252 |
+| FORRT Database 2.0 (main resource list) | `data/lists/resources/forrt_sheet1_261111.csv` | 1,507 | 1,482 | 843 |
+| clusters_panos (reference list of the FORRT clusters) | `data/lists/resources/forrt_sheet2_261111.csv` | 285 | 265 titles | 252 |
 
 Sheet 1 had 1,504 rows on 28 Oct (3 rows added since); sheet 2 is unchanged. Together 1,693 unique resources (by DOI or title); the coverage audit (`eval/coverage.py`, [data.md](data.md) section 4) gives one reason per resource for those not in the index. It was last run on 9 Nov, before these additions.
 
 ## 3. JUST-OS PDFs
 
-Built from the June 2025 copy of sheet 1 (`data/raw/forrt_db_250627.csv`, 1,234 rows, 689 with a DOI).
+Built from the June 2025 copy of sheet 1 (`data/lists/resources/forrt_db_250627.csv`, 1,234 rows, 689 with a DOI).
 
 | Step | Count | Note |
 |---|---|---|
-| PDFs downloaded by the JUST-OS team (`NWO JUST-OS/Content/<id>.pdf`) | 657 | One per JUST-OS ID |
+| PDFs downloaded by the JUST-OS team (`data/pdfs/justos_content/<id>.pdf`) | 657 | One per JUST-OS ID |
 | Rows marked open access by Unpaywall (`just-os_db_latest.csv`) | 575 (538 unique `doi_hash`) | `bootstrap_local_database.py` keeps only `is_oa` papers with a DOI |
 | PDFs downloaded from Unpaywall later (`add_new_resources.py`, from the live sheet) | 44 | No JUST-OS ID; the PDF was not kept, only the Markdown |
-| Converted to Markdown (marker) | 546 | `NWO JUST-OS/BOT/markdown/markdown/` |
+| Converted to Markdown (marker) | 546 | `data/markdown/justos/` |
 | In the index until 11 Nov | 513 | Open access only |
 | **Added on 12 Nov** (`justos_markdown_metadata.py` + `add_to_index.py`) | **193** | Every Markdown file that was not in the index |
 | **In the index now** | **706** | |
@@ -58,7 +58,7 @@ Still not in the index:
 
 IDs 0097 and 0238 are the same kind of file (one book under two chapter titles). Both have been in the index since 2025 and still are, so chunks of that book are cited under a chapter title.
 
-## 4. FORRT cluster PDFs (`data/FORRT Clusters pdfs/`)
+## 4. FORRT cluster PDFs (`data/pdfs/forrt_clusters/`)
 
 ### 4.1 Files
 
@@ -98,7 +98,7 @@ Where title, authors and DOI of the 753 papers come from:
 
 The 192 papers without a DOI have no link and show "n.d." as year.
 
-**Licence.** The cluster papers in the current index have `conditions_of_use` = "FORRT cluster PDF (open access)" (FORRT, 12 Nov 2026), but free to read is not free to quote, and OpenAlex's `licence` belongs to its best open-access copy, not necessarily to the PDF in FORRT's cluster folder. So the bot shows no passage from a cluster PDF until its `conditions_of_use` holds an open licence (CC BY incl. SA, CC0, public domain) checked for that copy; `licence` and `oa_status` can only deny a quote (`metadata_passage_allowed`). New conversions store "closed" (closed access) or "" as `conditions_of_use` (`scripts/convert_cluster_pdfs.py`). OpenAlex's status is kept in the `oa_status` and `licence` columns of `data/processed/cluster_markdown/metadata.csv`:
+**Licence.** The cluster papers in the current index have `conditions_of_use` = "FORRT cluster PDF (open access)" (FORRT, 12 Nov 2026), but free to read is not free to quote, and OpenAlex's `licence` belongs to its best open-access copy, not necessarily to the PDF in FORRT's cluster folder. So the bot shows no passage from a cluster PDF until its `conditions_of_use` holds an open licence (CC BY incl. SA, CC0, public domain) checked for that copy; `licence` and `oa_status` can only deny a quote (`metadata_passage_allowed`). New conversions store "closed" (closed access) or "" as `conditions_of_use` (`scripts/convert_cluster_pdfs.py`). OpenAlex's status is kept in the `oa_status` and `licence` columns of `data/markdown/forrt_clusters/metadata.csv`:
 
 | OpenAlex open-access status | Papers |
 |---|---|
@@ -141,10 +141,10 @@ This agrees with the [Meta Science Arena](https://metasciencearena.app/arenas/pd
 
 ## 6. Things to know
 
-- **Frozen copies.** `data/processed/vs_261111_*_before_clusters/` are the indexes before any cluster paper. `eval/compare_embeddings.py` and `eval/make_retrieval_set.py` read them, so the E1–E6 results stay comparable.
+- **Frozen copies.** `data/indexes/<model>/vs_261111_*_before_clusters/` are the indexes before any cluster paper. `eval/compare_embeddings.py` and `eval/make_retrieval_set.py` read them, so the E1–E6 results stay comparable.
 - **Size.** The bge-m3 index is 1.3 GB on disk (was 679 MB); the web container loads all of it into memory.
-- **Shares.** `data/processed/vs_latest_bge-m3.zip` still holds the 513-document index. `share/just-os-team-bundle.zip` is rebuilt with `python scripts/make_share_bundle.py`.
-- **Publication years.** `data/raw/pub_years.csv` has a year for 1,156 DOIs of the index; the rest show "n.d.".
+- **Shares.** `data/indexes/bge-m3/vs_latest_bge-m3.zip` still holds the 513-document index. `share/just-os-team-bundle.zip` is rebuilt with `python scripts/make_share_bundle.py`.
+- **Publication years.** `data/lists/resources/pub_years.csv` has a year for 1,156 DOIs of the index; the rest show "n.d.".
 - **Licences.** The bot shows passages for CC BY (incl. SA), CC0 and public domain, when `conditions_of_use` says so; NC/ND, a negation ("Not open access"), "closed", reserved rights or copyright in `conditions_of_use` or `licence` deny it, as does closed access (`metadata_passage_allowed`). Cluster PDFs show no passage for now (their OpenAlex licence may be another copy's).
 - **Metadata defect.** 10 JUST-OS documents still store their metadata as one-item dicts (#24); the code unwraps them, and a full `scripts/embed.py` rebuild removes them.
-- **Earlier Markdown.** `data/processed/cluster_markdown_pymupdf4llm/` is the pymupdf4llm output of the first 153 cluster papers (11 Nov), kept for comparison.
+- **Earlier Markdown.** `data_old/processed/cluster_markdown_pymupdf4llm/` is the pymupdf4llm output of the first 153 cluster papers (11 Nov), kept for comparison.

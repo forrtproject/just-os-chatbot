@@ -39,7 +39,7 @@ The bot answers open-science questions from an index of papers and web pages. Ne
    | `duplicate` | Same DOI or link as an earlier row | Nothing: the earlier row's outcome counts |
    | `unsupported_format` | `--local` only: the file is not a PDF, Markdown or HTML file | Save it as PDF and run again |
 
-4. **Switch the bot to the new index.** The command adds the new resources to a copy, `data/processed/vs_curated_<YYMMDD>`, so the running bot is not changed by mistake. To use it, set `VECTOR_STORE=data/processed/vs_curated_<YYMMDD>` in `.env` and restart the bot (`docker compose up -d web`). With `--in-place` the command adds to the live index directly.
+4. **Switch the bot to the new index.** The command adds the new resources to a copy, `data/indexes/<model>/vs_curated_<YYMMDD>`, so the running bot is not changed by mistake. To use it, set `VECTOR_STORE=data/indexes/<model>/vs_curated_<YYMMDD>` in `.env` and restart the bot (`docker compose up -d web`). With `--in-place` the command adds to the live index directly.
 
 ## Good to know
 

@@ -3,8 +3,8 @@
     docker run -d --rm --name grobid -p 8070:8070 grobid/grobid:0.8.2-crf     # once, for PDFs
     ./run curate [--csv new_rows.csv | --recommendations] [--limit N] [--in-place] [--no-index]
 
-(`./run curate` runs this module in the web container with data/curation, data/processed and data/interim
-writable, since compose.yaml mounts data/ read-only.)
+(`./run curate` runs this module in the web container with data/curation, data/indexes, data/pdfs, data/markdown
+and data/cache writable, since compose.yaml mounts data/ read-only.)
 
 Input: --csv with the columns title and link_to_resource (optional: doi, creators,
 conditions_of_use, material_type), --recommendations (what people sent on the /recommend page,
@@ -14,7 +14,7 @@ RECOMMENDATIONS_FILE), or by default both FORRT sheets. Per resource:
      Semantic Scholar, Europe PMC, publisher page) -> GROBID -> Markdown, kept only when its title matches
   3. no DOI -> the web page's main text (scripts/fetch_web_resources.py)
 Then scripts/add_to_index.py adds the new Markdown to a copy of the index,
-data/processed/vs_curated_<YYMMDD> (--in-place: VECTOR_STORE itself), and skips what the index has.
+data/indexes/<model>/vs_curated_<YYMMDD> (--in-place: VECTOR_STORE itself), and skips what the index has.
 Report: data/curation/<YYMMDD>/report.csv, one row per resource with its outcome; see docs/curators.md.
 """
 
@@ -51,6 +51,13 @@ OUTCOMES = {
     "blocked_link": "The link is not http(s) or points to a private or local address: not fetched",
 }
 METADATA_FIELDS = ("title", "creators", "doi", "link_to_resource", "material_type", "conditions_of_use")
+
+
+def run_folder(work, kind):
+    """A run under data/curation keeps its PDFs and Markdown in data/<kind>/curation/<run>; any other --work folder
+    keeps them inside itself."""
+    in_curation = work.resolve().parent == Path("data/curation").resolve()
+    return Path("data") / kind / "curation" / work.name if in_curation else work / kind
 
 
 def dedup_key(row):
@@ -127,7 +134,7 @@ def pdf_markdown(row, work, http=None):
         if content is None:
             outcome = "pdf_download_failed"
             continue
-        pdf = work / "pdfs" / f"{resource_key(row)}-{n}.pdf"
+        pdf = run_folder(work, "pdfs") / f"{resource_key(row)}-{n}.pdf"
         pdf.parent.mkdir(parents=True, exist_ok=True)
         pdf.write_bytes(content)
         try:
@@ -245,7 +252,7 @@ def curate(rows, known, work, workers=WORKERS, local=None):
     taken from there with the metadata the first run found (a stopped run resumes). Rows with the same file name
     (same DOI or link) are done once. local: a folder of files named in the rows' `filename` column, used in place
     of a download."""
-    markdown_dir = work / "markdown"
+    markdown_dir = run_folder(work, "markdown")
     markdown_dir.mkdir(parents=True, exist_ok=True)
 
     def one(row, key):
@@ -322,10 +329,10 @@ def main():
     if not metadata or args.no_index:
         return
 
-    output = settings.VECTOR_STORE if args.in_place else f"data/processed/vs_curated_{day}"
+    output = settings.VECTOR_STORE if args.in_place else (Path(settings.VECTOR_STORE).parent / f"vs_curated_{day}").as_posix()
     if not args.in_place and not Path(output).exists():
         shutil.copytree(settings.VECTOR_STORE, output)  # the live index stays as it is
-    subprocess.run([sys.executable, "-m", "scripts.add_to_index", str(work / "markdown"), str(work / "metadata.csv"),
+    subprocess.run([sys.executable, "-m", "scripts.add_to_index", str(run_folder(work, "markdown")), str(work / "metadata.csv"),
                     "--index", output, "--output", output], check=True)
     if not args.in_place:
         print(f"To use it: set VECTOR_STORE={output} in .env and restart the web container")

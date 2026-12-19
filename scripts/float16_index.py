@@ -1,6 +1,6 @@
 """Copy a llama-index FAISS index with its vectors stored as float16 instead of float32 (#82).
 
-    python -m scripts.float16_index data/processed/vs_latest_bge-m3_glossary data/processed/vs_latest_bge-m3_glossary_fp16
+    python -m scripts.float16_index data/indexes/bge-m3/vs_latest_bge-m3_glossary data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16
 
 The IndexFlatL2 (4 bytes per number) becomes an IndexScalarQuantizer QT_fp16 (2 bytes, no training), so the
 vectors take half the disk and memory; search and reconstruct work as before (L2 over unit vectors). docstore,

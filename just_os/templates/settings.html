@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JUST-OS settings</title>
+    <link href="{{ static_url_for('static', filename='css/app.css') }}" rel="stylesheet">
+    <style>
+        #cfg { max-width: 1100px; margin: 0 auto; padding: 0 16px 64px; font-family: "Helvetica", sans-serif; color: #313131; }
+        #cfg h1 { color: #004055; font-size: 2rem; margin: 16px 0 8px; }
+        #cfg h2 { color: #004055; font-size: 1.35rem; margin: 32px 0 6px; border-bottom: 2px solid #004055; padding-bottom: 4px; }
+        #cfg h3 { color: #004055; font-size: 1.05rem; margin: 18px 0 4px; }
+        #cfg p { font-size: 0.92rem; line-height: 1.5; }
+        #cfg nav.toc { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.9rem; }
+        #cfg nav.toc a { color: #004055; }
+        #cfg .scroll { overflow-x: auto; }
+        #cfg table { border-collapse: collapse; font-size: 0.85rem; margin: 8px 0; width: 100%; }
+        #cfg th, #cfg td { border: 1px solid #e1e4e8; padding: 4px 8px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+        #cfg th { background: #f3f5f7; }
+        #cfg tr.changed td { background: #fff4e5; }
+        #cfg code { font-size: 0.82em; color: #5a6270; }
+        .summary { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+        .summary div { background: white; border: 2px solid #8fc9a5; border-radius: 4px; padding: 8px 14px; }
+        .summary small { display: block; color: #5a6270; }
+    </style>
+</head>
+
+<body>
+    <div id="header-bar">
+        <img src="{{ static_url_for('static', filename='images/qualle.png') }}" id="header-logo" alt="JUST-OS">
+    </div>
+    {% include "_nav.html" %}
+    <main id="cfg">
+        <h1>Settings</h1>
+        <p>What this server is running with. Read-only: change a value in <code>.env</code> or <code>config/settings.py</code>
+            and restart. Highlighted rows differ from the public deployment.</p>
+        <div class="summary">
+            {% for s in steps if s.step in ("Write the answer", "Embed questions and documents") %}
+            <div><small>{{ s.step }}</small>{{ s.model }}</div>
+            {% endfor %}
+            {% for r in sections["Retrieval"] if r.name == "SEARCH_MODE" %}<div><small>Search mode</small>{{ r.here }}</div>{% endfor %}
+            <div><small>Index</small>{{ spaces[0].file.split('/')[-1] }}</div>
+        </div>
+        <nav class="toc" aria-label="Sections">
+            <a href="#models">Models by step</a>
+            <a href="#spaces">Vector spaces</a>
+            {% for title in sections %}<a href="#s{{ loop.index }}">{{ title }}</a>{% endfor %}
+        </nav>
+
+        <h2 id="models">Models by step</h2>
+        <div class="scroll"><table>
+            <tr><th>Step</th><th>Model</th><th>Runs on</th><th>Step is</th></tr>
+            {% for s in steps %}<tr><td>{{ s.step }}</td><td>{{ s.model }}</td><td>{{ s.where }}</td><td>{{ s.on }}</td></tr>{% endfor %}
+        </table></div>
+
+        <h2 id="spaces">Vector spaces</h2>
+        {% for v in spaces %}
+        <h3>{{ v.name }} ({{ "in use" if v.in_use else "off" }})</h3>
+        <div class="scroll"><table>
+            <tr><th>Folder or store</th><td>{{ v.file }}</td></tr>
+            <tr><th>Stores</th><td>{{ v.stores }}</td></tr>
+            <tr><th>Embedding model</th><td>{{ v.model }}</td></tr>
+            <tr><th>Last generated</th><td>{{ v.generated }}</td></tr>
+            <tr><th>Size on disk</th><td>{{ v.size }}</td></tr>
+            {% if v.documents is defined %}<tr><th>Documents</th><td>{{ v.documents }}</td></tr>{% endif %}
+            {% if v.chunks is defined %}<tr><th>Chunks</th><td>{{ v.chunks }}</td></tr>
+            <tr><th>Vector dimension</th><td>{{ v.dimension }}</td></tr>
+            <tr><th>Chunk size recorded with the index</th><td>{{ v.chunk_size }}</td></tr>{% endif %}
+            {% if v.types %}<tr><th>Contents by type</th><td>{% for name, n in v.types %}{{ name }}: {{ n }}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>{% endif %}
+            {% if v.languages %}<tr><th>Contents by language</th><td>{% for name, n in v.languages %}{{ name }}: {{ n }}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>{% endif %}
+        </table></div>
+        {% endfor %}
+        {% if others %}
+        <h3>Other index folders on disk (not used by the app)</h3>
+        <div class="scroll"><table>
+            <tr><th>Embedding model</th><th>Folder</th><th>Last generated</th><th>Size</th></tr>
+            {% for o in others %}<tr><td>{{ o.model }}</td><td>{{ o.name }}</td><td>{{ o.generated }}</td><td>{{ o.size }}</td></tr>{% endfor %}
+        </table></div>
+        {% endif %}
+
+        {% for title, rows in sections.items() %}
+        <h2 id="s{{ loop.index }}">{{ title }}</h2>
+        {% if title == "Limits and chat memory" %}
+        <p>There is no limit on the total prompt size. Only the question length, the chat history and the answer length are
+            capped. The model's context window is set by the provider and is not in our configuration.</p>
+        {% endif %}
+        <div class="scroll"><table>
+            <tr><th>Setting</th><th>This server</th><th>Code default</th><th>Public deployment</th></tr>
+            {% for r in rows %}<tr{% if r.differs %} class="changed"{% endif %}><td>{{ r.label }}<br><code>{{ r.name }}</code></td>
+                <td>{{ r.here }}</td><td>{{ r.code }}</td><td>{{ r.prod }}</td></tr>{% endfor %}
+        </table></div>
+        {% endfor %}
+
+        <h2>Fixed in the code</h2>
+        <div class="scroll"><table>
+            {% for name, value in fixed %}<tr><th>{{ name }}</th><td>{{ value }}</td></tr>{% endfor %}
+        </table></div>
+    </main>
+</body>
+
+</html>

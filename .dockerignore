@@ -5,6 +5,7 @@ __pycache__/
 assets/node_modules/
 public/
 data/
+data_old/
 
 .coverage
 .dockerignore

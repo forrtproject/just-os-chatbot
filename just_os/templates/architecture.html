@@ -508,7 +508,7 @@
         <ul>
             <li><b>Adding</b>: <code>scripts/add_to_index.py</code> (used by <code>./run curate</code>, the glossary and the abstract
                 cards) embeds only new documents and appends them; a document whose DOI or title is already in the index is skipped.
-                <code>./run curate</code> writes a copy (<code>data/processed/vs_curated_&lt;YYMMDD&gt;</code>) unless
+                <code>./run curate</code> writes a copy (<code>data/indexes/&lt;model&gt;/vs_curated_&lt;YYMMDD&gt;</code>) unless
                 <code>--in-place</code>; point <code>VECTOR_STORE</code> at the new folder and restart.</li>
             <li><b>FAISS IndexFlatL2 cannot delete</b> a vector. So a wrong document stays in the store and is filtered out instead:
                 <code>exclude</code> in <code>INDEX_CORRECTIONS_FILE</code> (text of another work; never returned by the search or the

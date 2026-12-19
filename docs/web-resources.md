@@ -8,7 +8,7 @@ docker compose run --rm -T -v "<repo>\data\processed:/app/data/processed:rw" web
 
 (On Windows use PowerShell for this command: Git Bash rewrites the `-v` path, and the folder stays read-only.)
 
-The sample is 50 of the 506 FORRT sheet rows that `eval/coverage.py` marks `web_page` or `code_or_osf` (`eval/results/coverage_261109.csv`, seed 1). Output: `data/processed/web_markdown/` (33 Markdown files and `metadata.csv`). **Nothing is in the index yet.**
+The sample is 50 of the 506 FORRT sheet rows that `eval/coverage.py` marks `web_page` or `code_or_osf` (`eval/results/coverage_261109.csv`, seed 1). Output: `data/markdown/web/` (33 Markdown files and `metadata.csv`). **Nothing is in the index yet.**
 
 | Result | Pages |
 |---|---|
@@ -50,7 +50,7 @@ These went through with their main text. Index them as they are.
 
 ### 2. Kept, but check the text
 
-Open the Markdown file (`data/processed/web_markdown/<doi_hash>.md`, see `metadata.csv`) and decide: keep, delete the file and its `metadata.csv` row, or replace the text.
+Open the Markdown file (`data/markdown/web/<doi_hash>.md`, see `metadata.csv`) and decide: keep, delete the file and its `metadata.csv` row, or replace the text.
 
 - [ ] **TOP Guidelines** (https://www.cos.io/initiatives/top-guidelines): starts with the site menu. Keep; optionally cut the menu lines at the top.
 - [ ] **Open Research Community Accelerator** (https://www.orcaopen.org/): letters of the headings are spaced out ("B u i l d i n g"). Keep, or fix the headings.
@@ -96,7 +96,7 @@ OSF pages are a JavaScript app, so the download has no text. The content is in t
 
 1. After the clean-up, add the pages to a copy (the live index stays unchanged), in PowerShell:
    ```
-   docker compose run --rm -T -v "<repo>\data:/app/data:rw" web python -m scripts.add_to_index data/processed/web_markdown data/processed/web_markdown/metadata.csv --output data/processed/vs_web_sample
+   docker compose run --rm -T -v "<repo>\data:/app/data:rw" web python -m scripts.add_to_index data/markdown/web data/markdown/web/metadata.csv --output data/processed/vs_web_sample
    ```
 2. Add a configuration to `eval/configs.json`, for example `"web-sample": {"VECTOR_STORE": "data/processed/vs_web_sample"}`, and run `python eval/scorecard.py baseline web-sample` (see [evaluation.md](evaluation.md)).
 3. The licence of these pages is unknown, so the bot cites them but does not show their passages (`passage_allowed`).

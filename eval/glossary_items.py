@@ -65,7 +65,7 @@ def normalize(doi):
     return str(doi).strip().lower().removeprefix("https://doi.org/").rstrip(".")
 
 
-def index_dois(index_dir="data/processed/vs_latest_bge-m3"):
+def index_dois(index_dir="data/indexes/bge-m3/vs_latest_bge-m3"):
     """Every DOI in the index's docstore; the 10 documents from #24 keep theirs in a dict."""
     data = json.loads((Path(index_dir) / "docstore.json").read_text(encoding="utf-8"))["docstore/data"]
     dois = set()
@@ -122,7 +122,7 @@ def main():
     parser.add_argument("glossary")
     parser.add_argument("--model", default="openai/gpt-4.1-mini", help="generator (OpenRouter id)")
     parser.add_argument("--terms", help="file of English term titles, one per line")
-    parser.add_argument("--index", default="data/processed/vs_latest_bge-m3", help="index folder")
+    parser.add_argument("--index", default="data/indexes/bge-m3/vs_latest_bge-m3", help="index folder")
     parser.add_argument("--no-reasoning", action="store_true",
                         help="switch reasoning off, for a model that reasons by default (Qwen 3.7)")
     parser.add_argument("--german", action="store_true", help="also write each question in German")

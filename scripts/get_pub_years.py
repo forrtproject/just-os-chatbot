@@ -4,7 +4,7 @@
 
 Reads every DOI in the index docstore and asks OpenAlex (free, no key) for the
 publication year, 50 DOIs per request. Standard library only.
-Default: data/processed/vs_latest_bge-m3_glossary_fp16 → data/raw/pub_years.csv (tracked in Git).
+Default: data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16 → data/lists/resources/pub_years.csv (tracked in Git).
 """
 
 import csv
@@ -56,8 +56,8 @@ def fetch_years(dois):
 
 
 if __name__ == "__main__":
-    index_dir = sys.argv[1] if len(sys.argv) > 1 else "data/processed/vs_latest_bge-m3_glossary_fp16"
-    output = sys.argv[2] if len(sys.argv) > 2 else "data/raw/pub_years.csv"
+    index_dir = sys.argv[1] if len(sys.argv) > 1 else "data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16"
+    output = sys.argv[2] if len(sys.argv) > 2 else "data/lists/resources/pub_years.csv"
     dois = index_dois(index_dir)
     years = fetch_years(dois)
     with open(output, "w", newline="", encoding="utf-8") as f:

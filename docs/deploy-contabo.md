@@ -80,10 +80,10 @@ The key goes only into this `.env` on the server, never into Git. A separate key
 
 ```bash
 # local, from the repository root
-ssh <user>@<server> 'mkdir -p just-os-chatbot/data/processed just-os-chatbot/data/raw just-os-chatbot/data/curation'
-scp -r data/processed/vs_latest_bge-m3_glossary_fp16 <user>@<server>:just-os-chatbot/data/processed/
-scp data/raw/pub_years.csv data/raw/forrt_sheet1_261028.csv <user>@<server>:just-os-chatbot/data/raw/
-scp data/curation/forrt_article_list.csv <user>@<server>:just-os-chatbot/data/curation/
+ssh <user>@<server> 'mkdir -p just-os-chatbot/data/indexes/bge-m3 just-os-chatbot/data/lists/resources'
+scp -r data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16 <user>@<server>:just-os-chatbot/data/indexes/bge-m3/
+scp data/lists/resources/pub_years.csv data/lists/resources/forrt_sheet1_261028.csv <user>@<server>:just-os-chatbot/data/lists/resources/
+scp data/lists/resources/forrt_article_list.csv <user>@<server>:just-os-chatbot/data/lists/resources/
 ```
 
 ### 4. Build, fetch the model once, start

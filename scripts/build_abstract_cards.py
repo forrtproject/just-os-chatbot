@@ -1,10 +1,10 @@
 """Abstract cards: FORRT resources the index has no text for, as one short document each, for scripts/add_to_index.py.
 
     python -m scripts.build_abstract_cards                 # host, after python -m scripts.forrt_article_list
-    docker compose run --rm -T --no-deps -v ./data/processed:/app/data/processed web python -m scripts.add_to_index \\
-        data/processed/abstract_cards data/processed/abstract_cards/metadata.csv --index data/processed/vs_latest_bge-m3_glossary
+    docker compose run --rm -T --no-deps -v ./data/indexes:/app/data/indexes web python -m scripts.add_to_index \\
+        data/markdown/abstract_cards data/markdown/abstract_cards/metadata.csv --index data/indexes/bge-m3/vs_latest_bge-m3_glossary
 
-Reads data/curation/forrt_article_list.csv and takes every resource not in the index (and not excluded in its list)
+Reads data/lists/resources/forrt_article_list.csv and takes every resource not in the index (and not excluded in its list)
 whose FORRT summary and abstract together have at least MIN_CHARS characters (paywalled papers, books, web resources;
 decided 25 Nov 2026). A card is the title, authors and year, type, cluster and sub-cluster, the FORRT summary, the
 abstract and the link; the bot finds and cites it like a paper. Its licence is the resource's, so for anything not
@@ -20,8 +20,8 @@ from pathlib import Path
 
 import pandas as pd
 
-LIST = Path("data/curation/forrt_article_list.csv")
-OUT = Path("data/processed/abstract_cards")
+LIST = Path("data/lists/resources/forrt_article_list.csv")
+OUT = Path("data/markdown/abstract_cards")
 MIN_CHARS = 100
 CARD_TYPE = "FORRT abstract card"
 

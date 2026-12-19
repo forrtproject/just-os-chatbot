@@ -74,7 +74,14 @@ services:
     ports:
       - "${DOCKER_WEB_PORT_FORWARD:-127.0.0.1:8000}:${PORT:-8000}"
     volumes:
-      - "./data:/app/data:ro"
+      # Only these data/ folders: data/private (admin files, logins) and data/zips are never mounted
+      - "./data/indexes:/app/data/indexes:ro"
+      - "./data/lists:/app/data/lists:ro"
+      - "./data/pdfs:/app/data/pdfs:ro"
+      - "./data/markdown:/app/data/markdown:ro"
+      - "./data/cache:/app/data/cache:ro"
+      - "./data/reviews:/app/data/reviews:ro"
+      - "./data/answers:/app/data/answers:ro"
       # Writable: arena ratings are appended here (ARENA_RATINGS_FILE)
       - "./data/arena:/app/data/arena"
       # Writable: chat turns and feedback are appended here (CHAT_LOG_FILE, CHAT_FEEDBACK_FILE)
@@ -147,7 +154,8 @@ services:
     # Not the host's ./public (web's mount): web-prod serves the compiled assets baked into its own image, so
     # starting an older dev image of web can never overwrite them
     volumes:
-      - "./data:/app/data:ro"
+      - "./data/indexes:/app/data/indexes:ro"
+      - "./data/lists:/app/data/lists:ro"
       - "hf-cache:/home/python/.cache/huggingface"
     networks:
       - default

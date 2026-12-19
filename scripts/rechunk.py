@@ -1,12 +1,12 @@
 """A copy of an index with another chunk size (#36): the same documents, metadata and embedding model.
 
-    python -m scripts.rechunk data/processed/vs_latest_bge-m3_glossary 512 [--overlap 50] [--openrouter] [--limit 20]
+    python -m scripts.rechunk data/indexes/bge-m3/vs_latest_bge-m3_glossary 512 [--overlap 50] [--openrouter] [--limit 20]
 
 Each document's text is put back together from its chunks (start_char_idx points into it), then split again
 with SentenceSplitter(chunk_size=..., chunk_overlap=...; llama-index's default overlap is 200 tokens) and embedded,
 as scripts/embed.py builds an index. --openrouter embeds through OpenRouter (baai/bge-m3, the same vectors;
 needs OPENROUTER_API_KEY) instead of the local model, and prints the time and the key's spend.
-Output: data/processed/vs_chunk<size>[_o<overlap>]_<YYMMDD>, with a manifest. Compare with eval/compare_chunking.py.
+Output: data/indexes/<model>/vs_chunk<size>[_o<overlap>]_<YYMMDD>, with a manifest. Compare with eval/compare_chunking.py.
 """
 
 import argparse
@@ -94,7 +94,7 @@ def main():
         transformations=[SentenceSplitter(chunk_size=args.chunk_size,
                                           **({} if args.overlap is None else {"chunk_overlap": args.overlap}))], show_progress=True)
     overlap = "" if args.overlap is None else f"_o{args.overlap}"
-    out = args.out or (f"data/processed/vs_chunk{args.chunk_size}{overlap}{'_openrouter' if args.openrouter else ''}"
+    out = args.out or (f"{Path(args.source).parent.as_posix()}/vs_chunk{args.chunk_size}{overlap}{'_openrouter' if args.openrouter else ''}"
                        f"_{datetime.now():%y%m%d}")
     index.storage_context.persist(out)
     write_manifest(out, settings.EMBEDDING_MODEL, len(probe), args.chunk_size, len(documents),

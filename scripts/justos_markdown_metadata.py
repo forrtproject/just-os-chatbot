@@ -3,8 +3,8 @@ can be added with scripts/add_to_index.py (which skips what is already in the in
 
     python -m scripts.justos_markdown_metadata
 
-Reads data/raw/forrt_db_250627.csv (one row per JUST-OS ID) and the open-access list
-data/NWO JUST-OS/BOT/just-os_db_latest.csv. Output: data/interim/justos_markdown_metadata.csv
+Reads data/lists/resources/forrt_db_250627.csv (one row per JUST-OS ID) and the open-access list
+data/lists/resources/just-os_db_latest.csv. Output: data/lists/resources/justos_markdown_metadata.csv
 with the columns of the open-access list; doi_hash holds the Markdown file name (the JUST-OS ID).
 A paper with a DOI that is not in the open-access list gets conditions_of_use
 "Not open access (Unpaywall)": the bot answers from it but shows only title + link.
@@ -17,10 +17,10 @@ from pathlib import Path
 
 from just_os.references import normalize_doi
 
-SHEET = Path("data/raw/forrt_db_250627.csv")
-OA_LIST = Path("data/NWO JUST-OS/BOT/just-os_db_latest.csv")
-MARKDOWN = Path("data/NWO JUST-OS/BOT/markdown/markdown")
-OUT = Path("data/interim/justos_markdown_metadata.csv")
+SHEET = Path("data/lists/resources/forrt_db_250627.csv")
+OA_LIST = Path("data/lists/resources/just-os_db_latest.csv")
+MARKDOWN = Path("data/markdown/justos")
+OUT = Path("data/lists/resources/justos_markdown_metadata.csv")
 NOT_OA = "Not open access (Unpaywall)"
 MAX_BYTES = 1_000_000  # larger files are a whole book saved under the title of one chapter
 # output column → the start of the sheet's column name (lower case)

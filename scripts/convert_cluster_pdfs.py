@@ -12,8 +12,8 @@ or else its own title field, the largest text on its first page, or its file nam
 Books (more than 80 pages) get only their title page read by GROBID; their text, and the text
 of PDFs where GROBID finds almost no body, comes from pymupdf4llm. Scans are rejected.
 
-Output: data/processed/cluster_markdown/<doi_hash>.md, metadata.csv and rejected.csv.
-The GROBID XML and the OpenAlex answers are cached in data/interim/, so a second run is fast.
+Output: data/markdown/forrt_clusters/<doi_hash>.md, metadata.csv and rejected.csv.
+The GROBID XML and the OpenAlex answers are cached in data/cache/, so a second run is fast.
 """
 
 import csv
@@ -30,9 +30,9 @@ from scripts.get_pub_years import fetch_works
 from scripts.match_cluster_pdfs import OUT as MATCHES
 from scripts.match_cluster_pdfs import PDF_DIR
 
-OUT = Path("data/processed/cluster_markdown")
-TEI_CACHE = Path("data/interim/grobid_tei")
-WORKS_CACHE = Path("data/interim/openalex_works.json")
+OUT = Path("data/markdown/forrt_clusters")
+TEI_CACHE = Path("data/cache/grobid_tei")
+WORKS_CACHE = Path("data/cache/openalex_works.json")
 GROBID = os.environ.get("GROBID_URL", "http://localhost:8070")
 TEI = "{http://www.tei-c.org/ns/1.0}"
 MIN_BODY = 2000  # characters; less than this is a scan or a failed parse

@@ -49,8 +49,8 @@
             a <b>web page</b> (its main text), an <b>abstract card</b> (title, FORRT summary and abstract only), or
             <b>missing</b>. For a missing one, <i>last try</i> says what happened when <code>./run curate</code> last
             looked for it. Built {{ built }} by <code>python -m scripts.forrt_article_list</code>
-            (<code>data/curation/forrt_article_list.csv</code> and <code>.xlsx</code>; the rows to find PDFs for are in
-            <code>data/curation/forrt_need_pdf.csv</code>). <a href="/articles.csv">Download the whole list (CSV)</a>.</p>
+            (<code>data/lists/resources/forrt_article_list.csv</code> and <code>.xlsx</code>; the rows to find PDFs for are in
+            <code>data/lists/resources/forrt_need_pdf.csv</code>). <a href="/articles.csv">Download the whole list (CSV)</a>.</p>
 
         <div class="art-cards">
             <div class="art-card"><b>{{ "{:,}".format(summary.wanted) }}</b><span>resources FORRT wants{% if summary.excluded %} ({{ summary.excluded }} more excluded in FORRT's sheet){% endif %}</span></div>

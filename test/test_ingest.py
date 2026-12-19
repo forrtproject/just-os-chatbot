@@ -184,3 +184,13 @@ def test_web_page_needs_running_text(monkeypatch):
         monkeypatch.setattr(fetch_web_resources, "fetch", lambda url: "")
         monkeypatch.setattr(fetch_web_resources, "main_text", lambda html, t=text: t)
         assert curate.web_markdown({"title": "T", "link_to_resource": "https://x.org"})[0] == outcome
+
+
+def test_curate_run_folder_splits_pdfs_and_markdown_for_runs_under_data_curation(tmp_path):
+    from pathlib import Path
+
+    from scripts import curate
+
+    assert curate.run_folder(Path("data/curation/261225"), "pdfs") == Path("data/pdfs/curation/261225")
+    assert curate.run_folder(Path("data/curation/261225"), "markdown") == Path("data/markdown/curation/261225")
+    assert curate.run_folder(tmp_path, "markdown") == tmp_path / "markdown"

@@ -1,6 +1,6 @@
 """Does another chunk size find the right papers more often? Retrieval only, no answer model (#36).
 
-    python eval/compare_chunking.py data/processed/vs_latest_bge-m3_glossary data/processed/vs_chunk512_<date> [--k 7]
+    python eval/compare_chunking.py data/indexes/bge-m3/vs_latest_bge-m3_glossary data/indexes/bge-m3/vs_chunk512_<date> [--k 7]
 
 Per index, as the bot picks its sources (SEARCH_MODE=vector, RERANK=false): the nearest chunks, reference-list
 chunks left out (SKIP_REFERENCE_CHUNKS), at most MAX_CHUNKS_PER_DOC per paper, the first k. Two question sets:

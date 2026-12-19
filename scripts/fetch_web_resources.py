@@ -4,7 +4,7 @@
 
 Reads the newest eval/results/coverage_*.csv (eval/coverage.py), takes a random sample of
 the rows with reason web_page or code_or_osf, downloads each page and keeps its main text.
-Output in data/processed/web_markdown/: <hash>.md per page and metadata.csv (doi_hash,
+Output in data/markdown/web/: <hash>.md per page and metadata.csv (doi_hash,
 title, link_to_resource, material_type, conditions_of_use), ready for scripts/add_to_index.py.
 The licence is unknown, so the bot will not show passages from these pages (issue R5).
 """
@@ -23,7 +23,7 @@ import httpcore
 import httpx
 from bs4 import BeautifulSoup
 
-OUT = Path("data/processed/web_markdown")
+OUT = Path("data/markdown/web")
 MIN_CHARS = 500  # shorter pages are menus or landing pages
 MAX_BYTES = 5_000_000
 DROP = ["script", "style", "nav", "header", "footer", "aside", "form", "noscript"]

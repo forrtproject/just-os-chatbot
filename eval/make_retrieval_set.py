@@ -1,7 +1,7 @@
 """Make the retrieval eval set: questions with the document that answers them.
 
 Sources:
-1. data/interim/questions_and_text.csv (question + the text it was generated from).
+1. data/lists/questions/questions_and_text.csv (question + the text it was generated from).
    Each text is matched to a document of the index. These cover only a few documents.
 2. Synthetic questions: an OpenRouter model writes one question from one chunk of
    N_SYNTHETIC random documents, so the set covers the whole index.
@@ -27,7 +27,7 @@ from openai import OpenAI
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from just_os.references import plain_metadata  # noqa: E402
 
-DOCSTORE = "data/processed/vs_261111_bge-small-en-v1.5_before_clusters/docstore.json"
+DOCSTORE = "data/indexes/bge-small-en-v1.5/vs_261111_bge-small-en-v1.5_before_clusters/docstore.json"
 OUTPUT = "eval/retrieval_questions.jsonl"
 MAX_PER_DOC = 3  # so a few long documents do not dominate the set
 N_SYNTHETIC = 150
@@ -105,7 +105,7 @@ if __name__ == "__main__":
         offset += len(docs[doc_id]) + 1
     corpus = "|".join(docs[d] for d in doc_ids)
 
-    questions = pd.read_csv("data/interim/questions_and_text.csv")
+    questions = pd.read_csv("data/lists/questions/questions_and_text.csv")
     questions["doc_id"] = [match_document(t, corpus, starts, doc_ids) for t in questions.text]
     print(f"matched {questions.doc_id.notna().sum()} of {len(questions)} questions")
 

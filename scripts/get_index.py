@@ -1,4 +1,4 @@
-"""Download the vector index and unpack it into data/processed/.
+"""Download the vector index and unpack it into data/indexes/<embedding model>/.
 
     python scripts/get_index.py <direct-download-URL-of-the-zip>
     INDEX_URL=<url> python scripts/get_index.py
@@ -16,7 +16,7 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
-TARGET = Path(__file__).resolve().parent.parent / "data" / "processed"
+INDEXES = Path(__file__).resolve().parent.parent / "data" / "indexes"
 REQUIRED = {"default__vector_store.json", "docstore.json", "index_store.json"}
 
 if __name__ == "__main__":
@@ -40,8 +40,9 @@ if __name__ == "__main__":
             missing = REQUIRED - {Path(n).name for n in names}
             if missing:
                 sys.exit(f"Not an index: {missing} missing in {folder}/")
-            TARGET.mkdir(parents=True, exist_ok=True)
-            z.extractall(TARGET)
+            target = INDEXES / ("bge-small-en-v1.5" if "bge-small" in folder else "bge-m3")
+            target.mkdir(parents=True, exist_ok=True)
+            z.extractall(target)
 
-    print(f"Index ready: {TARGET / folder}")
-    print(f"It must match the settings: VECTOR_STORE=data/processed/{folder}")
+    print(f"Index ready: {target / folder}")
+    print(f"It must match the settings: VECTOR_STORE=data/indexes/{target.name}/{folder}")

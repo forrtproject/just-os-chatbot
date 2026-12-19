@@ -1,6 +1,6 @@
 """Step 2: how well the index covers each FORRT sub-cluster, and how close each eval question gets.
 
-    python eval/topic_map/taxonomy.py [--work eval/.topic_map/latest] [--pdfs "data/FORRT Clusters pdfs"]
+    python eval/topic_map/taxonomy.py [--work eval/.topic_map/latest] [--pdfs "data/pdfs/forrt_clusters"]
 
 Embeds the 93 sub-cluster names (the folder names under --pdfs) and ranks the papers by their
 closest real chunk (reference lists left out). The similarity of the 10th-best paper gives the
@@ -48,7 +48,7 @@ def sub_clusters(pdf_dir: Path) -> pd.DataFrame:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--work", type=Path, default=WORK / "latest")
-    ap.add_argument("--pdfs", type=Path, default=Path("data/FORRT Clusters pdfs"))
+    ap.add_argument("--pdfs", type=Path, default=Path("data/pdfs/forrt_clusters"))
     ap.add_argument("--questions", default="main", help="sets of the question bank or .jsonl files")
     ap.add_argument("--pages", type=Path, default=Path("vector_data/forrt_pages/vectors.npy"))
     args = ap.parse_args()

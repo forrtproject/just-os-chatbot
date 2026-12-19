@@ -44,7 +44,8 @@ ARENA_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 APPEND_LOCK = threading.Lock()  # chat, feedback and arena logs (_append_jsonl)
 # 404 in PROD_MODE (with /chat/feedback: nothing to rate, nowhere to save)
-TEAM_PAGES = ("/eval", "/review", "/topics", "/arena", "/chat/feedback", "/recommend", "/articles", "/architecture")
+TEAM_PAGES = ("/eval", "/review", "/topics", "/arena", "/chat/feedback", "/recommend", "/articles", "/architecture",
+              "/settings")
 # ?bg_color= on the home page (forrt.org embed): #RGB, #RRGGBB or #RRGGBBAA, else the default
 HEX_COLOR = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})")
 DEFAULT_BG_COLOR = "#fefdf6"
@@ -510,6 +511,13 @@ class FlaskApp:
             from just_os import architecture  # imports the pipeline (torch): only for this page
 
             return render_template("architecture.html", **architecture.page(self.config, self.get_rag_service()))
+
+        @self.app.route("/settings")
+        def settings_page_view():
+            """Every chosen setting and vector space, read-only (dev only: TEAM_PAGES)."""
+            from just_os import settings_page  # imports the pipeline (torch) via architecture: only for this page
+
+            return render_template("settings.html", **settings_page.page(self.config, self.get_rag_service()))
 
         @self.app.route("/recommend")
         def recommend_page():

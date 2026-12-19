@@ -14,7 +14,7 @@ All documentation is in [`docs/`](docs/README.md):
 [hackathon](docs/hackathon.md) ·
 [issues](docs/issues.md)
 
-For the logic without the code, open **How it works** (`/architecture`) on the dev app: both flows (a question's
+Every chosen setting, model and index is listed on **Settings** (`/settings`) in the dev app. For the logic without the code, open **How it works** (`/architecture`) on the dev app: both flows (a question's
 journey, the index), each step marked dev only / prod only / both, with this server's settings, prompts and a worked
 search, read live from the code. Update it when a pipeline step, setting, prompt or option changes.
 
@@ -54,7 +54,7 @@ The LLM provider is any OpenAI-compatible API, by default [OpenRouter](https://o
 |---|---|
 | `CITATION_MODEL` | writes the answer (default `meta-llama/llama-3.1-8b-instruct`); the chat page can pick another model per question |
 | `GENERAL_MODEL` | rewrites follow-up questions into stand-alone ones, and is the topic check's fallback (default `google/gemma-4-31b-it` since 25 Nov 2026; Llama 3.1 8B copied the previous answer into rewrites) |
-| `EMBEDDING_MODEL` + `VECTOR_STORE` | search; the two must match (default `BAAI/bge-m3` and `data/processed/vs_latest_bge-m3_glossary_fp16`: the papers plus the FORRT glossary) |
+| `EMBEDDING_MODEL` + `VECTOR_STORE` | search; the two must match (default `BAAI/bge-m3` and `data/indexes/bge-m3/vs_latest_bge-m3_glossary_fp16`: the papers plus the FORRT glossary) |
 | `ARENA_MODELS` | models offered on `/arena` and in the chat's model list, comma separated (default: the 9 OpenRouter candidates + `openscholar-8b`); with `AUTO_DEFAULTS` replaced by the eval's top 10 |
 | `OPENSCHOLAR_TIMEOUT` | seconds for one OpenScholar answer (default 600, no retry): the self-hosted CPU server needs minutes for the chatbot's long prompt |
 | `LLM_TIMEOUT` | seconds before an LLM call gives up (default 120); a slow model then shows an error instead of holding up the answer |
@@ -64,7 +64,7 @@ The LLM provider is any OpenAI-compatible API, by default [OpenRouter](https://o
 | `ARENA_MAX_MODELS` | most models per arena question (default 10) |
 | `RECOMMENDATIONS_FILE` | page `/recommend`: studies people recommend are appended here (default `data/curation/recommendations.jsonl`); `./run curate --recommendations` reads it; off in `PROD_MODE` |
 | `REFERENCE_LOOKUP` | `true` (default): a question naming library paper(s) (DOI, title, short title with cue, two surnames, surname + year, or corporate author + year; supports comparative multi-paper pairs) boosts them via `just_os/reference_lookup.py`. `REFERENCE_LOOKUP_MODE=boost` (default) reserves up to `REFERENCE_LOOKUP_SLOTS` (default `4`) chunks ahead of normal search + `FORRT_IN_PAPERS` (`exclusive` reads matched papers only). Only an explicit DOI skips the topic check |
-| `CLUSTERS_FILE` | `data/curation/forrt_article_list.csv`: the FORRT cluster of each resource (`just_os/clusters.py`), for `CLUSTER_BOOST` and the cluster eval scripts |
+| `CLUSTERS_FILE` | `data/lists/resources/forrt_article_list.csv`: the FORRT cluster of each resource (`just_os/clusters.py`), for `CLUSTER_BOOST` and the cluster eval scripts |
 | `SKIP_REFERENCE_CHUNKS` | `true`: leave reference-list and near-empty chunks out of the passages (`references.is_reference_chunk`; glossary entries and abstract cards are kept) |
 | `CLUSTER_BOOST`, `CLUSTER_BOOST_MARGIN` | `0.02` / `0.02` (`0` = off): added to the cosine of the chunks of the question's FORRT cluster when the question is clearly closest to one (docs/evaluation.md 3.26); ~7 s more at start |
 | `INDEX_CORRECTIONS_FILE` | `config/index_corrections.json`: documents whose text is another work, never returned by the search (`exclude`), and corrected titles (`titles`, written into the index by `scripts/fix_index_titles.py`) |
@@ -108,7 +108,7 @@ Before you open a PR: tests pass, and `docs/` is updated for any changed file, s
 
 ## Ingestion pipeline
 
-The ingestion creates the vector index in `data/processed/`. Run the steps in order from the repository root (details and limits: [docs/data.md](docs/data.md#5-build-an-index-ingestion)):
+The ingestion creates the vector index in `data/indexes/` (folder layout: [data/README.md](data/README.md)). Run the steps in order from the repository root (details and limits: [docs/data.md](docs/data.md#5-build-an-index-ingestion)):
 
 1. **Filter resources on open-access status (Unpaywall):**
    ```bash

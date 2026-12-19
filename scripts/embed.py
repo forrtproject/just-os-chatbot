@@ -35,7 +35,7 @@ def unique_metadata(metadata: pd.DataFrame) -> pd.DataFrame:
 
 if __name__ == "__main__":
     Settings.chunk_size = justos_settings.CHUNK_SIZE
-    datadir = Path("data")
+    markdown_dir = Path("data/markdown/justos_marker")
 
     # Google Drive upload needs the optional "ingest" dependency group
     from ingest.drive import authenticate, upload_folder
@@ -44,7 +44,7 @@ if __name__ == "__main__":
         pd.read_csv(justos_settings.URL_JUST_OS_DB).set_index("doi_hash")
     )
 
-    markdown_files = list(datadir.joinpath("processed/markdown").glob("**/*.md"))
+    markdown_files = list(markdown_dir.glob("**/*.md"))
     excluded_metadata_keys = excluded_keys(metadata)
 
     documents = [
@@ -71,10 +71,9 @@ if __name__ == "__main__":
         embed_model=embed_model,
         show_progress=True,
     )
-    dated_path = f"data/processed/vs_{datetime.now().strftime('%y%m%d')}_{justos_settings.EMBEDDING_MODEL.split('/')[-1]}"
-    output_path = (
-        f"data/processed/vs_latest_{justos_settings.EMBEDDING_MODEL.split('/')[-1]}"
-    )
+    model = justos_settings.EMBEDDING_MODEL.split('/')[-1]
+    dated_path = f"data/indexes/{model}/vs_{datetime.now().strftime('%y%m%d')}_{model}"
+    output_path = f"data/indexes/{model}/vs_latest_{model}"
     for path in (dated_path, output_path):
         index.storage_context.persist(path)
         write_manifest(path, justos_settings.EMBEDDING_MODEL, len(probe), justos_settings.CHUNK_SIZE,

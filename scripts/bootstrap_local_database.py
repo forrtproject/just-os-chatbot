@@ -16,7 +16,7 @@ from ingest.helpers import (
 )
 
 if __name__ == "__main__":
-    df = pd.read_csv("data/raw/forrt_db_250627.csv")
+    df = pd.read_csv("data/lists/resources/forrt_db_250627.csv")
     df = wrangle_data_justos(df)
 
     df["doi"] = df["link_to_resource"].apply(get_doi_from_url).str.lower().str.strip()
@@ -71,8 +71,8 @@ if __name__ == "__main__":
 
     df.query("is_oa == True").drop(
         ["just_os_id", "is_downloaded", "pdf_exists", "is_oa"], axis=1
-    ).to_csv("data/processed/just-os_db.csv", index=False)
-    print("wrote data/processed/just-os_db.csv")
+    ).to_csv("data/lists/resources/just-os_db.csv", index=False)
+    print("wrote data/lists/resources/just-os_db.csv")
 
     if not Path(CREDENTIALS_FILE).exists():
         # Optional: the team shares the index with scripts/make_share_bundle.py instead
@@ -83,14 +83,14 @@ if __name__ == "__main__":
 
     creds = authenticate(CREDENTIALS_FILE)
     upload_file(
-        "data/processed/just-os_db.csv",
+        "data/lists/resources/just-os_db.csv",
         GDRIVE_FOLDER_ID,
         creds,
         exists_ok=True,
         remote_filename="just-os_db_init.csv",
     )
     upload_file(
-        "data/processed/just-os_db.csv",
+        "data/lists/resources/just-os_db.csv",
         GDRIVE_FOLDER_ID,
         creds,
         exists_ok=False,

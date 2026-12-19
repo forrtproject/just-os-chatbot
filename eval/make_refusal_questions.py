@@ -34,7 +34,7 @@ from just_os import questions as bank  # noqa: E402
 # New questions go to their own file; add them to the bank with eval/merge_questions.py <file>=refusal
 OUTPUT = ROOT / "eval/generated_refusal_questions.jsonl"
 EXISTING = ["eval/forrt_sim_questions.jsonl"]  # besides the question bank
-CLASSES = ROOT / "data/raw/questions_bank_classes_261112.csv"
+CLASSES = ROOT / "data/lists/questions/questions_bank_classes_261112.csv"
 
 KINDS = {  # kind: (English questions, of which translated, description)
     "general": (6, 2, ("general knowledge with no link to research, for example cooking, sport, nature, "
