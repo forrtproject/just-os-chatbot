@@ -577,3 +577,12 @@ def test_atlas_search_takes_a_named_doi_first_then_close_studies():
     pages = SimpleNamespace(content=content, config={}, fetch=lambda url: {"markdown": ""},
                             embed_model=SimpleNamespace(get_query_embedding=lambda q: [1, 0]))
     assert ForrtPages.atlas_sources(pages, "q")[0]["text"] == "stored 10.1000/near"  # page unreadable: the backup
+
+
+def test_an_atlas_page_is_cited_by_its_own_address_not_by_the_doi_in_it():
+    from just_os.references import reference_url
+
+    atlas = "https://forrt.org/flora-replication-atlas/doi/10.1177/0956797610383437/"
+    assert reference_url({"link_to_resource": atlas, "title": "Power Posing"}) == atlas
+    assert reference_url({"link_to_resource": "https://example.org/10.1177/x"}) == "https://doi.org/10.1177/x"
+    assert reference_url({"doi": "10.1000/y", "link_to_resource": atlas}) == "https://doi.org/10.1000/y"

@@ -91,7 +91,12 @@ def safe_url(url: Optional[str]) -> Optional[str]:
 
 
 def _doi(metadata: Dict) -> Optional[str]:
-    return normalize_doi(metadata.get("doi")) or normalize_doi(metadata.get("link_to_resource"))
+    link = str(metadata.get("link_to_resource") or "")
+    host = re.match(r"https?://([^/]+)", link, re.I)
+    # a forrt.org page about a paper (the replication atlas) is its own source: cited by its address, not by that DOI
+    if host and ("." + host[1].lower()).endswith(".forrt.org"):
+        link = ""
+    return normalize_doi(metadata.get("doi")) or normalize_doi(link)
 
 
 def reference_url(metadata: Dict) -> Optional[str]:

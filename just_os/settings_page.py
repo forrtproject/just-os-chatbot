@@ -15,10 +15,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
+import yaml
+
 from just_os import architecture
 from just_os.decisions import is_unigpt_model
 from just_os.manifest import read_manifest
 from just_os.references import GLOSSARY_TYPE, plain_metadata
+from just_os.voyage import is_voyage
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +29,30 @@ NOT_RECORDED = "not recorded"
 CARD_TYPE = "FORRT abstract card"  # scripts/build_abstract_cards.py
 URL_PASSWORD = re.compile(r"(://)[^/@\s]+@")
 URL_QUERY = re.compile(r"(://[^?\s]*)\?\S*")
+
+# Thinking and generation: what each value does in an answer
+USED_FOR = {
+    "NO_REASONING_MODELS": "Some models think silently before writing and can use up the whole answer limit doing so. "
+                           "When a model on this list is called, the request tells it not to. A model not on the list "
+                           "is called as it is.",
+    "TEMPERATURE": "How freely the answer model words its answer: 0 is the most repeatable. Used when writing an answer.",
+    "TEMPERATURE_GENERAL": "The same for the small helper calls: rewriting a follow-up question and the fallback topic "
+                           "check.",
+    "PROMPT_STYLE": "Which instructions the answer model gets: the long OpenScholar prompt or a short neutral one.",
+    "MAX_ANSWER_TOKENS": "Where a paper answer is cut off (a token is about three quarters of a word).",
+    "FORRT_MAX_ANSWER_TOKENS": "The same for answers written from FORRT pages.",
+    "LLM_RETRIES": "How often a failed or empty model call is tried again before the user sees an error.",
+    "LLM_TIMEOUT": "How long one try may take.",
+    "LLM_DEADLINE": "How long all tries of one call may take together.",
+}
+
+RULES = {  # keys of OpenRouter's `provider` field
+    "zdr": "Only providers that keep no data",
+    "data_collection": "Providers that collect data",
+    "max_price": "Highest price, US dollars per million tokens",
+    "ignore": "Providers never used",
+    "preferred_max_latency": "Preferred longest wait, seconds",
+}
 
 # section -> (what it does, setting name)
 SECTIONS = {
@@ -110,7 +137,7 @@ def rows(s: "architecture.Settings", names) -> List[Dict[str, Any]]:
             row["code"] = "from .env"
         for column in ("code", "here", "prod"):
             row[column] = safe(row[column])
-        out.append(dict(row, label=label))
+        out.append(dict(row, label=label, used=USED_FOR.get(name, "")))
     return out
 
 
@@ -149,6 +176,53 @@ def model_steps(config: Dict[str, Any]) -> List[Dict[str, str]]:
              on=bool(config.get("FORRT_PAGES"))),
         step("Describe FORRT pages (only when building that index)", config.get("FORRT_DESCRIBE_MODEL")),
     ]
+
+
+def provider_rules(raw: str) -> Dict[str, str]:
+    """{rule: value} of an LLM_PROVIDER_ROUTING JSON object; {} when empty or not one."""
+    try:
+        rules = json.loads(raw or "{}")
+        return {k: (", ".join(map(str, v)) if isinstance(v, list)
+                    else ", ".join(f"{a} {b}" for a, b in v.items()) if isinstance(v, dict) else str(v))
+                for k, v in rules.items()}
+    except (ValueError, AttributeError):
+        return {}
+
+
+def contabo_routing(path: Path = Path("compose.contabo.yaml")) -> str:
+    """The provider rules of the temporary Contabo deployment; "" when the file is not here."""
+    try:
+        services = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("services") or {}
+    except (OSError, yaml.YAMLError):
+        return ""
+    values = [(s.get("environment") or {}).get("LLM_PROVIDER_ROUTING") for s in services.values()]
+    return next((v for v in values if v), "")
+
+
+def privacy(config: Dict[str, Any], contabo: str) -> Dict[str, Any]:
+    """Where a question's text is sent at each step, and the rules OpenRouter is given about providers."""
+    here = provider_rules(config.get("LLM_PROVIDER_ROUTING"))
+    model = config.get("EMBEDDING_MODEL") or ""
+    answer_host, decision_host = host(config.get("BASE_URL")), host(config.get("DECISION_URL"))
+
+    def rules_sent(where: str) -> str:
+        if where != "openrouter.ai":
+            return "not OpenRouter"
+        return "yes" if here else "none set on this server"
+
+    steps = [
+        (f"Search: the question is turned into a vector ({model})",
+         "openrouter.ai" if is_voyage(model) else "stays on this server", "-"),
+        ("Rewrite of a follow-up question", answer_host, rules_sent(answer_host)),
+        ("Writing the answer", answer_host, rules_sent(answer_host)),
+        ("Topic check and FORRT page choice (decision models)", decision_host,
+         "no, these calls do not send them" if decision_host == "openrouter.ai" else "not OpenRouter"),
+    ]
+    there = provider_rules(contabo)
+    keys = list(dict.fromkeys([*RULES, *here, *there]))
+    return {"steps": steps,
+            "rules": [(RULES.get(k, k), here.get(k, "not set"), there.get(k, "not set") if contabo else NOT_RECORDED)
+                      for k in keys]}
 
 
 def shown_path(path: str) -> str:
@@ -318,13 +392,15 @@ def web_link(url: str) -> str:
 
 
 def content_tables(content) -> Dict[str, Any]:
-    """The stored FORRT pages (title, link) and the glossary entries per language."""
+    """The stored FORRT pages (title, link), the replication atlas pages and the glossary entries per language."""
     metas = documents((node.node_id, node) for node in content.nodes) if content else []
     languages = Counter(m.get("language") or NOT_RECORDED for m in metas if m.get("material_type") == GLOSSARY_TYPE)
     return {
         "links": sorted({(m.get("title", ""), web_link(m.get("link_to_resource", "")))
                          for m in metas if m.get("material_type") == "FORRT page"}, key=lambda x: x[1]),
         "languages": languages.most_common(),
+        "atlas": [(r.get("title", "").replace(" (replication atlas)", ""), web_link(r.get("url", "")), r.get("doi", ""))
+                  for r in content.atlas] if content else [],
         "own": sum(m.get("material_type") == "FORRT document" for m in metas),
         "sites": [(web_link(site.split(" ")[0]), site, n) for site, n in content.info.get("sites", {}).items()]
                  if content else []}
@@ -412,4 +488,5 @@ def page(config: Dict[str, Any], rag=None) -> Dict[str, Any]:
         ("Citations asked for per 100 words", constants.citations_per_100_words),
     ]
     return {"sections": {title: rows(s, names) for title, names in SECTIONS.items()}, "steps": model_steps(config),
-            "fixed": fixed, "spaces": vector_spaces(config, rag), "others": other_indexes(config)}
+            "fixed": fixed, "spaces": vector_spaces(config, rag), "others": other_indexes(config),
+            "privacy": privacy(config, contabo_routing())}

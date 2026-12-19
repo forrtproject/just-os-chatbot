@@ -10,3 +10,5 @@ services:
       - "./ingest:/app/ingest"
       # read by the /architecture page (prod values); not in the image
       - "./deploy:/app/deploy:ro"
+      # read by the /settings page (Contabo provider rules); not in the image
+      - "./compose.contabo.yaml:/app/compose.contabo.yaml:ro"
