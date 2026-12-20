@@ -8,6 +8,7 @@ import threading
 import re
 import sys
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Dict, Any, Generator, Optional, Tuple
 
@@ -178,6 +179,42 @@ def leaderboard(ratings: list[dict]) -> list[dict]:
     return sorted(rows, key=lambda r: (-r["overall"], r["seconds"]))
 
 
+class AnswerSlots:
+    """Answers being written now: an answer holds a server thread for up to minutes, so RATE_LIMIT alone lets one
+    client fill them all. Counted per process (each has its own threads)."""
+
+    def __init__(self, per_ip: int, total: int):
+        self.per_ip, self.total = per_ip, total  # 0: no limit
+        self.running: Counter = Counter()
+        self.lock = threading.Lock()
+
+    def stream(self, chunks: Generator[str, None, None]) -> Response:
+        """The streaming response holding one slot until it is closed, or 429/503 when none is free."""
+        ip = get_remote_address()
+        with self.lock:
+            if self.per_ip and self.running[ip] >= self.per_ip:
+                return _refused(429, "Please wait for your other questions to be answered, then try again.")
+            if self.total and sum(self.running.values()) >= self.total:
+                return _refused(503, "The bot is busy. Please try again in a minute.")
+            self.running[ip] += 1
+        response = Response(chunks, mimetype="text/event-stream")
+        # also runs when the client leaves before or during the answer
+        response.call_on_close(lambda: self._release(ip))
+        return response
+
+    def _release(self, ip: str) -> None:
+        with self.lock:
+            self.running[ip] -= 1
+            if self.running[ip] <= 0:
+                del self.running[ip]
+
+
+def _refused(status: int, message: str) -> Response:
+    response = jsonify({"status": "error", "message": message})
+    response.status_code = status
+    return response
+
+
 class RateLimitManager:
     """
     Manages rate limiting configuration and functionality.
@@ -288,6 +325,7 @@ class FlaskApp:
 
         # Initialize rate limiting
         self.rate_limit_manager = RateLimitManager(self.app, self.config)
+        self.answer_slots = AnswerSlots(self.config["MAX_ANSWERS_PER_IP"], self.config["MAX_ANSWERS"])
 
         # Configure CORS for cross-origin API access
         self._configure_cors()
@@ -439,10 +477,8 @@ class FlaskApp:
             if router is not None and router not in ROUTERS:
                 return jsonify({"status": "error", "message": "Unknown topic check."}), 400
 
-            return Response(
-                self._generate_chat_response(user_message, chat_id, model, stream, router, debug),
-                mimetype="text/event-stream",
-            )
+            return self.answer_slots.stream(
+                self._generate_chat_response(user_message, chat_id, model, stream, router, debug))
 
         @self.app.route("/review")
         def review_page():
@@ -712,10 +748,7 @@ class FlaskApp:
             if router is not None and (not isinstance(router, str) or router not in ROUTERS):
                 return jsonify({"status": "error", "message": "Unknown topic check."}), 400
             models = random.sample(models, len(models))
-            return Response(
-                self._generate_arena_response(user_message, models, router),
-                mimetype="text/event-stream",
-            )
+            return self.answer_slots.stream(self._generate_arena_response(user_message, models, router))
 
         @self.app.route("/arena/rate", methods=["POST"])
         @self.rate_limit_manager.limiter.limit(self.rate_limit_manager.get_chat_rate_limit)

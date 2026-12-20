@@ -359,13 +359,13 @@ def test_prod_mode_ignores_the_router_choice(app):  # noqa: F811
     app.config.update(PROD_MODE=True, CITATION_MODEL="m1")
     client = app.app.test_client()
     for router in ("cosine", "none", "bogus"):
-        response = client.post("/chat", json={"message": "What is open data?", "chat_id": "c", "router": router})
+        response = client.post("/chat", json={"message": "What is open data?", "chat_id": "c", "router": router}, buffered=True)
         assert response.status_code == 200
         response.get_data()
     assert rag.options == [{}, {}, {}]
     # Outside PROD_MODE the choice still counts
     app.config["PROD_MODE"] = False
-    client.post("/chat", json={"message": "What is open data?", "chat_id": "c", "router": "cosine"}).get_data()
+    client.post("/chat", json={"message": "What is open data?", "chat_id": "c", "router": "cosine"}, buffered=True)
     assert rag.options[-1] == {"router": "cosine"}
 
 

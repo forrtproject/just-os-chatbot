@@ -232,6 +232,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "REDIS_TIMEOUT": 2,
     # see https://flask-limiter.readthedocs.io/en/stable/configuration.html#ratelimit-string
     "RATE_LIMIT": "100/minute;500/hour;2000/day",
+    # Answers being written at once (/chat and /arena/chat), per process; 0 = no limit. An answer holds one of the
+    # PYTHON_MAX_THREADS (16) server threads for up to minutes. Per client IP: 429 (people behind one university
+    # network share it). All clients together: 503, so threads stay free for the page, /up and /ready
+    "MAX_ANSWERS_PER_IP": 3,
+    "MAX_ANSWERS": 12,
     # Number of trusted reverse proxies in front of the app (0 = none). Set to 1 behind
     # one proxy, so the rate limit uses the client IP, not the proxy IP. Never set it
     # without a proxy: clients could then fake their IP.

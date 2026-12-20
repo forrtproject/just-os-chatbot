@@ -272,6 +272,22 @@ def test_oversized_requests_get_413(app):
     assert client.post("/chat", data=body, content_type="application/json").status_code == 200
 
 
+def test_answers_in_progress_are_capped_per_ip_and_in_total(app, monkeypatch):
+    app.answer_slots.per_ip, app.answer_slots.total = 2, 3
+    client = app.create_app().test_client()
+
+    def ask_from(ip):
+        return client.post("/chat", json={"message": "What is open data?", "chat_id": "c1"},
+                           environ_base={"REMOTE_ADDR": ip})  # not read: the answer stays in progress
+
+    running = [ask_from("1.1.1.1"), ask_from("1.1.1.1")]
+    assert ask_from("1.1.1.1").status_code == 429
+    running.append(ask_from("2.2.2.2"))
+    assert ask_from("3.3.3.3").status_code == 503
+    running.pop(0).close()
+    assert ask_from("3.3.3.3").status_code == 200
+
+
 class StreamingRag:
     def __init__(self):
         self.options = []
@@ -685,7 +701,7 @@ def test_a_redis_outage_does_not_fail_rate_limited_requests(monkeypatch, tmp_pat
 def test_chat_id_must_be_short_printable_text(app):
     app._rag_service = rag = FakeChatRag()
     client = app.app.test_client()
-    post = lambda chat_id: client.post("/chat", json={"message": "What is open data?", "chat_id": chat_id})  # noqa: E731
+    post = lambda chat_id: client.post("/chat", json={"message": "What is open data?", "chat_id": chat_id}, buffered=True)  # noqa: E731
     for bad in ("x" * 129, "", "has space", "tab\there", {"a": 1}, ["c"], None, True, "ü-not-ascii"):
         response = post(bad)
         assert response.status_code == 400 and "chat_id" in response.get_json()["message"], bad

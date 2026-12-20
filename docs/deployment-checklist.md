@@ -230,7 +230,7 @@ Checked on 25 November:
 
 - [ ] p95 with Gemma 4 31B on uniGPT (task 2), target ≤ 15 s.
 - [x] Behaviour when uniGPT or OpenRouter is down (25 Nov): the user gets a clear error message and **Try again**, no stack trace; Jev falls back to the LLM classifier. Errors no retry can fix (400, 401 wrong key, 403, 404 unknown model) are no longer retried 4 times (`NO_RETRY_STATUS`): the error shows at once; time-outs, 429 and 5xx are still retried.
-- [ ] Short load test (10 parallel users) on the server; mind uniGPT's parallel-request limit. Dev (26 Nov, one container, OpenRouter models, the larger index): 10 questions at once all answered, median 12.9 s, slowest 21.9 s, 3.8 GB memory; repeat on the server with uniGPT.
+- [ ] Short load test (10 parallel users) on the server; mind uniGPT's parallel-request limit. Dev (26 Nov, one container, OpenRouter models, the larger index): 10 questions at once all answered, median 12.9 s, slowest 21.9 s, 3.8 GB memory; repeat on the server with uniGPT. For a test from one computer, set `MAX_ANSWERS_PER_IP=0` (default 3 answers at once per IP).
 
 ---
 

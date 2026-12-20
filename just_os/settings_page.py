@@ -128,6 +128,8 @@ SECTIONS = {
         ("Seconds a chat is remembered", "MESSAGE_TTL"),
         ("How follow-ups are handled", "CONTEXT_METHOD"),
         ("Requests allowed per client", "RATE_LIMIT"),
+        ("Answers at once per client (0 = no limit)", "MAX_ANSWERS_PER_IP"),
+        ("Answers at once in total (0 = no limit)", "MAX_ANSWERS"),
         ("Team pages off and nothing saved (public mode)", "PROD_MODE"),
     ],
     "Chunking and index": [

@@ -11,7 +11,7 @@ access_log_format = (
 workers = int(os.getenv("WEB_CONCURRENCY", 1)) # conservative default to prevent ooms
 # > 1 switches to the gthread worker. With 1 thread, one idle browser connection (Chrome
 # opens spare ones) or one slow LLM call blocks every other request. Threads share the models.
-threads = int(os.getenv("PYTHON_MAX_THREADS", 8))
+threads = int(os.getenv("PYTHON_MAX_THREADS", 16))
 
 reload = os.getenv("WEB_RELOAD", "false").lower() in ("1", "true", "yes", "on")
 
