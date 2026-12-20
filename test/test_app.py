@@ -260,6 +260,18 @@ def test_prod_mode_saves_nothing_and_hides_team_pages(app):
     assert client.get("/up").status_code == 200
 
 
+def test_oversized_requests_get_413(app):
+    client = app.create_app().test_client()
+    big = {"message": "x" * (40 * 1024), "chat_id": "c1"}
+    response = client.post("/chat", json=big)
+    assert response.status_code == 413 and response.json["status"] == "error"
+    huge = "x" * (1024 * 1024 + 1)
+    assert client.post("/arena/chat", json={"message": huge}).status_code == 413
+    # the longest message, every character as a \\uXXXX pair, still fits
+    body = '{"chat_id": "c1", "message": "' + "\\ud83d\\ude00" * 2000 + '"}'
+    assert client.post("/chat", data=body, content_type="application/json").status_code == 200
+
+
 class StreamingRag:
     def __init__(self):
         self.options = []

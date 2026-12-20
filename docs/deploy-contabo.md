@@ -106,13 +106,16 @@ Never run plain `docker compose up -d` here: `web` (the dev service, no `PROD_MO
 sudo apt -y install caddy
 sudo tee /etc/caddy/Caddyfile <<'EOF'
 www.just-os.org {
+    request_body {
+        max_size 64KB
+    }
     reverse_proxy 127.0.0.1:8001
 }
 EOF
 sudo systemctl reload caddy
 ```
 
-`web-prod` already sets `PROXY_FIX_X_FOR=1` (one proxy in front), so the rate limit sees the visitor's IP. CORS allows `https://forrt.org` (`ALLOWED_ORIGINS` in `config/settings.py`).
+`request_body` turns away large requests before they reach the app, which itself accepts at most 32 KB on `/chat` and 1 MB elsewhere (HTTP 413). `web-prod` already sets `PROXY_FIX_X_FOR=1` (one proxy in front), so the rate limit sees the visitor's IP. CORS allows `https://forrt.org` (`ALLOWED_ORIGINS` in `config/settings.py`).
 
 ### 6. Point the widget at it
 

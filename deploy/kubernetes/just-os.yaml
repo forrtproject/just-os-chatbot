@@ -173,6 +173,7 @@ metadata:
   annotations:
     nginx.ingress.kubernetes.io/proxy-read-timeout: "300"   # answers stream for up to WEB_TIMEOUT
     nginx.ingress.kubernetes.io/proxy-buffering: "off"      # stream the answer as it is written
+    nginx.ingress.kubernetes.io/proxy-body-size: "64k"      # large requests stop here; the app: 32 KB on /chat
 spec:
   tls:
     - hosts: [HOST]

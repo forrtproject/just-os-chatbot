@@ -50,6 +50,9 @@ TEAM_PAGES = ("/eval", "/review", "/topics", "/arena", "/chat/feedback", "/recom
 HEX_COLOR = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})")
 DEFAULT_BG_COLOR = "#fefdf6"
 MAX_RECOMMENDATIONS = 20  # DOIs or links per /recommend form
+# Largest request body (#84): a bigger one gets 413 before it is read into memory
+MAX_REQUEST_BYTES = 1024 * 1024  # every route: a full /review save is the largest
+MAX_CHAT_BYTES = 32 * 1024  # /chat: 2,000 characters are at most ~24 KB, even with every one \\u-escaped
 # chat_id: the chat's Redis key (chat:<chat_id>). The page sends a UUID; the forrt.org widget's format is not in this
 # repository, so any printable ASCII without spaces is accepted (a number too), only the length is capped. Other keys
 # never start with chat: (feedback turns are feedback:turn:<turn_id>), so no chat_id can reach them.
@@ -271,6 +274,7 @@ class FlaskApp:
         self.app.extensions["just_os"] = self  # config/gunicorn.py preloads the RAG service through this object
         self.app.secret_key = os.getenv("SECRET_KEY", secrets.token_hex(16))
         self.app.config.update(self.config)
+        self.app.config["MAX_CONTENT_LENGTH"] = MAX_REQUEST_BYTES
         # static_url_for() in the templates: digested file names once `flask digest compile` has run
         flask_static_digest.init_app(self.app)
         if self.config["PROXY_FIX_X_FOR"]:
@@ -338,6 +342,10 @@ class FlaskApp:
     def setup_routes(self):
         """Set up all application routes."""
 
+        @self.app.errorhandler(413)
+        def request_too_large(error):
+            return jsonify({"status": "error", "message": "The request is too large."}), 413
+
         @self.app.before_request
         def hide_team_pages():
             """PROD_MODE: the team pages do not exist for the public."""
@@ -381,6 +389,7 @@ class FlaskApp:
             Chat endpoint that processes user messages and returns responses.
             Uses server-sent events for streaming responses.
             """
+            request.max_content_length = MAX_CHAT_BYTES
             # Extract request data
             data = request.get_json(silent=True)
             if not isinstance(data, dict):
