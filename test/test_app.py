@@ -786,6 +786,7 @@ def test_settings_page_shows_the_running_values_and_no_secret(app):
     assert "example/answer-model" in html and "hybrid" in html and "https://llm.example/v1" in html
     assert "SECRET" not in html
     assert "not recorded" in html  # a missing index folder does not break the page
+    assert "32 KB" in html and "1 MB" in html and "Server threads" in html and "MAX_ANSWERS_PER_IP" in html
     app.config["PROD_MODE"] = True
     assert client.get("/settings").status_code == 404
 

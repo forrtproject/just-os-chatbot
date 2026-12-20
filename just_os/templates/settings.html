@@ -161,8 +161,10 @@
         {% for title, rows in sections.items() %}
         <h2 id="s{{ loop.index }}">{{ title }}</h2>
         {% if title == "Limits and chat memory" %}
-        <p>There is no limit on the total prompt size. Only the question length, the chat history and the answer length are
-            capped. The model's context window is set by the provider and is not in our configuration.</p>
+        <p>There is no limit on the total prompt size. The question length, the chat history, the answer length, the
+            number of answers written at once and the size of a request are capped (request sizes and server threads are
+            under "Fixed in the code" at the bottom). The model's context window is set by the provider and is not in
+            our configuration.</p>
         {% endif %}
         {% if title == "Thinking and generation" %}
         <p>These control how the language models write: the answer model, and the helper calls around it. <strong>Code

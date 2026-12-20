@@ -8,6 +8,7 @@ and deploy/kubernetes/just-os.yaml (public deployment), as on /architecture.
 import csv
 import json
 import logging
+import os
 import re
 from collections import Counter
 from datetime import datetime
@@ -52,6 +53,12 @@ USED_FOR = {
                         "On: that setting is ignored, research questions use the library and get \"Learn more at FORRT\" "
                         "links, and only mixed questions read live pages. In the 20 December comparison it answered two "
                         "off-topic questions and found fewer expected sources.",
+    "MAX_MESSAGE_LENGTH": "A longer question is refused (HTTP 400). Checked after the request has been read.",
+    "RATE_LIMIT": "How many requests one client (IP address) may send in a time window. More get HTTP 429.",
+    "MAX_ANSWERS_PER_IP": "Answers one client may have being written at the same moment. A fourth at once gets HTTP 429. "
+                          "People on one university network share an address, so keep it above 1.",
+    "MAX_ANSWERS": "Answers being written at once for everyone together (per server process). The next one gets HTTP 503, "
+                   "so some of the server threads stay free for the page, /up and /ready.",
     "MIXED_CONTEXT_CHARS": "Higher keeps more passages but costs more and can bury the relevant one.",
     "FORRT_SUGGESTION_MIN_SCORE": "Higher shows fewer links. Nobody has checked yet how relevant they are.",
 }
@@ -507,7 +514,16 @@ def page(config: Dict[str, Any], rag=None) -> Dict[str, Any]:
     """Everything templates/settings.html shows."""
     s = architecture.Settings(config)
     constants = architecture.constants(config)
+    from just_os.app import MAX_CHAT_BYTES, MAX_REQUEST_BYTES  # the limits #84 enforces
     fixed = [  # numbers that live in the code, not in the settings
+        ("Largest request to /chat (HTTP 413 above it)",
+         f"{MAX_CHAT_BYTES // 1024} KB. Checked before the request is read into memory, so a huge request cannot fill "
+         "the server's memory. A question of the longest allowed length is at most about 24 KB."),
+        ("Largest request to every other page (HTTP 413 above it)",
+         f"{MAX_REQUEST_BYTES // 1024 // 1024} MB. The biggest real request is saving a full /review form."),
+        ("Server threads (PYTHON_MAX_THREADS)",
+         f"{int(os.getenv('PYTHON_MAX_THREADS', 16))} per server process. Each answer being written holds one for up to "
+         "minutes; see the answer limits above."),
         ("Earlier turns given to the answer model", constants.history_turns),
         ("Characters of an earlier answer read by the rewrite", constants.rephrase_answer_chars),
         ("Chunk overlap of new builds (tokens, library default)", constants.chunk_overlap),
