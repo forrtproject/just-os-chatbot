@@ -36,7 +36,7 @@ def new_seen():
 # --- eval/run.py records the turn itself
 
 
-def test_run_records_the_forrt_pages_read_next_to_the_papers(tmp_path):
+def test_run_records_the_legacy_forrt_pages_read_next_to_the_papers(tmp_path):
     q = forrt_in_papers_qualle(tmp_path, "open_science")
     evidence = {}
     final = list(q.get_response("Which teams can I join?", "chat", evidence=evidence))[-1]
@@ -66,7 +66,7 @@ def test_evidence_of_a_named_paper_and_of_the_forrt_route(tmp_path):
     from test_qualle import make_qualle, node
     from test_reference_lookup import PAPERS
 
-    q = make_qualle(False, [], [], "They showed it [0].")
+    q = make_qualle(True, [], [], "They showed it [0].")
     q.document_retriever.n_context_items = 7
     q.references = SimpleNamespace(match=lambda *questions: ([PAPERS[0]], "title"),
                                    chunks=lambda query, found, n, **kw: [node("False-Positive Psychology")])
@@ -591,3 +591,129 @@ def test_answer_cache_key_covers_band_and_forrt_selection_thresholds():
                 "DECISION_ROUTER_MODEL", "FORRT_IN_PAPERS_MIN_SCORE", "FORRT_DECISION_THRESHOLD"):
         assert key in NAMESPACE_KEYS
         assert answer_cache_for(**{key: "changed"}).key != base, key
+
+
+def test_coverage_distinguishes_retrieval_citation_and_unread_suggestions():
+    page = SimpleNamespace(metadata={"link_to_resource": "https://forrt.org/atlas/"}, text="Tool")
+    paper = SimpleNamespace(metadata={"doi": "10.1234/abc"}, text="Study")
+    q = {"id": "mixed", "question": "Study and tool?", "expect": "answer", "route": "both",
+         "expected_dois": ["10.1234/ABC"], "expected_urls": ["https://forrt.org/atlas"]}
+    evidence = {"nodes": [paper, page], "page_sources": [page], "raw": "Finding [0].",
+                "prediction": "both", "planned_route": "both", "route": "both"}
+
+    def record(**changes):
+        return run.run_row(q, {"outcome": "both"}, run.turn_record({**evidence, **changes}), 1, {}, "test")
+
+    row = record()
+    assert row["joint_hit"] == 1 and row["cited_joint_hit"] == 0
+    assert row["page_numbers"] == "[1]" and row["cited_numbers"] == "[0]"
+    assert record(raw="Finding [0], tool [1].")["cited_joint_hit"] == 1
+    row = record(nodes=[paper], page_sources=[], suggestions=[{"url": q["expected_urls"][0]}])
+    assert row["doi_hit"] == row["hit"] == 1 and row["url_hit"] == row["joint_hit"] == 0
+    assert json.loads(row["suggestions"])[0]["url"] == q["expected_urls"][0]
+
+
+def test_planned_route_survives_missing_page_service(tmp_path):
+    q = forrt_in_papers_qualle(tmp_path, "forrt", "Paper [0].")
+    q.forrt_pages = q.forrt_lookup = None
+    evidence = {}
+    final = list(q.get_response("Which teams can I join?", "chat", evidence=evidence))[-1]
+    row = run.run_row({"id": "x", "question": "q", "expect": "answer", "route": "both"},
+                      final, run.turn_record(evidence), 1, {}, "test")
+    assert (row["route"], row["prediction"], row["planned_route"], row["effective_route"]) == (
+        "both", "forrt", "forrt", "open_science")
+
+
+def test_no_evidence_does_not_count_as_refusing_a_request():
+    q = {"id": "r", "expect": "refuse", "question": "Unrelated"}
+    for outcome in ("no_sources", "small_talk", "error"):
+        assert run.run_row(q, {"outcome": outcome}, new_seen(), 1, {}, "test")["correct"] == 0
+
+
+def test_classifier_respects_context_alternatives():
+    q = {"route": "forrt", "accepted_routes": ["forrt", "both"]}
+    assert classify.route_gold(q) == classify.gold(q, True) == ("forrt", "both")
+    assert classify.route_gold({"accepted_routes": ["off_topic"]}) == ("neither",)
+
+
+def test_mixed_subset_runs_normal_history_and_keeps_actual_route(tmp_path, monkeypatch):
+    calls = []
+
+    def respond(text, chat_id, evidence=None):
+        calls.append((text, chat_id))
+        if evidence is not None:
+            evidence.update(prediction="open_science", route="open_science", raw="Response")
+        yield {"outcome": "answered"}
+
+    fake = SimpleNamespace(get_response=respond, client_manager=SimpleNamespace(create_chat_completion=None))
+    monkeypatch.setattr(run, "create_rag_service", lambda *a: fake)
+    monkeypatch.setattr(run, "ChatManager", lambda: None)
+    monkeypatch.setattr(run.bank, "read", lambda *a, **k: [
+        {"id": "other", "route": "forrt"},
+        {"id": "mixed", "route": "both", "question": "How?", "history": ["First"]}])
+    out = tmp_path / "mixed.csv"
+    monkeypatch.setattr(sys, "argv", ["run.py", "--mixed-only", "--out", str(out)])
+    run.main()
+    assert [text for text, _ in calls] == ["First", "How?"] and calls[0][1] == calls[1][1]
+    with out.open() as f:
+        row, = csv.DictReader(f)
+    assert row["route"] == "both" and row["effective_route"] == "open_science"
+
+
+def test_handbook_section_counts_for_a_chapter_target_but_not_the_reverse():
+    chapter = "https://forrt.org/replication-handbook/planning.html"
+    section = chapter + "#planning"
+    assert run.source_hits({"expected_urls": [chapter]}, [], [section])["url_hit"] == 1
+    assert run.source_hits({"expected_urls": [section]}, [], [chapter])["url_hit"] == 0
+    assert run.source_hits({"expected_urls": [section]}, [], [chapter + "#other"])["url_hit"] == 0
+
+
+def test_evidence_matches_chat_doi_links_and_ignores_numeric_markdown_links():
+    paper = SimpleNamespace(metadata={"link_to_resource": "https://doi.org/10.1234/Foo"}, text="Test")
+    q = {"id": "p", "expect": "answer", "question": "Study?", "expected_dois": ["10.1234/foo"]}
+    seen = run.turn_record({"nodes": [paper], "raw": "[0](https://example.org)"})
+    row = run.run_row(q, {"outcome": "answered"}, seen, 1, {}, "test")
+    assert row["doi_hit"] == row["hit"] == 1 and row["cited_doi_hit"] == row["n_citations"] == 0
+    target = {"expected_urls": ["https://FORRT.org/Tools#About"]}
+    assert run.source_hits(target, [], ["https://forrt.org/Tools/#About"])["url_hit"] == 1
+    assert run.source_hits(target, [], ["https://forrt.org/tools/#about"])["url_hit"] == 0
+
+
+def test_edits_keep_the_answer_without_scoring_inherited_citations_as_retrieval():
+    q = {"id": "p", "expect": "answer", "question": "Shorter?", "expected_dois": ["10.1234/foo"]}
+    seen = run.turn_record({"route": "transform_only", "answer": "Shorter [0]."})
+    row = run.run_row(q, {"outcome": "answered"}, seen, 1, {}, "test")
+    assert row["answer"] == "Shorter [0]." and row["sources"] == "[]"
+    assert row["citations_valid"] == row["doi_hit"] == row["cited_doi_hit"] == row["hit"] == ""
+
+
+def test_small_talk_is_its_own_response_type_in_router_and_pairs(monkeypatch):
+    question = {"id": "hi", "route": "small_talk", "expect": "answer", "question": "Hi!"}
+    fake = SimpleNamespace(cost={}, route=lambda *a: "small_talk")
+    monkeypatch.setattr(classify, "_qualle", fake)
+    gold, predicted, *_ = classify.run_router("banded", [question])[0]
+    assert gold == predicted == "small_talk"
+    assert pairs.score({"hi": (predicted, 0, 0)}, {"hi": question}, {})["correct"] == 1
+    assert pairs.score({"hi": (predicted, 0, 0)}, {"hi": {"expect": "refuse"}}, {})["correct"] == 0
+
+
+def test_partial_mixed_records_missing_half_even_without_gold_identifiers():
+    seen = run.turn_record({"planned_route": "both", "route": "open_science", "answer": "Study [0].",
+                            "nodes": [SimpleNamespace(metadata={}, text="Study")]})
+    q = {"id": "mixed", "question": "Study and tool?", "route": "both", "expect": "answer"}
+    final = {"outcome": "answered", "metadata": {"missing_evidence": ["FORRT website"]}}
+    row = run.run_row(q, final, seen, 1, {}, "test")
+    assert json.loads(row["missing_evidence"]) == ["FORRT website"]
+    assert row["joint_hit"] == "" and row["effective_route"] == "open_science"
+    assert set(row) == set(run.FIELDS)
+
+
+def test_website_and_lookup_writers_are_identifiable():
+    url = "https://forrt.org/about/"
+    q = {"id": "site", "question": "About?", "expect": "answer", "expected_urls": [url]}
+    seen = run.turn_record({"route": "forrt", "forrt": {"sources": [{"n": 1, "url": url, "title": "About"}]},
+                            "answer": "See [1]."})
+    row = run.run_row(q, {"outcome": "forrt"}, seen, 1, {}, "test")
+    assert row["page_numbers"] == row["cited_numbers"] == "[1]" and row["cited_url_hit"] == 1
+    assert run.answer_source(run.turn_record({"route": "forrt_lookup"}), [])[0] == "forrt lookup"
+    assert run.source_hits({"expected_dois": ["10.1234/test"]}, ["https://doi.org/10.1234/TEST"], [])["doi_hit"] == 1

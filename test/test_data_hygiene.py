@@ -223,7 +223,11 @@ def test_glossary_citations_match_dois_in_links_and_the_cap_reads_dict_valued_me
                                                 "material_type": "FORRT Glossary", "reference_dois": "10.1234/cited"})
     other = SimpleNamespace(text="t", metadata={"title": "Other", "doi": "10.1234/other"})
     cited = SimpleNamespace(text="t", metadata={"title": "Cited", "link_to_resource": "https://doi.org/10.1234/CITED"})
-    kept = plain_retriever([]).limit_per_document([entry, other, cited], "What is HARKing?")
+    retriever = plain_retriever([])
+    retriever.config = {"GLOSSARY_BY_CONCEPT": True}
+    assert retriever.limit_per_document([entry, other, cited], "What is HARKing?") == [entry, other, cited]
+    retriever.config["GLOSSARY_BY_CONCEPT"] = False
+    kept = retriever.limit_per_document([entry, other, cited], "What is HARKing?")
     assert kept == [entry, cited, other]  # the cited paper (DOI only in its link) moves up
     wrapped = [SimpleNamespace(text="t", metadata={"title": {"h": "Same"}, "doi": {"h": "10.1234/same"}}) for _ in range(3)]
     assert len(plain_retriever([], max_per_doc=2).limit_per_document(wrapped)) == 2

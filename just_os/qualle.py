@@ -11,7 +11,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Callable, Dict, List, Any, Optional, Generator, Iterator, Tuple, Union
 
 import numpy as np
@@ -27,7 +27,8 @@ from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
-from just_os.decisions import DECISION_ROUTERS, DEFAULT_BASE_URL, ROUTES, DecisionClient, is_unigpt_model, origin
+from just_os.decisions import DECISION_ROUTERS, DEFAULT_BASE_URL, DecisionClient, evidence_routing, is_unigpt_model, origin, routes_for
+from just_os.evidence import asks_for_definition, mixed_context, requested_definitions, with_definitions
 from just_os.forrt_lookup import ForrtLookup
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
@@ -81,14 +82,20 @@ def glossary_term(title: str) -> str:
     return (bracket.group(1) if bracket else term).strip().lower()
 
 
-def glossary_entries(docs) -> Dict[str, Dict[str, TextNode]]:
+def glossary_concept(meta: Dict) -> str:
+    """Prefer the stable English concept name carried by translated editions."""
+    return str(meta.get("en_title") or "").strip().lower() or glossary_term(meta.get("title", ""))
+
+
+def glossary_entries(docs, by_concept=True) -> Dict[str, Dict[str, TextNode]]:
     """{English term: {language: node}} of the FORRT glossary entries in the docstore. A long entry has several
     chunks: the one that starts with the "# term" heading (the definition)."""
     table: Dict[str, Dict[str, TextNode]] = {}
     for node in docs.values():
         meta = plain_metadata(node.metadata)
         if meta.get("material_type") == GLOSSARY_TYPE:
-            versions = table.setdefault(glossary_term(meta.get("title", "")), {})
+            key = glossary_concept(meta) if by_concept else glossary_term(meta.get("title", ""))
+            versions = table.setdefault(key, {})
             lang = meta.get("language")
             if lang not in versions or (node.text.startswith("#") and not versions[lang].text.startswith("#")):
                 versions[lang] = node
@@ -262,6 +269,24 @@ def page_source_lines(refs: List[Dict[str, Any]]) -> str:
     return "\n".join(f"[{r['number']}] {r['title']}. {r['url']}" for r in refs)
 
 
+class LazyQueryVector:
+    """Share a turn's vector with the evaluation cache without triggering an embedding."""
+
+    def __init__(self, owner, query):
+        self.owner, self.query = owner, query
+
+    def __call__(self):
+        return self.owner.get(self.query)
+
+    def existing(self):
+        return self.owner.existing(self.query)
+
+    def restore(self, vector):
+        if vector is not None:
+            with self.owner._lock:
+                self.owner._vectors.setdefault(self.query, vector)
+
+
 class QueryEmbeddings:
     """The question embeddings of one turn: the answer cache, the cosine and banded routers, the FORRT page search,
     the vector search and the cluster boost all embed the same question, so each distinct string is embedded once
@@ -288,7 +313,11 @@ class QueryEmbeddings:
         an embedding model."""
         if self.embed_model is None:
             return None
-        return lambda: self.get(query)
+        return LazyQueryVector(self, query)
+
+    def existing(self, query):
+        """Optional suggestions must never initiate an embedding request."""
+        return self._vectors.get(query)
 
     def get_or_none(self, query: str) -> Optional[np.ndarray]:
         """get(), but None when the embedding call fails: for the answer cache, which must never break an answer
@@ -543,12 +572,13 @@ Return your answer as a valid JSON object with a single boolean entry "concerns_
         Returns:
             One of INTENTS, or None if the model could not be reached or parsed
         """
+        routes = routes_for(self.config)
         prompt = f"""You route questions for JUST-OS, the chatbot of FORRT (Framework for Open and Reproducible Research Training).
 Classify the query into one category:
-- "open_science": {ROUTES["open_science"]}
-- "forrt": {ROUTES["forrt"]}
-- "both": {ROUTES["both"]}
-- "off_topic": {ROUTES["neither"]}
+- "open_science": {routes["open_science"]}
+- "forrt": {routes["forrt"]}
+- "both": {routes["both"]}
+- "off_topic": {routes["neither"]}
 {OPEN_SCIENCE_SCOPE}
 Query: "{query}"
 Return your answer as a valid JSON object with a single string entry "category"
@@ -692,10 +722,8 @@ class DocumentRetriever:
 
     def limit_per_document(self, nodes: List[Any], query: str = "") -> List[Any]:
         """Keep at most MAX_CHUNKS_PER_DOC chunks of one paper (0 = no limit), then MAX_CHUNKS.
-        At most one FORRT glossary entry: the same term in five languages would otherwise fill the slots the
-        papers need (scripts/build_glossary.py). It is the best-ranked entry in the question's language, else in
-        English (a term such as "HARKing" is spelled alike everywhere, so the best match can be any language).
-        The papers that entry cites (reference_dois) come first among the found chunks."""
+        Keep up to three distinct glossary concepts in rank order. Choose the language within
+        each concept. The legacy single-entry policy also promotes papers the entry cites."""
         nodes = self.without_excluded(nodes)
         if getattr(self, "skip_reference_chunks", False):  # glossary entries and abstract cards are short on purpose
             nodes = [n for n in nodes if str(plain_metadata(n.metadata).get("material_type", "")).startswith(
@@ -703,16 +731,17 @@ class DocumentRetriever:
         glossary = [n for n in nodes if plain_metadata(n.metadata).get("material_type") == GLOSSARY_TYPE]
         if glossary:
             wanted = GLOSSARY_LANGUAGES.get(msg.confident_language(query) if query else None, "english")
-            keep = next((n for lang in (wanted, "english") for n in glossary
-                         if plain_metadata(n.metadata).get("language") == lang), glossary[0])
-            entry = self.same_term_in(keep, wanted)
-            nodes = [entry if n is keep else n for n in nodes if n is keep or n not in glossary]
-            glossary = [entry]
-        cited = {normalize_doi(d) for g in glossary
-                 for d in str(plain_metadata(g.metadata).get("reference_dois", "")).split(";")} - {None}
-        if cited:  # stable: the entry and the papers it cites first, the rest in search order
-            nodes = sorted(nodes, key=lambda n: not (any(n is g for g in glossary)
-                                                     or _doi(plain_metadata(n.metadata)) in cited))
+            if self.config.get("GLOSSARY_BY_CONCEPT", DEFAULT_CONFIG["GLOSSARY_BY_CONCEPT"]):
+                nodes = self.select_glossary_concepts(nodes, wanted)
+            else:
+                keep = next((n for lang in (wanted, "english") for n in glossary
+                             if plain_metadata(n.metadata).get("language") == lang), glossary[0])
+                entry = self.same_term_in(keep, wanted)
+                nodes = [entry if n is keep else n for n in nodes if n is keep or n not in glossary]
+                cited = {normalize_doi(d) for d in str(plain_metadata(entry.metadata).get(
+                    "reference_dois", "")).split(";")} - {None}
+                if cited:
+                    nodes = sorted(nodes, key=lambda n: not (n is entry or _doi(plain_metadata(n.metadata)) in cited))
         if self.max_per_doc > 0:
             counts: Dict[str, int] = {}
             kept = []
@@ -724,12 +753,33 @@ class DocumentRetriever:
             nodes = kept
         return nodes[: self.n_context_items]
 
-    def same_term_in(self, entry, wanted: str):
+    def select_glossary_concepts(self, nodes, wanted):
+        """Preserve search order and the paper budget. A translated entry inherits the first hit's rank.
+        Do not promote every paper in up to three bibliographies, or change paper order with language.
+        """
+        limit = max(0, min(self.config.get("GLOSSARY_MAX_CONCEPTS", 3), 3))
+        selected = set()
+        result = []
+        for node in nodes:
+            meta = plain_metadata(node.metadata)
+            if meta.get("material_type") == GLOSSARY_TYPE:
+                key = glossary_concept(meta)
+                if not key or key in selected or len(selected) >= limit:
+                    continue
+                selected.add(key)
+                node = self.same_term_in(node, wanted, definition=True)
+            result.append(node)
+        return result
+
+    def same_term_in(self, entry, wanted: str, definition=False):
         """The search picks the term, the language comes from the question: the entry of the same term in the
         wanted language, else in English, else the one found (glossary_terms, built from the docstore)."""
         meta = plain_metadata(entry.metadata)
-        versions = getattr(self, "glossary_terms", {}).get(glossary_term(meta.get("title", "")), {})
-        for lang in (wanted, "english"):
+        key = glossary_concept(meta) if definition else glossary_term(meta.get("title", ""))
+        versions = getattr(self, "glossary_terms", {}).get(key, {})
+        for lang in (wanted, "english", meta.get("language")):
+            if definition and lang in versions and versions[lang] is not getattr(entry, "node", entry):
+                return NodeWithScore(node=versions[lang], score=getattr(entry, "score", None))
             if meta.get("language") == lang:
                 return entry
             if lang in versions:
@@ -1842,7 +1892,8 @@ class Qualle:
         try:  # the glossary entry of the found term in the question's language (limit_per_document)
             if docs is None:
                 docs = index.docstore.docs
-            self.document_retriever.glossary_terms = glossary_entries(docs)
+            by_concept = config.get("GLOSSARY_BY_CONCEPT", DEFAULT_CONFIG["GLOSSARY_BY_CONCEPT"])
+            self.document_retriever.glossary_terms = glossary_entries(docs, by_concept)
         except Exception as e:  # no docstore (tests, other retrievers): keep the entry the search found
             logger.warning(f"Glossary terms not loaded ({e})")
         if index is not None:  # here, not in the first question (it reads every chunk)
@@ -1960,17 +2011,53 @@ class Qualle:
         paper, page = self.similarities(query, **with_vector(query_vector))
         c = {**DEFAULT_CONFIG, **self.config}
         measured = self.forrt_pages is not None  # without FORRT pages, page is -1, not a similarity
+        if evidence_routing(c) and (
+            not math.isfinite(paper) or not math.isfinite(page) or paper == -1.0
+            or (measured and page == -1.0) or re.search(r"\bFORRT\b", query, re.I)
+        ):
+            # Neither a missing measurement nor a close paper decides an explicit FORRT request.
+            return self.route(query, self.middle_router(), **with_vector(query_vector))
         if measured and paper < c["BAND_PAPER_LOW"] and page < c["BAND_PAGE_LOW"]:
             band, route = "low", "off_topic"
         elif paper >= c["BAND_PAPER_HIGH"] and page < c["BAND_PAGE_HIGH"]:
             band, route = "high", "open_science"
         else:
             band = "middle"
-            middle = c["BAND_MIDDLE_ROUTER"]
-            route = self.route(query, "jev" if middle in ("banded", "") else middle,  # "" would mean ROUTER
-                               **with_vector(query_vector))
+            route = self.route(query, self.middle_router(), **with_vector(query_vector))
         logger.info(f"Banded router: paper {paper:.3f}, page {page:.3f}, {band} band -> {route}")
         return route
+
+    def middle_router(self):
+        middle = self.config.get("BAND_MIDDLE_ROUTER", DEFAULT_CONFIG["BAND_MIDDLE_ROUTER"])
+        return "jev" if middle in ("banded", "") else middle
+
+    def glossary_limit(self):
+        if not self.config.get("GLOSSARY_BY_CONCEPT", True):
+            return 1
+        return min(3, self.config.get("GLOSSARY_MAX_CONCEPTS", 3))
+
+    def decide_turn(self, query, user_query, router, vectors, found, matched_by, turn):
+        """Classify a turn once. A named paper is evidence, even when a tool is also needed."""
+        strategy = router or self.config.get("ROUTER")
+        if found and strategy == "banded":
+            strategy = self.middle_router()
+        vector = vectors.lazy(query) if strategy in ("cosine", "banded") else None
+        intent = self.route(query, strategy, **with_vector(vector))
+        turn["prediction"] = intent
+        if intent == "off_topic" and found and matched_by == "DOI":
+            intent = "open_science"
+        definitions = []
+        if intent in ("open_science", "both", "forrt", "forrt_lookup"):
+            definitions = requested_definitions(
+                query, getattr(self.document_retriever, "glossary_terms", {}),
+                GLOSSARY_LANGUAGES.get(msg.confident_language(user_query), "english"),
+                self.glossary_limit(),
+            )
+            definitions = self.document_retriever.without_excluded(definitions)
+            # Definition questions use the library. Preserve a mixed request or a navigation-only query.
+            if intent in ("forrt", "forrt_lookup") and definitions and asks_for_definition(query):
+                intent = "open_science"
+        return intent, found if intent in ("open_science", "both") else [], definitions
 
     @trace.step("topic check", lambda result, self, query, router=None, query_vector=None: {
         "route": result, "router": router or self.config.get("ROUTER") or ""})
@@ -2004,7 +2091,8 @@ class Qualle:
             logger.info(f"Timing: decision router {info.get('ms')} ms -> {route} (p={p:.2f})")
             if route and p >= self.config.get("DECISION_ROUTER_MIN_CONFIDENCE", 0.5):
                 return "off_topic" if route == "neither" else route
-        if (self.config.get("FORRT_LOOKUP") and self.forrt_lookup is not None) or self.forrt_pages is not None:
+        if (evidence_routing(self.config) or self.forrt_pages is not None
+                or (self.config.get("FORRT_LOOKUP") and self.forrt_lookup is not None)):
             return self.query_processor.classify_intent(query)
         is_open_science = self.query_processor.classify_query(query)
         return None if is_open_science is None else ("open_science" if is_open_science else "off_topic")
@@ -2038,6 +2126,9 @@ class Qualle:
         debug: the final message also gets "debug", the trace of the turn (just_os/trace.py).
         evidence: a dict the turn fills with what the answer was made from (eval/run.py), per call, so
         concurrent requests never share it:
+          prediction   classifier result before named-paper overrides (absent for a DOI bypass)
+          planned_route  route requested before backend availability checks
+          suggestions  unread links offered after generation
           route        the route taken (open_science, both, forrt, ...; missing when the turn stopped before)
           nodes        the exact source nodes the answer model saw, numbered [0]..: paper chunks or the reference
                        lookup's chunks, then the FORRT_IN_PAPERS pages
@@ -2067,7 +2158,8 @@ class Qualle:
     def debug_settings(self, model: Optional[str], router: Optional[str]) -> Dict[str, Any]:
         """The settings that shape an answer, for the debug panel (thresholds next to the scores)."""
         c = self.config
-        keys = ("GENERAL_MODEL", "CONTEXT_METHOD", "DECISION_ROUTER", "DECISION_ROUTER_MODEL",
+        keys = ("EVIDENCE_ROUTING", "MIXED_CONTEXT_CHARS", "FORRT_SUGGESTION_MIN_SCORE",
+                "GENERAL_MODEL", "CONTEXT_METHOD", "DECISION_ROUTER", "DECISION_ROUTER_MODEL",
                 "DECISION_ROUTER_MIN_CONFIDENCE", "COSINE_PAPER_MIN", "COSINE_PAGE_MIN", "BAND_PAPER_LOW",
                 "BAND_PAGE_LOW", "BAND_PAPER_HIGH", "BAND_PAGE_HIGH", "BAND_MIDDLE_ROUTER", "EMBEDDING_MODEL",
                 "SEARCH_MODE", "RETRIEVER_TOP_K", "RERANK", "RERANK_MODEL", "MIN_RELEVANCE", "ADAPTIVE_TOP_K",
@@ -2102,6 +2194,13 @@ class Qualle:
             """Keep the question and the answer for follow-ups, in one transaction, once the final message is built
             (a failure while building it keeps nothing). Failed answers are never remembered: Try again asks anew.
             outcome and citations (#79) let a later "make it shorter" edit this answer with its sources."""
+            turn.setdefault("answer", answer)  # includes edits and notices with no raw generation
+            if evidence is not None and turn.get("route") == "transform_only" and citations:
+                # The editor saw the previous answer. Keep its retained references separate from new passages.
+                entries = citations.get("pages") or {k: v["tooltip"] for k, v in citations.get("chunks", {}).items()}
+                turn["inherited_sources"] = [
+                    {"n": int(n), "title": item.get("title"), "url": item.get("url")} for n, item in entries.items()
+                ]
             extra = {k: v for k, v in (("outcome", outcome), ("citations", citations)) if v is not None}
             if extra:
                 self.chat_manager.add_turn(chat_id, user_query, answer, extra)
@@ -2110,6 +2209,7 @@ class Qualle:
 
         try:
             if small_talk(user_query):  # before rephrasing: the history must not turn "thanks" into a question
+                turn["route"] = "small_talk"
                 about = msg.message("about", user_query)
                 remember(about, outcome="small_talk")
                 yield {"status": "complete", "message": render_markdown(about), "outcome": "small_talk"}
@@ -2122,7 +2222,7 @@ class Qualle:
             if use_cache:
                 cached = self.answer_cache.lookup(query, model, router=router, **with_vector(vectors.get_or_none(query)))
                 if cached:
-                    turn.update(cached=True, answer=cached["text"])
+                    turn.update(route="cache", cached=True, answer=cached["text"])
                     remember(cached["text"], outcome=(cached.get("response") or {}).get("outcome"),
                              citations=cached.get("citations"))
                     response = dict(cached["response"])
@@ -2155,7 +2255,9 @@ class Qualle:
                     else:
                         query = self.query_processor.rephrase_query(query, chat_id)
                     logger.debug(f"Rephrased query ({rephrase_mode}): {loggable(query, self.config)}")
+                    turn["rewrite"] = query
                     if rephrase_mode == "transform_only":
+                        turn["route"] = "transform_only"
                         yield from self._handle_transform_followup(
                             conversation_history, user_query, model, timings, remember
                         )
@@ -2167,7 +2269,7 @@ class Qualle:
                         answer_query = user_query if query.strip() == user_query.strip() else f"{user_query}\n(Meaning: {query})"
             answer_query = answer_query or query
 
-            # Named library paper(s): only an explicit DOI skips the topic check; title and author matches
+            # Legacy policy only: an explicit DOI skips the topic check. Title and author matches
             # still run the router so FORRT-org questions cannot be hijacked by short paper titles.
             found, matched_by = self.references.match(user_query, query) if self.references else ([], "")
             if found:
@@ -2175,7 +2277,15 @@ class Qualle:
                           else [p.title[:60] for p in found])  # the titles would tell what was asked
                 logger.info(f"Reference lookup ({matched_by}): {titles}")
                 trace.note(reference_lookup={"matched_by": matched_by, "papers": [p.title for p in found]})
-            if found and matched_by == "DOI":
+            separate_evidence = evidence_routing(self.config)
+            if separate_evidence:
+                yield {"status": "in-progress", "message": "Classifying question"}
+                step = time.time()
+                intent, found, definitions = self.decide_turn(
+                    query, user_query, router, vectors, found, matched_by, turn
+                )
+                timings["classify_s"] = time.time() - step
+            elif found and matched_by == "DOI":
                 intent = "open_science"
             else:
                 yield {"status": "in-progress", "message": "Classifying question"}
@@ -2184,12 +2294,13 @@ class Qualle:
                 # lazy: a route replaced for the run (eval/run.py --route) embeds nothing
                 intent = self.route(query, router, **with_vector(vectors.lazy(query) if by_similarity else None))
                 timings["classify_s"] = time.time() - step
+                turn["prediction"] = intent
                 if found and intent in ("forrt", "forrt_lookup", "both"):
                     found = []  # FORRT question or FORRT page takes precedence over a paper title/author hit
                 elif found and intent == "off_topic":
                     intent = "open_science"  # a library paper was named by title or authors
             logger.debug(f"Query intent: {intent}")
-            turn["route"] = intent
+            turn.update(planned_route=intent, route=intent, matched_by=matched_by)
 
             if intent is None:
                 yield {
@@ -2239,14 +2350,21 @@ class Qualle:
                 return
 
             if intent in ("forrt", "forrt_lookup") and self.forrt_lookup is not None:
+                turn["route"] = "forrt_lookup"
                 answer = self.forrt_lookup.answer(user_query if history_for_answer else query)
+                turn["answer"] = answer
                 final = {"status": "complete", "message": render_markdown(answer), "outcome": "forrt_lookup"}
                 remember(answer, outcome="forrt_lookup")
                 yield final
                 return
 
-            if intent in ("forrt", "forrt_lookup", "both"):
-                intent = "both" if intent == "both" else "open_science"  # no FORRT route set up: papers answer
+            if separate_evidence and intent in ("forrt", "forrt_lookup"):
+                turn["route"] = "no_sources"
+                yield from self.no_relevant_nodes_handler(user_query, chat_id)
+                return
+
+            if intent in ("forrt", "forrt_lookup"):
+                intent = "open_science"  # legacy fallback without a website backend
                 turn["route"] = intent
 
             if intent == "small_talk":  # the rephrased follow-up is small talk
@@ -2267,7 +2385,8 @@ class Qualle:
             if ref_mode not in ("boost", "exclusive"):
                 logger.warning(f"Unknown REFERENCE_LOOKUP_MODE={ref_mode!r}, using 'boost'")
                 ref_mode = "boost"
-            if found and ref_mode == "exclusive":  # legacy exclusive mode: named paper(s) only, no FORRT pages
+            mixed = separate_evidence and intent == "both"
+            if found and ref_mode == "exclusive" and not mixed:
                 step = time.time()
                 skip = getattr(self.document_retriever, "skip_reference_chunks", False)
                 dropped: List[Any] = []
@@ -2323,12 +2442,43 @@ class Qualle:
                                     break
                     ranked_nodes = merged
                 page_sources = self.forrt_in_papers_result(pages_job, timings)
-                ranked_nodes = list(ranked_nodes) + page_sources
+            missing = []
+            if separate_evidence and not (found and ref_mode == "exclusive"):
+                ranked_nodes = with_definitions(ranked_nodes, definitions, max_chunks, self.glossary_limit(), glossary_term)
+            if mixed:
+                ranked_nodes, page_sources = mixed_context(
+                    ranked_nodes, page_sources, self.config.get("MIXED_CONTEXT_CHARS", 14000),
+                    self.document_retriever.node_to_text,
+                )
+                if not ranked_nodes:
+                    missing.append("library")
+                # stored FORRT pages are searched with the papers, so they can already be among the library passages
+                if not page_sources and not any(
+                        plain_metadata(n.metadata).get("material_type") == "FORRT page" for n in ranked_nodes):
+                    missing.append("FORRT website")
+                if missing:
+                    turn["route"] = "open_science" if ranked_nodes else ("forrt" if page_sources else "no_sources")
+                    if (router or self.config.get("ROUTER")) == "none":
+                        # No-check searches both opportunistically. A single source is sufficient.
+                        mixed = bool(page_sources)
+                        missing = []
+                    else:
+                        turn["missing_evidence"] = missing
+            ranked_nodes = list(ranked_nodes) + page_sources
             turn.update(nodes=list(ranked_nodes), page_sources=list(page_sources), reference_lookup=bool(found))
             if not ranked_nodes:
                 yield from self.no_relevant_nodes_handler(user_query, chat_id)
                 return
             context = self.document_retriever.context_from_nodes(ranked_nodes)
+            if mixed:
+                if page_sources:
+                    first_page = len(ranked_nodes) - len(page_sources)
+                    context += f"\nSources from [{first_page}] onwards are FORRT website excerpts."
+                context += (f"\nToday is {date.today().isoformat()}. Use research evidence for findings and "
+                            "website evidence for FORRT services. A tool description cannot establish a finding.")
+                if missing:
+                    context += (f" No {missing[0]} evidence was available. Explicitly say which part you could "
+                                "not check and answer only the supported part.")
 
             yield {"status": "in-progress", "message": "Generating response"}
             start = time.time()
@@ -2338,7 +2488,7 @@ class Qualle:
             answer_model = model or self.response_generator.citation_model
             seconds = budget(answer_model)[1] if callable(budget) else float(self.config.get("LLM_DEADLINE", 120))
             deadline = time.monotonic() + seconds
-            if stream:
+            if stream and not mixed:  # check mixed drafts before displaying any links
                 # #41: send what can be shown while the model writes; the complete
                 # answer below still gets the citations, sources, cache and history
                 raw, shown, first_wait = "", 0, None
@@ -2377,15 +2527,24 @@ class Qualle:
             # Llama 3.1 8B answered 3 of 7 German questions without any [n]: then the source
             # list shows every retrieved paper and no snippet. Ask once more, but only after a
             # quick first answer: a 150 s Kannada answer asked twice stalled the eval run.
+            retry_note = ""
+            visible = self.response_generator.post_process_response(response_text) if response_text else ""
+            if mixed and visible:
+                lang = checks.question_language(user_query)
+                if checks.wrong_language(visible, lang):
+                    retry_note += f" Write the answer in {checks.language_name(lang)}."
+                if checks.past_events_called_upcoming(visible, date.today()):
+                    retry_note += " Do not describe past events as upcoming."
             if (
                 response_text
-                and not re.search(r"\[\d+\]", response_text)
+                and (retry_note or not re.search(r"\[\d+\](?!\()", visible))
                 and time.time() - start < self.config.get("LLM_TIMEOUT", 60)
             ):
-                logger.info("Answer has no [n] citation, asking again")
+                logger.info("Answer failed citation or FORRT checks, asking again")
                 response_text = self.response_generator.generate_response(
-                    answer_query, context, model, history=history_for_answer, deadline=deadline
+                    answer_query, context + retry_note, model, history=history_for_answer, deadline=deadline
                 ) or response_text
+                visible = self.response_generator.post_process_response(response_text)
                 timings["answer_s"] = time.time() - start  # with the retry
             if not response_text:
                 logger.error("Failed to generate response")
@@ -2394,8 +2553,15 @@ class Qualle:
                 yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
                 return
 
-            processed_message = self.response_generator.post_process_response(response_text)
-            turn.update(raw=response_text, answer=processed_message)
+            processed_message = visible
+            if mixed:
+                sources = [{"url": reference_url(plain_metadata(n.metadata)) or "", "excerpt": n.text}
+                           for n in ranked_nodes]
+                processed_message, turn["removed_links"] = checks.strip_unsupported_links(processed_message, sources)
+                processed_message = _normalize_and_filter_citations(processed_message, set(range(len(ranked_nodes))))
+                # As on the website route, judges must see the checked text and its surviving citations.
+                turn["unchecked_draft"] = response_text
+            turn.update(raw=processed_message if mixed else response_text, answer=processed_message)
             unverified = set()
             if self.config.get("VERIFY_CITATIONS"):
                 yield {"status": "in-progress", "message": "Checking citations"}
@@ -2419,7 +2585,21 @@ class Qualle:
                 },
             }
             extra_links: List[Dict[str, str]] = []
-            if intent == "both" and page_sources:  # the forrt.org pages were read next to the papers
+            if separate_evidence:
+                if mixed:
+                    final["outcome"] = turn["route"] if turn["route"] in ("both", "forrt") else "answered"
+                    if missing:
+                        final["metadata"]["missing_evidence"] = missing
+                elif self.forrt_pages is not None:
+                    try:
+                        links = self.forrt_pages.suggestions(
+                            query, vectors.existing(query), ref_entries, self.config.get("FORRT_SUGGESTION_MIN_SCORE", 0.6)
+                        )
+                        if links:
+                            turn["suggestions"] = final["metadata"]["suggestions"] = links
+                    except Exception as e:
+                        logger.warning("Skipping optional suggestions (%s)", type(e).__name__)
+            elif intent == "both" and page_sources:  # the forrt.org pages were read next to the papers
                 final["outcome"] = "both"
             elif intent == "both" and self.forrt_pages is not None:
                 # the question also concerns FORRT itself: add the best forrt.org pages to the
@@ -2430,6 +2610,7 @@ class Qualle:
                     logger.warning(f"FORRT page links skipped: {e.__class__.__name__}: {e}")
                     links = []
                 if links:
+                    turn["suggestions"] = links
                     extra_links = links
                     refs = final["metadata"]["references"]
                     extra = page_references(links, start=len(refs) + 1)
@@ -2442,7 +2623,7 @@ class Qualle:
             )
             # only now, with the final message built (references, FORRT links): a failure above keeps nothing
             remember(processed_message, outcome=final["outcome"], citations=paper_snapshot)
-            if use_cache:
+            if use_cache and not missing:
                 self.answer_cache.store(query, final, processed_message, model, router=router, citations=paper_snapshot,
                                         **with_vector(vectors.get_or_none(query)))
             yield final
@@ -2555,12 +2736,20 @@ class Qualle:
         """FORRT_IN_PAPERS: look for forrt.org pages that add to a papers answer while the papers are
         searched (a future, or None when off). The `both` route skips the score floor. A lazy query_vector
         (QueryEmbeddings.lazy) is made inside the job: a failed embedding drops the pages, not the answer."""
-        if getattr(self, "forrt_pages", None) is None or not self.config.get("FORRT_IN_PAPERS"):
+        separate = evidence_routing(self.config)
+        enabled = intent == "both" if separate else self.config.get("FORRT_IN_PAPERS")
+        # Replication atlas studies are findings, so research answers keep them without the other live pages
+        content = getattr(getattr(self, "forrt_pages", None), "content", None)
+        atlas_only = separate and intent == "open_science" and bool(getattr(content, "atlas", None))
+        if getattr(self, "forrt_pages", None) is None or not (enabled or atlas_only):
             return None
         min_score = None if intent == "both" else self.config.get("FORRT_IN_PAPERS_MIN_SCORE", 0.6)
 
         def pages():
-            return self.forrt_pages.extra_sources(query, min_score, **with_vector(resolve_vector(query_vector)))
+            vector = with_vector(resolve_vector(query_vector))
+            if atlas_only:
+                return self.forrt_pages.atlas_sources(query, **vector)
+            return self.forrt_pages.extra_sources(query, min_score, **vector)
 
         if not FORRT_IN_PAPERS_JOBS.acquire(blocking=False):
             logger.warning(f"FORRT pages next to the papers skipped: {FORRT_IN_PAPERS_MAX_JOBS} jobs already running or queued")

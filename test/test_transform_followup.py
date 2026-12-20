@@ -109,7 +109,12 @@ def test_paper_transform_preserves_multi_chunk_tooltips_drops_unused_strips_unkn
     q.response_generator.client_manager = FakeClient(
         completion(content="- Hypotheses [0]\n- Plans [2][9]\n- Combined [0][2] ([fake](https://evil.example/x))")
     )
-    events = list(q.get_response("Bullet points please", "chat1", stream=True, debug=True))
+    evidence = {}
+    events = list(q.get_response("Bullet points please", "chat1", stream=True, debug=True, evidence=evidence))
+    assert evidence["route"] == "transform_only" and evidence["rewrite"] == "Bullet points please"
+    assert [s["n"] for s in evidence["inherited_sources"]] == [0, 2]
+    assert "Hypotheses" in evidence["answer"] and "[9]" not in evidence["answer"]
+    assert "nodes" not in evidence
     t2 = events[-1]
     assert t2["status"] == "complete" and t2["outcome"] == "answered"
     assert "timings" in t2 and "answer_s" in t2["timings"]
@@ -162,7 +167,9 @@ def test_forrt_transform_renumbers_and_strips_invented_links():
     q.response_generator.client_manager = FakeClient(
         completion(content="Tritt [Slack](https://join.slack.com/t/forrt/x) bei [2][5] oder [Fake](https://forrt.org/invented/).")
     )
-    t2 = list(q.get_response("Auf Deutsch kürzer", "forrt_chat"))[-1]
+    evidence = {}
+    t2 = list(q.get_response("Auf Deutsch kürzer", "forrt_chat", evidence=evidence))[-1]
+    assert [(s["n"], s["title"]) for s in evidence["inherited_sources"]] == [(1, "Get Involved")]
     assert t2["outcome"] == "forrt"
     assert "[1]" in t2["message"] and "[2]" not in t2["message"] and "[5]" not in t2["message"]
     assert "https://join.slack.com/t/forrt/x" in t2["message"]

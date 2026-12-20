@@ -67,7 +67,7 @@ def test_unsure_or_failed_decision_falls_back_to_the_llm_classifier():
     q = make_qualle(True, [], [], "unused")
     q.config = {**CONFIG, "DECISION_ROUTER": True, "DECISION_ROUTER_MIN_CONFIDENCE": 0.5}
     q.decisions = SimpleNamespace(route=lambda model, query: ("forrt", 0.3, {}))
-    assert q.route("question") == "open_science"  # 0.3 < 0.5: classify_query (True) decides
+    assert q.route("question") == "open_science"  # 0.3 < 0.5: the fallback classifier decides
     q.decisions = SimpleNamespace(route=lambda model, query: ("neither", 0.95, {}))
     assert q.route("weather?") == "off_topic"
     q.decisions = SimpleNamespace(route=lambda model, query: (None, 0.0, {"error": "HTTP 500"}))
@@ -211,11 +211,12 @@ def test_forrt_route_in_get_response_does_not_call_the_paper_path(tmp_path):
     assert final["metadata"]["sources"] == "[1] Teams. https://forrt.org/about/teams/"
 
 
-def test_both_route_adds_forrt_links_to_the_paper_answer(tmp_path):
+def test_legacy_both_route_adds_forrt_links_to_the_paper_answer(tmp_path):
     from test_qualle import node
     pages, _ = make_pages(tmp_path, [], [0.95, 0.1])
     q = make_qualle(True, [node("Paper")], [node("Paper")], "Answer [0].")
     q.config = {**CONFIG, "DECISION_ROUTER": True}
+    q.config["EVIDENCE_ROUTING"] = False
     q.decisions = SimpleNamespace(route=lambda model, query: ("both", 0.8, {}))
     q.forrt_pages = pages
     final = list(q.get_response("How can I learn more about credit with FORRT?", "chat"))[-1]
@@ -322,13 +323,15 @@ def forrt_in_papers_qualle(tmp_path, route, answer="Join a team [1] and read the
     from test_qualle import node
     pages, _ = make_pages(tmp_path, [], [0.95, 0.1])
     q = make_qualle(True, [node("Paper")], [node("Paper")], answer)
-    q.config = {**CONFIG, "DECISION_ROUTER": True, "FORRT_IN_PAPERS": True, "FORRT_IN_PAPERS_MIN_SCORE": 0.5}
+    # Fixture for the old FORRT_IN_PAPERS behaviour, also used to compare eval records.
+    q.config = {**CONFIG, "DECISION_ROUTER": True, "EVIDENCE_ROUTING": False,
+                "FORRT_IN_PAPERS": True, "FORRT_IN_PAPERS_MIN_SCORE": 0.5}
     q.decisions = SimpleNamespace(route=lambda model, query: (route, 0.9, {}))
     q.forrt_pages = pages
     return q
 
 
-def test_papers_route_reads_a_matching_forrt_page_next_to_the_papers(tmp_path):
+def test_legacy_papers_route_reads_a_matching_forrt_page_next_to_the_papers(tmp_path):
     q = forrt_in_papers_qualle(tmp_path, "open_science")
     final = list(q.get_response("Which teams can I join?", "chat"))[-1]
     prompt = q.response_generator.client_manager.calls[0]["messages"][-1]["content"]

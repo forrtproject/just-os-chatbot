@@ -109,7 +109,9 @@ def make_qualle(classification, ranked, all_nodes, answer):
     q.answer_cache = None
     q.forrt_lookup = None
     q.query_processor = SimpleNamespace(
-        classify_query=lambda query: classification, rephrase_query=lambda query, chat_id: query
+        classify_query=lambda query: classification,
+        classify_intent=lambda query: {True: "open_science", False: "off_topic", None: None}[classification],
+        rephrase_query=lambda query, chat_id: query,
     )
     retriever = object.__new__(qualle.DocumentRetriever)
     retriever.retrieve_and_rerank = lambda query, *timings: (ranked, all_nodes)
@@ -831,7 +833,7 @@ def test_forrt_pages_next_to_papers_use_one_shared_pool(monkeypatch):
     q.config = {"FORRT_IN_PAPERS": True, "FORRT_IN_PAPERS_TIMEOUT": 5}
     q.forrt_pages = SimpleNamespace(extra_sources=lambda query, min_score: [
         {"title": "Teams", "url": "https://forrt.org/about/teams/", "text": f"{query} {min_score}"}])
-    jobs = [q.start_forrt_in_papers(f"q{i}", "open_science") for i in range(qualle.FORRT_IN_PAPERS_MAX_JOBS)]
+    jobs = [q.start_forrt_in_papers(f"q{i}", "both") for i in range(qualle.FORRT_IN_PAPERS_MAX_JOBS)]
     assert all(job.result(5)[0]["text"].startswith(f"q{i} ") for i, job in enumerate(jobs))
     assert len(q.forrt_in_papers_result(q.start_forrt_in_papers("q", "both"), {})) == 1
     assert qualle.FORRT_IN_PAPERS_POOL._max_workers >= 1
@@ -863,14 +865,14 @@ def test_forrt_pages_next_to_papers_are_skipped_when_too_many_jobs_wait(monkeypa
     q = object.__new__(qualle.Qualle)
     q.config = {"FORRT_IN_PAPERS": True, "FORRT_IN_PAPERS_TIMEOUT": 0.01}
     q.forrt_pages = SimpleNamespace(extra_sources=lambda query, min_score: release.wait(5) and [])
-    jobs = [q.start_forrt_in_papers(f"q{i}", "open_science") for i in range(qualle.FORRT_IN_PAPERS_MAX_JOBS)]
+    jobs = [q.start_forrt_in_papers(f"q{i}", "both") for i in range(qualle.FORRT_IN_PAPERS_MAX_JOBS)]
     assert all(jobs)  # running and queued, all stuck on a slow forrt.org
     with caplog.at_level(logging.WARNING, logger="just_os.qualle"):
-        assert q.start_forrt_in_papers("one too many", "open_science") is None  # skipped, not queued
+        assert q.start_forrt_in_papers("one too many", "both") is None  # skipped, not queued
     assert "skipped" in caplog.text
     # an answer that stops waiting (FORRT_IN_PAPERS_TIMEOUT) does not free the place: the job still runs
     assert q.forrt_in_papers_result(jobs[0], {}) == []
-    assert q.start_forrt_in_papers("still full", "open_science") is None
+    assert q.start_forrt_in_papers("still full", "both") is None
     release.set()
     for job in jobs:
         try:
@@ -881,7 +883,7 @@ def test_forrt_pages_next_to_papers_are_skipped_when_too_many_jobs_wait(monkeypa
     while qualle.FORRT_IN_PAPERS_JOBS._value < qualle.FORRT_IN_PAPERS_MAX_JOBS and qualle.time.monotonic() < deadline:
         qualle.time.sleep(0.01)
     assert qualle.FORRT_IN_PAPERS_JOBS._value == qualle.FORRT_IN_PAPERS_MAX_JOBS  # every place given back
-    job = q.start_forrt_in_papers("free again", "open_science")
+    job = q.start_forrt_in_papers("free again", "both")
     assert job is not None and job.result(5) == []
 
 

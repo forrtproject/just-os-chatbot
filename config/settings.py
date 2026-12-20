@@ -78,8 +78,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "VERIFY_CITATIONS": False,
     # A question naming library paper(s) (by DOI, title, or authors/author+year) boosts those papers' chunks into
     # the context (just_os/reference_lookup.py). "boost" merges up to REFERENCE_LOOKUP_SLOTS chunks from the matched
-    # paper(s) with normal search + FORRT_IN_PAPERS so comparisons, criticisms, and follow-up studies stay visible;
-    # "exclusive" answers from the matched paper(s)' chunks alone. Only an explicit DOI skips the topic check.
+    # paper(s) with normal search so comparisons, criticisms, and follow-up studies stay visible.
+    # "exclusive" uses matched papers only for library answers. Mixed answers still use both sources.
     "REFERENCE_LOOKUP": True,
     "REFERENCE_LOOKUP_MODE": "boost",
     "REFERENCE_LOOKUP_SLOTS": 4,
@@ -125,7 +125,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "DECISION_URL": "https://openrouter.ai/api/alpha/decisions",
     "DECISION_TIMEOUT": 8,  # seconds; on timeout or error the LLM classifier decides
     # FORRT page router (just_os/forrt_pages.py): "forrt" questions are answered from forrt.org's
-    # own pages; "both" questions get the paper answer plus links to FORRT pages. Needs the page
+    # own pages. Mixed questions need both website and library evidence. Needs the page
     # index from scripts/build_forrt_pages.py in FORRT_PAGES_DIR.
     "FORRT_PAGES": True,
     "FORRT_PAGES_DIR": "data/indexes/forrt_pages",  # in Git (~1 MB); rebuild with scripts/build_forrt_pages.py
@@ -134,10 +134,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "FORRT_DESCRIBE_MODEL": "openai/gpt-oss-20b",  # writes the page descriptions (build script)
     "FORRT_TOP_K": 12,  # candidate pages from the search
     "FORRT_MAX_PAGES": 4,  # pages read for one answer
-    # Papers answers also read forrt.org pages (follow-up of #53): the page index is searched while the
-    # papers are; pages with a search score >= FORRT_IN_PAPERS_MIN_SCORE that the decision model clearly
-    # picks (FORRT_DECISION_THRESHOLD, no fallback) join the paper chunks as sources. The `both` route
-    # skips the score floor. Measured in docs/evaluation.md 3.14.
+    # FORRT_IN_PAPERS (default): papers answers also read forrt.org pages that the decision model clearly picks
+    # among those scoring >= FORRT_IN_PAPERS_MIN_SCORE (`both` skips the floor; docs/evaluation.md 3.14).
+    # EVIDENCE_ROUTING replaces it: only mixed questions read website text, other answers get suggested links.
+    "EVIDENCE_ROUTING": False,  # off: the 20 Dec comparison was no better (docs/evidence-routing.md)
+    "MIXED_CONTEXT_CHARS": 14000,
+    "FORRT_SUGGESTION_MIN_SCORE": 0.6,
     "FORRT_IN_PAPERS": True,
     "FORRT_IN_PAPERS_MIN_SCORE": 0.6,
     "FORRT_IN_PAPERS_MAX_PAGES": 2,
@@ -185,6 +187,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # RANKING SETTINGS
     "MIN_RELEVANCE": 0.1,
     "MAX_CHUNKS": 7,
+    # Rank distinct glossary concepts before picking the edition of each. Share MAX_CHUNKS.
+    "GLOSSARY_BY_CONCEPT": False,  # off: without the promotion some definitions fall out (docs/data.md)
+    "GLOSSARY_MAX_CONCEPTS": 3,
     # Adaptive top-k (N5, #33): keep the re-ranked chunks that score at least ADAPTIVE_TOP_K_RATIO
     # of the best chunk's score, but at least ADAPTIVE_TOP_K_MIN; MAX_CHUNKS stays the maximum
     # and MIN_RELEVANCE / MAX_CHUNKS_PER_DOC still apply. Off: always up to MAX_CHUNKS

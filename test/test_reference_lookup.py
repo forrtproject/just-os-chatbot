@@ -138,9 +138,10 @@ def test_chunks_round_robin_across_matched_papers_and_closest_first():
     assert [n.node.metadata["title"] for n in both] == ["FPP 3", "Other 1", "FPP 2", "Other 2"]
 
 
-def test_only_doi_skips_topic_check_and_boost_mode_merges_with_search():
+def test_legacy_only_doi_skips_topic_check_and_boost_mode_merges_with_search():
     # DOI match skips router; default boost mode merges matched paper chunks ahead of normal search
     q = make_qualle(False, [node("Critic Paper", text="critic text")], [], "Summary [0] and criticism [1].")
+    q.config = {**q.config, "EVIDENCE_ROUTING": False}
     q.route = lambda query, router=None: (_ for _ in ()).throw(AssertionError("no topic check after a DOI match"))
     q.start_forrt_in_papers = lambda query, intent: None
     q.forrt_in_papers_result = lambda job, timings: []
@@ -158,7 +159,7 @@ def test_only_doi_skips_topic_check_and_boost_mode_merges_with_search():
 def test_exclusive_mode_reads_only_matched_paper_chunks():
     q = make_qualle(False, [], [], "They showed flexible analyses inflate false positives [0].")
     q.config = {**q.config, "REFERENCE_LOOKUP_MODE": "exclusive"}
-    q.route = lambda query, router=None: (_ for _ in ()).throw(AssertionError("no topic check after a DOI match"))
+    q.route = lambda query, router=None: "open_science"
     q.document_retriever.retrieve_and_rerank = lambda *a: (_ for _ in ()).throw(AssertionError("no search"))
     q.document_retriever.n_context_items = 7
     q.references = SimpleNamespace(match=lambda *questions: ([PAPERS[0]], "DOI"),
@@ -187,6 +188,40 @@ def test_title_and_author_matches_run_router_and_forrt_wins_over_paper_match():
     # When router sends a title/author hit to 'both' or 'forrt', paper match is dropped
     both_res = ask("title", "both", answer="Answer [0].")
     assert "Ordinary search" in both_res["metadata"]["sources"] and "False-Positive Psychology" not in both_res["metadata"]["sources"]
+    q_forrt = make_qualle(False, [node("Ordinary search", text="ordinary")], [], "Answer [0].")
+    q_forrt.route = lambda query, router=None: "forrt"
+    q_forrt.forrt_pages = SimpleNamespace(
+        answer=lambda *a, **k: {"text": "FORRT page [1].", "sources": [{"n": 1, "title": "FORRT", "url": "https://forrt.org/"}], "found": True}
+    )
+    q_forrt.references = SimpleNamespace(
+        match=lambda *questions: ([PAPERS[0]], "title"),
+        chunks=lambda *a: (_ for _ in ()).throw(AssertionError("paper chunks must not run on forrt route")),
+    )
+    forrt_res = list(q_forrt.get_response("Does FORRT have resources?", "chat"))[-1]
+    assert forrt_res["outcome"] == "forrt"
+
+
+def test_evidence_routing_keeps_title_and_author_matches_in_mixed_answers():
+    def ask(matched_by, intent, answer="Answer [0] and [1]."):
+        q = make_qualle(False, [node("Ordinary search", text="ordinary")], [], answer)
+        q.route = lambda query, router=None: intent
+        q.start_forrt_in_papers = lambda query, intent: None
+        q.forrt_in_papers_result = lambda job, timings: []
+        q.document_retriever.n_context_items = 7
+        q.references = SimpleNamespace(
+            match=lambda *questions: ([PAPERS[0]], matched_by),
+            chunks=lambda query, found, n, **kw: [node("False-Positive Psychology", text="fpp")],
+        )
+        q.config = {**q.config, "EVIDENCE_ROUTING": True}
+        return list(q.get_response("What did Simmons and Nelson show?", "chat"))[-1]
+
+    assert ask("authors", "off_topic")["outcome"] == "off_topic"
+    assert "False-Positive Psychology" in ask("authors", "open_science")["metadata"]["sources"]
+    assert "False-Positive Psychology" in ask("title", "open_science")["metadata"]["sources"]
+    assert "Ordinary search" in ask("authors", "open_science")["metadata"]["sources"]  # boost mode keeps search too
+    # A mixed answer keeps a title match even when the website is unavailable.
+    both_res = ask("title", "both")
+    assert "Ordinary search" in both_res["metadata"]["sources"] and "False-Positive Psychology" in both_res["metadata"]["sources"]
     q_forrt = make_qualle(False, [node("Ordinary search", text="ordinary")], [], "Answer [0].")
     q_forrt.route = lambda query, router=None: "forrt"
     q_forrt.forrt_pages = SimpleNamespace(

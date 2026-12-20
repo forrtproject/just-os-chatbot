@@ -261,7 +261,7 @@
                     <dt>Judge</dt><dd>Citation judge: of the answer's sentences with a citation [n], the share whose cited passage supports them (0-1), averaged over the answers.</dd>
                     <dt>Rubric coverage</dt><dd>Rubric judge: for the questions with a rubric, how much of each rubric point the answer covers (1 none to 5 fully, minus 1, divided by 4), averaged.</dd>
                     <dt>Citations valid</dt><dd>Share of answers in which every [n] points to a passage that exists (no invented numbers).</dd>
-                    <dt>hit@7</dt><dd>For questions with expected papers: share where one of them was among the 7 passages. The same for every model here, since the search is shared.</dd>
+                    <dt>hit@7</dt><dd>Share with an expected DOI or URL among the supplied passages. Mixed answers and older runs can include website excerpts. Suggestions are excluded. A hit does not require a citation.</dd>
                     <dt>Errors</dt><dd>Questions where the model failed or returned an empty answer.</dd>
                     <dt>Mean s, USD / 1k q</dt><dd>Seconds per answer (the shared search not counted) and the cost of 1,000 questions as OpenRouter reports it.</dd>
                     <dt>hit (page)</dt><dd>FORRT-page answers: share of the FORRT website questions whose answer used one of the expected forrt.org pages.</dd>
@@ -329,10 +329,10 @@
             <div class="eval-how">
                 <div>
                     <h3>What was tested</h3>
-                    <p>The whole bot for every pair of topic check and answer model, on the same questions
-                        (<code>eval/pairs.py</code>). The topic check only decides where a question goes, so for each question
-                        the pair's answer is the model's answer from the papers (open science or both), from the forrt.org
-                        pages (FORRT), or a refusal (neither): the runs of the two sections above, combined.</p>
+                    <p>These estimates combine classifier decisions with saved forced answers.
+                        A mixed prediction uses the library answer as a proxy. The table counts those substitutions.
+                        Run <code>python eval/run.py --questions main,forrt,arena --mixed-only</code> to check what chat
+                        actually does on seven historical cases and five further two-part questions. The context evaluation covers follow-ups.</p>
                 </div>
                 <div>
                     <h3>How the best pair is chosen</h3>
@@ -384,11 +384,12 @@
                 <div class="eval-table">
                     <table>
                         <thead><tr><th>Topic check</th><th>Answer model</th><th>n</th><th>Correct</th><th>Answered</th><th>Refused</th>
-                            <th>hit</th><th>Citations valid</th><th>Judge</th><th>Mean s</th><th>USD / 1k q</th></tr></thead>
+                            <th>Mixed as library</th><th>hit</th><th>Citations valid</th><th>Judge</th><th>Mean s</th><th>USD / 1k q</th></tr></thead>
                         <tbody>
                             {% for r in pairs.rows %}
                             <tr><td>{{ r.topic_check }}</td><td>{{ r.answer_model }}</td><td>{{ r.n }}</td><td><b>{{ r.correct }}</b></td>
                                 <td>{{ r.answered }}/{{ r.should_answer }}</td><td>{{ r.refused }}/{{ r.should_refuse }}</td>
+                                <td>{{ r.get("both_as_papers", "–") }}</td>
                                 {% for k in ("hit", "citations_valid", "judge_support", "mean_s", "usd_per_1k") %}<td>{{ num(r[k]) }}</td>{% endfor %}</tr>
                             {% endfor %}
                         </tbody>

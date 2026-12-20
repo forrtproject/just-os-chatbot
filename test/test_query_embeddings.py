@@ -84,9 +84,10 @@ def full_turn_qualle(tmp_path, embed, answer="Join a team [3] and read the paper
     return q
 
 
-def test_a_paper_route_turn_embeds_the_question_once(tmp_path):
+def test_legacy_paper_route_turn_embeds_the_question_once(tmp_path):
     embed = CountingEmbed()
     q = full_turn_qualle(tmp_path, embed)
+    q.config["EVIDENCE_ROUTING"] = False
     evidence = {}
     final = list(q.get_response("Which teams can I join?", "chat", evidence=evidence))[-1]
 
@@ -230,11 +231,13 @@ def test_a_retrieval_cache_hit_embeds_nothing(tmp_path):
     q.answer_cache = None
     run.skip_classifier(q, "open_science")
     run.cache_retrieval(q, {}, folder=tmp_path / "cache")
+    q.config["EVIDENCE_ROUTING"] = True
     first = list(q.get_response("Which teams can I join?", "chat-1"))[-1]
     assert embed.calls == {"Which teams can I join?": 1}  # a miss: the vector search embedded it
     second = list(q.get_response("Which teams can I join?", "chat-2"))[-1]
     assert embed.calls == {"Which teams can I join?": 1}  # a hit: no embedding at all
     assert first["metadata"]["references"] == second["metadata"]["references"]
+    assert first["metadata"]["suggestions"] == second["metadata"]["suggestions"] != []
     assert not list((tmp_path / "cache").glob("*.tmp"))
 
 

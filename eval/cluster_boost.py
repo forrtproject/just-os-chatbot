@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config.settings import DEFAULT_CONFIG  # noqa: E402
 from just_os import questions as bank  # noqa: E402
 from just_os.clusters import CLUSTERS, boosted, centroids, clusters_of, document_clusters  # noqa: E402
-from just_os.qualle import DocumentRetriever, excluded_documents  # noqa: E402
+from just_os.qualle import DocumentRetriever, excluded_documents, glossary_entries  # noqa: E402
 from just_os.references import normalize_doi, plain_metadata  # noqa: E402
 
 MARGINS = [0.0, 0.01, 0.02, 0.03]
@@ -32,6 +32,7 @@ def boost_limiter(config, excluded):
     """The app's per-paper cap and chunk limit (DocumentRetriever.limit_per_document) with the config's settings."""
 
     limiter = object.__new__(DocumentRetriever)
+    limiter.config = config
     limiter.n_context_items, limiter.max_per_doc, limiter.excluded = config["MAX_CHUNKS"], config["MAX_CHUNKS_PER_DOC"], excluded
     limiter.skip_reference_chunks = config.get("SKIP_REFERENCE_CHUNKS", False)
     return limiter
@@ -60,6 +61,7 @@ def main():
     # as the app: excluded documents left out before the cut to RETRIEVER_TOP_K (the boost is for vector search)
     retriever = create_retriever({**config, "SEARCH_MODE": "vector"}, embed, index)
     limiter = boost_limiter(config, excluded)
+    limiter.glossary_terms = glossary_entries(index.docstore.docs, config["GLOSSARY_BY_CONCEPT"])
 
     questions = [q for q in bank.read("main") if q.get("cluster") in CLUSTERS]
     prepared = []

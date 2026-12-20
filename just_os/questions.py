@@ -25,6 +25,13 @@ TAGS = ("main", "refusal", "forrt", "handbook", "context", "human_review", "aren
 CHECKS = ("question", "labels", "sources", "translation", "rubric")
 
 
+def expected_outcome(question):
+    """Response type, separate from whether the selected sources support the answer."""
+    if question.get("route") == "small_talk":
+        return "small_talk"
+    return "answered" if question["expect"] == "answer" else "refused"
+
+
 def _lines(path) -> List[Dict]:
     with open(path, encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]

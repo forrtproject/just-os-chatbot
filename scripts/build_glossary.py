@@ -17,8 +17,8 @@ glossary page). Each document is the title, the definition and the related terms
 left out of the text (it would become a chunk of its own) and its DOIs go to the metadata (reference_dois).
 Title "<term> (FORRT Glossary, <Language>)": the Sources box shows that, and the language keeps the
 document keys of the same term in different languages apart. Licence CC BY-NC-SA 4.0, so the bot links the
-entry but shows no quote (references.passage_allowed). The retriever keeps at most one glossary entry
-per answer (qualle.limit_per_document).
+entry but shows no quote (references.passage_allowed). GLOSSARY_BY_CONCEPT allows up to three distinct definitions
+within the existing passage limit (qualle.limit_per_document).
 """
 
 import argparse

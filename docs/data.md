@@ -77,6 +77,10 @@ EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
 VECTOR_STORE=data/indexes_other/bge-small-en-v1.5/vs_latest_bge-small-en-v1.5
 ```
 
+### Glossary definitions per answer
+
+`GLOSSARY_BY_CONCEPT` is off by default (one glossary entry per answer, its cited papers first). With `GLOSSARY_BY_CONCEPT=true`: Each concept keeps the rank of its first hit. Edition choice uses the question language, then English, then the retrieved language. Up to `GLOSSARY_MAX_CONCEPTS` distinct terms (default and maximum three) share the normal seven passages. Glossary bibliographies no longer move papers up the ranking. It stays off: in the comparison of 20 December 2026 "What is a registered report?" lost its glossary entry, because the entry no longer moves up into the seven passages.
+
 ### FORRT page index (`FORRT_PAGES`)
 
 `vector_data/forrt_pages/` (**in Git**, about 1 MB; `vector_data/` is the folder for small vector indexes kept in Git, while `data/` stays git-ignored; so the FORRT route works without a build; rebuild with `python -m scripts.build_forrt_pages` and commit the result): about 180 forrt.org pages (menu pages, announcements `/post/`, newsletters, Educators' Corner, Pedagogies, Neurodiversity lesson bank, Replication Hub, and the FORRT project sites in `config/forrt_extra_urls.txt`). Not included: the 1,474 curated-resource pages (the same resources as the FORRT sheet; open-science content), cluster pages and glossary terms. **The index holds links and short descriptions, not page content:** `index.json` has one record per page (its `url`, title, date and an LLM-written description: summary, use when, example questions, key links), `vectors.npy` one bge-m3 vector per record (of the description, not the page). The page content is fetched live from forrt.org for every question and is never stored (format: [architecture.md](architecture.md) section 5).
