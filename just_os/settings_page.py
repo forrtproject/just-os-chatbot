@@ -44,6 +44,16 @@ USED_FOR = {
     "LLM_RETRIES": "How often a failed or empty model call is tried again before the user sees an error.",
     "LLM_TIMEOUT": "How long one try may take.",
     "LLM_DEADLINE": "How long all tries of one call may take together.",
+    "GLOSSARY_BY_CONCEPT": "Off: at most one glossary entry per answer, placed first with the papers it cites. On: up to "
+                           "three different terms, which helps questions that compare terms, but a definition can drop "
+                           "out of the passages (\"What is a registered report?\" did on 20 December).",
+    "GLOSSARY_MAX_CONCEPTS": "Each definition takes one of the passages the answer model gets.",
+    "EVIDENCE_ROUTING": "Off: paper answers may also read live forrt.org pages (FORRT pages also used in paper answers). "
+                        "On: that setting is ignored, research questions use the library and get \"Learn more at FORRT\" "
+                        "links, and only mixed questions read live pages. In the 20 December comparison it answered two "
+                        "off-topic questions and found fewer expected sources.",
+    "MIXED_CONTEXT_CHARS": "Higher keeps more passages but costs more and can bury the relevant one.",
+    "FORRT_SUGGESTION_MIN_SCORE": "Higher shows fewer links. Nobody has checked yet how relevant they are.",
 }
 
 RULES = {  # keys of OpenRouter's `provider` field
@@ -96,6 +106,13 @@ SECTIONS = {
         ("Replication atlas pages added when they match (0 = off)", "ATLAS_MAX_PAGES"),
         ("How close a study must be to the question", "ATLAS_MIN_SIMILARITY"),
         ("FORRT resource sheet search", "FORRT_LOOKUP"),
+    ],
+    "Optional answer behaviour (off by default)": [
+        ("Several glossary definitions per answer", "GLOSSARY_BY_CONCEPT"),
+        ("Most definitions per answer (when the above is on)", "GLOSSARY_MAX_CONCEPTS"),
+        ("Separate FORRT links from the answer's sources", "EVIDENCE_ROUTING"),
+        ("Characters of sources for a mixed question (when routing is on)", "MIXED_CONTEXT_CHARS"),
+        ("Lowest score of a suggested link (when routing is on)", "FORRT_SUGGESTION_MIN_SCORE"),
     ],
     "Hallucination and quality": [
         ("Check each cited sentence against its source", "VERIFY_CITATIONS"),
