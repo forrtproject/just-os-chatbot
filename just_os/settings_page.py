@@ -266,7 +266,7 @@ SOURCES = {
     "justos": ("JUST-OS papers", "PDF converted with marker", "Text, headings and tables. Images are left out"),
     "cluster": ("FORRT cluster papers", "PDF converted with GROBID (a few with pymupdf4llm)", GROBID_KEEPS),
     "curated": ("Full texts added later (./run curate)", "PDF converted with GROBID", GROBID_KEEPS),
-    "hand": ("Files downloaded by hand", "File converted with GROBID", GROBID_KEEPS),
+    "hand": ("Files downloaded by hand", "File converted with GROBID (a few as plain PDF text)", GROBID_KEEPS),
     "web": ("Web pages", "Downloaded page, no PDF", "The main text of the page"),
     "card": ("Abstract cards (no full text)", "Written from FORRT's resource list, no PDF",
              "Title, authors, year, type, cluster, FORRT's summary, the abstract and the link"),
@@ -292,6 +292,13 @@ def title_key(title: str) -> str:
     return re.sub(r"[^a-z0-9]", "", title.lower())
 
 
+HAND_RUNS = ("lukas", "muenster")  # run names of files people downloaded themselves
+
+
+def by_hand_run(run: str) -> bool:
+    return any(name in run for name in HAND_RUNS)
+
+
 def curation_runs(data: Path) -> Dict[str, str]:
     """{DOI or title: the ./run curate run that added it}, from each run's metadata.csv."""
     runs: Dict[str, str] = {}
@@ -314,7 +321,7 @@ def source_of(meta: Dict[str, str], runs: Dict[str, str], data: Path) -> str:
     run = runs.get(meta.get("doi", "").lower().strip()) or runs.get(title_key(meta.get("title", "")))
     if not run:
         return "unknown"
-    if "lukas" in run:
+    if by_hand_run(run):
         return "hand"
     return "curated" if (data / "pdfs" / "curation" / run).is_dir() else "web"
 
@@ -349,7 +356,7 @@ def paper_tables(metas: List[Dict[str, str]], data: Path = Path("data")) -> Dict
     runs = curation_runs(data)
     counts = Counter(source_of(meta, runs, data) for meta in metas)
     run_names = sorted(set(runs.values()))
-    by_hand = [r for r in run_names if "lukas" in r]
+    by_hand = [r for r in run_names if by_hand_run(r)]
     downloaded = [r for r in run_names if r not in by_hand and (data / "pdfs" / "curation" / r).is_dir()]
     pages = [r for r in run_names if r not in by_hand and r not in downloaded]
     folders = {  # source -> (PDF folders, Markdown folders)

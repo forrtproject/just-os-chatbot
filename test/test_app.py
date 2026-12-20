@@ -775,20 +775,23 @@ def test_settings_page_says_where_the_papers_come_from(tmp_path):
 
     (tmp_path / "curation" / "261201_lukas").mkdir(parents=True)
     (tmp_path / "curation" / "261201_lukas" / "metadata.csv").write_text("title,doi\nHand Paper,10.1/h\n", encoding="utf-8")
+    (tmp_path / "curation" / "261220_muenster").mkdir()
+    (tmp_path / "curation" / "261220_muenster" / "metadata.csv").write_text("title,doi\nLibrary Paper,10.1/m\n", encoding="utf-8")
     metas = [{"title": "A", "material_type": "Reading", "timestamp": "x"},
+             {"title": "Library Paper", "doi": "10.1/m", "material_type": "Reading"},
              {"title": "B", "material_type": "", "source_file": "b.pdf"},
              {"title": "Hand Paper", "doi": "10.1/h", "material_type": "Reading"},
              {"title": "C", "material_type": "FORRT abstract card: Reading"},
              {"title": "D", "material_type": "Reading"}]
     tables = settings_page.paper_tables(metas, tmp_path)
     assert {r["name"]: r["documents"] for r in tables["sources"]} == {
-        "JUST-OS papers": 1, "FORRT cluster papers": 1, "Files downloaded by hand": 1,
+        "JUST-OS papers": 1, "FORRT cluster papers": 1, "Files downloaded by hand": 2,
         "Abstract cards (no full text)": 1, "Source not recorded": 1}
     assert [r["duplicates"] for r in tables["sources"] if r["name"] == "JUST-OS papers"] == ["not recorded"]
     (tmp_path / "curation" / "261201_lukas" / "report.csv").write_text("outcome\nalready_indexed\nconverted\n", encoding="utf-8")
     hand = [r for r in settings_page.paper_tables(metas, tmp_path)["sources"] if r["name"] == "Files downloaded by hand"]
     assert hand[0]["duplicates"] == "1 already in the index, skipped"
-    assert ("Reading", 3, 1) in tables["labels"] and ("not recorded", 1, 0) in tables["labels"]
+    assert ("Reading", 4, 1) in tables["labels"] and ("not recorded", 1, 0) in tables["labels"]
     assert settings_page.web_link("javascript:alert(1)") == ""
 
 
