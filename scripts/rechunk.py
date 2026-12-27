@@ -16,6 +16,7 @@ import time
 import urllib.request
 from collections import defaultdict
 from datetime import datetime
+from pathlib import Path
 
 
 def document_texts(nodes):
@@ -45,7 +46,7 @@ def key_usage(key):
     return json.load(urllib.request.urlopen(request, timeout=30))["data"]["usage"]
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("index")
     parser.add_argument("chunk_size", type=int)
@@ -53,7 +54,17 @@ def main():
     parser.add_argument("--openrouter", action="store_true", help="embed through OpenRouter, not locally")
     parser.add_argument("--limit", type=int, help="only the first N documents (a trial)")
     parser.add_argument("--out")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if not args.out:
+        overlap = "" if args.overlap is None else f"_o{args.overlap}"
+        provider = "_openrouter" if args.openrouter else ""
+        name = f"vs_chunk{args.chunk_size}{overlap}{provider}_{datetime.now():%y%m%d}"
+        args.out = str(Path(args.index).parent / name)
+    return args
+
+
+def main():
+    args = parse_args()
 
     import faiss
     from llama_index.core import Document, StorageContext, VectorStoreIndex
@@ -93,9 +104,7 @@ def main():
         documents, storage_context=StorageContext.from_defaults(vector_store=vector_store), embed_model=embed_model,
         transformations=[SentenceSplitter(chunk_size=args.chunk_size,
                                           **({} if args.overlap is None else {"chunk_overlap": args.overlap}))], show_progress=True)
-    overlap = "" if args.overlap is None else f"_o{args.overlap}"
-    out = args.out or (f"{Path(args.source).parent.as_posix()}/vs_chunk{args.chunk_size}{overlap}{'_openrouter' if args.openrouter else ''}"
-                       f"_{datetime.now():%y%m%d}")
+    out = args.out
     index.storage_context.persist(out)
     write_manifest(out, settings.EMBEDDING_MODEL, len(probe), args.chunk_size, len(documents),
                    vector_store._faiss_index.ntotal)

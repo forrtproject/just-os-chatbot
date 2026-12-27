@@ -8,7 +8,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eval"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import compare_chunking  # noqa: E402
-from scripts.rechunk import document_texts  # noqa: E402
+from scripts.rechunk import document_texts, parse_args  # noqa: E402
+
+
+def test_rechunk_defaults_to_a_sibling_of_the_input_index():
+    args = parse_args(["indexes/papers", "512", "--overlap", "0", "--openrouter"])
+    assert Path(args.out).parent == Path("indexes")
+    assert Path(args.out).name.startswith("vs_chunk512_o0_openrouter_")
+    assert parse_args(["papers", "512", "--out", "other"]).out == "other"
 
 
 def node(doc, start, text):
