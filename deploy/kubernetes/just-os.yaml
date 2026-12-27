@@ -165,6 +165,22 @@ spec:
   selector: {app: just-os, component: redis}
   ports: [{name: redis, port: 6379, targetPort: redis}]
 ---
+# Requires a cluster network plugin that enforces NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: just-os-redis
+  labels: {app: just-os}
+spec:
+  podSelector:
+    matchLabels: {app: just-os, component: redis}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: just-os, component: web}
+      ports: [{protocol: TCP, port: 6379}]
+---
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

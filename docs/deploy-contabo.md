@@ -72,19 +72,20 @@ EOF
 chmod 600 .env
 ```
 
-The key goes only into this `.env` on the server, never into Git. A separate key per server lets you revoke it alone.
+Unset any shell override with `unset OPENROUTER_API_KEY` before running Compose. Use `docker compose --profile prod config --quiet` to validate without displaying keys. The key goes only into this `.env` on the server, never into Git. A separate key per server lets you revoke it alone.
 
 ### 3. Data (*local*, from a machine with the index)
 
-`data/` is not in Git or the image. The server needs four paths, ~1.4 GB (the same list as [deploy/kubernetes/README.md](../deploy/kubernetes/README.md) step 4):
+The image excludes `data/`. Git supplies `data/indexes/forrt_pages/` and the publication years and sheet CSVs. Copy the matching paper index, FORRT content (including the Atlas files) and cluster list from the evaluated build. The full inventory is in [deploy/kubernetes/README.md](../deploy/kubernetes/README.md) step 4.
 
 ```bash
 # local, from the repository root
 ssh <user>@<server> 'mkdir -p just-os-chatbot/data/lists/resources just-os-chatbot/data/indexes'
 scp -r data/indexes/open_science_papers data/indexes/forrt_content <user>@<server>:just-os-chatbot/data/indexes/
-scp data/lists/resources/pub_years.csv data/lists/resources/forrt_sheet1_261028.csv <user>@<server>:just-os-chatbot/data/lists/resources/
 scp data/lists/resources/forrt_article_list.csv <user>@<server>:just-os-chatbot/data/lists/resources/
 ```
+
+Verify the files against the [release fingerprint](runbook.md#freeze-and-verify-release-data) with `python3 -m scripts.release_data --check release-data.json` on the server before starting.
 
 ### 4. Build, fetch the model once, start
 
@@ -93,8 +94,10 @@ docker compose build web-prod
 # web-prod runs with HF_HUB_OFFLINE=1: download bge-m3 (~2.3 GB) into the hf-cache volume once
 docker compose run --rm --no-deps -e HF_HUB_OFFLINE=0 web-prod \
   python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-m3')"
-docker compose up -d redis web-prod     # name both: a plain "up" would also start the dev service web
+docker compose up -d --wait --wait-timeout 300 web-prod  # starts redis-prod too
 ```
+
+Production uses a separate Redis with snapshots and append-only logging disabled. Restarting it clears chat memory and rate counters. When upgrading an existing deployment, review previous Redis snapshots and backups for retained conversations. Keep the development volume intact.
 
 Never run plain `docker compose up -d` here: `web` (the dev service, no `PROD_MODE`, team pages open) would start too.
 
@@ -134,13 +137,13 @@ Then, on forrt.org: "Hello" gets the greeting, "What is a registered report?" ge
 
 ## Running it
 
-- **Deploy a new version:** `git pull && docker compose build web-prod && docker compose up -d web-prod`. The bot is down for ~35 s while it loads; at this traffic that is acceptable. Run the tests on the commit first ([runbook.md](runbook.md)).
+- **Deploy a new version:** `git pull --ff-only && docker compose build web-prod && docker compose up -d --wait --wait-timeout 300 web-prod`. The bot is down for ~35 s while it loads; at this traffic that is acceptable. Run the tests on the commit first ([runbook.md](runbook.md)).
 - **Logs:** `docker compose logs -f web-prod`. In `PROD_MODE` they show a question's length and hash, not its text.
 - **Restarts:** both services restart on their own after a crash or reboot (`unless-stopped`).
-- **Update the index:** build it on a dev machine ([runbook.md](runbook.md)), copy the new folder as in step 3, then `docker compose restart web-prod`.
+- **Update the index:** stage the complete data tree in a new directory outside the checkout. Set `PROD_DATA_DIR` in the project `.env` to its absolute path after verifying it. Recreate with `docker compose up -d --wait --wait-timeout 300 web-prod`. To roll back, restore the previous path and matching image and recreate again.
 - **Rotate the key:** new key on openrouter.ai, put it in `.env`, `docker compose up -d web-prod`, ask one question, revoke the old key.
-- **Backups:** nothing on the server is unique (code in Git, index on the dev machine, no chats saved). Rebuilding from this guide replaces a backup; no Contabo backup add-on needed.
-- **Monitoring:** a free uptime check on `https://www.just-os.org/up` (e.g. UptimeRobot) that emails the team.
+- **Backups:** retain an access-controlled copy of the evaluated data and fingerprint off the server for each release.
+- **Monitoring:** alert the team if `https://www.just-os.org/ready` fails or its JSON status differs from `ready`. A Redis outage returns HTTP 200 with `degraded`. The `/up` endpoint only checks that the process answers.
 
 ## Choosing and switching the LLM provider
 
@@ -156,11 +159,11 @@ OpenRouter already moves a request to another provider of the same model when on
 
 On 16 Dec 2026 this left 10 providers for Gemma 4 31B (CoreWeave, Makora, NextBit, ModelRun, Amazon Bedrock, Crusoe, Friendli, Parasail, PrimeIntellect, DeepInfra). Provider lists and prices change: re-check them (`https://openrouter.ai/api/v1/models/google/gemma-4-31b-it/endpoints`, `https://openrouter.ai/api/v1/endpoints/zdr`) before changing the rules. If no provider meets the hard rules, the call fails and the user sees the usual error with **Try again**.
 
-Not covered: an outage of OpenRouter itself (there is no second service). Not measured: whether answers stay the same with this provider set (the evaluation runs used OpenRouter's default routing). Not checked: whether the rules also apply to the topic-check and FORRT-page calls (the decision models, `DECISION_URL`); those models do have zero-retention endpoints. An account-level setting for zero data retention at https://openrouter.ai/settings/privacy covers every call; the OpenRouter account's own input/output logging should be off.
+Not covered: an outage of OpenRouter itself (there is no second service). Not measured: whether answers stay the same with this provider set (the evaluation runs used OpenRouter's default routing). The topic check and FORRT page selection use a separate decisions request that omits these routing rules. Verify account-level settings and retention for those calls before launch. An account-level setting for zero data retention at https://openrouter.ai/settings/privacy covers every call; the OpenRouter account's own input/output logging should be off.
 
 ## Before it goes live
 
-- [ ] PR #83 merged and the commit's tests green.
+- [ ] Test the final release commit and its image. PR #83 has merged into `dev`.
 - [ ] Contabo account in the project's name (not a personal card), plan and term chosen at checkout.
 - [ ] Who manages the `just-os.org` DNS, and who changes the A record.
 - [ ] The privacy notice: questions now go to **OpenRouter** (answers and topic check), not uniGPT, and are processed on a Contabo server in Germany. The conversation is kept 1 hour in Redis for follow-ups; nothing else is saved.

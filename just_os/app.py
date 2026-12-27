@@ -986,7 +986,7 @@ class FlaskApp:
                 )
 
         except Exception as e:
-            logger.error(f"Error processing chat request: {str(e)}")
+            logger.error("Error processing chat request: %s", type(e).__name__ if self.config.get("PROD_MODE") else e)
             error = {"status": "error", "message": msg.message("unexpected_error", user_message), "outcome": "error"}
             yield json.dumps(self._log_turn(user_message, chat_id, model, error, router)) + "\n"
 

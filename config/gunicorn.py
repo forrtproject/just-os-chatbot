@@ -8,6 +8,10 @@ access_log_format = (
     "%(h)s %(l)s %(u)s %(t)s '%(r)s' %(s)s %(b)s '%(f)s' '%(a)s' in %(D)sµs"  # noqa: E501
 )
 
+if os.getenv("PROD_MODE", "").lower() in ("1", "true", "yes"):
+    # Omit visitor IP, request URI, referrer and user agent from production logs.
+    access_log_format = "%(t)s %(m)s %(s)s %(b)s in %(D)sµs"
+
 workers = int(os.getenv("WEB_CONCURRENCY", 1)) # conservative default to prevent ooms
 # > 1 switches to the gthread worker. With 1 thread, one idle browser connection (Chrome
 # opens spare ones) or one slow LLM call blocks every other request. Threads share the models.

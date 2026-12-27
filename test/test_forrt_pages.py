@@ -707,3 +707,19 @@ def test_page_selection_without_openrouter_llm_and_search(tmp_path):
     assert pages.select("Which teams?", candidates, strict=True) == []  # next to the papers: nothing when it failed
     pages.config = {**pages.config, "FORRT_SELECT_MODEL": "search", "FORRT_MAX_PAGES": 1}
     assert [r["title"] for r in pages.select("Which teams?", candidates)] == ["Teams"]
+
+
+def test_invalid_decision_responses_allow_the_fallback(monkeypatch, caplog):
+    client = decisions.DecisionClient({"PROD_MODE": True})
+    for reply in ([], {"answers": []}, {"route": {"choice": []}},
+                  {"route": {"choice": "forrt", "confidence": "nan"}},
+                  {"route": {"choice": "forrt", "probabilities": ["invalid"]}}):
+        monkeypatch.setattr(decisions.httpx, "post", lambda *a, **k: SimpleNamespace(raise_for_status=lambda: None, json=lambda: reply))
+        assert client.route("model", "question")[:2] == (None, 0.0)
+
+    def fail(*args, **kwargs):
+        raise ValueError("PRIVATE_QUESTION")
+
+    monkeypatch.setattr(decisions.httpx, "post", fail)
+    assert client.route("model", "question")[2]["error"] == "ValueError"
+    assert "PRIVATE_QUESTION" not in caplog.text

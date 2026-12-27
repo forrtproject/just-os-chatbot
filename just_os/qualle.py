@@ -325,7 +325,7 @@ class QueryEmbeddings:
         try:
             return self.get(query)
         except Exception as e:
-            logger.error(f"Question embedding failed: {e}")
+            logger.error(f"Question embedding failed: {type(e).__name__}")
             return None
 
 
@@ -525,7 +525,7 @@ class QueryProcessor:
             parsed = json.loads(content[content.index("{") : content.rindex("}") + 1])
             if _valid(parsed):
                 return parsed
-            logger.error(f"Structured output validation failed for {required}: {parsed!r}")
+            logger.error(f"Structured output validation failed for {required}: {loggable(parsed, self.config)}")
             return None
         except (AttributeError, TypeError, KeyError, IndexError, ValueError) as e:
             logger.error(f"Structured output failed for {required}: {str(e)}")
@@ -1230,7 +1230,7 @@ class OpenAIClientManager:
 
     def _is_openrouter(self, client: Optional[OpenAI] = None) -> bool:
         base = str(getattr(client, "base_url", "") or self.config.get("BASE_URL") or DEFAULT_BASE_URL)
-        return "openrouter.ai" in base
+        return origin(base) == origin(DEFAULT_BASE_URL)
 
     def no_reasoning(self, model: str, client: Optional[OpenAI] = None) -> Dict[str, Any]:
         """NO_REASONING_MODELS reason by default and can spend the whole answer cap on hidden thinking.
@@ -1933,7 +1933,7 @@ class Qualle:
         # Semantic answer cache (off when ANSWER_CACHE_TTL is 0)
         self.answer_cache = (
             AnswerCache(chat_manager.redis, embed_model, config)
-            if config.get("ANSWER_CACHE_TTL")
+            if config.get("ANSWER_CACHE_TTL") and not config.get("PROD_MODE")
             else None
         )
 
@@ -2184,7 +2184,7 @@ class Qualle:
         Yields:
             Response chunks as dictionaries
         """
-        logger.debug("Starting response generation for chat_id: %s", chat_id)
+        logger.debug("Starting response generation")
         user_query = query  # the history keeps what the user typed, not the rephrased query
         turn = evidence if evidence is not None else {}  # see get_response
         vectors = QueryEmbeddings(getattr(self, "_embed_model", None))  # each question string embedded once
@@ -2628,7 +2628,7 @@ class Qualle:
                                         **with_vector(vectors.get_or_none(query)))
             yield final
         except Exception as e:
-            logger.error(f"Error in get_response: {str(e)}")
+            logger.error(f"Error in get_response: {type(e).__name__ if self.config.get('PROD_MODE') else str(e)}")
             yield {
                 "status": "error",
                 "message": render_markdown(msg.message("unexpected_error", user_query)),

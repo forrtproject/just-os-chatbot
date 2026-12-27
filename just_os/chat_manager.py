@@ -51,10 +51,10 @@ class ChatManager:
                 pipe.ltrim(key, 0, self.max_messages - 1)
             pipe.expire(key, self.message_ttl)
             pipe.execute()
-            logger.debug(f"Added {len(messages)} message(s) to chat {chat_id}")
+            logger.debug(f"Added {len(messages)} message(s) to chat")
             return True
         except RedisError as e:
-            logger.error(f"Failed to add message to chat {chat_id}: {str(e)}")
+            logger.error(f"Failed to add message to chat: {type(e).__name__}")
             return False
 
     def get_history(self, chat_id: str) -> List[Dict[str, Any]]:
@@ -73,8 +73,8 @@ class ChatManager:
             # Reverse to get chronological order (oldest first)
             return [json.loads(msg) for msg in messages][::-1]
         except RedisError as e:
-            logger.error(f"Failed to retrieve history for chat {chat_id}: {str(e)}")
+            logger.error(f"Failed to retrieve chat history: {type(e).__name__}")
             return []
         except json.JSONDecodeError as e:
-            logger.error(f"Failed to decode message in chat {chat_id}: {str(e)}")
+            logger.error(f"Failed to decode chat message: {type(e).__name__}")
             return []
