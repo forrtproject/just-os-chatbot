@@ -1,21 +1,28 @@
 import httpx
 import pytest
 
-from config.settings import get_config
 from just_os.openrouter_check import check_key
 
 
 @pytest.fixture
 def deployment(monkeypatch):
-    config = dict(get_config(), PROD_MODE=True, LLM_API_KEY="synthetic", OPENROUTER_API_KEY="synthetic",
-                  DECISION_API_KEY="synthetic", CITATION_MODEL="google/gemma-4-31b-it", UNIGPT_API_KEY=None)
+    config = {
+        "PROD_MODE": True, "AUTO_DEFAULTS": False,
+        "BASE_URL": "https://openrouter.ai/api/v1", "DECISION_URL": "https://openrouter.ai/api/v1/decisions",
+        "LLM_API_KEY": "synthetic", "OPENROUTER_API_KEY": "synthetic", "DECISION_API_KEY": "synthetic",
+        "OPENSCHOLAR_BASE_URL": "", "UNIGPT_API_KEY": None, "FORRT_ANSWER_MODEL": "",
+        "CITATION_MODEL": "google/gemma-4-31b-it", "GENERAL_MODEL": "google/gemma-4-31b-it",
+        "BAND_MIDDLE_ROUTER": "jev", "FORRT_SELECT_MODEL": "cloudflare/clef", "EMBEDDING_MODEL": "BAAI/bge-m3",
+        "ANSWER_CACHE_TTL": 0, "MESSAGE_TTL": 3600, "MAX_HISTORY_MESSAGES": 20,
+    }
     data = {"limit": 1, "limit_reset": "daily", "is_management_key": False,
             "data_policy": {"paid_model_training_disabled": True, "free_model_training_disabled": True,
                             "zdr_required": {"google": True, "other": True}}}
 
     def get(url, **kwargs):
         assert url == "https://openrouter.ai/api/v1/key"
-        assert kwargs["headers"]["Authorization"] == "Bearer synthetic" and not kwargs["follow_redirects"]
+        assert kwargs["headers"]["Authorization"] == "Bearer synthetic"
+        assert kwargs["follow_redirects"] is False and kwargs["trust_env"] is False
         return httpx.Response(200, request=httpx.Request("GET", url), json={"data": data})
 
     monkeypatch.setattr(httpx, "get", get)

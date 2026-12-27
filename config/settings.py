@@ -258,10 +258,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # Debug panel on the built-in chat page: per turn the rewritten question, topic check scores,
     # source scores, step times and model costs. False: no panel, and /chat ignores "debug" requests
     "DEBUG_PANEL": True,
-    # Public deployment (service web-prod in compose.yaml): no chat log, feedback or arena round is saved
-    # (file or Redis), no Good/Bad buttons, no debug panel, only CITATION_MODEL on the chat page, logs show a
-    # question's length instead of its text, and the team pages (/eval, /review, /topics, /arena) answer
-    # 404, whatever the settings above say. The chat memory for follow-ups stays (MESSAGE_TTL: 1 hour in Redis)
+    # Production redirects / to FORRT, disables team pages, chat logs, feedback and debugging.
+    # Access logs omit the request URL and IP. Application warnings about questions use only
+    # their length. Follow-up context stays in Redis for MESSAGE_TTL (one hour by default).
     "PROD_MODE": False,
     # The public deployment refuses to start on partial data or missing provider credentials.
     "REQUIRE_RELEASE_INPUTS": False,
