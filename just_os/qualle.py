@@ -26,7 +26,8 @@ from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
-from just_os.decisions import DECISION_ROUTERS, DEFAULT_BASE_URL, DecisionClient, evidence_routing, is_unigpt_model, origin, routes_for
+from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
+                               evidence_routing, is_unigpt_model, origin, routes_for)
 from just_os.evidence import asks_for_definition, mixed_context, requested_definitions, with_definitions
 from just_os.forrt_lookup import ForrtLookup
 from just_os import forrt_checks as checks
@@ -1246,17 +1247,19 @@ class OpenAIClientManager:
     def provider_routing(self, client: Optional[OpenAI] = None) -> Dict[str, Any]:
         """LLM_PROVIDER_ROUTING (a JSON object: OpenRouter's `provider` field, e.g. zdr, data_collection, max_price,
         ignore) as an extra_body part. OpenRouter then picks and switches providers by these rules. Empty on other
-        servers and when the setting is empty. Raises ValueError when the setting is not a JSON object."""
+        servers. Production OpenRouter calls always include the privacy rules, even without a routing setting."""
         raw = (self.config.get("LLM_PROVIDER_ROUTING") or "").strip()
-        if not raw or (client is not None and not self._is_openrouter(client)):
+        if client is not None and not self._is_openrouter(client):
             return {}
         try:
-            rules = json.loads(raw)
+            rules = json.loads(raw or "{}")
         except ValueError as e:
             raise ValueError(f"LLM_PROVIDER_ROUTING is not valid JSON: {e}") from None
         if not isinstance(rules, dict):
             raise ValueError("LLM_PROVIDER_ROUTING must be a JSON object")
-        return {"provider": rules}
+        if self.config.get("PROD_MODE") and self._is_openrouter(client):
+            rules.update(PUBLIC_OPENROUTER_RULES)
+        return {"provider": rules} if rules else {}
 
     def create_chat_completion(
         self,
@@ -1291,8 +1294,8 @@ class OpenAIClientManager:
             return None
 
         kwargs = {"model": model, "messages": messages, "temperature": temperature, **self.no_reasoning(model, client)}
-        if self.provider_routing(client):
-            kwargs["extra_body"] = {**kwargs.get("extra_body", {}), **self.provider_routing(client)}
+        if routing := self.provider_routing(client):
+            kwargs["extra_body"] = {**kwargs.get("extra_body", {}), **routing}
         if max_tokens:
             kwargs["max_tokens"] = max_tokens
         if tools:
@@ -1396,8 +1399,8 @@ class OpenAIClientManager:
         if deadline is None:
             deadline = time.monotonic() + total
         options = {**({"max_tokens": max_tokens} if max_tokens else {}), **self.no_reasoning(model, client)}
-        if self.provider_routing(client):
-            options["extra_body"] = {**options.get("extra_body", {}), **self.provider_routing(client)}
+        if routing := self.provider_routing(client):
+            options["extra_body"] = {**options.get("extra_body", {}), **routing}
         traced = trace.active() is not None
         if traced:  # debug trace: the last chunk then carries the token counts (and the cost on OpenRouter)
             body = {**options.get("extra_body", {}), **self.usage_request(client)}

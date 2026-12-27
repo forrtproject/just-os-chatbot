@@ -73,7 +73,9 @@ def routes_for(config):
     }
 
 
-DEFAULT_DECISION_URL = "https://openrouter.ai/api/alpha/decisions"
+DEFAULT_DECISION_URL = "https://openrouter.ai/api/v1/decisions"
+# Price caps and endpoint preferences for the answer model do not apply to the decision models.
+PUBLIC_OPENROUTER_RULES = {"zdr": True, "data_collection": "deny"}
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
 
@@ -136,6 +138,7 @@ class DecisionClient:
         self.url = config.get("DECISION_URL", DEFAULT_DECISION_URL)
         # its own key: with BASE_URL on another provider (uniGPT), the decision models stay on OpenRouter
         self.api_key = decision_api_key(config, self.url)
+        self.private_routing = self.prod_mode and origin(self.url) == origin(DEFAULT_DECISION_URL)
         self.timeout = config.get("DECISION_TIMEOUT", 8)
 
     def decide(self, model: str, state: str, questions: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
@@ -143,9 +146,12 @@ class DecisionClient:
         start = time.perf_counter()
         info: Dict[str, Any] = {"model": model}
         try:
+            payload = {"model": model, "state": state, "questions": questions}
+            if self.private_routing:
+                payload["provider"] = PUBLIC_OPENROUTER_RULES.copy()
             resp = httpx.post(self.url, timeout=self.timeout,
                               headers={"Authorization": f"Bearer {self.api_key}"},
-                              json={"model": model, "state": state, "questions": questions})
+                              json=payload)
             resp.raise_for_status()
             out = resp.json()
             if not isinstance(out, dict) or not isinstance(out.get("answers", out), dict):

@@ -783,3 +783,26 @@ def test_page_decisions_require_a_valid_probability_for_every_page(monkeypatch):
         assert client.decide("model", "question", questions)[0] is None
     answers = {"page_1": 0, "page_2": {"noul": 1}}
     assert client.decide("model", "question", questions)[0] == answers
+
+
+def test_public_decisions_require_private_routing_even_when_the_provider_refuses(monkeypatch):
+    sent = []
+
+    def blocked(url, **kwargs):
+        sent.append((url, kwargs["json"]))
+        raise decisions.httpx.ConnectError("unavailable")
+
+    monkeypatch.setattr(decisions.httpx, "post", blocked)
+    config = {"PROD_MODE": True, "LLM_PROVIDER_ROUTING": '{"max_price":{"prompt":0.2}}'}
+    client = decisions.DecisionClient(config)
+    assert client.route("typesafe/jev-1.14", "Topic?")[0] is None
+    assert client.decide("cloudflare/clef", "Pages?", {"page_0": {"type": "noul"}})[0] is None
+    assert decisions.DEFAULT_DECISION_URL == "https://openrouter.ai/api/v1/decisions"
+    assert len(sent) == 2
+    for url, payload in sent:
+        assert url == decisions.DEFAULT_DECISION_URL
+        assert payload["provider"] == {"data_collection": "deny", "zdr": True}
+
+    for extra in ({"PROD_MODE": False}, {"DECISION_URL": "https://example.org/decisions"}):
+        decisions.DecisionClient({**config, **extra}).route("model", "question")
+        assert "provider" not in sent[-1][1]

@@ -23,12 +23,14 @@ The bot loads bge-m3 and the whole index into memory. Measured on the dev server
 | Item | Cost |
 |---|---|
 | Contabo Cloud VPS 4 | ~€6–8/month with VAT, setup fee on short terms possible |
-| OpenRouter, answers (Gemma 4 31B) | ~0.66 USD per 1,000 questions ([evaluation.md](evaluation.md) 3.21) |
-| OpenRouter, topic check (Jev) and FORRT page choice (Clef) | ~0.014 USD per 1,000 questions |
+| OpenRouter, Gemma 4 answers plus banded topic checks | $0.641 per 1,000 incoming questions in the [December paired estimate](../eval/results/pairs_261210-1736.csv), including about $0.016 for [topic checks](../eval/results/classify_261205-1453.csv) |
+| Additional FORRT page selection with Clef | About $0.60 per 1,000 full selections in [evaluation section 3.6](evaluation.md). This cost depends on how often selection runs and how many pages it considers. |
 | HTTPS certificate (Caddy, Let's Encrypt) | free |
 | Domain | already owned (`just-os.org`); only its DNS record changes |
 
-At 1,000 questions a month the whole bot costs under €10/month.
+For a $1 daily inference budget, plan for about 1,000 incoming questions initially. At one full Clef selection per four questions, the historical estimate is $0.79 per 1,000, about 1,260 questions per dollar before additional retries and follow-up rewrites. This is a planning scenario. The paired evaluation combines separate runs and does not meter the full live request. Measure actual costs on the approved routes. Exclude hosting and [credit purchase fees](https://openrouter.ai/docs/faq) from this estimate.
+
+Use a dedicated key for both routes and set a [daily key limit](https://openrouter.ai/docs/api_reference/limits) if the budget is daily. The application counts requests, so its 2,000/day limit cannot enforce a dollar budget.
 
 ## What changes in the repository
 
@@ -153,7 +155,7 @@ OpenRouter already moves a request to another provider of the same model when on
 
 | Rule | Setting | Value | Hard or soft |
 |---|---|---|---|
-| Private: no logging or training on questions | `zdr`, `data_collection` | `true`, `deny` | hard: only zero-data-retention providers |
+| Provider privacy filters | `zdr`, `data_collection` | `true`, `deny` | hard: request ZDR and deny data collection, subject to account settings below |
 | Cost ceiling | `max_price` | 0.20 USD in, 0.50 USD out per 1M tokens | hard: a provider above it is never used |
 | About 99% uptime | `ignore` | `open-inference` (about 90% in the last day, 16 Dec 2026) | hard, a fixed list: OpenRouter has no uptime filter; it already stops sending traffic to a provider that is failing |
 | Latency | `preferred_max_latency` | p90 5 s | soft: slower providers come last, are not excluded |
@@ -161,7 +163,11 @@ OpenRouter already moves a request to another provider of the same model when on
 
 On 16 Dec 2026 this left 10 providers for Gemma 4 31B (CoreWeave, Makora, NextBit, ModelRun, Amazon Bedrock, Crusoe, Friendli, Parasail, PrimeIntellect, DeepInfra). Provider lists and prices change: re-check them (`https://openrouter.ai/api/v1/models/google/gemma-4-31b-it/endpoints`, `https://openrouter.ai/api/v1/endpoints/zdr`) before changing the rules. If no provider meets the hard rules, the call fails and the user sees the usual error with **Try again**.
 
-Not covered: an outage of OpenRouter itself (there is no second service). Not measured: whether answers stay the same with this provider set (the evaluation runs used OpenRouter's default routing). The topic check and FORRT page selection use a separate decisions request that omits these routing rules. Verify account-level settings and retention for those calls before launch. An account-level setting for zero data retention at https://openrouter.ai/settings/privacy covers every call; the OpenRouter account's own input/output logging should be off.
+An OpenRouter outage still affects the whole service. The evaluation used default routing. Recheck quality and cost with the approved providers.
+
+Production sends `zdr: true` and `data_collection: deny` on OpenRouter chat requests and on the separate [Decisions API](https://openrouter.ai/docs/guides/features/decisions) calls to Jev and Clef. Gemma pricing and speed preferences apply only to chat. Before launch, disable input/output logging and optional data sharing in [account settings](https://openrouter.ai/settings/privacy). Choose ZDR only to exclude Safety Retention endpoints. Review [retention exceptions and metadata](https://openrouter.ai/docs/guides/privacy/data-collection) separately. A no-training rule alone does not establish zero retention.
+
+On staging, use synthetic questions to exercise a rewrite, topic check, page selection and answer. Verify the provider and policy on each request, including fallbacks. With no eligible provider, confirm that no retry relaxes the rules. Block launch if any route cannot be verified. See [the privacy review](https://github.com/forrtproject/just-os-chatbot/issues/91).
 
 ## Before it goes live
 
@@ -169,7 +175,7 @@ Not covered: an outage of OpenRouter itself (there is no second service). Not me
 - [ ] Contabo account in the project's name (not a personal card), plan and term chosen at checkout.
 - [ ] Who manages the `just-os.org` DNS, and who changes the A record.
 - [ ] The privacy notice: questions now go to **OpenRouter** (answers and topic check), not uniGPT, and are processed on a Contabo server in Germany. Server memory expires after an hour of inactivity. The [external widget](https://github.com/forrtproject/forrtproject.github.io/blob/9d6a14e1b225d15495e23f24a0df59aecc9eed98/static/js/just-os-chat.js) separately stores up to 50 conversations in browser local storage. Its Google Apps Script feedback includes questions and answers on ratings, and it sends usage signals including copies, follow-ups and fast exits. Confirm these are disabled or explicitly approved and disclosed before launch. Backend PROD_MODE cannot control them.
-- [ ] A monthly spending limit on the OpenRouter key.
+- [ ] A spending limit on the dedicated OpenRouter key and alerts for usage and exhaustion.
 - [ ] Who looks after the server until the move (updates, the uptime emails).
 - [ ] Test the widget against staging and after cutover. Check a greeting, a sourced answer, a follow-up, a reset and retry after 413, 429 and 503.
 

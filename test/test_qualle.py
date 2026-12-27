@@ -1216,3 +1216,24 @@ def test_checked_completions_never_return_token_truncated_text(monkeypatch):
     with pytest.raises(qualle.StreamInterrupted):
         list(manager.stream_chat_completion("m", []))
     assert stream.closed
+
+
+def test_public_openrouter_chat_always_sends_privacy_rules_on_streams_and_retries(monkeypatch):
+    sent = []
+
+    def create(**kwargs):
+        sent.append(kwargs["extra_body"]["provider"])
+        if kwargs.get("stream"):
+            return FakeStream([chunk("Answer")])
+        if len(sent) == 1:
+            raise ConnectionError("retry")
+        return completion("Answer")
+
+    monkeypatch.setattr(qualle.time, "sleep", lambda s: None)
+    manager = fake_manager(create, PROD_MODE=True, BASE_URL="https://openrouter.ai/api/v1")
+    assert manager.create_chat_completion("model", []) is not None
+    manager.config["LLM_PROVIDER_ROUTING"] = '{"zdr":false,"data_collection":"allow","ignore":["example"]}'
+    assert list(manager.stream_chat_completion("model", [])) == ["Answer"]
+    required = {"data_collection": "deny", "zdr": True}
+    assert sent == [required, required, {**required, "ignore": ["example"]}]
+    assert manager.provider_routing(SimpleNamespace(base_url="https://example.org/v1")) == {}
