@@ -6,7 +6,12 @@ For the people who keep JUST-OS running on the University of Münster servers. S
 
 For the standard bge-m3 configuration, run `python -m scripts.release_data > release-data.json` on a stable copy **before** evaluation. Keep this file privately with the results, commit, image digest, model revision, provider settings and a backup of that copy. The index and the PDFs are not public release assets. The check covers the three indexes, Atlas files and serving CSVs. It catches changes between copies. It cannot assess source quality or model outputs.
 
-Stage each release in a new, empty data directory or new PVC with the paths from [the deployment guide](../deploy/kubernetes/README.md#4-copy-the-data-and-the-model-once). Verify on the destination with `python -m scripts.release_data --data "${PROD_DATA_DIR:-./data}" --check release-data.json` using the same checkout and Python 3.12. Set the shell variable to the staged absolute path for a custom directory. Python does not read Compose’s `.env`. On Kubernetes, mount the staged PVC on a helper pod with Python and copy the script and fingerprint to it for this check. Do not switch traffic on any mismatch. Keep the old data and image together until the rollback has been rehearsed.
+Stage each release in a new, empty data directory or new PVC with the paths from [the deployment guide](../deploy/kubernetes/README.md#4-copy-the-data-and-the-model-once). Use the same checkout and Python 3.12 on the destination.
+
+- With Compose, explicitly export `PROD_DATA_DIR` as the absolute path of the staged directory. For a fresh default install use `export PROD_DATA_DIR="$PWD/data"`. Run `python -m scripts.release_data --data "${PROD_DATA_DIR:?export the staged absolute path}" --check release-data.json`. After success, persist that same path in the project `.env` and start Compose from this shell. The exported value controls both mounts and overrides any previous value in `.env`.
+- On Kubernetes, mount the staged PVC at `/app/data` on a helper pod with Python. Copy the script and fingerprint to the pod and run `python release_data.py --data /app/data --check release-data.json` from their directory.
+
+Do not switch traffic on any mismatch. Keep the old data and image together until the rollback has been rehearsed.
 
 ## Deploy a new version
 

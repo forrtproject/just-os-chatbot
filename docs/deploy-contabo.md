@@ -86,7 +86,7 @@ scp release-data.json <user>@<server>:just-os-chatbot/
 scp data/lists/resources/forrt_article_list.csv <user>@<server>:just-os-chatbot/data/lists/resources/
 ```
 
-Verify the files against the [release fingerprint](runbook.md#freeze-and-verify-release-data) with `python3 -m scripts.release_data --check release-data.json` on the server before starting.
+For this fresh install, run `export PROD_DATA_DIR="$PWD/data"` in the project root on the server. Verify the [release fingerprint](runbook.md#freeze-and-verify-release-data) with `python3 -m scripts.release_data --data "${PROD_DATA_DIR:?}" --check release-data.json`. Continue in this shell only on success. For an existing custom data directory, follow the update instructions below.
 
 ### 4. Build, fetch the model once, start
 
@@ -102,7 +102,9 @@ Production uses a separate Redis with snapshots and append-only logging disabled
 
 Never run plain `docker compose up -d` here: `web` (the dev service, no `PROD_MODE`, team pages open) would start too.
 
-### 5. HTTPS with Caddy
+### 5. Prepare DNS and HTTPS
+
+Confirm the [FORRT widget](https://github.com/forrtproject/forrtproject.github.io/blob/9d6a14e1b225d15495e23f24a0df59aecc9eed98/static/js/just-os-chat.js#L8) still calls `https://bot.just-os.org/chat` in the [served script](https://forrt.org/js/just-os-chat.js). Save the current records and lower their TTL a day in advance. Leave `www` unchanged.
 
 `web-prod` listens on `127.0.0.1:8001` only. Caddy in front gets a Let's Encrypt certificate by itself:
 
@@ -116,14 +118,13 @@ bot.just-os.org {
     reverse_proxy 127.0.0.1:8001
 }
 EOF
-sudo systemctl reload caddy
 ```
 
 `request_body` turns away large requests before they reach the app, which itself accepts at most 32 KB on `/chat` and 1 MB elsewhere (HTTP 413). `web-prod` already sets `PROXY_FIX_X_FOR=1` (one proxy in front), so the rate limit sees the visitor's IP. CORS allows `https://forrt.org` (`ALLOWED_ORIGINS` in `config/settings.py`).
 
-### 6. Point the widget at it
+### 6. Cut over the widget API
 
-The [FORRT widget](https://github.com/forrtproject/forrtproject.github.io/blob/9d6a14e1b225d15495e23f24a0df59aecc9eed98/static/js/just-os-chat.js#L8) calls `https://bot.just-os.org/chat`. Check the API URL in [the served script](https://forrt.org/js/just-os-chat.js) again before cutover. Keep the previous DNS records for rollback and change only the confirmed API host. Check both IPv4 and IPv6. Leave the separate `www` site in place. Caddy fetches its certificate once the record resolves. Lower the record's TTL a day before so a rollback is quick.
+After staging and sign-off, create or update the A record for `bot.just-os.org` to the VPS IPv4 address and the AAAA record to its working IPv6 address. If IPv6 is unavailable, remove any stale AAAA record. Check both record types, then run `sudo systemctl reload caddy` on the VPS. Verify TLS over each published address family and restore the saved records if the checks fail.
 
 ### 7. Check
 
@@ -148,7 +149,7 @@ Then, on forrt.org: "Hello" gets the greeting, "What is a registered report?" ge
 
 ## Choosing and switching the LLM provider
 
-OpenRouter already moves a request to another provider of the same model when one fails. `LLM_PROVIDER_ROUTING` (set in `compose.contabo.yaml`, sent with every OpenRouter call) adds the rules, using OpenRouter's own `provider` options, so there is no switching code of ours:
+OpenRouter already moves a request to another provider of the same model when one fails. `LLM_PROVIDER_ROUTING` (set in `compose.contabo.yaml`, sent with OpenRouter chat completions) adds the rules, using OpenRouter's own `provider` options, so there is no switching code of ours:
 
 | Rule | Setting | Value | Hard or soft |
 |---|---|---|---|
