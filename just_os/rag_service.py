@@ -1,3 +1,4 @@
+import csv
 import json
 import logging
 from pathlib import Path
@@ -5,6 +6,7 @@ import threading
 import time
 from typing import Dict, Any, List, Optional, Tuple
 
+import numpy as np
 from llama_index.core import StorageContext, load_index_from_storage
 from llama_index.core.base.embeddings.base import BaseEmbedding
 from llama_index.core.bridge.pydantic import PrivateAttr
@@ -13,6 +15,8 @@ from llama_index.vector_stores.faiss import FaissVectorStore
 
 from config.settings import get_config
 from just_os import forrt_content
+from just_os.clusters import CLUSTERS
+from just_os.references import normalize_doi
 from just_os.reference_lookup import ReferenceLookup
 from just_os.chat_manager import ChatManager
 from just_os.manifest import check_index_dir, embedder_dimension, read_manifest
@@ -180,9 +184,20 @@ def check_release_inputs(config):
     fixes = json.loads(Path(config["INDEX_CORRECTIONS_FILE"]).read_text(encoding="utf-8"))
     if not isinstance(fixes, dict) or not isinstance(fixes.get("exclude"), dict):
         raise ValueError("Missing index exclusions")
-    for key in ("PUB_YEARS_FILE", "CLUSTERS_FILE"):
-        if not Path(config[key]).stat().st_size:
-            raise ValueError(f"Empty {key}")
+    with open(config["PUB_YEARS_FILE"], encoding="utf-8", newline="") as f:
+        years = csv.DictReader(f, strict=True)
+        if not {"doi", "year"}.issubset(years.fieldnames or ()):
+            raise ValueError("Missing doi or year column in PUB_YEARS_FILE")
+        count = 0
+        for row in years:
+            year = row.get("year") or ""
+            if None in row or not normalize_doi(row["doi"]) or len(year) != 4 or not year.isdecimal():
+                raise ValueError(f"Invalid PUB_YEARS_FILE row {years.line_num}")
+            count += 1
+        if not count:
+            raise ValueError("No records in PUB_YEARS_FILE")
+    if not Path(config["CLUSTERS_FILE"]).stat().st_size:
+        raise ValueError("Empty CLUSTERS_FILE")
 
 
 def check_release_index(config, key, count):
@@ -202,8 +217,13 @@ def check_release_service(config, service):
         raise ValueError("Missing FORRT page descriptions")
     check_release_index(config, "FORRT_PAGES_DIR", len(service.forrt_pages.records))
     boost = getattr(service.document_retriever, "cluster_boost", None)
-    if config.get("CLUSTER_BOOST") and (not boost or not boost.table or not boost.centroids.any()):
-        raise ValueError("Missing FORRT cluster data")
+    if config.get("CLUSTER_BOOST"):
+        if not boost or not boost.table:
+            raise ValueError("Missing FORRT cluster data")
+        centers = boost.centroids
+        if (centers.ndim != 2 or len(centers) != len(CLUSTERS) or not np.isfinite(centers).all()
+                or not centers.any(axis=1).all()):
+            raise ValueError("Incomplete FORRT cluster centroids")
     if service.client_manager.client is None:
         raise ValueError("Could not initialize the answer provider")
 

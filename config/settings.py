@@ -264,7 +264,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "PROD_MODE": False,
     # The public deployment refuses to start on partial data or missing provider credentials.
     "REQUIRE_RELEASE_INPUTS": False,
-    # Require usable citations for library answers and reject token-truncated completions.
+    # Require usable citations and retrieved links for library answers in /chat. The team arena
+    # compares unfiltered citations. Token-truncated completions are rejected on both paths.
     # Enable during evaluation too, before accepting a release.
     "CHECK_LIBRARY_ANSWERS": False,
     # Arena (page /arena): the user picks models, each answers the same question from the

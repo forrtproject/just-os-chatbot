@@ -98,6 +98,17 @@ def origin(url: Optional[str]) -> Optional[Tuple[str, str, int]]:
     return (scheme, host, port) if scheme in ("http", "https") and host and port else None
 
 
+def model_host(config: Dict[str, Any], model: str) -> str:
+    """Host configured for this model, mirroring OpenAIClientManager._client_for without loading the model."""
+    url = config.get("BASE_URL")
+    if model and model == config.get("OPENSCHOLAR_MODEL") and config.get("OPENSCHOLAR_BASE_URL"):
+        url = config["OPENSCHOLAR_BASE_URL"]
+    elif is_unigpt_model(model) and config.get("UNIGPT_API_KEY") and config.get("UNIGPT_BASE_URL"):
+        url = config["UNIGPT_BASE_URL"]
+    target = origin(url)
+    return target[1] if target else "?"
+
+
 def decision_api_key(config: Dict[str, Any], url: str) -> str:
     """The key sent to DECISION_URL (url). DECISION_API_KEY when it is set, even empty. Unset (None or missing): a key
     only for the origin it belongs to: LLM_API_KEY when BASE_URL has the same origin (scheme, host, port) as url, the

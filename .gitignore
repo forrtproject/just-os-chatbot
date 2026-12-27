@@ -13,6 +13,7 @@ docker-compose.override.yml
 # Data and indexes stay out of Git (plan B2.3). Small seed files are tracked.
 data_old/
 /release-data.json
+/staging-load.json
 data/**
 !data/*/
 !data/lists/*/

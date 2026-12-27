@@ -16,7 +16,7 @@ Order of work: all P0 → P1 → P2. Inside a priority, top to bottom. Decisions
 
 **Decided** on 25 November. Keep the existing test chats in Git for analysis. Dev records chat turns and feedback. Production keeps temporary chat memory for follow-ups and disables the team logs. The [separate FORRT widget](release-review.md#decisions-before-approval) has its own storage and feedback settings.
 
-- [x] `PROD_MODE=true` disables permanent chat, feedback and arena records on the server. Only the production answer model and privacy notice appear on the built-in page. Team pages and `/chat/feedback` return 404. An empty `CHAT_LOG_FILE=` in `.env` leaves the default path in place. See `test_prod_mode_saves_nothing_and_hides_team_pages`.
+- [x] `PROD_MODE=true` disables permanent chat, feedback and arena records on the server. The built-in page uses the production answer model, hides the model and router selectors and shows a privacy notice alongside the chat controls and suggestions. Team pages and `/chat/feedback` return 404. An empty `CHAT_LOG_FILE=` in `.env` leaves the default path in place. See `test_prod_mode_saves_nothing_and_hides_team_pages`.
 - [x] Dev and prod side by side from one image: `web` (dev, port 8000, saves chats to `data/chats/`) and `web-prod` (`compose.yaml`, profile `prod`, port 8001, `PROD_MODE=true`, database 1 on a dedicated, non-persistent `redis-prod`, `data/` read-only). On the server `compose.prod.yaml` names it `just-os-prod` on `proxy-network`. Start: `docker compose --profile prod up -d --build web-prod`. Since 28 Nov `web-prod` no longer reads the dev `.env` (only an optional `.env.prod`; the two keys still come from `.env` through Compose's `${...}`), serves the assets baked into its image instead of the host's `./public`, and sets the same production settings as the Kubernetes ConfigMap (`test/test_deploy_config.py`), including `OMP_NUM_THREADS=2`, `MAX_CONCURRENT_LLM_CALLS=2`, `PROXY_FIX_X_FOR=1` and `HF_HUB_OFFLINE=1`.
 - [x] Test-phase chats stay in Git (decided).
 - [x] `web-prod` started and checked by hand (25 Nov, image built from the Dockerfile's `app` target): `/up` ok; `/eval`, `/review`, `/topics`, `/arena`, `/recommend`, `/chat/feedback` 404; "not saved" notice, no model menu, no nav, no debug panel; `PROD_MODE`, uniGPT, Gemma 4, banded, Redis database 1; `data/` read-only. A question left the dev chat log unchanged and no feedback turn in Redis (only the 1-hour chat memory). Without a uniGPT key the user gets "I'm sorry, I encountered an error…", no stack trace; the placeholder key, not the OpenRouter key, went to uniGPT.
@@ -232,7 +232,15 @@ Checked on 25 November:
 
 - [ ] p95 with Gemma 4 31B on uniGPT (task 2), target ≤ 15 s.
 - [x] Behaviour when uniGPT or OpenRouter is down (25 Nov): the user gets a clear error message and **Try again**, no stack trace; Jev falls back to the LLM classifier. Errors no retry can fix (400, 401 wrong key, 403, 404 unknown model) are no longer retried 4 times (`NO_RETRY_STATUS`): the error shows at once; time-outs, 429 and 5xx are still retried.
-- [ ] Short load test (10 parallel users) on the server; mind uniGPT's parallel-request limit. Dev (26 Nov, one container, OpenRouter models, the larger index): 10 questions at once all answered, median 12.9 s, slowest 21.9 s, 3.8 GB memory; repeat on the server with uniGPT. For a test from one computer, set `MAX_ANSWERS_PER_IP=0` (default 3 answers at once per IP).
+- [ ] Run one ten-user batch on the approved, isolated staging deployment. Use the exact release image and data, keep provider concurrency limits in place and confirm the cost allowance first. From one client IP, temporarily set `MAX_ANSWERS_PER_IP=10` on **staging only** and restart the service. Confirm the change before measuring. Keep the public limit at 3.
+
+From the project root with the locked Python environment active, set `STAGING_URL` to the staging app's base URL without `/chat`. Run the following command once. It sends ten real questions after a successful readiness check and may incur fees.
+
+```bash
+python3 -m scripts.staging_load --staging-url "${STAGING_URL:?set the isolated staging URL}" > staging-load.json
+```
+
+Save the report privately with the release fingerprint, date, worker count and any staging overrides. Each request uses a fresh chat and measures time through the final response. Require zero errors and a nearest-rank p95 of at most 15 seconds. For ten requests that is the slowest time. The command exits nonzero on failure, including an incomplete or uncited answer. This small batch checks concurrent service. Use the full evaluation for a latency distribution. Restore the original staging limit and restart even if the test fails.
 
 ---
 

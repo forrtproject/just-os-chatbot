@@ -1191,20 +1191,26 @@ def test_checked_library_answers_require_a_citation_after_the_retry():
 
 def test_checked_library_answers_use_only_retrieved_links_and_valid_numbers():
     q = make_qualle(True, [node("Paper"), node("Other")], [],
-                    "See [0, 1], 【1】 [99]. [Source](https://x) and https://not-a-source.org/fake.")
+                    "See [0, 1], 【1】 [99]. [Source](https://x) and https://not-a-source.org/fake. https://forrt.org/ https://x?other=1")
     q.config = {**CONFIG, "CHECK_LIBRARY_ANSWERS": True}
     final = list(q.get_response("question", "chat"))[-1]
     assert len(q.response_generator.client_manager.calls) == 1
     assert final["outcome"] == "answered" and len(final["metadata"]["references"]) == 2
     assert "not-a-source" not in final["message"] and "[99]" not in final["message"]
+    assert "forrt.org" not in final["message"] and "other=1" not in final["message"]
     assert "https://x" in final["message"] and "not-a-source" not in q.chat_manager.messages[-1]["content"]
 
 
-def test_checked_completions_never_return_token_truncated_text():
+def test_checked_completions_never_return_token_truncated_text(monkeypatch):
+    monkeypatch.setattr(qualle.time, "sleep", lambda s: None)
     response = completion(content="Incomplete [0] and")
     response.choices[0].finish_reason = "length"
     manager = fake_manager(lambda **kw: response, CHECK_LIBRARY_ANSWERS=True)
     assert manager.create_chat_completion("m", []) is None
+    recovered = completion(content="Answer [0].")
+    attempts = iter([response, recovered])
+    manager = fake_manager(lambda **kw: next(attempts), CHECK_LIBRARY_ANSWERS=True)
+    assert manager.create_chat_completion("m", []) is recovered
     stream = FakeStream([chunk("unfinished"), chunk(None, "length")], finish=False)
     manager = fake_manager(lambda **kw: stream, CHECK_LIBRARY_ANSWERS=True)
     with pytest.raises(qualle.StreamInterrupted):

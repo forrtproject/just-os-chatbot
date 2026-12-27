@@ -26,7 +26,7 @@ from just_os.database import redis_timeouts
 from just_os import article_list, criteria
 from just_os import eval_report
 from just_os.scores import SCALE as SCORE_SCALE, row as scores_row
-from just_os.decisions import ROUTERS, is_unigpt_model, origin
+from just_os.decisions import ROUTERS, is_unigpt_model, model_host, origin
 from just_os.extensions import flask_static_digest
 from just_os import messages as msg
 from just_os.references import normalize_doi
@@ -408,10 +408,15 @@ class FlaskApp:
             if not HEX_COLOR.fullmatch(bg_color):
                 bg_color = DEFAULT_BG_COLOR
 
+            models = [self.config["CITATION_MODEL"], self.config["GENERAL_MODEL"]]
+            if self.config.get("FORRT_PAGES") and self.config.get("FORRT_ANSWER_MODEL"):
+                models.append(self.config["FORRT_ANSWER_MODEL"])
+            providers = {"gpt.uni-muenster.de": "uniGPT Münster", "openrouter.ai": "OpenRouter", "?": "the answer provider"}
+            hosts = (model_host(self.config, model) for model in models)
             return render_template(
                 "index.html",
                 bg_color=bg_color,
-                answer_host=(origin(self.config.get("BASE_URL")) or ("", ""))[1],
+                answer_providers=list(dict.fromkeys(providers.get(h, h) for h in hosts)),
                 decision_host=(origin(self.config.get("DECISION_URL")) or ("", ""))[1],
                 memory_seconds=self.config["MESSAGE_TTL"],
                 models=self.chat_models(),

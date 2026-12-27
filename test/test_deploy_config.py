@@ -38,6 +38,8 @@ def test_compose_web_prod_and_kubernetes_set_the_same_production_settings():
     drift = {k: (compose[k], config[k]) for k in CORE if normal(compose[k]) != normal(config[k])}
     assert drift == {}, f"compose.yaml web-prod and deploy/kubernetes/just-os.yaml differ: {drift}"
     assert normal(config["PROD_MODE"]) == "true" and normal(config["AUTO_DEFAULTS"]) == "false"
+    assert normal(config["REQUIRE_RELEASE_INPUTS"]) == normal(config["CHECK_LIBRARY_ANSWERS"]) == "true"
+    assert config["GLOBAL_CHAT_LIMIT"] == "2000/day"
     assert normal(config["FLASK_DEBUG"]) == normal(config["WEB_RELOAD"]) == "false"
 
 

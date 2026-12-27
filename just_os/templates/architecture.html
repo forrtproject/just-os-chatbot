@@ -105,7 +105,7 @@
             <li><span class="tag t-prod">prod only</span> <code>PROD_MODE</code>: the only allowed model is
                 <code>CITATION_MODEL</code>, <code>debug</code> is ignored, and no <code>turn_id</code> is sent.</li>
         </ul>
-        {{ cfg(["MIN_MESSAGE_LENGTH", "MAX_MESSAGE_LENGTH", "RATE_LIMIT", "PROXY_FIX_X_FOR", "ALLOWED_ORIGINS", "PROD_MODE", "DEBUG_PANEL"]) }}
+        {{ cfg(["MIN_MESSAGE_LENGTH", "MAX_MESSAGE_LENGTH", "RATE_LIMIT", "GLOBAL_CHAT_LIMIT", "PROXY_FIX_X_FOR", "ALLOWED_ORIGINS", "PROD_MODE", "DEBUG_PANEL"]) }}
         {% endcall %}
 
         {% call step("q-small-talk", "2. Small talk: greetings, thanks, \"who are you?\"", "both") %}
@@ -406,7 +406,7 @@
                 lines for the forrt.org widget.</li>
             <li>The answer (Markdown) is added to the chat memory, with the question as the user typed it.</li>
         </ol>
-        {{ cfg(["VERIFY_CITATIONS", "VERIFY_MIN_SCORE", "PUB_YEARS_FILE"]) }}
+        {{ cfg(["CHECK_LIBRARY_ANSWERS", "VERIFY_CITATIONS", "VERIFY_MIN_SCORE", "PUB_YEARS_FILE"]) }}
         {% endcall %}
 
         {% call step("q-redis", "14. Where Redis comes in", "both") %}
@@ -436,13 +436,13 @@
         {% endcall %}
 
         {% call step("q-prod", "16. The public deployment (PROD_MODE)", "prod") %}
-        <p>The forrt.org widget talks to the Kubernetes deployment (or the <code>web-prod</code> service of Docker Compose): two web
-            pods and one Redis. <code>PROD_MODE</code> is true there: nothing is saved (no chat log, feedback or arena files, no
-            <code>feedback:turn</code> keys), no Good/Bad buttons, no debug panel, only <code>CITATION_MODEL</code> on the chat page, and
-            all team pages (/eval, /review, /topics, /arena, /recommend, /articles, /architecture) answer 404. Answers and
-            rewrites run on uniGPT Münster (<code>BASE_URL</code>); the decision models stay on OpenRouter with their own key. The
-            index is mounted read-only.</p>
-        {{ cfg(["PROD_MODE", "BASE_URL", "CITATION_MODEL", "GENERAL_MODEL", "ROUTER", "SEARCH_MODE", "RERANK", "REDIS_HOST", "PROXY_FIX_X_FOR", "AUTO_DEFAULTS"]) }}
+        <p>Public mode hides team pages, model and router selectors, feedback buttons and the debug panel.
+            The server keeps temporary chat context in Redis and disables team logs. The FORRT widget manages
+            its own browser storage and feedback. Münster uses uniGPT for answers and rewrites. The Contabo
+            configuration uses OpenRouter. Both send decision requests to OpenRouter.</p>
+        <p>Strict startup requires all three indexes and supporting data. The shared request limit applies
+            to /chat. Citation filtering covers library answers in /chat and excludes team arena comparisons.</p>
+        {{ cfg(["PROD_MODE", "REQUIRE_RELEASE_INPUTS", "BASE_URL", "CITATION_MODEL", "GENERAL_MODEL", "ROUTER", "SEARCH_MODE", "RERANK", "REDIS_HOST", "PROXY_FIX_X_FOR", "AUTO_DEFAULTS"]) }}
         {% endcall %}
 
         {% call step("q-auto-defaults", "17. AUTO_DEFAULTS: the eval winners become the defaults", "dev") %}

@@ -261,6 +261,19 @@ def test_prod_mode_saves_nothing_and_hides_team_pages(app):
     assert client.get("/up").status_code == 200
 
 
+@pytest.mark.parametrize("model,provider", [("openscholar-8b", "scholar.example.org"),
+                                            ("gemma-4-31B-it", "uniGPT Münster")])
+def test_prod_notice_uses_per_model_routes(app, model, provider):
+    app.config.update(PROD_MODE=True, BASE_URL="https://openrouter.ai/api/v1", CITATION_MODEL=model,
+                      GENERAL_MODEL=model, FORRT_ANSWER_MODEL="", OPENSCHOLAR_MODEL="openscholar-8b",
+                      OPENSCHOLAR_BASE_URL="https://scholar.example.org/v1?secret=hidden",
+                      UNIGPT_BASE_URL="https://gpt.uni-muenster.de/v1", UNIGPT_API_KEY="test")
+    html = app.app.test_client().get("/").get_data(as_text=True)
+    notice = html.split('id="chat-notice">')[1].split("</div>")[0]
+    assert provider in notice and "no permanent chat log" in notice
+    assert "hidden" not in notice and "OpenRouter" not in notice.split(provider)[0]
+
+
 def test_oversized_requests_get_413(app):
     client = app.create_app().test_client()
     big = {"message": "x" * (40 * 1024), "chat_id": "c1"}
@@ -509,6 +522,8 @@ def test_architecture_page_shows_this_servers_settings_prompts_and_prod_values(a
     assert "gemma-4-31B-it" in html  # prod value from deploy/kubernetes/just-os.yaml
     assert 'id="q-topic"' in html and 'id="i-chunks"' in html and 'id="arch-filter"' in html
     assert app.config["LLM_API_KEY"] is None or app.config["LLM_API_KEY"] not in html
+    for control in ("GLOBAL_CHAT_LIMIT", "REQUIRE_RELEASE_INPUTS", "CHECK_LIBRARY_ANSWERS", "2000/day"):
+        assert control in html
     app.config["PROD_MODE"] = True
     assert client.get("/architecture").status_code == 404
 
@@ -788,6 +803,8 @@ def test_settings_page_shows_the_running_values_and_no_secret(app):
     assert "SECRET" not in html
     assert "not recorded" in html  # a missing index folder does not break the page
     assert "32 KB" in html and "1 MB" in html and "Server threads" in html and "MAX_ANSWERS_PER_IP" in html
+    for control in ("GLOBAL_CHAT_LIMIT", "REQUIRE_RELEASE_INPUTS", "CHECK_LIBRARY_ANSWERS", "2000/day"):
+        assert control in html
     app.config["PROD_MODE"] = True
     assert client.get("/settings").status_code == 404
 

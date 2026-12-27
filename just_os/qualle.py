@@ -1353,7 +1353,7 @@ class OpenAIClientManager:
                 # A partial answer must never become a final response or a follow-up target.
                 logger.warning("Discarding a truncated completion from %s", model)
                 response = None
-                break
+                continue
             if tools or (choice and (choice.message.content or "").strip()):
                 if traced:
                     trace.llm_call(model, started, getattr(response, "usage", None), attempts=attempts)
@@ -2540,7 +2540,9 @@ class Qualle:
             if mixed or checked:
                 sources = [{"url": reference_url(plain_metadata(n.metadata)) or "", "excerpt": n.text}
                            for n in ranked_nodes]
-                processed_message, turn["removed_links"] = checks.strip_unsupported_links(processed_message, sources)
+                processed_message, turn["removed_links"] = checks.strip_unsupported_links(
+                    processed_message, sources, strict=checked
+                )
                 processed_message = _normalize_and_filter_citations(processed_message, valid_ids)
                 # As on the website route, judges must see the checked text and its surviving citations.
                 turn["unchecked_draft"] = response_text

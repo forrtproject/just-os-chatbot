@@ -195,19 +195,48 @@ def test_release_inputs_fail_before_loading_models(monkeypatch, tmp_path):
         rag_service._build_rag_service(config, object())
 
 
+    corrections.write_text('{"exclude": {}}')
+    years, clusters = tmp_path / "years.csv", tmp_path / "clusters.csv"
+    config.update(PUB_YEARS_FILE=years, CLUSTERS_FILE=clusters)
+    clusters.write_text("")
+    for bad in ("", "doi,year\n", "doi,date\n10.1234/x,2020", "doi,year\ninvalid,2020",
+                "doi,year\n10.1234/x,2020\n10.1234/y,xyz"):
+        years.write_text(bad)
+        with pytest.raises(ValueError, match="PUB_YEARS_FILE"):
+            rag_service._build_rag_service(config, object())
+    years.write_text("doi,year\n10.1234/x,2020\n")
+    with pytest.raises(ValueError, match="CLUSTERS_FILE"):
+        rag_service._build_rag_service(config, object())
+    clusters.write_text("doi,clusters\n10.1234/x,Research Integrity\n")
+    rag_service.check_release_inputs(config)
+
+
 def test_release_requires_the_full_retrieval_service(tmp_path):
     import numpy as np
     import pytest
 
     from just_os.manifest import write_manifest
 
-    config = dict(FORRT_CONTENT_STORE=tmp_path, FORRT_PAGES_DIR=tmp_path, EMBEDDING_MODEL="test",
+    content, pages = tmp_path / "content", tmp_path / "pages"
+    content.mkdir()
+    pages.mkdir()
+    config = dict(FORRT_CONTENT_STORE=content, FORRT_PAGES_DIR=pages, EMBEDDING_MODEL="test",
                   ATLAS_MAX_PAGES=2, CLUSTER_BOOST=0.02)
-    write_manifest(tmp_path, "test", 4, vector_count=1)
+    write_manifest(content, "test", 4, vector_count=1)
+    write_manifest(pages, "test", 4, vector_count=2)
+    centers = np.ones((len(rag_service.CLUSTERS), 4))
     service = SimpleNamespace(forrt_content=SimpleNamespace(pages=[1], nodes=[1], atlas=[1]),
-                              forrt_pages=SimpleNamespace(records=[1]), client_manager=SimpleNamespace(client=object()),
-                              document_retriever=SimpleNamespace(cluster_boost=SimpleNamespace(table={1: 1}, centroids=np.ones(2))))
+                              forrt_pages=SimpleNamespace(records=[1, 2]), client_manager=SimpleNamespace(client=object()),
+                              document_retriever=SimpleNamespace(cluster_boost=SimpleNamespace(table={1: 1}, centroids=centers)))
     rag_service.check_release_service(config, service)
+    for invalid in (0, np.nan):
+        centers[-1] = invalid
+        with pytest.raises(ValueError, match="centroids"):
+            rag_service.check_release_service(config, service)
+    centers[-1] = 1
+    for key, directory in (("FORRT_CONTENT_STORE", pages), ("FORRT_PAGES_DIR", content)):
+        with pytest.raises(ValueError, match=key):
+            rag_service.check_release_service({**config, key: directory}, service)
     for obj, field in ((service, "forrt_content"), (service.forrt_content, "atlas"), (service, "forrt_pages"),
                        (service.document_retriever, "cluster_boost"), (service.client_manager, "client")):
         old = getattr(obj, field)
