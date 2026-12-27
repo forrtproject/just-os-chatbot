@@ -9,7 +9,7 @@ INDEX_FILES = ("manifest.json", "docstore.json", "index_store.json", "graph_stor
 REQUIRED = {
     "indexes/open_science_papers": INDEX_FILES,
     "indexes/forrt_content": (*INDEX_FILES, "pages.json", "atlas.json", "atlas.npy"),
-    "indexes/forrt_pages": ("index.json", "vectors.npy"),
+    "indexes/forrt_pages": ("manifest.json", "index.json", "vectors.npy"),
     "lists/resources": ("pub_years.csv", "forrt_sheet1_261028.csv", "forrt_article_list.csv"),
 }
 

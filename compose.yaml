@@ -116,6 +116,14 @@ services:
   web-prod:
     <<: *default-app
     profiles: ["prod"]
+    stop_grace_period: "35s"  # allow Gunicorn its 30 seconds to drain active requests
+    build:
+      context: "."
+      target: "app"
+      args:
+        - "UID=${UID:-1000}"
+        - "GID=${GID:-1000}"
+        - "FLASK_DEBUG=false"
     depends_on:
       redis-prod:
         condition: service_started

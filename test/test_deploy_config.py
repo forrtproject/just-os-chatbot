@@ -92,6 +92,8 @@ def test_compose_isolates_production_memory_and_checks_readiness():
     services = compose["services"]
     web = services["web-prod"]
     host = web["environment"]["REDIS_HOST"]
+    assert "FLASK_DEBUG=false" in web["build"]["args"]
+    assert int(web["stop_grace_period"].removesuffix("s")) > 30
     assert host != "redis" and set(web["depends_on"]) == {host}
     memory = services[host]
     assert memory["profiles"] == web["profiles"] == ["prod"]
@@ -153,3 +155,17 @@ def test_contabo_keeps_gemma_and_its_provider_rules():
     rules = json.loads(env["LLM_PROVIDER_ROUTING"])
     assert rules["zdr"] is True and rules["data_collection"] == "deny"
     assert rules["max_price"] == {"prompt": 0.2, "completion": 0.5}
+
+
+def test_serving_page_index_matches_its_manifest():
+    import json
+
+    import numpy as np
+
+    from just_os.manifest import read_manifest
+
+    directory = ROOT / "data/indexes/forrt_pages"
+    manifest = read_manifest(directory)
+    assert manifest["embedding_model"] == "BAAI/bge-m3"
+    assert manifest["vector_count"] == len(json.loads((directory / "index.json").read_text()))
+    assert np.load(directory / "vectors.npy").shape == (manifest["vector_count"], manifest["dimension"])

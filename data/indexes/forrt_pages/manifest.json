@@ -1,0 +1,8 @@
+{
+ "embedding_model": "BAAI/bge-m3",
+ "dimension": 1024,
+ "chunk_size": null,
+ "document_count": 177,
+ "vector_count": 177,
+ "created_at": "2026-12-27T17:09:15+00:00"
+}

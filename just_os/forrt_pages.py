@@ -16,7 +16,8 @@ project sites; not the curated resources, clusters or glossary terms (open-scien
 import json
 import logging
 import re
-from collections import Counter
+import sys
+from collections import Counter, OrderedDict
 from contextvars import ContextVar
 import threading
 import time
@@ -45,6 +46,10 @@ def _pop_stream_summary(_result=None, *a, **k) -> Dict[str, Any]:
     _stream_summary.set({})
     return val
 
+# Atlas lookups can reach thousands of distinct pages. Bound both stored text and per-entry overhead.
+MAX_CACHE_BYTES = 50 * 1024 * 1024
+MAX_CACHE_PAGES = 500
+MAX_REVALIDATIONS = 2
 MAX_REDIRECTS = 5  # per page fetch, each hop checked against FORRT_FETCH_DOMAINS
 MAX_PAGE_BYTES = 2 * 1024 * 1024  # a page body is read up to this size (the longest forrt.org pages are ~0.5 MB)
 
@@ -242,7 +247,8 @@ class ForrtPages:
         # redirects by hand (get): every hop must stay on FORRT_FETCH_DOMAINS
         self.http = httpx.Client(timeout=config.get("FORRT_FETCH_TIMEOUT", 6), follow_redirects=False,
                                  headers={"User-Agent": "JUST-OS chatbot (forrt.org page reader)"})
-        self.cache: Dict[str, Dict[str, Any]] = {}
+        self.cache = OrderedDict()
+        self._cache_bytes = 0
         self.lock = threading.Lock()
         self._revalidating: set = set()
         self._freshness = {r["url"]: r.get("freshness", "static") for r in self.records}
@@ -298,7 +304,7 @@ class ForrtPages:
             try:
                 reply = self._chat(self.config["GENERAL_MODEL"], system, f"{today}\n\nPages:\n{pages}")
             except Exception as exc:  # the caller falls back as for a failed decision call
-                logger.error(f"FORRT page selection with {self.config.get('GENERAL_MODEL')} failed: {exc}")
+                logger.error(f"FORRT page selection with {self.config.get('GENERAL_MODEL')} failed: {type(exc).__name__}")
                 return None
             if not reply:
                 return None
@@ -430,6 +436,20 @@ class ForrtPages:
             return float(min(self.config.get("FORRT_DYNAMIC_CACHE_TTL", 3600), static_ttl))
         return float(static_ttl)
 
+    def _cache_page(self, url, entry):
+        with self.lock:
+            previous = self.cache.pop(url, None)
+            if previous:
+                self._cache_bytes -= sys.getsizeof(previous["markdown"])
+            size = sys.getsizeof(entry["markdown"])
+            if size > MAX_CACHE_BYTES:
+                return
+            self.cache[url] = entry
+            self._cache_bytes += size
+            while len(self.cache) > MAX_CACHE_PAGES or self._cache_bytes > MAX_CACHE_BYTES:
+                _, evicted = self.cache.popitem(last=False)
+                self._cache_bytes -= sys.getsizeof(evicted["markdown"])
+
     def _fetch_live(self, url: str, hit: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         cond: Dict[str, str] = {}
         if hit:
@@ -446,8 +466,7 @@ class ForrtPages:
                 updated = {"ts": time.time(), "markdown": hit["markdown"],
                            "etag": meta.get("etag") or hit.get("etag"),
                            "last_modified": meta.get("last_modified") or hit.get("last_modified")}
-                with self.lock:
-                    self.cache[url] = updated
+                self._cache_page(url, updated)
                 return {"markdown": hit["markdown"], "status": "cache (304)"}
             target = refresh_target(text, final)
             if target and self.allowed(target):  # a "this page has moved" stub: read the real page
@@ -455,8 +474,7 @@ class ForrtPages:
             markdown = extract(text, final)["markdown"]
             entry = {"ts": time.time(), "markdown": markdown, "etag": meta.get("etag"),
                      "last_modified": meta.get("last_modified")}
-            with self.lock:
-                self.cache[url] = entry
+            self._cache_page(url, entry)
             return {"markdown": markdown, "status": "live"}
         except Exception as exc:
             if hit:  # forrt.org unreachable: an expired cached copy is better than nothing
@@ -467,7 +485,7 @@ class ForrtPages:
 
     def _revalidate_async(self, url: str, hit: Dict[str, Any]) -> None:
         with self.lock:
-            if url in self._revalidating:
+            if url in self._revalidating or len(self._revalidating) >= MAX_REVALIDATIONS:
                 return
             self._revalidating.add(url)
 
@@ -478,7 +496,12 @@ class ForrtPages:
                 with self.lock:
                     self._revalidating.discard(url)
 
-        threading.Thread(target=run, daemon=True, name="forrt-page-revalidate").start()
+        try:
+            threading.Thread(target=run, daemon=True, name="forrt-page-revalidate").start()
+        except RuntimeError:
+            with self.lock:
+                self._revalidating.discard(url)
+            logger.warning("Could not start a page refresh")
 
 
     def fetch(self, url: str) -> Dict[str, Any]:
@@ -488,6 +511,8 @@ class ForrtPages:
             return {"markdown": self.content.pages[url]["markdown"], "status": "stored"}
         with self.lock:
             hit = self.cache.get(url)
+            if hit:
+                self.cache.move_to_end(url)
         ttl = self._ttl_for(url)
         if hit and ttl > 0:
             if time.time() - hit["ts"] < ttl:
@@ -539,10 +564,16 @@ class ForrtPages:
             {"role": "user", "content": user},
         ]
 
-    def _chat(self, model: str, system: str, user: str, history: Optional[List[Dict[str, str]]] = None) -> str:
+    def _deadline(self, model):
+        budget = getattr(self.client_manager, "budget", None)
+        seconds = budget(model)[1] if budget else float(self.config.get("LLM_DEADLINE", 120))
+        return time.monotonic() + seconds
+
+    def _chat(self, model: str, system: str, user: str, history: Optional[List[Dict[str, str]]] = None,
+              deadline: Optional[float] = None, first_wait: Optional[float] = None) -> str:
         completion = self.client_manager.create_chat_completion(
             model=model, messages=self._messages(system, user, history),
-            temperature=0, max_tokens=self._max_answer_tokens())
+            temperature=0, max_tokens=self._max_answer_tokens(), deadline=deadline, first_wait=first_wait)
         return (completion.choices[0].message.content or "").strip() if completion else ""
 
     def _prepare_pages(self, question: str, language_text: Optional[str] = None,
@@ -589,7 +620,7 @@ class ForrtPages:
 
     def _finalize(self, text: str, pages: List[Dict[str, Any]], model: str, system: str, user: str,
                   language_code: Optional[str], language: str, today: date, page_trace: Dict[str, Any],
-                  start: float) -> Dict[str, Any]:
+                  start: float, deadline: float) -> Dict[str, Any]:
         problems = []
         got = checks.wrong_language(text, language_code)
         if got:
@@ -598,14 +629,15 @@ class ForrtPages:
         if stale:
             problems.append(f"it calls events before today ({today.isoformat()}) upcoming: " + " | ".join(stale[:3]))
         if problems:  # one rewrite, only when a check failed
-            text = self._chat(model, system, REWRITE_USER.format(original=user, draft=text, problems="; ".join(problems))) or text
+            text = self._chat(model, system, REWRITE_USER.format(original=user, draft=text, problems="; ".join(problems)),
+                              deadline=deadline) or text
         text, removed = checks.strip_unsupported_links(text, pages)
         text = checks.clean_citations(text, len(pages))
         # the pages go to the Sources box under the answer (Qualle), not into the text
         # excerpt: the text the model read (eval/run.py saves it for the judges; the app shows title and url)
         sources = [{"n": p["n"], "title": p["title"], "url": p["url"], "excerpt": p["excerpt"]} for p in pages]
         page_trace.update(rewrite=problems, removed_links=removed, seconds=round(time.perf_counter() - start, 1))
-        logger.info(f"Timing: FORRT pages {page_trace['seconds']}s, {len(pages)} pages, removed links {removed}")
+        logger.info(f"Timing: FORRT pages {page_trace['seconds']}s, {len(pages)} pages, removed {len(removed)} links")
         return {"text": text, "sources": sources, "found": True, "trace": page_trace}
 
     @trace.step("FORRT pages", lambda result, *a, **k: {k2: v for k2, v in (result.get("trace") or {}).items()
@@ -622,10 +654,11 @@ class ForrtPages:
         today = date.today()
         system, user = self._build_prompts(answer_question or question, pages, language, today)
         model = model or self.config.get("FORRT_ANSWER_MODEL") or self.config["CITATION_MODEL"]
-        text = self._chat(model, system, user, history=history)
+        deadline = self._deadline(model)
+        text = self._chat(model, system, user, history=history, deadline=deadline)
         if not text:
             return {"text": None, "sources": [], "found": False, "trace": page_trace}
-        return self._finalize(text, pages, model, system, user, language_code, language, today, page_trace, start)
+        return self._finalize(text, pages, model, system, user, language_code, language, today, page_trace, start, deadline)
 
     @trace.step("FORRT pages", _pop_stream_summary)
     def stream_answer(self, question: str, model: Optional[str] = None, language_text: Optional[str] = None,
@@ -647,6 +680,7 @@ class ForrtPages:
         system, user = self._build_prompts(answer_question or question, pages, language, today)
         model = model or self.config.get("FORRT_ANSWER_MODEL") or self.config["CITATION_MODEL"]
         raw = ""
+        deadline, first_wait = self._deadline(model), None
         stream_failed = False
         if hasattr(self.client_manager, "stream_chat_completion"):
             from just_os.qualle import LLMSlotTimeout  # here: qualle imports this module
@@ -654,20 +688,26 @@ class ForrtPages:
             try:
                 for piece in self.client_manager.stream_chat_completion(
                         model=model, messages=self._messages(system, user, history), temperature=0,
-                        max_tokens=self._max_answer_tokens()):
+                        max_tokens=self._max_answer_tokens(), deadline=deadline):
                     raw += piece
                     yield {"status": "partial", "delta": piece}
             except LLMSlotTimeout:
-                raise  # no free LLM slot: asking again would wait the same way
+                # No free slot. Return the usual generation error without a second wait.
+                yield {"status": "complete", "result": {"text": None, "sources": [], "found": False, "trace": page_trace}}
+                return
             except Exception as exc:  # StreamInterrupted: an error or a cut-off stream; asked again without streaming
                 logger.warning(f"FORRT pages answer stream failed ({exc.__class__.__name__}); "
                                "asking again without streaming")
                 stream_failed = True
-        text = ("" if stream_failed else raw.strip()) or self._chat(model, system, user, history=history)
+                first_wait = getattr(exc, "retry_after", None)
+                if raw:
+                    yield {"status": "in-progress", "message": "Generating response"}
+        text = ("" if stream_failed else raw.strip()) or self._chat(
+            model, system, user, history=history, deadline=deadline, first_wait=first_wait)
         if not text:
             yield {"status": "complete", "result": {"text": None, "sources": [], "found": False, "trace": page_trace}}
             return
-        result = self._finalize(text, pages, model, system, user, language_code, language, today, page_trace, start)
+        result = self._finalize(text, pages, model, system, user, language_code, language, today, page_trace, start, deadline)
         _stream_summary.set({k2: v for k2, v in (result.get("trace") or {}).items()
                              if k2 in ("fetched", "language", "rewrite", "removed_links")})
         yield {"status": "complete", "result": result}

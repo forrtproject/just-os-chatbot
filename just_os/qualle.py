@@ -2,7 +2,6 @@ import contextlib
 import contextvars
 import email.utils
 import hashlib
-import html
 import json
 import logging
 import math
@@ -490,10 +489,11 @@ class QueryProcessor:
                 return bool(validator(obj))
             return all(k in obj for k in required)
 
+        deadline = time.monotonic() + float(self.config.get("LLM_DEADLINE", 120))
         response = self.client_manager.create_chat_completion(
             model=self.general_model,
             messages=messages,
-            temperature=temperature,
+            temperature=temperature, deadline=deadline,
             tools=tools,
             tool_choice=tool_choice,
         )
@@ -518,7 +518,7 @@ class QueryProcessor:
                     "content": f"{prompt}\nReply with only a JSON object with {keys_desc}.",
                 }
             ],
-            temperature=temperature,
+            temperature=temperature, deadline=deadline,
         )
         try:
             content = response.choices[0].message.content
@@ -1042,7 +1042,7 @@ class ResponseGenerator:
         return response.choices[0].message.content
 
     def transform_answer(
-        self, prior_markdown: str, instruction: str, model: Optional[str] = None
+        self, prior_markdown: str, instruction: str, model: Optional[str] = None, deadline: Optional[float] = None
     ) -> Optional[str]:
         """Reword, shorten, reformat, or translate a prior sourced answer without new retrieval."""
         messages = [
@@ -1058,7 +1058,7 @@ class ResponseGenerator:
         response = self.client_manager.create_chat_completion(
             model=model or self.citation_model,
             messages=messages,
-            temperature=0.2,
+            temperature=0.2, deadline=deadline,
             max_tokens=self.config.get("MAX_ANSWER_TOKENS"),
         )
         if not response or not response.choices:
@@ -1456,7 +1456,8 @@ class ReferenceProcessor:
         return {
             "unverified": unverified,
             "title": meta.get(TITLE_KEY, "Unknown Title"),
-            "authors": meta.get(CREATOR_KEY, "Unknown Author"),
+            "authors": meta.get(CREATOR_KEY) or ("FORRT" if meta.get("material_type") in ("FORRT page", "FORRT document")
+                                                else "Unknown Author"),
             "year": publication_year(meta, self.pub_years),
             "url": reference_url(meta),
             "text": node.text if metadata_passage_allowed(meta) else "",
@@ -1501,48 +1502,47 @@ class ReferenceProcessor:
 
             logger.debug(f"Used refs: {used_refs_ordered}, mapping: {ref_mapping}")
 
-            # Second pass - replace references with new numbers. The text around a citation stays a
-            # text node and the link is built as a tag, so "A<B" or "&lt;img&gt;" stay plain text.
-            for text in text_nodes:
-                matches = list(re.finditer(reference_pattern, text))
-                if not matches or not any(int(m.group(1)) in ref_mapping for m in matches):
-                    continue
-                parts: List[Any] = []
-                pos = 0
-                for i, match in enumerate(matches):
-                    old_ref_num = int(match.group(1))
-                    if old_ref_num not in ref_mapping:
-                        continue
-                    start, end = match.span()
-                    parts.append(text[pos:start])
-                    pos = end
-                    nxt = matches[i + 1] if i + 1 < len(matches) else None
-                    # "[0][2]" with both chunks from one paper would show "[1][1]": keep one
-                    if nxt and nxt.start() == end and ref_mapping.get(int(nxt.group(1))) == ref_mapping[old_ref_num]:
-                        continue
-                    # Each citation keeps the passage of the chunk it cites
-                    data_string = json.dumps(
-                        self.reference_data(
-                            references_nodes[old_ref_num], old_ref_num in unverified
-                        ),
-                        ensure_ascii=True,
-                        separators=(",", ":"),
-                    )
-                    link = soup.new_tag("a", attrs={"href": "#", "class": "reference-link",
-                                                    "data-reference": data_string})
-                    link.string = f"[{ref_mapping[old_ref_num]}]"
-                    parts.append(link)
-                parts.append(text[pos:])
-                nodes = [NavigableString(p) if isinstance(p, str) else p for p in parts if p != ""]
-                if nodes:
-                    text.replace_with(*nodes)
-                else:
-                    text.extract()
-
+            self._link_citations(soup, text_nodes, ref_mapping,
+                                 lambda i: self.reference_data(references_nodes[i], i in unverified))
             return sanitize_html(str(soup), allow_references=True), used_refs_ordered
         except Exception as e:
             logger.error(f"Error processing references: {str(e)}")
             return render_markdown(markdown_text, extensions=MARKDOWN_EXTENSIONS), []
+
+    @staticmethod
+    def _link_citations(soup, text_nodes, ref_mapping, tooltip):
+        # Second pass - replace references with new numbers. The text around a citation stays a
+        # text node and the link is built as a tag, so "A<B" or "&lt;img&gt;" stay plain text.
+        for text in text_nodes:
+            matches = list(re.finditer(r"\[(\d+)\]", text))
+            if not matches or not any(int(m.group(1)) in ref_mapping for m in matches):
+                continue
+            parts: List[Any] = []
+            pos = 0
+            for i, match in enumerate(matches):
+                old_ref_num = int(match.group(1))
+                if old_ref_num not in ref_mapping:
+                    continue
+                start, end = match.span()
+                parts.append(text[pos:start])
+                pos = end
+                nxt = matches[i + 1] if i + 1 < len(matches) else None
+                # "[0][2]" with both chunks from one paper would show "[1][1]": keep one
+                if nxt and nxt.start() == end and ref_mapping.get(int(nxt.group(1))) == ref_mapping[old_ref_num]:
+                    continue
+                # Each citation keeps the passage of the chunk it cites
+                data_string = json.dumps(tooltip(old_ref_num), ensure_ascii=True, separators=(",", ":"))
+                link = soup.new_tag("a", attrs={"href": "#", "class": "reference-link",
+                                                "data-reference": data_string})
+                link.string = f"[{ref_mapping[old_ref_num]}]"
+                parts.append(link)
+            parts.append(text[pos:])
+            nodes = [NavigableString(p) if isinstance(p, str) else p for p in parts if p != ""]
+            if nodes:
+                text.replace_with(*nodes)
+            else:
+                text.extract()
+
 
     def reference_list(
         self,
@@ -1792,34 +1792,7 @@ class ReferenceProcessor:
                 ref_mapping[ref_idx] = doc_numbers[dk]
                 used_chunk_ids.add(str(ref_idx))
 
-        for text in text_nodes:
-            matches = list(re.finditer(reference_pattern, text))
-            if not matches:
-                continue
-            new_text = text
-            for i in reversed(range(len(matches))):
-                match = matches[i]
-                old_ref_num = int(match.group(1))
-                if old_ref_num not in ref_mapping:
-                    continue
-                start, end = match.span()
-                nxt = matches[i + 1] if i + 1 < len(matches) else None
-                if nxt and nxt.start() == end and ref_mapping.get(int(nxt.group(1))) == ref_mapping[old_ref_num]:
-                    new_text = new_text[:start] + new_text[end:]
-                    continue
-                data_string = json.dumps(
-                    chunks[str(old_ref_num)]["tooltip"],
-                    ensure_ascii=True,
-                    separators=(",", ":"),
-                )
-                reference_html = (
-                    f'<a href="#" class="reference-link" '
-                    f'data-reference="{html.escape(data_string, quote=True)}">'
-                    f"[{ref_mapping[old_ref_num]}]"
-                    f"</a>"
-                )
-                new_text = new_text[:start] + reference_html + new_text[end:]
-            text.replace_with(BeautifulSoup(new_text, "html.parser"))
+        self._link_citations(soup, text_nodes, ref_mapping, lambda i: chunks[str(i)]["tooltip"])
 
         refs = [
             {"number": num, **docs[dk]["ref"]}
@@ -1843,7 +1816,7 @@ class ReferenceProcessor:
         }
         if extra_links:
             next_snapshot["extra_links"] = extra_links
-        return str(soup), sources_text, refs, clean_md, next_snapshot
+        return sanitize_html(str(soup), allow_references=True), sources_text, refs, clean_md, next_snapshot
 
 
 class Qualle:
@@ -2319,7 +2292,7 @@ class Qualle:
                         query, model=model, language_text=user_query, history=history_for_answer,
                         answer_question=answer_query, **with_vector(vectors.get(query)),
                     ):
-                        if event["status"] == "partial":
+                        if event["status"] in ("partial", "in-progress"):
                             yield event
                         else:
                             result = event["result"]
@@ -2607,7 +2580,7 @@ class Qualle:
                 try:
                     links = self.forrt_pages.links(query, **with_vector(vectors.get(query)))
                 except Exception as e:
-                    logger.warning(f"FORRT page links skipped: {e.__class__.__name__}: {e}")
+                    logger.warning("FORRT page links skipped: %s", type(e).__name__)
                     links = []
                 if links:
                     turn["suggestions"] = links
@@ -2673,8 +2646,11 @@ class Qualle:
         def _retained(next_snap: Dict[str, Any]) -> bool:
             return bool(next_snap.get("pages") if kind == "forrt" else next_snap.get("chunks"))
 
+        budget = getattr(self.response_generator.client_manager, "budget", None)
+        seconds = budget(model or self.response_generator.citation_model)[1] if budget else float(self.config.get("LLM_DEADLINE", 120))
+        deadline = time.monotonic() + seconds
         edited = self._run_transform_step(
-            str(last_assistant["content"]), user_query, model, prior_outcome, kind, inherited
+            str(last_assistant["content"]), user_query, model, prior_outcome, kind, inherited, deadline
         )
         html_message = sources_text = clean_md = ""
         refs: List[Dict[str, Any]] = []
@@ -2691,7 +2667,7 @@ class Qualle:
                     "(Important: preserve the original [n] citation numbers from the previous answer on every retained claim.)"
                 )
                 edited_retry = self._run_transform_step(
-                    str(last_assistant["content"]), retry_instruction, model, prior_outcome, kind, inherited
+                    str(last_assistant["content"]), retry_instruction, model, prior_outcome, kind, inherited, deadline
                 )
                 if edited_retry:
                     processed = self.response_generator.post_process_response(edited_retry)
@@ -2714,7 +2690,7 @@ class Qualle:
 
     @trace.step(
         "transform",
-        lambda result, self, prior_markdown, instruction, model, prior_outcome, kind, inherited_refs: {
+        lambda result, self, prior_markdown, instruction, model, prior_outcome, kind, inherited_refs, deadline: {
             "prior_outcome": prior_outcome,
             "kind": kind,
             "inherited_refs": inherited_refs,
@@ -2729,8 +2705,9 @@ class Qualle:
         prior_outcome: str,
         kind: str,
         inherited_refs: int,
+        deadline: float,
     ) -> Optional[str]:
-        return self.response_generator.transform_answer(prior_markdown, instruction, model=model)
+        return self.response_generator.transform_answer(prior_markdown, instruction, model=model, deadline=deadline)
 
     def start_forrt_in_papers(self, query: str, intent: str, query_vector: VectorOrLazy = None):
         """FORRT_IN_PAPERS: look for forrt.org pages that add to a papers answer while the papers are
@@ -2774,7 +2751,7 @@ class Qualle:
             return page_nodes(job.result(timeout=self.config.get("FORRT_IN_PAPERS_TIMEOUT", 10)))
         except Exception as e:
             job.cancel()  # still queued behind other requests' jobs: never start it
-            logger.warning(f"FORRT pages next to the papers skipped: {e.__class__.__name__}: {e}")
+            logger.warning("FORRT pages next to the papers skipped: %s", type(e).__name__)
             return []
         finally:
             timings["forrt_wait_s"] = time.time() - start

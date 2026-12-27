@@ -76,6 +76,7 @@ def test_classify_falls_back_to_plain_json():
         completion(content='Sure: {"concerns_open_science": false}'),
     )
     assert processor(client).classify_query("q") is False
+    assert client.calls[0]["deadline"] == client.calls[1]["deadline"]
     assert "tools" not in client.calls[1]
 
 

@@ -723,3 +723,51 @@ def test_invalid_decision_responses_allow_the_fallback(monkeypatch, caplog):
     monkeypatch.setattr(decisions.httpx, "post", fail)
     assert client.route("model", "question")[2]["error"] == "ValueError"
     assert "PRIVATE_QUESTION" not in caplog.text
+
+
+def test_page_cache_bounds_both_text_and_entries_and_refresh_work(tmp_path, monkeypatch):
+    import sys
+    import time
+
+    pages, _ = make_pages(tmp_path, [], [])
+    monkeypatch.setattr(forrt_pages, "MAX_CACHE_PAGES", 2)
+    first, second = LIVE_PAGES
+    entry = {"markdown": "some text", "ts": time.time()}
+    pages._cache_page(first, entry)
+    pages._cache_page(second, entry)
+    assert pages.fetch(first)["status"] == "cache"
+    pages._cache_page("third", entry)
+    assert list(pages.cache) == [first, "third"]
+    size = sys.getsizeof(entry["markdown"])
+    monkeypatch.setattr(forrt_pages, "MAX_CACHE_BYTES", size)
+    pages._cache_page(first, entry)
+    assert list(pages.cache) == [first] and pages._cache_bytes == size
+    pages._cache_page("large", {"markdown": "a" * 500})
+    assert list(pages.cache) == [first]
+    pages._revalidating.update(["other", "another"])
+    pages._revalidate_async(first, entry)
+    assert first not in pages._revalidating
+
+
+def test_page_stream_recovery_clears_the_draft_and_shares_the_deadline(tmp_path):
+    pages, client = make_pages(tmp_path, ["Full answer [1]."], [0.95, 0.1])
+    attempts = []
+
+    def interrupted(**kwargs):
+        attempts.append(kwargs)
+        yield "Draft"
+        raise qualle.StreamInterrupted("busy", retry_after=2, sent=5)
+
+    client.stream_chat_completion = interrupted
+    events = list(pages.stream_answer("Which teams can I join?"))
+    assert [e["status"] for e in events] == ["partial", "in-progress", "complete"]
+    assert client.calls[0]["deadline"] == attempts[0]["deadline"]
+    assert client.calls[0]["first_wait"] == 2
+    assert events[-1]["result"]["text"] == "Full answer [1]."
+
+    def busy(**kwargs):
+        raise qualle.LLMSlotTimeout("busy")
+
+    client.stream_chat_completion = busy
+    assert list(pages.stream_answer("Which teams can I join?"))[-1]["result"]["text"] is None
+    assert len(client.calls) == 1
