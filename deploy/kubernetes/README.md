@@ -45,10 +45,12 @@ The web pods wait (startup probe on `/ready`) until step 4 has filled the two vo
 
 The model volume is mounted at `/home/python/.cache/huggingface` and needs `hub/models--BAAI--bge-m3/` (about 2.3 GB): copy it from the `hf-cache` Docker volume of a machine that ran the bot, or let one pod download it once with `HF_HUB_OFFLINE` removed from the ConfigMap and the volume writable.
 
-Both claims are `ReadWriteMany`, so a helper pod can write them while the web pods (on any node) mount them read-only:
+Prepare the [private release fingerprint](../../docs/runbook.md#freeze-and-verify-release-data) first. On failure, keep the helper pod for inspection and correct the failed transfer before retrying verification. Both claims are `ReadWriteMany`, so a helper pod can write them while the web pods (on any node) mount them read-only:
 
 ```bash
-kubectl -n just-os run copy --image=busybox --restart=Never --overrides='{"spec":{"containers":[{"name":"copy","image":"busybox","command":["sleep","3600"],"volumeMounts":[{"name":"data","mountPath":"/data"},{"name":"models","mountPath":"/models"}]}],"volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"just-os-data"}},{"name":"models","persistentVolumeClaim":{"claimName":"just-os-models"}}]}}'
+(
+set -eu
+kubectl -n just-os run copy --image=python:3.12-slim --restart=Never --overrides='{"spec":{"containers":[{"name":"copy","image":"python:3.12-slim","command":["sleep","3600"],"volumeMounts":[{"name":"data","mountPath":"/data"},{"name":"models","mountPath":"/models"}]}],"volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"just-os-data"}},{"name":"models","persistentVolumeClaim":{"claimName":"just-os-models"}}]}}'
 kubectl -n just-os wait --for=condition=Ready pod/copy --timeout=180s
 kubectl -n just-os exec copy -- mkdir -p /data/indexes /data/lists/resources /models/hub
 for name in open_science_papers forrt_content forrt_pages; do
@@ -58,8 +60,12 @@ kubectl -n just-os cp data/lists/resources/pub_years.csv copy:/data/lists/resour
 kubectl -n just-os cp data/lists/resources/forrt_sheet1_261028.csv copy:/data/lists/resources/forrt_sheet1_261028.csv
 kubectl -n just-os cp data/lists/resources/forrt_article_list.csv copy:/data/lists/resources/forrt_article_list.csv
 kubectl -n just-os cp "${HF_CACHE:?Set HF_CACHE to the local cache directory}/hub/models--BAAI--bge-m3" copy:/models/hub/
+kubectl -n just-os cp scripts/release_data.py copy:/tmp/release_data.py
+kubectl -n just-os cp release-data.json copy:/tmp/release-data.json
+kubectl -n just-os exec copy -- python /tmp/release_data.py --data /data --check /tmp/release-data.json
 kubectl -n just-os delete pod copy
 kubectl -n just-os rollout restart deployment/just-os-web
+)
 ```
 
 **Upgrading from an earlier version of `just-os.yaml` whose claims were `ReadOnlyMany`:** the access mode of a bound PersistentVolumeClaim cannot be changed, so `kubectl apply` refuses the new manifest. Delete and recreate both claims, then copy the data again: scale the web pods down (`kubectl -n just-os scale deployment/just-os-web --replicas=0`), `kubectl -n just-os delete pvc just-os-data just-os-models` (with a `Delete` reclaim policy this deletes the data; keep a copy of the model cache or copy it from `hf-cache` again), `kubectl apply`, run the copy steps above, and scale back to 2. Leaving the old claims in place also works: they are only read by the web pods.

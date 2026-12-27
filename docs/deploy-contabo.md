@@ -82,6 +82,7 @@ The image excludes `data/`. Git supplies `data/indexes/forrt_pages/` and the pub
 # local, from the repository root
 ssh <user>@<server> 'mkdir -p just-os-chatbot/data/lists/resources just-os-chatbot/data/indexes'
 scp -r data/indexes/open_science_papers data/indexes/forrt_content <user>@<server>:just-os-chatbot/data/indexes/
+scp release-data.json <user>@<server>:just-os-chatbot/
 scp data/lists/resources/forrt_article_list.csv <user>@<server>:just-os-chatbot/data/lists/resources/
 ```
 
@@ -108,7 +109,7 @@ Never run plain `docker compose up -d` here: `web` (the dev service, no `PROD_MO
 ```bash
 sudo apt -y install caddy
 sudo tee /etc/caddy/Caddyfile <<'EOF'
-www.just-os.org {
+bot.just-os.org {
     request_body {
         max_size 64KB
     }
@@ -122,14 +123,14 @@ sudo systemctl reload caddy
 
 ### 6. Point the widget at it
 
-The widget calls `https://www.just-os.org/chat` (README). Set the DNS **A record of `www.just-os.org`** to the server's IPv4 address, at whoever manages that domain. Caddy fetches its certificate once the record resolves. Lower the record's TTL a day before so a rollback is quick.
+The [FORRT widget](https://github.com/forrtproject/forrtproject.github.io/blob/9d6a14e1b225d15495e23f24a0df59aecc9eed98/static/js/just-os-chat.js#L8) calls `https://bot.just-os.org/chat`. Check the API URL in [the served script](https://forrt.org/js/just-os-chat.js) again before cutover. Keep the previous DNS records for rollback and change only the confirmed API host. Check both IPv4 and IPv6. Leave the separate `www` site in place. Caddy fetches its certificate once the record resolves. Lower the record's TTL a day before so a rollback is quick.
 
 ### 7. Check
 
 ```bash
-curl https://www.just-os.org/up                               # ok
-curl https://www.just-os.org/ready                            # {"status": "ready", "rag": "ok", "redis": "ok"} (~35 s after a start)
-curl -s -o /dev/null -w "%{http_code}\n" https://www.just-os.org/eval   # 404: team pages off
+curl https://bot.just-os.org/up                               # ok
+curl https://bot.just-os.org/ready                            # {"status": "ready", "rag": "ok", "redis": "ok"} (~35 s after a start)
+curl -s -o /dev/null -w "%{http_code}\n" https://bot.just-os.org/eval   # 404: team pages off
 docker stats --no-stream                                      # web-prod ~3.3 GB
 ```
 
@@ -140,10 +141,10 @@ Then, on forrt.org: "Hello" gets the greeting, "What is a registered report?" ge
 - **Deploy a new version:** `git pull --ff-only && docker compose build web-prod && docker compose up -d --wait --wait-timeout 300 web-prod`. The bot is down for ~35 s while it loads; at this traffic that is acceptable. Run the tests on the commit first ([runbook.md](runbook.md)).
 - **Logs:** `docker compose logs -f web-prod`. In `PROD_MODE` they show a question's length and hash, not its text.
 - **Restarts:** both services restart on their own after a crash or reboot (`unless-stopped`).
-- **Update the index:** stage the complete data tree in a new directory outside the checkout. Set `PROD_DATA_DIR` in the project `.env` to its absolute path after verifying it. Recreate with `docker compose up -d --wait --wait-timeout 300 web-prod`. To roll back, restore the previous path and matching image and recreate again.
+- **Update the index:** stage the complete data tree in a new directory outside the checkout. Transfer the new fingerprint to the server alongside the release. In the checkout, set the shell variable `staged` to the absolute path of the staged directory and run `python3 -m scripts.release_data --data "${staged:?}" --check release-data.json`. Only on success, set `PROD_DATA_DIR` in the project `.env` to that same path. Unset any shell override with `unset PROD_DATA_DIR`. Recreate with `docker compose up -d --wait --wait-timeout 300 web-prod`. To roll back, restore the previous path and matching image and recreate again.
 - **Rotate the key:** new key on openrouter.ai, put it in `.env`, `docker compose up -d web-prod`, ask one question, revoke the old key.
 - **Backups:** retain an access-controlled copy of the evaluated data and fingerprint off the server for each release.
-- **Monitoring:** alert the team if `https://www.just-os.org/ready` fails or its JSON status differs from `ready`. A Redis outage returns HTTP 200 with `degraded`. The `/up` endpoint only checks that the process answers.
+- **Monitoring:** alert the team if `https://bot.just-os.org/ready` fails or its JSON status differs from `ready`. A Redis outage returns HTTP 200 with `degraded`. The `/up` endpoint only checks that the process answers.
 
 ## Choosing and switching the LLM provider
 
@@ -166,10 +167,10 @@ Not covered: an outage of OpenRouter itself (there is no second service). Not me
 - [ ] Test the final release commit and its image. PR #83 has merged into `dev`.
 - [ ] Contabo account in the project's name (not a personal card), plan and term chosen at checkout.
 - [ ] Who manages the `just-os.org` DNS, and who changes the A record.
-- [ ] The privacy notice: questions now go to **OpenRouter** (answers and topic check), not uniGPT, and are processed on a Contabo server in Germany. The conversation is kept 1 hour in Redis for follow-ups; nothing else is saved.
+- [ ] The privacy notice: questions now go to **OpenRouter** (answers and topic check), not uniGPT, and are processed on a Contabo server in Germany. Server memory expires after an hour of inactivity. The [external widget](https://github.com/forrtproject/forrtproject.github.io/blob/9d6a14e1b225d15495e23f24a0df59aecc9eed98/static/js/just-os-chat.js) separately stores up to 50 conversations in browser local storage. Its Google Apps Script feedback includes questions and answers on ratings, and it sends usage signals including copies, follow-ups and fast exits. Confirm these are disabled or explicitly approved and disclosed before launch. Backend PROD_MODE cannot control them.
 - [ ] A monthly spending limit on the OpenRouter key.
 - [ ] Who looks after the server until the move (updates, the uptime emails).
-- [ ] The forrt.org widget currently refuses "Hello", which today's code greets: after the switch, check it really calls the new server.
+- [ ] Test the widget against staging and after cutover. Check a greeting, a sourced answer, a follow-up, a reset and retry after 413, 429 and 503.
 
 ## Moving to Münster later
 

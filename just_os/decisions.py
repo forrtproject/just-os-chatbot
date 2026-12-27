@@ -139,6 +139,13 @@ class DecisionClient:
             out = resp.json()
             if not isinstance(out, dict) or not isinstance(out.get("answers", out), dict):
                 raise ValueError("invalid decision response")
+            answers = out.get("answers", out)
+            for key, question in questions.items():
+                answer = answers[key]  # partial replies take the same fallback as a failed request
+                if question.get("type") == "noul":
+                    score = answer.get("noul") if isinstance(answer, dict) else answer
+                    if type(score) not in (int, float) or not 0 <= score <= 1:
+                        raise ValueError("invalid decision probability")
         except Exception as exc:
             detail = type(exc).__name__ if self.prod_mode else f"{type(exc).__name__}: {str(exc)[:200]}"
             info.update(ms=round((time.perf_counter() - start) * 1000), error=detail)
@@ -147,8 +154,8 @@ class DecisionClient:
             return None, info
         usage = out["usage"] if isinstance(out.get("usage"), dict) else {}
         info.update(ms=round((time.perf_counter() - start) * 1000), cost=usage.get("cost"))
-        trace.decision_call(model, start, info, questions, out.get("answers", out))
-        return out.get("answers", out), info
+        trace.decision_call(model, start, info, questions, answers)
+        return answers, info
 
     def route(self, model: str, question: str) -> Tuple[Optional[str], float, Dict[str, Any]]:
         """(route, probability of that route, info). Route is None when the call fails."""

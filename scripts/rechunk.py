@@ -59,7 +59,10 @@ def parse_args(argv=None):
         overlap = "" if args.overlap is None else f"_o{args.overlap}"
         provider = "_openrouter" if args.openrouter else ""
         name = f"vs_chunk{args.chunk_size}{overlap}{provider}_{datetime.now():%y%m%d}"
-        args.out = str(Path(args.index).parent / name)
+        target = Path(args.index).parent / name
+        if target.exists():
+            parser.error(f"{target} already exists. Choose a fresh directory with --out.")
+        args.out = str(target)
     return args
 
 

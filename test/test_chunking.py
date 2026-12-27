@@ -11,9 +11,15 @@ import compare_chunking  # noqa: E402
 from scripts.rechunk import document_texts, parse_args  # noqa: E402
 
 
-def test_rechunk_defaults_to_a_sibling_of_the_input_index():
-    args = parse_args(["indexes/papers", "512", "--overlap", "0", "--openrouter"])
-    assert Path(args.out).parent == Path("indexes")
+def test_rechunk_defaults_to_a_sibling_of_the_input_index(tmp_path):
+    import pytest
+
+    argv = [str(tmp_path / "papers"), "512", "--overlap", "0", "--openrouter"]
+    args = parse_args(argv)
+    assert Path(args.out).parent == tmp_path
+    Path(args.out).mkdir()
+    with pytest.raises(SystemExit, match="2"):
+        parse_args([*argv, "--limit", "2"])
     assert Path(args.out).name.startswith("vs_chunk512_o0_openrouter_")
     assert parse_args(["papers", "512", "--out", "other"]).out == "other"
 

@@ -771,3 +771,15 @@ def test_page_stream_recovery_clears_the_draft_and_shares_the_deadline(tmp_path)
     client.stream_chat_completion = busy
     assert list(pages.stream_answer("Which teams can I join?"))[-1]["result"]["text"] is None
     assert len(client.calls) == 1
+
+
+def test_page_decisions_require_a_valid_probability_for_every_page(monkeypatch):
+    client = decisions.DecisionClient({})
+    questions = {"page_1": {"type": "noul"}, "page_2": {"type": "noul"}}
+    for answers in ({}, {"page_1": 1}, *({"page_1": 0.5, "page_2": {"noul": p}}
+                                        for p in (-1, 2, True, None, float("nan"), float("inf")))):
+        monkeypatch.setattr(decisions.httpx, "post", lambda *a, **k: SimpleNamespace(
+            raise_for_status=lambda: None, json=lambda: {"answers": answers}))
+        assert client.decide("model", "question", questions)[0] is None
+    answers = {"page_1": 0, "page_2": {"noul": 1}}
+    assert client.decide("model", "question", questions)[0] == answers

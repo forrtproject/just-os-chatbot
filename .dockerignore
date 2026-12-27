@@ -17,3 +17,6 @@ docker-compose.override.yml
 .venv
 **/__pycache__
 share/
+
+release-data.json
+docs/audit/

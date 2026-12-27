@@ -165,7 +165,7 @@ The endpoint uses `text/event-stream` and sends one JSON object per line. Split 
 let chatId = crypto.randomUUID();
 
 async function sendMessage(userMessage) {
-  const response = await fetch('https://www.just-os.org/chat', {
+  const response = await fetch('https://bot.just-os.org/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
