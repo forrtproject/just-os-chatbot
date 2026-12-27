@@ -63,13 +63,15 @@ Docker: follow the official guide for Ubuntu (docs.docker.com/engine/install/ubu
 
 ### 2. Code and keys
 
+Create a dedicated OpenRouter key for this server. Set the approved spending limit and reset period when creating it. For the $1/day example, use a $1 limit with a daily reset (`limit_reset=daily`). Verify both values when rotating the key too.
+
 ```bash
 git clone https://github.com/forrtproject/just-os-chatbot.git && cd just-os-chatbot
 git checkout main     # the commit you deploy; run the tests on it first (runbook.md)
 cat > .env <<'EOF'
 COMPOSE_FILE=compose.yaml:compose.contabo.yaml
 COMPOSE_PATH_SEPARATOR=:
-OPENROUTER_API_KEY=<a key made for this server only, with a monthly limit set on openrouter.ai>
+OPENROUTER_API_KEY=<dedicated key for this server>
 EOF
 chmod 600 .env
 ```
@@ -174,8 +176,9 @@ On staging, use synthetic questions to exercise a rewrite, topic check, page sel
 - [ ] Test the final release commit and its image. PR #83 has merged into `dev`.
 - [ ] Contabo account in the project's name (not a personal card), plan and term chosen at checkout.
 - [ ] Who manages the `just-os.org` DNS, and who changes the A record.
-- [ ] The privacy notice: questions now go to **OpenRouter** (answers and topic check), not uniGPT, and are processed on a Contabo server in Germany. Server memory expires after an hour of inactivity. The [external widget](https://github.com/forrtproject/forrtproject.github.io/blob/9d6a14e1b225d15495e23f24a0df59aecc9eed98/static/js/just-os-chat.js) separately stores up to 50 conversations in browser local storage. Its Google Apps Script feedback includes questions and answers on ratings, and it sends usage signals including copies, follow-ups and fast exits. Confirm these are disabled or explicitly approved and disclosed before launch. Backend PROD_MODE cannot control them.
-- [ ] A spending limit on the dedicated OpenRouter key and alerts for usage and exhaustion.
+- [ ] Check the privacy notice on both chat interfaces. It must explain that the server runs on Contabo in Germany and that OpenRouter and its providers can process questions for topic checks (Jev), FORRT page selection (Clef), follow-up rewrites and answers (Gemma). Disclose the relevant conversation context and source extracts sent with these requests. Temporary server memory expires within an hour of the last saved exchange.
+- [ ] The [external widget](https://github.com/forrtproject/forrtproject.github.io/blob/9d6a14e1b225d15495e23f24a0df59aecc9eed98/static/js/just-os-chat.js) separately stores up to 50 conversations in browser local storage. Its Google Apps Script feedback includes questions and answers on ratings, and it sends usage signals including copies, follow-ups and fast exits. Confirm these are disabled or explicitly approved and disclosed before launch. Backend PROD_MODE cannot control them.
+- [ ] Verify the dedicated OpenRouter key’s spending limit and reset period against the agreed budget. Enable alerts for usage and exhaustion.
 - [ ] Who looks after the server until the move (updates, the uptime emails).
 - [ ] Test the widget against staging and after cutover. Check a greeting, a sourced answer, a follow-up, a reset and retry after 413, 429 and 503.
 

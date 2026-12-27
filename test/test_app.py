@@ -848,11 +848,27 @@ def test_settings_page_shows_provider_rules_and_where_question_text_goes():
 
     shown = settings_page.privacy(
         {"LLM_PROVIDER_ROUTING": "", "EMBEDDING_MODEL": "BAAI/bge-m3", "BASE_URL": "https://openrouter.ai/api/v1",
-         "DECISION_URL": "https://openrouter.ai/api/alpha/decisions"}, '{"zdr": true, "ignore": ["x"]}')
+         "DECISION_URL": "https://openrouter.ai/api/v1/decisions"}, '{"zdr": true, "ignore": ["x"]}')
     assert shown["steps"][0][1] == "stays on this server" and shown["steps"][2][2] == "none set on this server"
     assert ("Request zero data retention (check account exceptions)", "not set", "True") in shown["rules"]
     assert "denies data collection" in shown["steps"][-1][2]
     assert settings_page.provider_rules("not json") == {}
+
+
+def test_privacy_table_shows_the_configured_forrt_answer_destination():
+    from just_os import settings_page
+
+    config = {"FORRT_PAGES": True, "CITATION_MODEL": "gemma-4-31B-it", "FORRT_ANSWER_MODEL": "google/gemma-4-31b-it",
+              "UNIGPT_API_KEY": "test", "UNIGPT_BASE_URL": "https://gpt.uni-muenster.de/v1",
+              "BASE_URL": "https://openrouter.ai/api/v1", "LLM_PROVIDER_ROUTING": '{"zdr": true}'}
+    library = ("Writing a library answer", "gpt.uni-muenster.de", "not OpenRouter")
+    label = "Writing an answer from FORRT pages"
+    steps = settings_page.privacy(config, "")["steps"]
+    assert library in steps and (label, "openrouter.ai", "yes") in steps
+    config["FORRT_ANSWER_MODEL"] = ""
+    assert (label, *library[1:]) in settings_page.privacy(config, "")["steps"]
+    config["FORRT_PAGES"] = False
+    assert all(name != label for name, _, _ in settings_page.privacy(config, "")["steps"])
 
 
 @pytest.mark.parametrize("outage", [False, True])

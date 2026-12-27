@@ -6,7 +6,7 @@ of yes. It cannot invent an option, takes about 0.3-2 s and costs under 0.001 US
 JUST-OS uses it twice (see docs/architecture.md):
   - classify a question: open_science / forrt / both / neither   (DECISION_ROUTER_MODEL)
   - pick the FORRT pages worth reading                           (FORRT_SELECT_MODEL)
-The endpoint is in alpha: every caller falls back when a call fails.
+Requests use OpenRouter's `/api/v1/decisions` by default. Callers fall back if a request fails.
 """
 
 import logging

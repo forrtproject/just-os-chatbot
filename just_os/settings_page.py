@@ -241,10 +241,14 @@ def privacy(config: Dict[str, Any], contabo: str) -> Dict[str, Any]:
         (f"Search: the question is turned into a vector ({model})",
          "openrouter.ai" if is_voyage(model) else "stays on this server", "-"),
         ("Rewrite of a follow-up question", rewrite_host, rules_sent(rewrite_host)),
-        ("Writing the answer", answer_host, rules_sent(answer_host)),
-        ("Topic check and FORRT page choice (decision models)", decision_host,
-         "Production sends ZDR and denies data collection. Development sends no rules." if decision_host == "openrouter.ai" else "not OpenRouter"),
+        ("Writing a library answer", answer_host, rules_sent(answer_host)),
     ]
+    if config.get("FORRT_PAGES"):
+        forrt_host = model_host(config, config.get("FORRT_ANSWER_MODEL") or config.get("CITATION_MODEL"))
+        steps.append(("Writing an answer from FORRT pages", forrt_host, rules_sent(forrt_host)))
+    steps.append(("Topic check and FORRT page choice (decision models)", decision_host,
+                  "Production sends ZDR and denies data collection. Development sends no rules."
+                  if decision_host == "openrouter.ai" else "not OpenRouter"))
     there = provider_rules(contabo)
     keys = list(dict.fromkeys([*RULES, *here, *there]))
     return {"steps": steps,
