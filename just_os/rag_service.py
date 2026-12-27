@@ -188,13 +188,16 @@ def check_release_inputs(config):
         years = csv.DictReader(f, strict=True)
         if not {"doi", "year"}.issubset(years.fieldnames or ()):
             raise ValueError("Missing doi or year column in PUB_YEARS_FILE")
-        count = 0
+        seen = set()
         for row in years:
             year = row.get("year") or ""
-            if None in row or not normalize_doi(row["doi"]) or len(year) != 4 or not year.isdecimal():
+            doi = normalize_doi(row["doi"])
+            if None in row or not doi or len(year) != 4 or not year.isdecimal():
                 raise ValueError(f"Invalid PUB_YEARS_FILE row {years.line_num}")
-            count += 1
-        if not count:
+            if doi in seen:
+                raise ValueError(f"Duplicate DOI in PUB_YEARS_FILE row {years.line_num}")
+            seen.add(doi)
+        if not seen:
             raise ValueError("No records in PUB_YEARS_FILE")
     if not Path(config["CLUSTERS_FILE"]).stat().st_size:
         raise ValueError("Empty CLUSTERS_FILE")

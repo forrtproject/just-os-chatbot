@@ -24,6 +24,27 @@ QUESTIONS = (
 )
 
 
+def usable_reference(ref):
+    """The widget can also identify a work by authors, year and title when it has no link."""
+    if not isinstance(ref, dict):
+        return False
+    title = ref.get("title")
+    if not isinstance(title, str) or title.strip().casefold() in ("", "unknown title"):
+        return False
+    url = ref.get("url")
+    if url is None:
+        authors, year = ref.get("authors"), ref.get("year")
+        return (isinstance(authors, str) and authors.strip().casefold() not in ("", "unknown author")
+                and isinstance(year, str) and len(year) == 4 and year.isdecimal())
+    if not isinstance(url, str) or any(c.isspace() for c in url):
+        return False
+    try:
+        link = httpx.URL(url)
+    except httpx.InvalidURL:
+        return False
+    return link.scheme in ("http", "https") and bool(link.host)
+
+
 def failure(response):
     """The widget receives newline-delimited events. HTTP 200 alone can still be a failed chat."""
     if response.status_code != 200:
@@ -35,13 +56,18 @@ def failure(response):
         final = json.loads(lines[-1])
     except ValueError:
         return "invalid response"
-    if not isinstance(final, dict) or final.get("status") != "complete" or not final.get("message"):
+    if not isinstance(final, dict) or final.get("status") != "complete":
+        return "incomplete response"
+    if not isinstance(final.get("message"), str) or not final["message"].strip():
         return "incomplete response"
     if final.get("outcome") not in ("answered", "both"):
         return "unexpected outcome"
     metadata = final.get("metadata")
-    if not isinstance(metadata, dict) or not metadata.get("references"):
+    refs = metadata.get("references") if isinstance(metadata, dict) else None
+    if not isinstance(refs, list) or not refs:
         return "missing sources"
+    if not all(usable_reference(ref) for ref in refs):
+        return "invalid sources"
     return None
 
 
@@ -67,13 +93,23 @@ def run_batch(client):
             "passed": errors == 0 and p95 <= 15, "results": results}
 
 
+def is_ready(client):
+    try:
+        response = client.get("ready")
+        if response.status_code != 200:
+            return False
+        body = response.json()
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        return False
+    return isinstance(body, dict) and body.get("status") == "ready"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--staging-url", required=True, help="Base URL of the staging app, without /chat")
     args = parser.parse_args()
     with httpx.Client(base_url=args.staging_url, timeout=120, trust_env=False) as client:
-        ready = client.get("ready")
-        if ready.status_code != 200 or ready.json().get("status") != "ready":
+        if not is_ready(client):
             parser.error("Staging is not ready. No chat requests sent.")
         report = run_batch(client)
     print(json.dumps(report, indent=2))

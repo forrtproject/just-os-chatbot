@@ -204,6 +204,10 @@ def test_release_inputs_fail_before_loading_models(monkeypatch, tmp_path):
         years.write_text(bad)
         with pytest.raises(ValueError, match="PUB_YEARS_FILE"):
             rag_service._build_rag_service(config, object())
+    for year in (2020, 2021):
+        years.write_text(f"doi,year\n10.1234/x,2020\nhttps://doi.org/10.1234/X,{year}\n")
+        with pytest.raises(ValueError, match="Duplicate DOI in PUB_YEARS_FILE row 3"):
+            rag_service._build_rag_service(config, object())
     years.write_text("doi,year\n10.1234/x,2020\n")
     with pytest.raises(ValueError, match="CLUSTERS_FILE"):
         rag_service._build_rag_service(config, object())
