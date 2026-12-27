@@ -254,7 +254,8 @@ def test_prod_mode_saves_nothing_and_hides_team_pages(app):
     assert client.post("/chat/feedback", json={"turn_id": "x", "rating": "good"}).status_code == 404
     assert client.post("/chat", json={"message": "What is open data?", "chat_id": "c", "model": "m1"}).status_code == 400
     html = client.get("/").get_data(as_text=True)
-    assert 'id="model-select"' not in html and "top-nav" not in html and "are not saved" in html
+    assert 'id="model-select"' not in html and "top-nav" not in html and "one hour after your last message" in html
+    assert "OpenRouter" in html and "Do not enter personal data" in html
     assert "JUSTOS_DEBUG_PANEL = false" in html
     assert html.count('class="suggestion"') == 11  # one example question per FORRT cluster, in prod too
     assert client.get("/up").status_code == 200
@@ -833,3 +834,26 @@ def test_settings_page_shows_provider_rules_and_where_question_text_goes():
     assert shown["steps"][0][1] == "stays on this server" and shown["steps"][2][2] == "none set on this server"
     assert ("Only providers that keep no data", "not set", "True") in shown["rules"]
     assert settings_page.provider_rules("not json") == {}
+
+
+@pytest.mark.parametrize("outage", [False, True])
+def test_production_chat_limit_is_shared_across_clients_even_during_a_redis_outage(monkeypatch, tmp_path, outage):
+    monkeypatch.setitem(settings.DEFAULT_CONFIG, "PROD_MODE", True)
+    flask_app = memory_limited_app(monkeypatch, tmp_path)
+    flask_app.config.update(GLOBAL_CHAT_LIMIT="2/day", RATE_LIMIT="1/minute")
+    if outage:
+        def unavailable(*a, **k):
+            raise ConnectionError("Redis unreachable")
+
+        storage = flask_app.rate_limit_manager.limiter.storage
+        monkeypatch.setattr(storage, "incr", unavailable)
+        monkeypatch.setattr(storage, "check", lambda: False)
+    client = flask_app.app.test_client()
+
+    def ask(ip):
+        return client.post("/chat", json={"message": "Hello", "chat_id": "c"}, buffered=True,
+                           environ_overrides={"REMOTE_ADDR": ip}).status_code
+
+    assert ask("192.0.2.1") == ask("192.0.2.2") == 200
+    assert ask("192.0.2.3") == 429
+    assert client.get("/up").status_code == 200

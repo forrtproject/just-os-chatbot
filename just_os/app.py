@@ -237,9 +237,9 @@ class RateLimitManager:
             app=self.app,
             storage_uri=f"redis://{config['REDIS_HOST']}:{config['REDIS_PORT']}/{config['REDIS_DB']}",
             strategy="fixed-window",
-            storage_options=redis_timeouts(),  # a hung Redis fails fast, so swallow_errors can let the request through
-            # Redis briefly unreachable: let requests through without counting them, instead of
-            # answering every rate-limited request (all of /chat) with HTTP 500
+            storage_options=redis_timeouts(),  # switch to the fallback promptly if Redis stops answering
+            # A public worker keeps its own counters while Redis is unavailable.
+            in_memory_fallback_enabled=bool(config.get("PROD_MODE")),
             swallow_errors=True,
         )
 
@@ -411,6 +411,9 @@ class FlaskApp:
             return render_template(
                 "index.html",
                 bg_color=bg_color,
+                answer_host=(origin(self.config.get("BASE_URL")) or ("", ""))[1],
+                decision_host=(origin(self.config.get("DECISION_URL")) or ("", ""))[1],
+                memory_seconds=self.config["MESSAGE_TTL"],
                 models=self.chat_models(),
                 default_model=self.config["CITATION_MODEL"],
                 routers=ROUTERS,
@@ -419,6 +422,9 @@ class FlaskApp:
             )
 
         @self.app.route("/chat", methods=["POST"])
+        @self.rate_limit_manager.limiter.limit(
+            lambda: self.config.get("GLOBAL_CHAT_LIMIT") or "", key_func=lambda: "all-clients"
+        )
         @self.rate_limit_manager.limiter.limit(
             self.rate_limit_manager.get_chat_rate_limit
         )
@@ -684,8 +690,8 @@ class FlaskApp:
         @self.app.route("/ready")
         def ready():
             """Readiness (Kubernetes startupProbe and readinessProbe): 200 once the models and index are loaded, 503
-            before. Redis is reported but does not decide: without it /chat still answers (no chat memory, no rate
-            limit), so a Redis outage must not take every pod out of the Service. Only reads state: never starts a
+            before. Redis is reported but does not decide: without it /chat still answers (no chat memory, local
+            production counters), so a Redis outage must not take every pod out of the Service. Only reads state: never starts a
             load or waits for one; the Redis ping fails after REDIS_TIMEOUT (2 s, no retries), within the probe's 5 s."""
             rag = self._rag_state()
             try:

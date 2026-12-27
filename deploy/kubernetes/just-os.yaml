@@ -23,6 +23,9 @@ metadata:
   labels: {app: just-os}
 data:
   PROD_MODE: "true"            # nothing saved, no team pages, only CITATION_MODEL (just_os/app.py)
+  REQUIRE_RELEASE_INPUTS: "true"
+  CHECK_LIBRARY_ANSWERS: "true"
+  GLOBAL_CHAT_LIMIT: "2000/day"
   BASE_URL: "https://gpt.uni-muenster.de/v1"
   CITATION_MODEL: "gemma-4-31B-it"
   GENERAL_MODEL: "gemma-4-31B-it"

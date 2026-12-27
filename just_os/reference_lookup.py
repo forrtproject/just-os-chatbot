@@ -229,7 +229,9 @@ class ReferenceLookup:
         chunks: Dict[str, List] = {}
         for node_id, node in (index.docstore.docs if docs is None else docs).items():
             meta = plain_metadata(node.metadata)
-            if meta.get("material_type") == GLOSSARY_TYPE or node_id not in row_of:
+            # Stored website pages and local FORRT notes stay searchable, but a title
+            # match on one must never override the topic check as a named paper.
+            if meta.get("material_type") in (GLOSSARY_TYPE, "FORRT page", "FORRT document") or node_id not in row_of:
                 continue
             if (normalize_doi(meta.get("doi")) or normalize_doi(meta.get("link_to_resource")) or "") in excluded:
                 continue  # text of another work (config/index_corrections.json)

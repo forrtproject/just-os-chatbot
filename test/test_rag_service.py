@@ -173,3 +173,47 @@ def test_start_up_and_the_first_question_rebuild_the_docstore_nodes_once(tmp_pat
     found, _ = match("What does 10.1234/1 show?", rag.references.papers)
     assert [n.node.node_id for n in rag.references.chunks("q", found, 7)] == ["p1"]  # paper named by DOI
     assert len(reads) == 1  # the first question reads no node table
+
+
+def test_release_inputs_fail_before_loading_models(monkeypatch, tmp_path):
+    import pytest
+
+    from config.settings import get_config
+
+    config = get_config()
+    config.update(REQUIRE_RELEASE_INPUTS=True, LLM_API_KEY="missing-UNIGPT_API_KEY", DECISION_API_KEY="test")
+    monkeypatch.setattr(rag_service, "create_embedding_model", lambda config: pytest.fail("should not load"))
+    with pytest.raises(ValueError, match="LLM_API_KEY"):
+        rag_service._build_rag_service(config, object())
+    config.update(LLM_API_KEY="test", DECISION_API_KEY=" ")
+    with pytest.raises(ValueError, match="DECISION_API_KEY"):
+        rag_service._build_rag_service(config, object())
+    corrections = tmp_path / "corrections.json"
+    corrections.write_text("{}")
+    config.update(DECISION_API_KEY="test", INDEX_CORRECTIONS_FILE=str(corrections))
+    with pytest.raises(ValueError, match="exclusions"):
+        rag_service._build_rag_service(config, object())
+
+
+def test_release_requires_the_full_retrieval_service(tmp_path):
+    import numpy as np
+    import pytest
+
+    from just_os.manifest import write_manifest
+
+    config = dict(FORRT_CONTENT_STORE=tmp_path, FORRT_PAGES_DIR=tmp_path, EMBEDDING_MODEL="test",
+                  ATLAS_MAX_PAGES=2, CLUSTER_BOOST=0.02)
+    write_manifest(tmp_path, "test", 4, vector_count=1)
+    service = SimpleNamespace(forrt_content=SimpleNamespace(pages=[1], nodes=[1], atlas=[1]),
+                              forrt_pages=SimpleNamespace(records=[1]), client_manager=SimpleNamespace(client=object()),
+                              document_retriever=SimpleNamespace(cluster_boost=SimpleNamespace(table={1: 1}, centroids=np.ones(2))))
+    rag_service.check_release_service(config, service)
+    for obj, field in ((service, "forrt_content"), (service.forrt_content, "atlas"), (service, "forrt_pages"),
+                       (service.document_retriever, "cluster_boost"), (service.client_manager, "client")):
+        old = getattr(obj, field)
+        setattr(obj, field, None)
+        with pytest.raises(ValueError):
+            rag_service.check_release_service(config, service)
+        setattr(obj, field, old)
+    with pytest.raises(ValueError, match="count"):
+        rag_service.check_release_index(config, "FORRT_CONTENT_STORE", 2)

@@ -1,5 +1,7 @@
 # Deployment checklist: Just-OS on the University of Münster servers
 
+See the [December release review](release-review.md) for the proposed release conditions and the separate widget checks.
+
 Status on 25 November 2026, after the answer-model runs of [evaluation.md](evaluation.md) 3.20 and 3.21.
 
 **Priority:** **P0** = blocks deployment, do first. **P1** = do before launch. **P2** = improves answers; can follow the launch.

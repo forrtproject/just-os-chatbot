@@ -281,6 +281,8 @@ def test_from_a_real_index_the_chunks_are_read_from_the_docstore_with_their_fais
     meta = {"title": "False-Positive Psychology", "doi": "10.1177/0956797611417632", "creators": "Joseph P. Simmons"}
     nodes = [TextNode(id_=f"fpp{i}", text=f"FPP chunk {i}", metadata=meta, relationships=source) for i in range(3)]
     nodes.append(TextNode(id_="o", text="Other", metadata={"title": "Power failure", "doi": "10.1038/nrn3475"}))
+    for kind in ("FORRT page", "FORRT document"):
+        nodes.append(TextNode(text="News", metadata={"title": "FORRT events", "material_type": kind}))
     store = FaissVectorStore(faiss_index=faiss.IndexFlatL2(4))
     index = VectorStoreIndex(nodes, storage_context=StorageContext.from_defaults(vector_store=store), embed_model=embed)
     lookup = ReferenceLookup.from_index(index, embed)
