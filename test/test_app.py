@@ -854,6 +854,11 @@ def test_production_chat_limit_is_shared_across_clients_even_during_a_redis_outa
         return client.post("/chat", json={"message": "Hello", "chat_id": "c"}, buffered=True,
                            environ_overrides={"REMOTE_ADDR": ip}).status_code
 
+    # The cross-origin widget's preflight should consume neither the IP nor the shared quota.
+    preflight = client.options("/chat", headers={"Origin": "https://forrt.org",
+                                                "Access-Control-Request-Method": "POST"},
+                               environ_overrides={"REMOTE_ADDR": "192.0.2.1"})
+    assert preflight.status_code == 200
     assert ask("192.0.2.1") == ask("192.0.2.2") == 200
     assert ask("192.0.2.3") == 429
     assert client.get("/up").status_code == 200

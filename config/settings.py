@@ -304,8 +304,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "EVAL_RESULTS_DIR": "eval/results",
     # Chat page: every answered turn (question, answer, outcome: answered/off_topic/
     # no_sources/error/forrt_lookup/forrt/both) and every Good/Bad feedback are appended here as JSON
-    # lines. Empty = not saved. These and the arena files are in Git during the test phase
-    # only: remove them from Git (and .gitignore) before the bot goes live.
+    # lines. These paths are tracked for team tests. PROD_MODE disables both file writers.
     "CHAT_LOG_FILE": "data/chats/chats.jsonl",
     "CHAT_FEEDBACK_FILE": "data/chats/feedback.jsonl",
     # Google Drive settings

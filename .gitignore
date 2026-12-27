@@ -28,8 +28,8 @@ data/**
 !data/arena/ratings.jsonl
 !data/arena/.gitkeep
 !data/arena/rounds.jsonl
-# Test phase only: chats and feedback are shared with the team in this public repo.
-# Remove these lines (and the files from Git) before the bot goes live.
+# Retain the approved test records for analysis (docs/deployment-checklist.md).
+# These files are public. Never add production conversations or unapproved data.
 !data/chats/.gitkeep
 !data/chats/chats.jsonl
 !data/chats/feedback.jsonl
