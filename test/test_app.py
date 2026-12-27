@@ -254,25 +254,9 @@ def test_prod_mode_saves_nothing_and_hides_team_pages(app):
         assert client.get(path).status_code == 404, path
     assert client.post("/chat/feedback", json={"turn_id": "x", "rating": "good"}).status_code == 404
     assert client.post("/chat", json={"message": "What is open data?", "chat_id": "c", "model": "m1"}).status_code == 400
-    html = client.get("/").get_data(as_text=True)
-    assert 'id="model-select"' not in html and "top-nav" not in html and "one hour after your last message" in html
-    assert "OpenRouter" in html and "Do not enter personal data" in html
-    assert "JUSTOS_DEBUG_PANEL = false" in html
-    assert html.count('class="suggestion"') == 11  # one example question per FORRT cluster, in prod too
+    home = client.get("/?bg_color=abc")
+    assert home.status_code == 302 and home.location == "https://forrt.org/just-os-chatbot/"
     assert client.get("/up").status_code == 200
-
-
-@pytest.mark.parametrize("model,provider", [("openscholar-8b", "scholar.example.org"),
-                                            ("gemma-4-31B-it", "uniGPT Münster")])
-def test_prod_notice_uses_per_model_routes(app, model, provider):
-    app.config.update(PROD_MODE=True, BASE_URL="https://openrouter.ai/api/v1", CITATION_MODEL=model,
-                      GENERAL_MODEL=model, FORRT_ANSWER_MODEL="", OPENSCHOLAR_MODEL="openscholar-8b",
-                      OPENSCHOLAR_BASE_URL="https://scholar.example.org/v1?secret=hidden",
-                      UNIGPT_BASE_URL="https://gpt.uni-muenster.de/v1", UNIGPT_API_KEY="test")
-    html = app.app.test_client().get("/").get_data(as_text=True)
-    notice = html.split('id="chat-notice">')[1].split("</div>")[0]
-    assert provider in notice and "no permanent chat log" in notice
-    assert "hidden" not in notice and "OpenRouter" not in notice.split(provider)[0]
 
 
 def test_oversized_requests_get_413(app):

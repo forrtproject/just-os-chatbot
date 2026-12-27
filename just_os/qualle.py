@@ -1,7 +1,6 @@
 import contextlib
 import contextvars
 import email.utils
-import hashlib
 import json
 import logging
 import math
@@ -165,11 +164,10 @@ def retry_after_seconds(value: Any) -> Optional[float]:
 
 
 def loggable(text: str, config: Optional[Dict[str, Any]], limit: int = 120) -> str:
-    """User text for INFO/WARNING logs: the text itself (cut to limit), but in PROD_MODE only its length and a
-    short hash (the same question gives the same hash), so the public bot's logs hold no questions."""
+    """Production logs contain only the text length. Development logs include a short excerpt."""
     text = str(text)
     if (config or {}).get("PROD_MODE"):
-        return f"<{len(text)} chars, sha256 {hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}>"
+        return f"<{len(text)} chars>"
     return repr(text[:limit])
 
 

@@ -63,7 +63,7 @@ Docker: follow the official guide for Ubuntu (docs.docker.com/engine/install/ubu
 
 ### 2. Code and keys
 
-Create a dedicated OpenRouter key for this server. Set the approved spending limit and reset period when creating it. For the $1/day example, use a $1 limit with a daily reset (`limit_reset=daily`). Verify both values when rotating the key too.
+Create a dedicated OpenRouter key for this server. Set the approved spending limit and reset period when creating it. For the $1/day example, use a $1 limit with a daily reset (`limit_reset=daily`). The Contabo container checks the [key policy](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key) before starting Gunicorn. It stops if the key check fails, training is permitted, zero retention is optional for Google or other models, or the daily limit exceeds `OPENROUTER_DAILY_LIMIT_USD` (default 1). This check reads the limit and never changes it. Set both the key limit and this ceiling when changing the budget.
 
 ```bash
 git clone https://github.com/forrtproject/just-os-chatbot.git && cd just-os-chatbot
@@ -96,6 +96,8 @@ For this fresh install, run `export PROD_DATA_DIR="$PWD/data"` in the project ro
 
 ```bash
 docker compose build web-prod
+# Check the key before downloading models. Startup repeats this check.
+docker compose run --rm --no-deps web-prod python -m just_os.openrouter_check
 # web-prod runs with HF_HUB_OFFLINE=1: download bge-m3 (~2.3 GB) into the hf-cache volume once
 docker compose run --rm --no-deps -e HF_HUB_OFFLINE=0 web-prod \
   python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-m3')"
@@ -144,10 +146,10 @@ Then, on forrt.org: "Hello" gets the greeting, "What is a registered report?" ge
 ## Running it
 
 - **Deploy a new version:** `git pull --ff-only && docker compose build web-prod && docker compose up -d --wait --wait-timeout 300 web-prod`. The bot is down for ~35 s while it loads; at this traffic that is acceptable. Run the tests on the commit first ([runbook.md](runbook.md)).
-- **Logs:** `docker compose logs -f web-prod`. In `PROD_MODE` they show a question's length and hash, not its text.
+- **Logs:** `docker compose logs -f web-prod`. In `PROD_MODE` they show a question's length, not its text.
 - **Restarts:** both services restart on their own after a crash or reboot (`unless-stopped`).
 - **Update the index:** stage the complete data tree in a new directory outside the checkout. Transfer the new fingerprint to the server alongside the release. In the checkout, set the shell variable `staged` to the absolute path of the staged directory and run `python3 -m scripts.release_data --data "${staged:?}" --check release-data.json`. Only on success, set `PROD_DATA_DIR` in the project `.env` to that same path. Unset any shell override with `unset PROD_DATA_DIR`. Recreate with `docker compose up -d --wait --wait-timeout 300 web-prod`. To roll back, restore the previous path and matching image and recreate again.
-- **Rotate the key:** new key on openrouter.ai, put it in `.env`, `docker compose up -d web-prod`, ask one question, revoke the old key.
+- **Rotate the key:** new key on openrouter.ai, put it in `.env`, verify with `docker compose run --rm --no-deps web-prod python -m just_os.openrouter_check`, then `docker compose up -d web-prod`, ask one question, revoke the old key.
 - **Backups:** retain an access-controlled copy of the evaluated data and fingerprint off the server for each release.
 - **Monitoring:** alert the team if `https://bot.just-os.org/ready` fails or its JSON status differs from `ready`. A Redis outage returns HTTP 200 with `degraded`. The `/up` endpoint only checks that the process answers.
 
@@ -163,7 +165,7 @@ OpenRouter already moves a request to another provider of the same model when on
 | Latency | `preferred_max_latency` | p90 5 s | soft: slower providers come last, are not excluded |
 | Low cost | (default balancing) | OpenRouter's default | soft |
 
-On 16 Dec 2026 this left 10 providers for Gemma 4 31B (CoreWeave, Makora, NextBit, ModelRun, Amazon Bedrock, Crusoe, Friendli, Parasail, PrimeIntellect, DeepInfra). Provider lists and prices change: re-check them (`https://openrouter.ai/api/v1/models/google/gemma-4-31b-it/endpoints`, `https://openrouter.ai/api/v1/endpoints/zdr`) before changing the rules. If no provider meets the hard rules, the call fails and the user sees the usual error with **Try again**.
+On 16 Dec 2026 this left 10 providers for Gemma 4 31B (CoreWeave, Makora, NextBit, ModelRun, Amazon Bedrock, Crusoe, Friendli, Parasail, PrimeIntellect, DeepInfra). Provider lists and prices change: re-check them (`https://openrouter.ai/api/v1/models/google/gemma-4-31b-it/endpoints`, `https://openrouter.ai/api/v1/endpoints/zdr`) before changing the rules. If no provider meets the hard rules, the call fails and the user sees an error and can resend the question.
 
 An OpenRouter outage still affects the whole service. The evaluation used default routing. Recheck quality and cost with the approved providers.
 
@@ -176,9 +178,9 @@ On staging, use synthetic questions to exercise a rewrite, topic check, page sel
 - [ ] Test the final release commit and its image. PR #83 has merged into `dev`.
 - [ ] Contabo account in the project's name (not a personal card), plan and term chosen at checkout.
 - [ ] Who manages the `just-os.org` DNS, and who changes the A record.
-- [ ] Check the privacy notice on both chat interfaces. It must explain that the server runs on Contabo in Germany and that OpenRouter and its providers can process questions for topic checks (Jev), FORRT page selection (Clef), follow-up rewrites and answers (Gemma). Disclose the relevant conversation context and source extracts sent with these requests. Temporary server memory expires within an hour of the last saved exchange.
-- [ ] The [external widget](https://github.com/forrtproject/forrtproject.github.io/blob/9d6a14e1b225d15495e23f24a0df59aecc9eed98/static/js/just-os-chat.js) separately stores up to 50 conversations in browser local storage. Its Google Apps Script feedback includes questions and answers on ratings, and it sends usage signals including copies, follow-ups and fast exits. Confirm these are disabled or explicitly approved and disclosed before launch. Backend PROD_MODE cannot control them.
-- [ ] Verify the dedicated OpenRouter key’s spending limit and reset period against the agreed budget. Enable alerts for usage and exhaustion.
+- [ ] Check the privacy notice on the FORRT widget, the only public chat. The production root redirects there. It must explain that the server runs on Contabo in Germany and that OpenRouter and its providers can process questions for topic checks (Jev), FORRT page selection (Clef), follow-up rewrites and answers (Gemma). Disclose the relevant conversation context and source extracts sent with these requests. Temporary server memory expires within an hour of the last saved exchange.
+- [ ] On forrt.org, check that saving chats is optional, clearing works and the widget sends no feedback or usage signals to Google Apps Script.
+- [ ] Enable spending alerts and test the response when the key runs out of credit.
 - [ ] Who looks after the server until the move (updates, the uptime emails).
 - [ ] Test the widget against staging and after cutover. Check a greeting, a sourced answer, a follow-up, a reset and retry after 413, 429 and 503.
 

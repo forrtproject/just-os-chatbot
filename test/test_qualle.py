@@ -789,7 +789,6 @@ def test_a_failed_forrt_pages_answer_is_not_written_into_the_chat_history():
 
 
 def test_prod_logs_hold_no_question_text(caplog):
-    import hashlib
     import logging
 
     secret = "Is my unpublished dataset on depression in Leipzig open?"
@@ -799,7 +798,7 @@ def test_prod_logs_hold_no_question_text(caplog):
         final = list(q.get_response(secret, "chat"))[-1]
     assert final["outcome"] == "no_sources"
     assert secret not in caplog.text and "Leipzig" not in caplog.text
-    assert f"<{len(secret)} chars, sha256 {hashlib.sha256(secret.encode()).hexdigest()[:12]}>" in caplog.text
+    assert f"<{len(secret)} chars>" in caplog.text and "sha256" not in caplog.text
 
     caplog.clear()
     q.config = CONFIG  # dev: the question is logged for debugging
@@ -816,7 +815,7 @@ def test_prod_logs_hold_no_rewritten_question(caplog):
                               {**CONFIG, "PROD_MODE": True}, FakeChatManager())
     with caplog.at_level(logging.WARNING, logger="just_os.qualle"):
         assert p.rephrase_query("And for Leipzig data?", "chat") == "And for Leipzig data?"
-    assert "open data open data" not in caplog.text and "chars, sha256" in caplog.text
+    assert "open data open data" not in caplog.text and "chars>" in caplog.text
 
     retriever = object.__new__(qualle.DocumentRetriever)
     retriever.config, retriever.search_mode, retriever.min_vector_similarity = {"PROD_MODE": True}, "vector", 0.55
@@ -898,7 +897,7 @@ def test_prod_logs_hold_no_classifier_echo_or_rewrite(caplog):
         caplog.clear()
         with caplog.at_level(logging.ERROR, logger="just_os.qualle"):
             assert getattr(p, method)("q") is None
-        assert "Failed to classify" in caplog.text and "leipzig" not in caplog.text.lower() and "chars, sha256" in caplog.text
+        assert "Failed to classify" in caplog.text and "leipzig" not in caplog.text.lower() and "chars>" in caplog.text
         dev = qualle.QueryProcessor(FakeClient(completion(tool_arguments=echo)), CONFIG, FakeChatManager())
         caplog.clear()
         with caplog.at_level(logging.ERROR, logger="just_os.qualle"):

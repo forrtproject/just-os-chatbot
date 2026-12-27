@@ -260,7 +260,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "DEBUG_PANEL": True,
     # Public deployment (service web-prod in compose.yaml): no chat log, feedback or arena round is saved
     # (file or Redis), no Good/Bad buttons, no debug panel, only CITATION_MODEL on the chat page, logs show a
-    # question's length and hash instead of its text, and the team pages (/eval, /review, /topics, /arena) answer
+    # question's length instead of its text, and the team pages (/eval, /review, /topics, /arena) answer
     # 404, whatever the settings above say. The chat memory for follow-ups stays (MESSAGE_TTL: 1 hour in Redis)
     "PROD_MODE": False,
     # The public deployment refuses to start on partial data or missing provider credentials.
