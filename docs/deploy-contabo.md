@@ -110,7 +110,7 @@ Never run plain `docker compose up -d` here: `web` (the dev service, no `PROD_MO
 
 ### 5. Prepare DNS and HTTPS
 
-Confirm the [FORRT widget](https://github.com/forrtproject/forrtproject.github.io/blob/9d6a14e1b225d15495e23f24a0df59aecc9eed98/static/js/just-os-chat.js#L8) still calls `https://bot.just-os.org/chat` in the [served script](https://forrt.org/js/just-os-chat.js). Save the current records and lower their TTL a day in advance. Leave `www` unchanged.
+In the browser’s Network tab, confirm that the [FORRT widget](https://forrt.org/just-os-chatbot/) sends a message to `https://bot.just-os.org/chat`. [Website PR #1419](https://github.com/forrtproject/forrtproject.github.io/pull/1419) sets the address in the site configuration. Save the current records and lower their TTL a day in advance. Leave `www` unchanged.
 
 `web-prod` listens on `127.0.0.1:8001` only. Caddy in front gets a Let's Encrypt certificate by itself:
 
@@ -171,7 +171,33 @@ An OpenRouter outage still affects the whole service. The evaluation used defaul
 
 Production sends `zdr: true` and `data_collection: deny` on OpenRouter chat requests and on the separate [Decisions API](https://openrouter.ai/docs/guides/features/decisions) calls to Jev and Clef. Gemma pricing and speed preferences apply only to chat. Before launch, disable input/output logging and optional data sharing in [account settings](https://openrouter.ai/settings/privacy). Choose ZDR only to exclude Safety Retention endpoints. Review [retention exceptions and metadata](https://openrouter.ai/docs/guides/privacy/data-collection) separately. A no-training rule alone does not establish zero retention.
 
-On staging, use synthetic questions to exercise a rewrite, topic check, page selection and answer. Verify the provider and policy on each request, including fallbacks. With no eligible provider, confirm that no retry relaxes the rules. Block launch if any route cannot be verified. See [the privacy review](https://github.com/forrtproject/just-os-chatbot/issues/91).
+### Check model access on staging
+
+The startup check reads the key settings without sending any questions. To check whether each model accepts requests under those settings, run this once on staging after building the Contabo image.
+
+```bash
+docker compose run --rm --no-deps web-prod python -m just_os.openrouter_check --test-models
+```
+
+This repeats the key check, then makes three billable calls with fixed examples. No visitor data is used. Expect three `PASS` lines and an exit code of zero. A failure names the affected model. Check the key’s balance, model access and provider availability before launch. Keep the privacy restrictions in place.
+
+| Model | What a pass means | Why the chat alone can hide a failure |
+| --- | --- | --- |
+| Jev | Returned a valid topic label for a question about the FORRT glossary. | Some questions skip Jev. If it fails, Gemma can classify the question. |
+| Clef | Returned a relevance score between 0 and 1 for a glossary page. | The bot can fall back to search results or omit optional pages. |
+| Gemma | Returned non-empty text and finished normally. | A greeting can be answered without a model call. |
+
+These checks establish availability. The key and [account settings](https://openrouter.ai/docs/guides/features/zdr) govern privacy. The offline tests simulate failed calls and verify that retries keep the privacy settings. Leave the account settings unchanged during testing.
+
+### Check what visitors see
+
+Use the widget connected to the staging server. Check the destination of the request in the browser first. Each message can incur charges.
+
+1. Ask “What is preregistration?” Open one citation and check that the source supports the explanation.
+2. In the same chat, ask “When should I do it?” The reply should still be about preregistration.
+3. Start a new chat. Ask “Where can I find the FORRT glossary?” Follow the link and check that it opens the glossary.
+
+Record any failure with the test step and time. Review [the privacy notice](https://github.com/forrtproject/just-os-chatbot/issues/91) separately.
 
 ## Before it goes live
 

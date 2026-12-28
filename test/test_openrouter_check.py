@@ -72,3 +72,60 @@ def test_unavailable_key_policy_stops_launch_without_logging_secrets(deployment,
     with pytest.raises(ValueError, match="key check failed") as error:
         check_key(deployment[0], 1)
     assert "synthetic" not in str(error.value)
+
+
+@pytest.fixture
+def command(deployment, monkeypatch):
+    from just_os import openrouter_check
+
+    config, _ = deployment
+    config["LLM_PROVIDER_ROUTING"] = '{"max_price":{"prompt":0.2,"completion":0.5}}'
+    monkeypatch.setattr(openrouter_check, "get_config", lambda: config)
+    monkeypatch.setenv("OPENROUTER_DAILY_LIMIT_USD", "1")
+    return openrouter_check.main
+
+
+def test_startup_never_probes_and_failed_policy_blocks_probes(command, deployment, monkeypatch):
+    monkeypatch.setattr(httpx.Client, "send", lambda *a, **kw: pytest.fail("unexpected inference request"))
+    command([])
+    deployment[1]["data_policy"] = None
+    with pytest.raises(SystemExit, match="Disable training"):
+        command(["--test-models"])
+
+
+@pytest.mark.parametrize("failed", [None, "Jev", "Clef", "Gemma"])
+def test_live_check_reports_each_model_without_fallback(command, monkeypatch, capsys, failed):
+    import json
+
+    sent = []
+
+    def send(self, request, **kwargs):
+        body = json.loads(request.content)
+        sent.append((request.url.path, body["model"], body["provider"]))
+        if body["model"] == "typesafe/jev-1.14":
+            if failed == "Jev":
+                return httpx.Response(404, request=request, json={"error": "private error detail"})
+            answer = {"answers": {"route": {"choice": "forrt", "confidence": 0.9}}}
+        elif body["model"] == "cloudflare/clef":
+            answer = {"answers": {"page_1": {"noul": 2 if failed == "Clef" else 0.95}}}
+        else:
+            answer = {"choices": [{"message": {"role": "assistant", "content": "Example text"},
+                                   "finish_reason": "length" if failed == "Gemma" else "stop"}]}
+        return httpx.Response(200, request=request, json=answer)
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    if failed:
+        with pytest.raises(SystemExit, match="Model check failed"):
+            command(["--test-models"])
+    else:
+        command(["--test-models"])
+    out = capsys.readouterr().out
+    assert "synthetic" not in out and "private error detail" not in out and "Example text" not in out
+    for model in ("Jev", "Clef", "Gemma"):
+        assert ("FAIL" if model == failed else "PASS") + "  " + model in out
+    rules = {"zdr": True, "data_collection": "deny"}
+    assert sent == [
+        ("/api/v1/decisions", "typesafe/jev-1.14", rules),
+        ("/api/v1/decisions", "cloudflare/clef", rules),
+        ("/api/v1/chat/completions", "google/gemma-4-31b-it", {**rules, "max_price": {"prompt": 0.2, "completion": 0.5}}),
+    ]

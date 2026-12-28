@@ -1,11 +1,13 @@
-"""Contabo startup check. Inspect the dedicated inference key without sending a prompt."""
+"""Check the Contabo key. Only --test-models sends billable example requests."""
 
+import argparse
 import math
+import os
 
 import httpx
 
 from config.settings import get_config
-from just_os.decisions import DEFAULT_BASE_URL, DEFAULT_DECISION_URL
+from just_os.decisions import DECISION_ROUTERS, DEFAULT_BASE_URL, DEFAULT_DECISION_URL, DecisionClient
 
 
 def check_key(config, daily_usd):
@@ -46,15 +48,49 @@ def check_key(config, daily_usd):
         raise ValueError(f"Set a daily key limit of at most USD {daily_usd:g}.")
 
 
-if __name__ == "__main__":
-    import os
+def check_models(config):
+    """Use the production clients directly so fallback answers cannot hide an unavailable model."""
+    from just_os.qualle import OpenAIClientManager
+
+    chat = OpenAIClientManager({**config, "LLM_RETRIES": 0})
+    decisions = DecisionClient(config)
+    question = "Where can I find the FORRT glossary?"
+    route, _, _ = decisions.route(DECISION_ROUTERS[config["BAND_MIDDLE_ROUTER"]], question)
+    scores, _ = decisions.decide(config["FORRT_SELECT_MODEL"], question, {
+        "page_1": {"type": "noul", "instructions": "Would the FORRT glossary of open science terms help answer this question?"}
+    })
+    reply = chat.create_chat_completion(config["CITATION_MODEL"], [
+        {"role": "user", "content": "Define preregistration in one short sentence."}
+    ], max_tokens=128)
+    checks = {
+        "Jev — topic label": route is not None,
+        "Clef — page relevance score": scores is not None,
+        "Gemma — complete text response": reply is not None and reply.choices[0].finish_reason == "stop",
+    }
+    for label, passed in checks.items():
+        print(f"{'PASS' if passed else 'FAIL'}  {label}")
+    if not all(checks.values()):
+        raise ValueError("Model check failed. Check endpoint availability, credits and routing without relaxing privacy.")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--test-models", action="store_true", help="Send one paid test each to Jev, Clef and Gemma.")
+    args = parser.parse_args(argv)
 
     try:
         budget = float(os.environ["OPENROUTER_DAILY_LIMIT_USD"])
     except (ValueError, KeyError):
         raise SystemExit("Set OPENROUTER_DAILY_LIMIT_USD to a positive number.") from None
     try:
-        check_key(get_config(), budget)
+        config = get_config()
+        check_key(config, budget)
+        print("OpenRouter key passed training, retention and daily limit checks.")
+        if args.test_models:
+            check_models(config)
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    print("OpenRouter key passed training, retention and daily limit checks.")
+
+
+if __name__ == "__main__":
+    main()
