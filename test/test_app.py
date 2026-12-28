@@ -890,7 +890,7 @@ def test_public_chat_quota_behind_one_trusted_proxy(monkeypatch, tmp_path):
     monkeypatch.setitem(settings.DEFAULT_CONFIG, "PROD_MODE", True)
     monkeypatch.setitem(settings.DEFAULT_CONFIG, "PROXY_FIX_X_FOR", 1)
     flask_app = memory_limited_app(monkeypatch, tmp_path)
-    flask_app.config.update(GLOBAL_CHAT_LIMIT="2000/day", RATE_LIMIT="10/minute;30/hour;50/day")
+    flask_app.config.update(GLOBAL_CHAT_LIMIT="2000/day", RATE_LIMIT="20/minute;60/hour;100/day")
     client = flask_app.app.test_client()
     start = time.time()
 
@@ -907,12 +907,12 @@ def test_public_chat_quota_behind_one_trusted_proxy(monkeypatch, tmp_path):
         assert client.post("/chat", json={"message": "Hello", "chat_id": "new"},
                            headers={"X-Forwarded-For": "203.0.113.1"}, buffered=True).status_code == 429
 
-    batch(0, 10)
+    batch(0, 20)
     blocked(0)
-    batch(2, 10)
-    batch(4, 10)
+    batch(2, 20)
+    batch(4, 20)
     blocked(6)  # minute window reset, hour full
-    batch(61, 10)
-    batch(63, 10)
+    batch(61, 20)
+    batch(63, 20)
     blocked(65)  # minute and hour have capacity, day full
     batch(24 * 60 + 1, 1)
