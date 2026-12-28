@@ -232,7 +232,7 @@ Checked on 25 November:
 
 - [ ] p95 with Gemma 4 31B on uniGPT (task 2), target ≤ 15 s.
 - [x] Behaviour when uniGPT or OpenRouter is down (25 Nov): the user gets a clear error message and **Try again**, no stack trace; Jev falls back to the LLM classifier. Errors no retry can fix (400, 401 wrong key, 403, 404 unknown model) are no longer retried 4 times (`NO_RETRY_STATUS`): the error shows at once; time-outs, 429 and 5xx are still retried.
-- [ ] Run one ten-user batch on the approved, isolated staging deployment. Use the exact release image and data, keep provider concurrency limits in place and confirm the cost allowance first. From one client IP, temporarily set `MAX_ANSWERS_PER_IP=10` on **staging only** and restart the service. Confirm the change before measuring. Keep the public limit at 3.
+- [ ] Run one ten-user batch on the approved, isolated staging deployment. Use the exact release image and data, keep provider concurrency limits in place and confirm the cost allowance first. From one client IP, temporarily set `MAX_ANSWERS_PER_IP=10` on **staging only** and restart the service. Confirm the change before measuring. Start with a fresh IP allowance. The batch uses all 10 requests for that minute and needs room under the hourly (30) and daily (50) limits. Keep the public concurrency limit at 3.
 
 From the project root with the locked Python environment active, set `STAGING_URL` to the staging app's base URL without `/chat`. Run the following command once. It sends ten real questions after a successful readiness check and may incur fees.
 

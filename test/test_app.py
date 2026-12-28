@@ -1,5 +1,6 @@
 import json
 import os
+import time
 
 import fakeredis
 import pytest
@@ -854,10 +855,11 @@ def test_settings_page_shows_provider_rules_and_where_question_text_goes():
 
 
 @pytest.mark.parametrize("outage", [False, True])
-def test_production_chat_limit_is_shared_across_clients_even_during_a_redis_outage(monkeypatch, tmp_path, outage):
+@pytest.mark.parametrize("per_ip", ["1/minute", "1/day"])
+def test_production_chat_limit_is_shared_across_clients_even_during_a_redis_outage(monkeypatch, tmp_path, outage, per_ip):
     monkeypatch.setitem(settings.DEFAULT_CONFIG, "PROD_MODE", True)
     flask_app = memory_limited_app(monkeypatch, tmp_path)
-    flask_app.config.update(GLOBAL_CHAT_LIMIT="2/day", RATE_LIMIT="1/minute")
+    flask_app.config.update(GLOBAL_CHAT_LIMIT="2/day", RATE_LIMIT=per_ip)
     if outage:
         def unavailable(*a, **k):
             raise ConnectionError("Redis unreachable")
@@ -876,6 +878,41 @@ def test_production_chat_limit_is_shared_across_clients_even_during_a_redis_outa
                                                 "Access-Control-Request-Method": "POST"},
                                environ_overrides={"REMOTE_ADDR": "192.0.2.1"})
     assert preflight.status_code == 200
-    assert ask("192.0.2.1") == ask("192.0.2.2") == 200
+    assert ask("192.0.2.1") == 200
+    # An IP already over its allowance cannot exhaust the shared quota with retries.
+    assert ask("192.0.2.1") == ask("192.0.2.1") == 429
+    assert ask("192.0.2.2") == 200
     assert ask("192.0.2.3") == 429
     assert client.get("/up").status_code == 200
+
+
+def test_public_chat_quota_behind_one_trusted_proxy(monkeypatch, tmp_path):
+    monkeypatch.setitem(settings.DEFAULT_CONFIG, "PROD_MODE", True)
+    monkeypatch.setitem(settings.DEFAULT_CONFIG, "PROXY_FIX_X_FOR", 1)
+    flask_app = memory_limited_app(monkeypatch, tmp_path)
+    flask_app.config.update(GLOBAL_CHAT_LIMIT="2000/day", RATE_LIMIT="10/minute;30/hour;50/day")
+    client = flask_app.app.test_client()
+    start = time.time()
+
+    def batch(minutes, count):
+        monkeypatch.setattr(time, "time", lambda: start + 60 * minutes)
+        for i in range(count):
+            # The proxy appends the real address after any visitor-supplied header.
+            response = client.post("/chat", json={"message": "Hello", "chat_id": f"c{minutes}-{i}"},
+                                   headers={"X-Forwarded-For": f"192.0.2.{i}, 203.0.113.1"}, buffered=True)
+            assert response.status_code == 200
+
+    def blocked(minutes):
+        monkeypatch.setattr(time, "time", lambda: start + 60 * minutes)
+        assert client.post("/chat", json={"message": "Hello", "chat_id": "new"},
+                           headers={"X-Forwarded-For": "203.0.113.1"}, buffered=True).status_code == 429
+
+    batch(0, 10)
+    blocked(0)
+    batch(2, 10)
+    batch(4, 10)
+    blocked(6)  # minute window reset, hour full
+    batch(61, 10)
+    batch(63, 10)
+    blocked(65)  # minute and hour have capacity, day full
+    batch(24 * 60 + 1, 1)

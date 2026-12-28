@@ -25,6 +25,7 @@ data:
   PROD_MODE: "true"            # nothing saved, no team pages, only CITATION_MODEL (just_os/app.py)
   REQUIRE_RELEASE_INPUTS: "true"
   CHECK_LIBRARY_ANSWERS: "true"
+  RATE_LIMIT: "10/minute;30/hour;50/day"
   GLOBAL_CHAT_LIMIT: "2000/day"
   BASE_URL: "https://gpt.uni-muenster.de/v1"
   CITATION_MODEL: "gemma-4-31B-it"
