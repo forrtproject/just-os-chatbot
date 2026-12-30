@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from just_os import architecture
-from just_os.decisions import is_unigpt_model
+from just_os.decisions import model_host
 from just_os.manifest import read_manifest
 from just_os.references import GLOSSARY_TYPE, plain_metadata
 from just_os.voyage import is_voyage
@@ -54,6 +54,9 @@ USED_FOR = {
                         "links, and only mixed questions read live pages. In the 20 December comparison it answered two "
                         "off-topic questions and found fewer expected sources.",
     "MAX_MESSAGE_LENGTH": "A longer question is refused (HTTP 400). Checked after the request has been read.",
+    "REQUIRE_RELEASE_INPUTS": "Require configured credentials, all three indexes and supporting data before serving.",
+    "CHECK_LIBRARY_ANSWERS": "Require citations on library answers in /chat. Arena comparisons skip citation filtering.",
+    "GLOBAL_CHAT_LIMIT": "Shared across clients on /chat. Each worker has local counters while Redis is unavailable.",
     "RATE_LIMIT": "How many requests one client (IP address) may send in a time window. More get HTTP 429.",
     "MAX_ANSWERS_PER_IP": "Answers one client may have being written at the same moment. A fourth at once gets HTTP 429. "
                           "People on one university network share an address, so keep it above 1.",
@@ -134,10 +137,13 @@ SECTIONS = {
         ("Messages kept per chat", "MAX_HISTORY_MESSAGES"),
         ("Seconds a chat is remembered", "MESSAGE_TTL"),
         ("How follow-ups are handled", "CONTEXT_METHOD"),
+        ("Require complete release data", "REQUIRE_RELEASE_INPUTS"),
+        ("Check library answers", "CHECK_LIBRARY_ANSWERS"),
+        ("Shared chat limit", "GLOBAL_CHAT_LIMIT"),
         ("Requests allowed per client", "RATE_LIMIT"),
         ("Answers at once per client (0 = no limit)", "MAX_ANSWERS_PER_IP"),
         ("Answers at once in total (0 = no limit)", "MAX_ANSWERS"),
-        ("Team pages off and nothing saved (public mode)", "PROD_MODE"),
+        ("Team pages and team logs off (public mode)", "PROD_MODE"),
     ],
     "Chunking and index": [
         ("Chunk size for new builds (tokens)", "CHUNK_SIZE"),
@@ -174,15 +180,8 @@ def host(url: str) -> str:
 def model_steps(config: Dict[str, Any]) -> List[Dict[str, str]]:
     """Which model does each step, where it runs, and whether the step is on."""
 
-    def where(model: str) -> str:
-        if model and model == config.get("OPENSCHOLAR_MODEL") and config.get("OPENSCHOLAR_BASE_URL"):
-            return host(config["OPENSCHOLAR_BASE_URL"])
-        if is_unigpt_model(model) and config.get("UNIGPT_API_KEY"):
-            return host(config.get("UNIGPT_BASE_URL"))
-        return host(config.get("BASE_URL"))
-
     def step(name, model, place=None, on=True):
-        return {"step": name, "model": model or "none", "where": place or where(model), "on": "on" if on else "off"}
+        return {"step": name, "model": model or "none", "where": place or model_host(config, model), "on": "on" if on else "off"}
 
     decision = host(config.get("DECISION_URL"))
     router = config.get("ROUTER") or ("default" if config.get("DECISION_ROUTER") else "llm")

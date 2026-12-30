@@ -83,14 +83,15 @@ def url_key(url: str) -> str:
     return f"{host}{p.path.rstrip('/')}" + (f"?{p.query}" if p.query else "")
 
 
-def allowed_keys(pages: Iterable[Dict[str, Any]]) -> Set[str]:
-    keys = {url_key("https://forrt.org/")}
+def allowed_keys(pages: Iterable[Dict[str, Any]], *, strict: bool = False) -> Set[str]:
+    keys = set() if strict else {url_key("https://forrt.org/")}
     for p in pages:
-        keys.add(url_key(p["url"]))
+        if p["url"]:
+            keys.add(url_key(p["url"]))
         text = p.get("excerpt", "")
         keys |= {url_key(u) for u in URL_IN_TEXT.findall(text)}
         keys |= {f"mailto:{e.lower()}" for e in EMAIL.findall(text)}
-    return keys | {k.split("?")[0] for k in keys}
+    return keys if strict else keys | {k.split("?")[0] for k in keys}
 
 
 def autolink(text: str) -> str:
@@ -100,14 +101,14 @@ def autolink(text: str) -> str:
     return BARE_URL.sub(lambda m: f"<{clean_url(m.group(0))}>" + m.group(0)[len(clean_url(m.group(0))):], text)
 
 
-def strip_unsupported_links(text: str, pages: List[Dict[str, Any]]) -> Tuple[str, List[str]]:
-    keys = allowed_keys(pages)
+def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: bool = False) -> Tuple[str, List[str]]:
+    keys = allowed_keys(pages, strict=strict)
     removed: List[str] = []
     kept: List[str] = []
 
     def ok(url: str) -> bool:
         k = url_key(url)
-        return k in keys or k.split("?")[0] in keys
+        return k in keys or (not strict and k.split("?")[0] in keys)
 
     def md(m: re.Match) -> str:
         label = m.group(1)

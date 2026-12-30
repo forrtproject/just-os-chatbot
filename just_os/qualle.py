@@ -1348,6 +1348,12 @@ class OpenAIClientManager:
                 wait = self.retry_after(e)  # 429: the provider says when to come back
                 continue
             choice = response.choices[0] if response and response.choices else None
+            if (self.config.get("CHECK_LIBRARY_ANSWERS") and getattr(choice, "finish_reason", None) == "length"
+                    and (choice.message.content or tools)):
+                # A partial answer must never become a final response or a follow-up target.
+                logger.warning("Discarding a truncated completion from %s", model)
+                response = None
+                continue
             if tools or (choice and (choice.message.content or "").strip()):
                 if traced:
                     trace.llm_call(model, started, getattr(response, "usage", None), attempts=attempts)
@@ -1412,6 +1418,8 @@ class OpenAIClientManager:
                             raise TimeoutError("LLM_DEADLINE passed while streaming")
                         usage = getattr(chunk, "usage", None) or usage
                         for choice in getattr(chunk, "choices", None) or ():
+                            if self.config.get("CHECK_LIBRARY_ANSWERS") and getattr(choice, "finish_reason", None) == "length":
+                                raise ValueError("Truncated answer")
                             if getattr(choice, "finish_reason", None):
                                 finished = True
                             content = getattr(getattr(choice, "delta", None), "content", None)
@@ -2497,11 +2505,13 @@ class Qualle:
                 )
             logger.info(f"Timing: answer {time.time() - start:.1f}s ({model or self.config.get('CITATION_MODEL')})")
             timings["answer_s"] = time.time() - start
-            # Llama 3.1 8B answered 3 of 7 German questions without any [n]: then the source
-            # list shows every retrieved paper and no snippet. Ask once more, but only after a
-            # quick first answer: a 150 s Kannada answer asked twice stalled the eval run.
+            # Allow one citation retry only after a quick first answer.
+            checked = self.config.get("CHECK_LIBRARY_ANSWERS", False)
+            valid_ids = set(range(len(ranked_nodes)))
             retry_note = ""
             visible = self.response_generator.post_process_response(response_text) if response_text else ""
+            if checked:
+                visible = _normalize_and_filter_citations(visible, valid_ids)
             if mixed and visible:
                 lang = checks.question_language(user_query)
                 if checks.wrong_language(visible, lang):
@@ -2527,14 +2537,16 @@ class Qualle:
                 return
 
             processed_message = visible
-            if mixed:
+            if mixed or checked:
                 sources = [{"url": reference_url(plain_metadata(n.metadata)) or "", "excerpt": n.text}
                            for n in ranked_nodes]
-                processed_message, turn["removed_links"] = checks.strip_unsupported_links(processed_message, sources)
-                processed_message = _normalize_and_filter_citations(processed_message, set(range(len(ranked_nodes))))
+                processed_message, turn["removed_links"] = checks.strip_unsupported_links(
+                    processed_message, sources, strict=checked
+                )
+                processed_message = _normalize_and_filter_citations(processed_message, valid_ids)
                 # As on the website route, judges must see the checked text and its surviving citations.
                 turn["unchecked_draft"] = response_text
-            turn.update(raw=processed_message if mixed else response_text, answer=processed_message)
+            turn.update(raw=processed_message if mixed or checked else response_text, answer=processed_message)
             unverified = set()
             if self.config.get("VERIFY_CITATIONS"):
                 yield {"status": "in-progress", "message": "Checking citations"}
@@ -2542,6 +2554,12 @@ class Qualle:
             html_message, used_refs = self.response_generator.process_with_references(
                 processed_message, ranked_nodes, unverified
             )
+            if checked and not used_refs:
+                # Never cache or remember an uncited draft, even if the citation retry failed.
+                error = msg.message("generation_error", user_query)
+                turn.update(raw="", answer=error, missing_citations=True)
+                yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
+                return
             ref_entries = self.reference_processor.reference_list(
                 ranked_nodes, used_refs, unverified, processed_message
             )

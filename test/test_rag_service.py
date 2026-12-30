@@ -173,3 +173,80 @@ def test_start_up_and_the_first_question_rebuild_the_docstore_nodes_once(tmp_pat
     found, _ = match("What does 10.1234/1 show?", rag.references.papers)
     assert [n.node.node_id for n in rag.references.chunks("q", found, 7)] == ["p1"]  # paper named by DOI
     assert len(reads) == 1  # the first question reads no node table
+
+
+def test_release_inputs_fail_before_loading_models(monkeypatch, tmp_path):
+    import pytest
+
+    from config.settings import get_config
+
+    config = get_config()
+    config.update(REQUIRE_RELEASE_INPUTS=True, LLM_API_KEY="missing-UNIGPT_API_KEY", DECISION_API_KEY="test")
+    monkeypatch.setattr(rag_service, "create_embedding_model", lambda config: pytest.fail("should not load"))
+    with pytest.raises(ValueError, match="LLM_API_KEY"):
+        rag_service._build_rag_service(config, object())
+    config.update(LLM_API_KEY="test", DECISION_API_KEY=" ")
+    with pytest.raises(ValueError, match="DECISION_API_KEY"):
+        rag_service._build_rag_service(config, object())
+    corrections = tmp_path / "corrections.json"
+    corrections.write_text("{}")
+    config.update(DECISION_API_KEY="test", INDEX_CORRECTIONS_FILE=str(corrections))
+    with pytest.raises(ValueError, match="exclusions"):
+        rag_service._build_rag_service(config, object())
+
+
+    corrections.write_text('{"exclude": {}}')
+    years, clusters = tmp_path / "years.csv", tmp_path / "clusters.csv"
+    config.update(PUB_YEARS_FILE=years, CLUSTERS_FILE=clusters)
+    clusters.write_text("")
+    for bad in ("", "doi,year\n", "doi,date\n10.1234/x,2020", "doi,year\ninvalid,2020",
+                "doi,year\n10.1234/x,2020\n10.1234/y,xyz"):
+        years.write_text(bad)
+        with pytest.raises(ValueError, match="PUB_YEARS_FILE"):
+            rag_service._build_rag_service(config, object())
+    for year in (2020, 2021):
+        years.write_text(f"doi,year\n10.1234/x,2020\nhttps://doi.org/10.1234/X,{year}\n")
+        with pytest.raises(ValueError, match="Duplicate DOI in PUB_YEARS_FILE row 3"):
+            rag_service._build_rag_service(config, object())
+    years.write_text("doi,year\n10.1234/x,2020\n")
+    with pytest.raises(ValueError, match="CLUSTERS_FILE"):
+        rag_service._build_rag_service(config, object())
+    clusters.write_text("doi,clusters\n10.1234/x,Research Integrity\n")
+    rag_service.check_release_inputs(config)
+
+
+def test_release_requires_the_full_retrieval_service(tmp_path):
+    import numpy as np
+    import pytest
+
+    from just_os.manifest import write_manifest
+
+    content, pages = tmp_path / "content", tmp_path / "pages"
+    content.mkdir()
+    pages.mkdir()
+    config = dict(FORRT_CONTENT_STORE=content, FORRT_PAGES_DIR=pages, EMBEDDING_MODEL="test",
+                  ATLAS_MAX_PAGES=2, CLUSTER_BOOST=0.02)
+    write_manifest(content, "test", 4, vector_count=1)
+    write_manifest(pages, "test", 4, vector_count=2)
+    centers = np.ones((len(rag_service.CLUSTERS), 4))
+    service = SimpleNamespace(forrt_content=SimpleNamespace(pages=[1], nodes=[1], atlas=[1]),
+                              forrt_pages=SimpleNamespace(records=[1, 2]), client_manager=SimpleNamespace(client=object()),
+                              document_retriever=SimpleNamespace(cluster_boost=SimpleNamespace(table={1: 1}, centroids=centers)))
+    rag_service.check_release_service(config, service)
+    for invalid in (0, np.nan):
+        centers[-1] = invalid
+        with pytest.raises(ValueError, match="centroids"):
+            rag_service.check_release_service(config, service)
+    centers[-1] = 1
+    for key, directory in (("FORRT_CONTENT_STORE", pages), ("FORRT_PAGES_DIR", content)):
+        with pytest.raises(ValueError, match=key):
+            rag_service.check_release_service({**config, key: directory}, service)
+    for obj, field in ((service, "forrt_content"), (service.forrt_content, "atlas"), (service, "forrt_pages"),
+                       (service.document_retriever, "cluster_boost"), (service.client_manager, "client")):
+        old = getattr(obj, field)
+        setattr(obj, field, None)
+        with pytest.raises(ValueError):
+            rag_service.check_release_service(config, service)
+        setattr(obj, field, old)
+    with pytest.raises(ValueError, match="count"):
+        rag_service.check_release_index(config, "FORRT_CONTENT_STORE", 2)

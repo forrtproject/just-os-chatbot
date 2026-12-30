@@ -8,7 +8,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 # Settings that shape the public bot; both files must set each of them, to the same value
-CORE = ("PROD_MODE", "BASE_URL", "CITATION_MODEL", "GENERAL_MODEL", "ROUTER", "SEARCH_MODE", "RERANK", "AUTO_DEFAULTS",
+CORE = ("PROD_MODE", "RATE_LIMIT", "GLOBAL_CHAT_LIMIT", "REQUIRE_RELEASE_INPUTS", "CHECK_LIBRARY_ANSWERS", "BASE_URL", "CITATION_MODEL", "GENERAL_MODEL", "ROUTER", "SEARCH_MODE", "RERANK", "AUTO_DEFAULTS",
         "PROXY_FIX_X_FOR", "HF_HUB_OFFLINE", "OMP_NUM_THREADS", "MAX_CONCURRENT_LLM_CALLS", "FLASK_DEBUG", "WEB_RELOAD",
         "WEB_CONCURRENCY", "WEB_TIMEOUT", "LLAMA_INDEX_CACHE_DIR")
 UNIGPT_PARALLEL_REQUESTS = 4  # per key
@@ -38,6 +38,9 @@ def test_compose_web_prod_and_kubernetes_set_the_same_production_settings():
     drift = {k: (compose[k], config[k]) for k in CORE if normal(compose[k]) != normal(config[k])}
     assert drift == {}, f"compose.yaml web-prod and deploy/kubernetes/just-os.yaml differ: {drift}"
     assert normal(config["PROD_MODE"]) == "true" and normal(config["AUTO_DEFAULTS"]) == "false"
+    assert normal(config["REQUIRE_RELEASE_INPUTS"]) == normal(config["CHECK_LIBRARY_ANSWERS"]) == "true"
+    assert config["RATE_LIMIT"] == "20/minute;60/hour;100/day"
+    assert config["GLOBAL_CHAT_LIMIT"] == "2000/day"
     assert normal(config["FLASK_DEBUG"]) == normal(config["WEB_RELOAD"]) == "false"
 
 

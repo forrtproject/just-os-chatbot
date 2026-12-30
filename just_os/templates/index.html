@@ -58,7 +58,12 @@
         </div>
     </div>
     {% if prod_mode %}
-    <div id="chat-notice">Questions and answers are not saved. Each question is sent to the answer model's provider, and the conversation is kept in memory for one hour so follow-up questions work. Do not enter personal data.</div>
+    <div id="chat-notice">
+        Do not enter personal data. Your question and relevant chat history may go to
+        {{ answer_providers | join(", ") }}.
+        {{ "OpenRouter" if decision_host == "openrouter.ai" else "The routing provider" }} may also process your question to select sources.
+        This server keeps no permanent chat log. It retains follow-up context for up to {{ "one hour" if memory_seconds == 3600 else memory_seconds|string + " seconds" }} after your last message.
+    </div>
     {% else %}
     <div id="chat-notice">Test version: questions, answers and feedback are saved and shared publicly in the project's GitHub repository. Do not enter personal data.</div>
     {% endif %}

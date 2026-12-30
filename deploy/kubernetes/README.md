@@ -84,7 +84,7 @@ curl -s localhost:8080/eval -o /dev/null -w "%{http_code}"   # 404: the team pag
 
 Then ask one question on `http://localhost:8080/` and check the answer cites papers.
 
-Probes: `startupProbe` and `readinessProbe` call `/ready` with a 5 s timeout (200 once the models and index are loaded; 503 with `rag: loading|failed` before), `livenessProbe` calls `/up` (200 while the process answers). Redis does not decide readiness: when it does not answer `PING` within `REDIS_TIMEOUT` (2 s, no retries), `/ready` gives 200 with `{"status": "degraded", "rag": "ok", "redis": "error"}` and the pods keep their traffic, because `/chat` still answers (without chat memory for follow-ups; the rate limiter lets requests through, `swallow_errors`). Each pod makes at most `MAX_CONCURRENT_LLM_CALLS` (2) uniGPT calls at once; further calls wait up to `LLM_TIMEOUT`, and a call that gets no slot ends with an error instead of waiting again.
+Probes: `startupProbe` and `readinessProbe` call `/ready` with a 5 s timeout (200 once the models and index are loaded; 503 with `rag: loading|failed` before), `livenessProbe` calls `/up` (200 while the process answers). Redis does not decide readiness: when it does not answer `PING` within `REDIS_TIMEOUT` (2 s, no retries), `/ready` gives 200 with `{"status": "degraded", "rag": "ok", "redis": "error"}` and the pods keep their traffic, because `/chat` still answers (without chat memory for follow-ups; each worker uses temporary local rate limits until Redis recovers). Each pod makes at most `MAX_CONCURRENT_LLM_CALLS` (2) uniGPT calls at once; further calls wait up to `LLM_TIMEOUT`, and a call that gets no slot ends with an error instead of waiting again.
 
 ## Updating
 

@@ -133,6 +133,10 @@ services:
     environment:
       LLAMA_INDEX_CACHE_DIR: /home/python/.cache/huggingface/hub
       PROD_MODE: "true"
+      REQUIRE_RELEASE_INPUTS: "true"
+      CHECK_LIBRARY_ANSWERS: "true"
+      RATE_LIMIT: "20/minute;60/hour;100/day"
+      GLOBAL_CHAT_LIMIT: "2000/day"
       PORT: "8000"
       REDIS_HOST: redis-prod
       REDIS_DB: 1

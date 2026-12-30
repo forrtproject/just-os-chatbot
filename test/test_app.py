@@ -1,5 +1,6 @@
 import json
 import os
+import time
 
 import fakeredis
 import pytest
@@ -254,10 +255,24 @@ def test_prod_mode_saves_nothing_and_hides_team_pages(app):
     assert client.post("/chat/feedback", json={"turn_id": "x", "rating": "good"}).status_code == 404
     assert client.post("/chat", json={"message": "What is open data?", "chat_id": "c", "model": "m1"}).status_code == 400
     html = client.get("/").get_data(as_text=True)
-    assert 'id="model-select"' not in html and "top-nav" not in html and "are not saved" in html
+    assert 'id="model-select"' not in html and "top-nav" not in html and "one hour after your last message" in html
+    assert "OpenRouter" in html and "Do not enter personal data" in html
     assert "JUSTOS_DEBUG_PANEL = false" in html
     assert html.count('class="suggestion"') == 11  # one example question per FORRT cluster, in prod too
     assert client.get("/up").status_code == 200
+
+
+@pytest.mark.parametrize("model,provider", [("openscholar-8b", "scholar.example.org"),
+                                            ("gemma-4-31B-it", "uniGPT Münster")])
+def test_prod_notice_uses_per_model_routes(app, model, provider):
+    app.config.update(PROD_MODE=True, BASE_URL="https://openrouter.ai/api/v1", CITATION_MODEL=model,
+                      GENERAL_MODEL=model, FORRT_ANSWER_MODEL="", OPENSCHOLAR_MODEL="openscholar-8b",
+                      OPENSCHOLAR_BASE_URL="https://scholar.example.org/v1?secret=hidden",
+                      UNIGPT_BASE_URL="https://gpt.uni-muenster.de/v1", UNIGPT_API_KEY="test")
+    html = app.app.test_client().get("/").get_data(as_text=True)
+    notice = html.split('id="chat-notice">')[1].split("</div>")[0]
+    assert provider in notice and "no permanent chat log" in notice
+    assert "hidden" not in notice and "OpenRouter" not in notice.split(provider)[0]
 
 
 def test_oversized_requests_get_413(app):
@@ -508,6 +523,8 @@ def test_architecture_page_shows_this_servers_settings_prompts_and_prod_values(a
     assert "gemma-4-31B-it" in html  # prod value from deploy/kubernetes/just-os.yaml
     assert 'id="q-topic"' in html and 'id="i-chunks"' in html and 'id="arch-filter"' in html
     assert app.config["LLM_API_KEY"] is None or app.config["LLM_API_KEY"] not in html
+    for control in ("GLOBAL_CHAT_LIMIT", "REQUIRE_RELEASE_INPUTS", "CHECK_LIBRARY_ANSWERS", "2000/day"):
+        assert control in html
     app.config["PROD_MODE"] = True
     assert client.get("/architecture").status_code == 404
 
@@ -787,6 +804,8 @@ def test_settings_page_shows_the_running_values_and_no_secret(app):
     assert "SECRET" not in html
     assert "not recorded" in html  # a missing index folder does not break the page
     assert "32 KB" in html and "1 MB" in html and "Server threads" in html and "MAX_ANSWERS_PER_IP" in html
+    for control in ("GLOBAL_CHAT_LIMIT", "REQUIRE_RELEASE_INPUTS", "CHECK_LIBRARY_ANSWERS", "2000/day"):
+        assert control in html
     app.config["PROD_MODE"] = True
     assert client.get("/settings").status_code == 404
 
@@ -833,3 +852,67 @@ def test_settings_page_shows_provider_rules_and_where_question_text_goes():
     assert shown["steps"][0][1] == "stays on this server" and shown["steps"][2][2] == "none set on this server"
     assert ("Only providers that keep no data", "not set", "True") in shown["rules"]
     assert settings_page.provider_rules("not json") == {}
+
+
+@pytest.mark.parametrize("outage", [False, True])
+@pytest.mark.parametrize("per_ip", ["1/minute", "1/day"])
+def test_production_chat_limit_is_shared_across_clients_even_during_a_redis_outage(monkeypatch, tmp_path, outage, per_ip):
+    monkeypatch.setitem(settings.DEFAULT_CONFIG, "PROD_MODE", True)
+    flask_app = memory_limited_app(monkeypatch, tmp_path)
+    flask_app.config.update(GLOBAL_CHAT_LIMIT="2/day", RATE_LIMIT=per_ip)
+    if outage:
+        def unavailable(*a, **k):
+            raise ConnectionError("Redis unreachable")
+
+        storage = flask_app.rate_limit_manager.limiter.storage
+        monkeypatch.setattr(storage, "incr", unavailable)
+        monkeypatch.setattr(storage, "check", lambda: False)
+    client = flask_app.app.test_client()
+
+    def ask(ip):
+        return client.post("/chat", json={"message": "Hello", "chat_id": "c"}, buffered=True,
+                           environ_overrides={"REMOTE_ADDR": ip}).status_code
+
+    # The cross-origin widget's preflight should consume neither the IP nor the shared quota.
+    preflight = client.options("/chat", headers={"Origin": "https://forrt.org",
+                                                "Access-Control-Request-Method": "POST"},
+                               environ_overrides={"REMOTE_ADDR": "192.0.2.1"})
+    assert preflight.status_code == 200
+    assert ask("192.0.2.1") == 200
+    # An IP already over its allowance cannot exhaust the shared quota with retries.
+    assert ask("192.0.2.1") == ask("192.0.2.1") == 429
+    assert ask("192.0.2.2") == 200
+    assert ask("192.0.2.3") == 429
+    assert client.get("/up").status_code == 200
+
+
+def test_public_chat_quota_behind_one_trusted_proxy(monkeypatch, tmp_path):
+    monkeypatch.setitem(settings.DEFAULT_CONFIG, "PROD_MODE", True)
+    monkeypatch.setitem(settings.DEFAULT_CONFIG, "PROXY_FIX_X_FOR", 1)
+    flask_app = memory_limited_app(monkeypatch, tmp_path)
+    flask_app.config.update(GLOBAL_CHAT_LIMIT="2000/day", RATE_LIMIT="20/minute;60/hour;100/day")
+    client = flask_app.app.test_client()
+    start = time.time()
+
+    def batch(minutes, count):
+        monkeypatch.setattr(time, "time", lambda: start + 60 * minutes)
+        for i in range(count):
+            # The proxy appends the real address after any visitor-supplied header.
+            response = client.post("/chat", json={"message": "Hello", "chat_id": f"c{minutes}-{i}"},
+                                   headers={"X-Forwarded-For": f"192.0.2.{i}, 203.0.113.1"}, buffered=True)
+            assert response.status_code == 200
+
+    def blocked(minutes):
+        monkeypatch.setattr(time, "time", lambda: start + 60 * minutes)
+        assert client.post("/chat", json={"message": "Hello", "chat_id": "new"},
+                           headers={"X-Forwarded-For": "203.0.113.1"}, buffered=True).status_code == 429
+
+    batch(0, 20)
+    blocked(0)
+    batch(2, 20)
+    batch(4, 20)
+    blocked(6)  # minute window reset, hour full
+    batch(61, 20)
+    batch(63, 20)
+    blocked(65)  # minute and hour have capacity, day full
+    batch(24 * 60 + 1, 1)

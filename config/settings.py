@@ -231,6 +231,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # that stops answering (node lost, paused) blocks requests and probes instead of failing fast
     "REDIS_TIMEOUT": 2,
     # see https://flask-limiter.readthedocs.io/en/stable/configuration.html#ratelimit-string
+    # Shared across IPs on /chat. Empty disables the aggregate limit.
+    "GLOBAL_CHAT_LIMIT": "",
     "RATE_LIMIT": "100/minute;500/hour;2000/day",
     # Answers being written at once (/chat and /arena/chat), per process; 0 = no limit. An answer holds one of the
     # PYTHON_MAX_THREADS (16) server threads for up to minutes. Per client IP: 429 (people behind one university
@@ -260,6 +262,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # question's length and hash instead of its text, and the team pages (/eval, /review, /topics, /arena) answer
     # 404, whatever the settings above say. The chat memory for follow-ups stays (MESSAGE_TTL: 1 hour in Redis)
     "PROD_MODE": False,
+    # The public deployment refuses to start on partial data or missing provider credentials.
+    "REQUIRE_RELEASE_INPUTS": False,
+    # Require usable citations and retrieved links for library answers in /chat. The team arena
+    # compares unfiltered citations. Token-truncated completions are rejected on both paths.
+    # Enable during evaluation too, before accepting a release.
+    "CHECK_LIBRARY_ANSWERS": False,
     # Arena (page /arena): the user picks models, each answers the same question from the
     # same sources, and the user rates each answer 1-5. Off by default: one LLM call per model.
     # The candidates of docs/evaluation.md 3.3 (all on OpenRouter) + the self-hosted
@@ -297,8 +305,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "EVAL_RESULTS_DIR": "eval/results",
     # Chat page: every answered turn (question, answer, outcome: answered/off_topic/
     # no_sources/error/forrt_lookup/forrt/both) and every Good/Bad feedback are appended here as JSON
-    # lines. Empty = not saved. These and the arena files are in Git during the test phase
-    # only: remove them from Git (and .gitignore) before the bot goes live.
+    # lines. These paths are tracked for team tests. PROD_MODE disables both file writers.
     "CHAT_LOG_FILE": "data/chats/chats.jsonl",
     "CHAT_FEEDBACK_FILE": "data/chats/feedback.jsonl",
     # Google Drive settings

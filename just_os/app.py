@@ -26,7 +26,7 @@ from just_os.database import redis_timeouts
 from just_os import article_list, criteria
 from just_os import eval_report
 from just_os.scores import SCALE as SCORE_SCALE, row as scores_row
-from just_os.decisions import ROUTERS, is_unigpt_model, origin
+from just_os.decisions import ROUTERS, is_unigpt_model, model_host, origin
 from just_os.extensions import flask_static_digest
 from just_os import messages as msg
 from just_os.references import normalize_doi
@@ -237,9 +237,9 @@ class RateLimitManager:
             app=self.app,
             storage_uri=f"redis://{config['REDIS_HOST']}:{config['REDIS_PORT']}/{config['REDIS_DB']}",
             strategy="fixed-window",
-            storage_options=redis_timeouts(),  # a hung Redis fails fast, so swallow_errors can let the request through
-            # Redis briefly unreachable: let requests through without counting them, instead of
-            # answering every rate-limited request (all of /chat) with HTTP 500
+            storage_options=redis_timeouts(),  # switch to the fallback promptly if Redis stops answering
+            # A public worker keeps its own counters while Redis is unavailable.
+            in_memory_fallback_enabled=bool(config.get("PROD_MODE")),
             swallow_errors=True,
         )
 
@@ -408,9 +408,17 @@ class FlaskApp:
             if not HEX_COLOR.fullmatch(bg_color):
                 bg_color = DEFAULT_BG_COLOR
 
+            models = [self.config["CITATION_MODEL"], self.config["GENERAL_MODEL"]]
+            if self.config.get("FORRT_PAGES") and self.config.get("FORRT_ANSWER_MODEL"):
+                models.append(self.config["FORRT_ANSWER_MODEL"])
+            providers = {"gpt.uni-muenster.de": "uniGPT Münster", "openrouter.ai": "OpenRouter", "?": "the answer provider"}
+            hosts = (model_host(self.config, model) for model in models)
             return render_template(
                 "index.html",
                 bg_color=bg_color,
+                answer_providers=list(dict.fromkeys(providers.get(h, h) for h in hosts)),
+                decision_host=(origin(self.config.get("DECISION_URL")) or ("", ""))[1],
+                memory_seconds=self.config["MESSAGE_TTL"],
                 models=self.chat_models(),
                 default_model=self.config["CITATION_MODEL"],
                 routers=ROUTERS,
@@ -419,6 +427,9 @@ class FlaskApp:
             )
 
         @self.app.route("/chat", methods=["POST"])
+        @self.rate_limit_manager.limiter.limit(
+            lambda: self.config.get("GLOBAL_CHAT_LIMIT") or "", key_func=lambda: "all-clients"
+        )
         @self.rate_limit_manager.limiter.limit(
             self.rate_limit_manager.get_chat_rate_limit
         )
@@ -684,8 +695,8 @@ class FlaskApp:
         @self.app.route("/ready")
         def ready():
             """Readiness (Kubernetes startupProbe and readinessProbe): 200 once the models and index are loaded, 503
-            before. Redis is reported but does not decide: without it /chat still answers (no chat memory, no rate
-            limit), so a Redis outage must not take every pod out of the Service. Only reads state: never starts a
+            before. Redis is reported but does not decide: without it /chat still answers (no chat memory, local
+            production counters), so a Redis outage must not take every pod out of the Service. Only reads state: never starts a
             load or waits for one; the Redis ping fails after REDIS_TIMEOUT (2 s, no retries), within the probe's 5 s."""
             rag = self._rag_state()
             try:

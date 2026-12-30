@@ -1,8 +1,12 @@
+import csv
+import json
 import logging
+from pathlib import Path
 import threading
 import time
 from typing import Dict, Any, List, Optional, Tuple
 
+import numpy as np
 from llama_index.core import StorageContext, load_index_from_storage
 from llama_index.core.base.embeddings.base import BaseEmbedding
 from llama_index.core.bridge.pydantic import PrivateAttr
@@ -11,9 +15,11 @@ from llama_index.vector_stores.faiss import FaissVectorStore
 
 from config.settings import get_config
 from just_os import forrt_content
+from just_os.clusters import CLUSTERS
+from just_os.references import normalize_doi
 from just_os.reference_lookup import ReferenceLookup
 from just_os.chat_manager import ChatManager
-from just_os.manifest import check_index_dir, embedder_dimension
+from just_os.manifest import check_index_dir, embedder_dimension, read_manifest
 from just_os.hybrid import excluded_node_ids, search_retriever
 from just_os.qualle import Qualle, excluded_documents
 from just_os.voyage import Voyage, is_voyage, voyage_dimension
@@ -169,6 +175,62 @@ def create_rag_service(
         return _rag_service_instance
 
 
+def check_release_inputs(config):
+    """Check the stock public deployment before allocating model memory. Never log key values."""
+    for key in ("LLM_API_KEY", "DECISION_API_KEY"):
+        value = (config.get(key) or "").strip()
+        if not value or value.startswith("missing-"):
+            raise ValueError(f"Missing {key} for the public deployment")
+    fixes = json.loads(Path(config["INDEX_CORRECTIONS_FILE"]).read_text(encoding="utf-8"))
+    if not isinstance(fixes, dict) or not isinstance(fixes.get("exclude"), dict):
+        raise ValueError("Missing index exclusions")
+    with open(config["PUB_YEARS_FILE"], encoding="utf-8", newline="") as f:
+        years = csv.DictReader(f, strict=True)
+        if not {"doi", "year"}.issubset(years.fieldnames or ()):
+            raise ValueError("Missing doi or year column in PUB_YEARS_FILE")
+        seen = set()
+        for row in years:
+            year = row.get("year") or ""
+            doi = normalize_doi(row["doi"])
+            if None in row or not doi or len(year) != 4 or not year.isdecimal():
+                raise ValueError(f"Invalid PUB_YEARS_FILE row {years.line_num}")
+            if doi in seen:
+                raise ValueError(f"Duplicate DOI in PUB_YEARS_FILE row {years.line_num}")
+            seen.add(doi)
+        if not seen:
+            raise ValueError("No records in PUB_YEARS_FILE")
+    if not Path(config["CLUSTERS_FILE"]).stat().st_size:
+        raise ValueError("Empty CLUSTERS_FILE")
+
+
+def check_release_index(config, key, count):
+    manifest = read_manifest(config[key])
+    if not count or not manifest or manifest.get("vector_count") != count:
+        raise ValueError(f"{key} is empty or its manifest count does not match")
+    if manifest.get("embedding_model") != config["EMBEDDING_MODEL"]:
+        raise ValueError(f"{key} does not match EMBEDDING_MODEL")
+
+
+def check_release_service(config, service):
+    content = service.forrt_content
+    if not content or not content.pages or (config.get("ATLAS_MAX_PAGES") and not content.atlas):
+        raise ValueError("Missing FORRT content or replication atlas")
+    check_release_index(config, "FORRT_CONTENT_STORE", len(content.nodes))
+    if not service.forrt_pages:
+        raise ValueError("Missing FORRT page descriptions")
+    check_release_index(config, "FORRT_PAGES_DIR", len(service.forrt_pages.records))
+    boost = getattr(service.document_retriever, "cluster_boost", None)
+    if config.get("CLUSTER_BOOST"):
+        if not boost or not boost.table:
+            raise ValueError("Missing FORRT cluster data")
+        centers = boost.centroids
+        if (centers.ndim != 2 or len(centers) != len(CLUSTERS) or not np.isfinite(centers).all()
+                or not centers.any(axis=1).all()):
+            raise ValueError("Incomplete FORRT cluster centroids")
+    if service.client_manager.client is None:
+        raise ValueError("Could not initialize the answer provider")
+
+
 def _build_rag_service(config: Optional[Dict[str, Any]], chat_manager: Optional[ChatManager]) -> Qualle:
     logger.debug("Initializing RAG components")
 
@@ -180,6 +242,10 @@ def _build_rag_service(config: Optional[Dict[str, Any]], chat_manager: Optional[
         config = get_config()
         eval_report.apply_auto_defaults(config, ROUTERS)
 
+    strict = config.get("REQUIRE_RELEASE_INPUTS")
+    if strict:
+        check_release_inputs(config)
+
     # Create chat manager if not provided
     if chat_manager is None:
         chat_manager = ChatManager()
@@ -189,6 +255,8 @@ def _build_rag_service(config: Optional[Dict[str, Any]], chat_manager: Optional[
 
     # Initialize retriever
     index = load_index(config, embed_model)
+    if strict:
+        check_release_index(config, "VECTOR_STORE", index.vector_store._faiss_index.ntotal)
     content = forrt_content.load(config, embed_model)  # None when off or not built: the papers still work
     if content is not None and not content.merge_into(index):
         content = None
@@ -203,4 +271,6 @@ def _build_rag_service(config: Optional[Dict[str, Any]], chat_manager: Optional[
     service.forrt_content = content
     if content is not None and service.forrt_pages is not None:
         service.forrt_pages.content = content  # stored pages are read from it, not fetched
+    if strict:
+        check_release_service(config, service)
     return service

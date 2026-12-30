@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 # Settings that change the answer: a cache entry is only reused with the same values
 NAMESPACE_KEYS = (
+    "CHECK_LIBRARY_ANSWERS",
     "CITATION_MODEL",
     "EMBEDDING_MODEL",
     "VECTOR_STORE",
