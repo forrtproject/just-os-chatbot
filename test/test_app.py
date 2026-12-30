@@ -202,7 +202,8 @@ class ChatRag:
     def __init__(self, *finals):
         self.finals = list(finals)
 
-    def get_response(self, query, chat_id, model):
+    def get_response(self, query, chat_id, model, debug=False):
+        self.debug = debug
         yield {"status": "in-progress", "message": "Finding relevant sources"}
         yield self.finals.pop(0)
 
@@ -274,6 +275,39 @@ def test_test_chat_does_not_exist_for_the_public(app):
     client = app.app.test_client()
     assert client.get("/test-chat").status_code == 404
     assert client.post("/test-chat/chat", json={"message": "What is open data?", "chat_id": "c"}).status_code == 404
+
+
+@pytest.mark.parametrize("secret, header, served", [
+    ("s3cret", "s3cret", True),
+    ("s3cret", "wrong", False),
+    ("s3cret", None, False),
+    ("", "", False),  # no secret set: off
+])
+def test_public_bot_serves_test_chat_only_with_the_proxy_secret(app, secret, header, served):
+    app.config.update(PROD_MODE=True, TEST_CHAT_SECRET=secret)
+    app._rag_service = ChatRag({"status": "complete", "message": "<p>answer</p>", "outcome": "answered"})
+    client = app.app.test_client()
+    headers = {} if header is None else {"X-Test-Chat": header}
+    page = client.get("/test-chat", headers=headers)
+    reply = client.post("/test-chat/chat", json={"message": "What is open data?", "chat_id": "c"}, headers=headers)
+    assert (page.status_code, reply.status_code) == ((200, 200) if served else (404, 404))
+    if served:
+        assert "window.JUSTOS_DEBUG_PANEL = true" in page.get_data(as_text=True)
+
+
+def test_the_proxy_secret_opens_nothing_else_on_the_public_bot(app):
+    app.config.update(PROD_MODE=True, TEST_CHAT_SECRET="s3cret")
+    final = {"status": "complete", "message": "<p>answer</p>", "outcome": "answered"}
+    app._rag_service = ChatRag(dict(final), dict(final))
+    client = app.app.test_client()
+    headers = {"X-Test-Chat": "s3cret"}
+    for path in ("/eval", "/settings", "/architecture", "/topics", "/test-chat/other"):
+        assert client.get(path, headers=headers).status_code == 404, path
+    body = {"message": "What is open data?", "chat_id": "c", "debug": True}
+    assert client.post("/chat", json=body, headers=headers).data
+    assert app._rag_service.debug is False
+    assert client.post("/test-chat/chat", json=body, headers=headers).data
+    assert app._rag_service.debug is True
 
 
 def test_oversized_requests_get_413(app):

@@ -2775,6 +2775,10 @@ class Qualle:
         finally:
             timings["forrt_wait_s"] = time.time() - start
 
+    def warm_up(self) -> None:
+        """One search with no model call: it reads the embedding model's weights, which load on first use."""
+        self.document_retriever.retrieve_and_rerank("What is open science?")
+
     def get_arena_response(
         self, query: str, models: List[str], router: Optional[str] = None
     ) -> Generator[Dict[str, Any], None, None]:

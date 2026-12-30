@@ -1,4 +1,5 @@
 import glob
+import hmac
 import json
 import logging
 import os
@@ -388,8 +389,8 @@ class FlaskApp:
 
         @self.app.before_request
         def hide_team_pages():
-            """PROD_MODE: the team pages do not exist for the public."""
-            if self.config.get("PROD_MODE") and request.path.startswith(TEAM_PAGES):
+            """PROD_MODE: the team pages do not exist for the public (the test chat: see _test_chat_allowed)."""
+            if self.config.get("PROD_MODE") and request.path.startswith(TEAM_PAGES) and not self._test_chat_allowed():
                 abort(404)
 
         @self.app.context_processor
@@ -414,7 +415,7 @@ class FlaskApp:
                 models=self.chat_models(),
                 default_model=self.config["CITATION_MODEL"],
                 routers=ROUTERS,
-                debug_panel=self._debug_panel(),
+                debug_panel=self._debug_panel() or self._test_chat_allowed(),
                 suggestions=SUGGESTED_QUESTIONS,
                 chat_url=chat_url,
             )
@@ -458,7 +459,7 @@ class FlaskApp:
             # Optional topic check for this question (the page's dropdown; see ROUTERS)
             router = data.get("router") or None
             # Optional: the page's debug panel (?debug=1) asks for the trace of the turn
-            debug = data.get("debug") is True and self._debug_panel()
+            debug = data.get("debug") is True and (self._debug_panel() or self._test_chat_allowed())
             if not isinstance(user_message, str):  # chat_id is checked by valid_chat_id below (a widget may send a number)
                 logger.error("Invalid request data: 'message' must be a string")
                 return jsonify(
@@ -907,6 +908,12 @@ class FlaskApp:
         if self.config.get("PROD_MODE"):
             return [self.config["CITATION_MODEL"]]
         return list(dict.fromkeys([self.config["CITATION_MODEL"], *self.arena_models()]))
+
+    def _test_chat_allowed(self) -> bool:
+        """A test chat request that passed the reverse proxy's password (TEST_CHAT_SECRET; empty: never)."""
+        secret = self.config.get("TEST_CHAT_SECRET")
+        return (bool(secret) and request.path in ("/test-chat", "/test-chat/chat")
+                and hmac.compare_digest(request.headers.get("X-Test-Chat", "").encode(), secret.encode()))
 
     def _debug_panel(self) -> bool:
         return bool(self.config.get("DEBUG_PANEL", True)) and not self.config.get("PROD_MODE")

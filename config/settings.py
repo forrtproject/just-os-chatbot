@@ -262,6 +262,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # Access logs omit the request URL and IP. Application warnings about questions use only
     # their length. Follow-up context stays in Redis for MESSAGE_TTL (one hour by default).
     "PROD_MODE": False,
+    # In PROD_MODE, /test-chat (the chat page with the debug panel) exists only for requests carrying this value in
+    # the X-Test-Chat header, which the reverse proxy adds after its password (docs/deploy-contabo.md). Empty: off
+    "TEST_CHAT_SECRET": "",
     # The public deployment refuses to start on partial data or missing provider credentials.
     "REQUIRE_RELEASE_INPUTS": False,
     # Require usable citations and retrieved links for library answers in /chat. The team arena

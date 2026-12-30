@@ -98,12 +98,13 @@ def test_the_gunicorn_preload_goes_through_the_app(monkeypatch):
     from types import SimpleNamespace
     from config import gunicorn
 
-    loaded, logged = [], []
-    flask_app = SimpleNamespace(get_rag_service=lambda: loaded.append(1) or object())
+    loaded, logged, warmed = [], [], []
+    service = SimpleNamespace(warm_up=lambda: warmed.append(1))
+    flask_app = SimpleNamespace(get_rag_service=lambda: loaded.append(1) or service)
     worker = SimpleNamespace(wsgi=SimpleNamespace(extensions={"just_os": flask_app}), log=SimpleNamespace(error=logged.append))
     monkeypatch.setattr(rag_service, "create_rag_service", lambda *a, **k: (_ for _ in ()).throw(AssertionError("second config")))
     gunicorn.post_worker_init(worker)
-    assert loaded == [1] and logged == []
+    assert loaded == [1] and warmed == [1] and logged == []  # warm-up: the first visitor does not wait for it
     flask_app.get_rag_service = lambda: None  # the load failed: logged, the worker still starts
     gunicorn.post_worker_init(worker)
     assert logged and "/ready" in logged[0]
