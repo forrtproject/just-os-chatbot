@@ -159,6 +159,12 @@ def test_contabo_keeps_gemma_and_its_provider_rules():
     rules = json.loads(env["LLM_PROVIDER_ROUTING"])
     assert rules["zdr"] is True and rules["data_collection"] == "deny"
     assert rules["max_price"] == {"prompt": 0.2, "completion": 0.5}
+    assert env["TEST_CHAT_SECRET"] == "${TEST_CHAT_SECRET:-}"  # unset: no test page on the public bot
+
+
+def test_contabo_waits_for_a_slow_load():
+    override = yaml.safe_load((ROOT / "compose.contabo.yaml").read_text())["services"]["web-prod"]
+    assert override["healthcheck"] == {"start_period": "600s"}
 
 
 def test_serving_page_index_matches_its_manifest():

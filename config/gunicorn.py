@@ -30,12 +30,14 @@ def post_worker_init(worker):
     try:
         flask_app = getattr(getattr(worker, "wsgi", None), "extensions", {}).get("just_os")
         if flask_app is not None:
-            ok = flask_app.get_rag_service() is not None  # logs its own error and keeps it for /ready
+            service = flask_app.get_rag_service()  # logs its own error and keeps it for /ready
         else:
             from just_os.rag_service import create_rag_service
 
-            ok = create_rag_service() is not None
-        if not ok:
+            service = create_rag_service()
+        if service is not None:
+            service.warm_up()  # or the first visitor waits while the model's weights are read
+        else:
             worker.log.error("Could not preload the RAG service; /ready stays 503 and requests retry the load")
     except Exception as e:
         # The app loads the service lazily on the first request instead

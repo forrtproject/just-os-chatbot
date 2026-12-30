@@ -101,7 +101,7 @@ docker compose run --rm --no-deps web-prod python -m just_os.openrouter_check
 # web-prod runs with HF_HUB_OFFLINE=1: download bge-m3 (~2.3 GB) into the hf-cache volume once
 docker compose run --rm --no-deps -e HF_HUB_OFFLINE=0 web-prod \
   python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-m3')"
-docker compose up -d --wait --wait-timeout 300 web-prod  # starts redis-prod too
+docker compose up -d --wait --wait-timeout 900 web-prod  # starts redis-prod too
 ```
 
 Production uses a separate Redis with snapshots and append-only logging disabled. Restarting it clears chat memory and rate counters. When upgrading an existing deployment, review previous Redis snapshots and backups for retained conversations. Keep the development volume intact.
@@ -158,34 +158,35 @@ docker stats --no-stream                                      # web-prod ~3.3 GB
 
 Then, on forrt.org: "Hello" gets the greeting, "What is a registered report?" gets an answer that cites papers, and a question naming a library DOI (e.g. 10.1177/25152459211007467) is answered from that paper.
 
-### 8. Optional: a team instance behind a password
+### 8. Optional: the test chat behind a password
 
-`web-prod` answers 404 on every team page. To have them online, run a second container of the same image with `PROD_MODE: "false"` on `127.0.0.1:8002`, with no chat log and its own Redis database, and send only the team paths to it in Caddy. `/test-chat` is the chat page with the debug panel; it posts to `/test-chat/chat`, because `/` and `/chat` on this host belong to the public bot.
+`/test-chat` is the chat page with the debug panel. It posts to `/test-chat/chat`. In `PROD_MODE` both answer 404 unless the request carries the value of `TEST_CHAT_SECRET` in an `X-Test-Chat` header, and `/chat` never returns debug data. The public bot serves them itself: a second copy of the bot does not fit in 8 GB of memory.
+
+Put a long random value in the project `.env` (`TEST_CHAT_SECRET=$(openssl rand -hex 32)`), recreate `web-prod`, and let Caddy add the header after its password. `header_up` replaces anything the browser sent.
 
 ```
-    @team {
-        method GET HEAD POST
-        path /eval /architecture /settings /topics /topics/map /test-chat /test-chat/chat
-    }
-    handle @team {
+    @test path /test-chat /test-chat/chat
+    handle @test {
         basic_auth {
             team <hash from `caddy hash-password`>
         }
-        reverse_proxy 127.0.0.1:8002
+        reverse_proxy 127.0.0.1:8001 {
+            header_up X-Test-Chat <the value of TEST_CHAT_SECRET>
+        }
     }
     handle {
         reverse_proxy 127.0.0.1:8001
     }
 ```
 
-Test chat spends money: give the team instance its own OpenRouter key with a small daily limit, so testing cannot use up the public bot's, and set the same provider routing as `web-prod`. The startup key check does not run for it, so set the account's privacy settings first. Static files are served by `web-prod`, so rebuild and restart both containers together.
+Without `TEST_CHAT_SECRET` the page does not exist. Test questions use the public bot's OpenRouter key, daily limit and rate limits. Nothing about them is saved, like any public question. The other team pages (evaluation, settings, topics) stay off; open them on your own computer.
 
 ## Running it
 
-- **Deploy a new version:** `git pull --ff-only && docker compose build web-prod && docker compose up -d --wait --wait-timeout 300 web-prod`. The bot is down for ~35 s while it loads; at this traffic that is acceptable. Run the tests on the commit first ([runbook.md](runbook.md)).
+- **Deploy a new version:** `git pull --ff-only && docker compose build web-prod && docker compose up -d --wait --wait-timeout 900 web-prod`. The bot is down while it loads, two to three minutes on the Contabo server; at this traffic that is acceptable. Run the tests on the commit first ([runbook.md](runbook.md)).
 - **Logs:** `docker compose logs -f web-prod`. In `PROD_MODE` they show a question's length, not its text.
 - **Restarts:** both services restart on their own after a crash or reboot (`unless-stopped`).
-- **Update the index:** stage the complete data tree in a new directory outside the checkout. Transfer the new fingerprint to the server alongside the release. In the checkout, set the shell variable `staged` to the absolute path of the staged directory and run `python3 -m scripts.release_data --data "${staged:?}" --check release-data.json`. Only on success, set `PROD_DATA_DIR` in the project `.env` to that same path. Unset any shell override with `unset PROD_DATA_DIR`. Recreate with `docker compose up -d --wait --wait-timeout 300 web-prod`. To roll back, restore the previous path and matching image and recreate again.
+- **Update the index:** stage the complete data tree in a new directory outside the checkout. Transfer the new fingerprint to the server alongside the release. In the checkout, set the shell variable `staged` to the absolute path of the staged directory and run `python3 -m scripts.release_data --data "${staged:?}" --check release-data.json`. Only on success, set `PROD_DATA_DIR` in the project `.env` to that same path. Unset any shell override with `unset PROD_DATA_DIR`. Recreate with `docker compose up -d --wait --wait-timeout 900 web-prod`. To roll back, restore the previous path and matching image and recreate again.
 - **Rotate the key:** new key on openrouter.ai, put it in `.env`, verify with `docker compose run --rm --no-deps web-prod python -m just_os.openrouter_check`, then `docker compose up -d web-prod`, ask one question, revoke the old key.
 - **Backups:** retain an access-controlled copy of the evaluated data and fingerprint off the server for each release.
 - **Monitoring:** alert the team if `https://chat.forrt.org/ready` fails or its JSON status differs from `ready`. A Redis outage returns HTTP 200 with `degraded`. The `/up` endpoint only checks that the process answers.

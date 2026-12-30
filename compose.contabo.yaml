@@ -15,5 +15,10 @@ services:
       # (verify account settings and exceptions before launch), at most 0.20 USD in / 0.50 USD out per million tokens (a hard block),
       # no OpenInference (about 90% uptime), providers slower than 5 s to the first token (p90) come last
       LLM_PROVIDER_ROUTING: '{"zdr": true, "data_collection": "deny", "max_price": {"prompt": 0.2, "completion": 0.5}, "ignore": ["open-inference"], "preferred_max_latency": {"p90": 5}}'
+      # The password-protected /test-chat page (the reverse proxy sends this after its password); empty: no page
+      TEST_CHAT_SECRET: "${TEST_CHAT_SECRET:-}"
+    # loading the index and model takes more than the base 90 s on this server
+    healthcheck:
+      start_period: "600s"
     # restart on its own after a reboot or crash
     restart: "unless-stopped"

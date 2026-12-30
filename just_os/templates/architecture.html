@@ -465,7 +465,7 @@
         {% call step("q-debug", "19. Debug panel and team pages", "dev") %}
         <p>The chat page with <code>?debug=1</code> sends <code>"debug": true</code> and shows, per turn, the rewrite, the topic
             check's numbers, every candidate chunk with its score and why it was not sent, step times and model costs
-            (<code>DEBUG_PANEL</code>, never in prod). The team pages (evaluation, review, recommend a study, articles, topics, this
+            (<code>DEBUG_PANEL</code>; in prod only on the test chat behind <code>TEST_CHAT_SECRET</code>). The team pages (evaluation, review, recommend a study, articles, topics, this
             page) exist only on dev.</p>
         {{ cfg(["DEBUG_PANEL"]) }}
         {% endcall %}
