@@ -158,6 +158,28 @@ docker stats --no-stream                                      # web-prod ~3.3 GB
 
 Then, on forrt.org: "Hello" gets the greeting, "What is a registered report?" gets an answer that cites papers, and a question naming a library DOI (e.g. 10.1177/25152459211007467) is answered from that paper.
 
+### 8. Optional: a team instance behind a password
+
+`web-prod` answers 404 on every team page. To have them online, run a second container of the same image with `PROD_MODE: "false"` on `127.0.0.1:8002`, with no chat log and its own Redis database, and send only the team paths to it in Caddy. `/test-chat` is the chat page with the debug panel; it posts to `/test-chat/chat`, because `/` and `/chat` on this host belong to the public bot.
+
+```
+    @team {
+        method GET HEAD POST
+        path /eval /architecture /settings /topics /topics/map /test-chat /test-chat/chat
+    }
+    handle @team {
+        basic_auth {
+            team <hash from `caddy hash-password`>
+        }
+        reverse_proxy 127.0.0.1:8002
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8001
+    }
+```
+
+Test chat spends money: give the team instance its own OpenRouter key with a small daily limit, so testing cannot use up the public bot's, and set the same provider routing as `web-prod`. The startup key check does not run for it, so set the account's privacy settings first. Static files are served by `web-prod`, so rebuild and restart both containers together.
+
 ## Running it
 
 - **Deploy a new version:** `git pull --ff-only && docker compose build web-prod && docker compose up -d --wait --wait-timeout 300 web-prod`. The bot is down for ~35 s while it loads; at this traffic that is acceptable. Run the tests on the commit first ([runbook.md](runbook.md)).

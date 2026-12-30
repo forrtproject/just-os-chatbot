@@ -48,7 +48,7 @@ ARENA_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 APPEND_LOCK = threading.Lock()  # chat, feedback and arena logs (_append_jsonl)
 # 404 in PROD_MODE (with /chat/feedback: nothing to rate, nowhere to save)
 TEAM_PAGES = ("/eval", "/review", "/topics", "/arena", "/chat/feedback", "/recommend", "/articles", "/architecture",
-              "/settings")
+              "/settings", "/test-chat")
 # ?bg_color= on the home page (forrt.org embed): #RGB, #RRGGBB or #RRGGBBAA, else the default
 HEX_COLOR = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})")
 DEFAULT_BG_COLOR = "#fefdf6"
@@ -402,10 +402,8 @@ class FlaskApp:
                     "nav_articles": os.path.isfile(self.config.get("CLUSTERS_FILE") or ""),
                     "nav_recommend": bool(self.config.get("RECOMMENDATIONS_FILE"))}
 
-        @self.app.route("/")
-        def home():
-            if self.config.get("PROD_MODE"):
-                return redirect("https://forrt.org/just-os-chatbot/")
+        def chat_page(chat_url=""):
+            """The chat page; chat_url: where it sends questions when that is not /chat."""
             bg_color = request.args.get("bg_color", "")
             if not HEX_COLOR.fullmatch(bg_color):
                 bg_color = DEFAULT_BG_COLOR
@@ -418,8 +416,22 @@ class FlaskApp:
                 routers=ROUTERS,
                 debug_panel=self._debug_panel(),
                 suggestions=SUGGESTED_QUESTIONS,
+                chat_url=chat_url,
             )
 
+        @self.app.route("/")
+        def home():
+            if self.config.get("PROD_MODE"):
+                return redirect("https://forrt.org/just-os-chatbot/")
+            return chat_page()
+
+        @self.app.route("/test-chat")
+        def test_chat_page():
+            """The chat page as a team page: a team instance behind the public host's password serves it,
+            where / and /chat belong to the public bot (docs/deploy-contabo.md)."""
+            return chat_page("/test-chat/chat")
+
+        @self.app.route("/test-chat/chat", methods=["POST"])  # 404 in PROD_MODE (TEAM_PAGES)
         @self.app.route("/chat", methods=["POST"])
         @self.rate_limit_manager.limiter.limit(
             lambda: self.config.get("GLOBAL_CHAT_LIMIT") or "", key_func=lambda: "all-clients"

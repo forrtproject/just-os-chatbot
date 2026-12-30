@@ -259,6 +259,23 @@ def test_prod_mode_saves_nothing_and_hides_team_pages(app):
     assert client.get("/up").status_code == 200
 
 
+def test_test_chat_answers_on_its_own_address(app):
+    app._rag_service = ChatRag({"status": "complete", "message": "<p>answer</p>", "outcome": "answered"})
+    client = app.app.test_client()
+    page = client.get("/test-chat").get_data(as_text=True)
+    assert 'window.JUSTOS_CHAT_URL = "/test-chat/chat"' in page and "window.JUSTOS_DEBUG_PANEL = true" in page
+    assert "JUSTOS_CHAT_URL =" not in client.get("/").get_data(as_text=True)
+    reply = client.post("/test-chat/chat", json={"message": "What is open data?", "chat_id": "c"})
+    assert json.loads(reply.data.decode().splitlines()[-1])["message"] == "<p>answer</p>"
+
+
+def test_test_chat_does_not_exist_for_the_public(app):
+    app.config["PROD_MODE"] = True
+    client = app.app.test_client()
+    assert client.get("/test-chat").status_code == 404
+    assert client.post("/test-chat/chat", json={"message": "What is open data?", "chat_id": "c"}).status_code == 404
+
+
 def test_oversized_requests_get_413(app):
     client = app.create_app().test_client()
     big = {"message": "x" * (40 * 1024), "chat_id": "c1"}
