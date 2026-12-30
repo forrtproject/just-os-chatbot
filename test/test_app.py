@@ -917,3 +917,15 @@ def test_public_chat_quota_behind_one_trusted_proxy(monkeypatch, tmp_path):
     batch(63, 20)
     blocked(65)  # minute and hour have capacity, day full
     batch(24 * 60 + 1, 1)
+
+
+def test_a_hit_rate_limit_does_not_log_the_client_address(monkeypatch, tmp_path, caplog):
+    flask_app = memory_limited_app(monkeypatch, tmp_path)
+    flask_app.config.update(RATE_LIMIT="1/minute")
+    client = flask_app.app.test_client()
+    with caplog.at_level("INFO"):
+        for _ in range(2):
+            response = client.post("/chat", json={"message": "Hello", "chat_id": "c"}, buffered=True,
+                                   environ_overrides={"REMOTE_ADDR": "203.0.113.9"})
+    assert response.status_code == 429
+    assert "203.0.113.9" not in caplog.text

@@ -26,7 +26,7 @@ The bot loads bge-m3 and the whole index into memory. Measured on the dev server
 | OpenRouter, Gemma 4 answers plus banded topic checks | $0.641 per 1,000 incoming questions in the [December paired estimate](../eval/results/pairs_261210-1736.csv), including about $0.016 for [topic checks](../eval/results/classify_261205-1453.csv) |
 | Additional FORRT page selection with Clef | About $0.60 per 1,000 full selections in [evaluation section 3.6](evaluation.md). This cost depends on how often selection runs and how many pages it considers. |
 | HTTPS certificate (Caddy, Let's Encrypt) | free |
-| Domain | already owned (`just-os.org`); only its DNS record changes |
+| Domain | `chat.forrt.org` (DNS of `forrt.org`, at Gandi) |
 
 For a $1 daily inference budget, plan for about 1,000 incoming questions initially. At one full Clef selection per four questions, the historical estimate is $0.79 per 1,000, about 1,260 questions per dollar before additional retries and follow-up rewrites. This is a planning scenario. The paired evaluation combines separate runs and does not meter the full live request. Measure actual costs on the approved routes. Exclude hosting and [credit purchase fees](https://openrouter.ai/docs/faq) from this estimate.
 
@@ -110,14 +110,29 @@ Never run plain `docker compose up -d` here: `web` (the dev service, no `PROD_MO
 
 ### 5. Prepare DNS and HTTPS
 
-In the browser’s Network tab, confirm that the [FORRT widget](https://forrt.org/just-os-chatbot/) sends a message to `https://bot.just-os.org/chat`. [Website PR #1419](https://github.com/forrtproject/forrtproject.github.io/pull/1419) sets the address in the site configuration. Save the current records and lower their TTL a day in advance. Leave `www` unchanged.
+The A record of `chat.forrt.org` points to the VPS. The forrt.org widget keeps calling the old server until [Website PR #1419](https://github.com/forrtproject/forrtproject.github.io/pull/1419) changes its address, so the new server can be set up and tested first.
 
 `web-prod` listens on `127.0.0.1:8001` only. Caddy in front gets a Let's Encrypt certificate by itself:
 
 ```bash
 sudo apt -y install caddy
 sudo tee /etc/caddy/Caddyfile <<'EOF'
-bot.just-os.org {
+{
+    # Caddy's error lines carry the visitor's request: drop the address and headers
+    log {
+        format filter {
+            wrap json
+            fields {
+                request>remote_ip delete
+                request>remote_port delete
+                request>client_ip delete
+                request>headers delete
+            }
+        }
+    }
+}
+
+chat.forrt.org {
     request_body {
         max_size 64KB
     }
@@ -128,16 +143,16 @@ EOF
 
 `request_body` turns away large requests before they reach the app, which itself accepts at most 32 KB on `/chat` and 1 MB elsewhere (HTTP 413). `web-prod` already sets `PROXY_FIX_X_FOR=1` (one proxy in front), so the rate limit sees the visitor's IP. CORS allows `https://forrt.org` (`ALLOWED_ORIGINS` in `config/settings.py`).
 
-### 6. Cut over the widget API
+### 6. Point the widget at the new server
 
-After staging and sign-off, create or update the A record for `bot.just-os.org` to the VPS IPv4 address and the AAAA record to its working IPv6 address. If IPv6 is unavailable, remove any stale AAAA record. Check both record types, then run `sudo systemctl reload caddy` on the VPS. Verify TLS over each published address family and restore the saved records if the checks fail.
+Open ports 80 and 443 and run `sudo systemctl reload caddy`; Caddy then gets the certificate. Check TLS (and remove any AAAA record that does not reach the VPS). After the checks below and sign-off, merge Website PR #1419, which makes the forrt.org widget call `https://chat.forrt.org/chat`. To roll back, turn the chatbot off in that site's settings rather than reverting the pull request.
 
 ### 7. Check
 
 ```bash
-curl https://bot.just-os.org/up                               # ok
-curl https://bot.just-os.org/ready                            # {"status": "ready", "rag": "ok", "redis": "ok"} (~35 s after a start)
-curl -s -o /dev/null -w "%{http_code}\n" https://bot.just-os.org/eval   # 404: team pages off
+curl https://chat.forrt.org/up                               # ok
+curl https://chat.forrt.org/ready                            # {"status": "ready", "rag": "ok", "redis": "ok"} (~35 s after a start)
+curl -s -o /dev/null -w "%{http_code}\n" https://chat.forrt.org/eval   # 404: team pages off
 docker stats --no-stream                                      # web-prod ~3.3 GB
 ```
 
@@ -151,7 +166,7 @@ Then, on forrt.org: "Hello" gets the greeting, "What is a registered report?" ge
 - **Update the index:** stage the complete data tree in a new directory outside the checkout. Transfer the new fingerprint to the server alongside the release. In the checkout, set the shell variable `staged` to the absolute path of the staged directory and run `python3 -m scripts.release_data --data "${staged:?}" --check release-data.json`. Only on success, set `PROD_DATA_DIR` in the project `.env` to that same path. Unset any shell override with `unset PROD_DATA_DIR`. Recreate with `docker compose up -d --wait --wait-timeout 300 web-prod`. To roll back, restore the previous path and matching image and recreate again.
 - **Rotate the key:** new key on openrouter.ai, put it in `.env`, verify with `docker compose run --rm --no-deps web-prod python -m just_os.openrouter_check`, then `docker compose up -d web-prod`, ask one question, revoke the old key.
 - **Backups:** retain an access-controlled copy of the evaluated data and fingerprint off the server for each release.
-- **Monitoring:** alert the team if `https://bot.just-os.org/ready` fails or its JSON status differs from `ready`. A Redis outage returns HTTP 200 with `degraded`. The `/up` endpoint only checks that the process answers.
+- **Monitoring:** alert the team if `https://chat.forrt.org/ready` fails or its JSON status differs from `ready`. A Redis outage returns HTTP 200 with `degraded`. The `/up` endpoint only checks that the process answers.
 
 ## Choosing and switching the LLM provider
 
@@ -203,7 +218,7 @@ Record any failure with the test step and time. Review [the privacy notice](http
 
 - [ ] Test the final release commit and its image. PR #83 has merged into `dev`.
 - [ ] Contabo account in the project's name (not a personal card), plan and term chosen at checkout.
-- [ ] Who manages the `just-os.org` DNS, and who changes the A record.
+- [ ] `chat.forrt.org` points to the VPS (A record at Gandi).
 - [ ] Check the privacy notice on the FORRT widget, the only public chat. The production root redirects there. It must explain that the server runs on Contabo in Germany and that OpenRouter and its providers can process questions for topic checks (Jev), FORRT page selection (Clef), follow-up rewrites and answers (Gemma). Disclose the relevant conversation context and source extracts sent with these requests. Temporary server memory expires within an hour of the last saved exchange.
 - [ ] On forrt.org, check that saving chats is optional, clearing works and the widget sends no feedback or usage signals to Google Apps Script.
 - [ ] Enable spending alerts and test the response when the key runs out of credit.

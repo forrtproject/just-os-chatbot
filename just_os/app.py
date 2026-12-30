@@ -36,6 +36,8 @@ logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+# Flask-Limiter reports a hit limit at INFO with the client IP in the line: keep addresses out of the logs
+logging.getLogger("flask-limiter").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 # a: A is better, b: B is better, tie: both are good, bad: both are bad
