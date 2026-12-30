@@ -205,13 +205,14 @@ async function sendMessage(message, { repeat = false } = {}) {
     if (current) removeDraft();
     if (!isSameChat()) return;
     const failed = data.status === "error" || data.outcome === "error";
-    const shown = addMessage(data.message, "bot", data.metadata?.references, data.turn_id, failed ? question : null, data.metadata?.suggestions);
+    const shown = addMessage(data.message, "bot", data.metadata?.references, window.JUSTOS_CHAT_URL ? null : data.turn_id, failed ? question : null, data.metadata?.suggestions);
     addDebugTurn(shown, data, question);
   }
 
   let reader = null;
   try {
-    const response = await fetch("/chat", {
+    // /test-chat sends to its own address (templates/index.html)
+    const response = await fetch(window.JUSTOS_CHAT_URL || "/chat", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

@@ -8,7 +8,7 @@
     <!-- Icons, fonts, DOMPurify and marked are bundled into /public (assets/): no external CDNs -->
     <link href="{{ static_url_for('static', filename='css/vendor.css') }}" rel="stylesheet">
     <link href="{{ static_url_for('static', filename='css/app.css') }}" rel="stylesheet">
-    <script>window.JUSTOS_DEBUG_PANEL = {{ 'true' if debug_panel else 'false' }};</script>
+    <script>window.JUSTOS_DEBUG_PANEL = {{ 'true' if debug_panel else 'false' }};{% if chat_url %} window.JUSTOS_CHAT_URL = {{ chat_url|tojson }};{% endif %}</script>
     <script src="{{ static_url_for('static', filename='js/app.js') }}"></script>
 
     <style>
