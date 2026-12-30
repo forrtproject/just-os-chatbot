@@ -67,7 +67,7 @@ USED_FOR = {
 }
 
 RULES = {  # keys of OpenRouter's `provider` field
-    "zdr": "Only providers that keep no data",
+    "zdr": "Request zero data retention (check account exceptions)",
     "data_collection": "Providers that collect data",
     "max_price": "Highest price, US dollars per million tokens",
     "ignore": "Providers never used",
@@ -89,7 +89,7 @@ SECTIONS = {
     ],
     "OpenRouter and providers": [
         ("Answer and rewrite API", "BASE_URL"),
-        ("Provider rules sent to OpenRouter (empty = its default routing)", "LLM_PROVIDER_ROUTING"),
+        ("Additional OpenRouter chat provider rules", "LLM_PROVIDER_ROUTING"),
         ("Decision model API", "DECISION_URL"),
         ("Calls at once per process (0 = no limit)", "MAX_CONCURRENT_LLM_CALLS"),
         ("uniGPT API", "UNIGPT_BASE_URL"),
@@ -228,7 +228,9 @@ def privacy(config: Dict[str, Any], contabo: str) -> Dict[str, Any]:
     """Where a question's text is sent at each step, and the rules OpenRouter is given about providers."""
     here = provider_rules(config.get("LLM_PROVIDER_ROUTING"))
     model = config.get("EMBEDDING_MODEL") or ""
-    answer_host, decision_host = host(config.get("BASE_URL")), host(config.get("DECISION_URL"))
+    answer_host = model_host(config, config.get("CITATION_MODEL"))
+    rewrite_host = model_host(config, config.get("GENERAL_MODEL"))
+    decision_host = host(config.get("DECISION_URL"))
 
     def rules_sent(where: str) -> str:
         if where != "openrouter.ai":
@@ -238,11 +240,15 @@ def privacy(config: Dict[str, Any], contabo: str) -> Dict[str, Any]:
     steps = [
         (f"Search: the question is turned into a vector ({model})",
          "openrouter.ai" if is_voyage(model) else "stays on this server", "-"),
-        ("Rewrite of a follow-up question", answer_host, rules_sent(answer_host)),
-        ("Writing the answer", answer_host, rules_sent(answer_host)),
-        ("Topic check and FORRT page choice (decision models)", decision_host,
-         "no, these calls do not send them" if decision_host == "openrouter.ai" else "not OpenRouter"),
+        ("Rewrite of a follow-up question", rewrite_host, rules_sent(rewrite_host)),
+        ("Writing a library answer", answer_host, rules_sent(answer_host)),
     ]
+    if config.get("FORRT_PAGES"):
+        forrt_host = model_host(config, config.get("FORRT_ANSWER_MODEL") or config.get("CITATION_MODEL"))
+        steps.append(("Writing an answer from FORRT pages", forrt_host, rules_sent(forrt_host)))
+    steps.append(("Topic check and FORRT page choice (decision models)", decision_host,
+                  "Production sends ZDR and denies data collection. Development sends no rules."
+                  if decision_host == "openrouter.ai" else "not OpenRouter"))
     there = provider_rules(contabo)
     keys = list(dict.fromkeys([*RULES, *here, *there]))
     return {"steps": steps,

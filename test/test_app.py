@@ -254,25 +254,9 @@ def test_prod_mode_saves_nothing_and_hides_team_pages(app):
         assert client.get(path).status_code == 404, path
     assert client.post("/chat/feedback", json={"turn_id": "x", "rating": "good"}).status_code == 404
     assert client.post("/chat", json={"message": "What is open data?", "chat_id": "c", "model": "m1"}).status_code == 400
-    html = client.get("/").get_data(as_text=True)
-    assert 'id="model-select"' not in html and "top-nav" not in html and "one hour after your last message" in html
-    assert "OpenRouter" in html and "Do not enter personal data" in html
-    assert "JUSTOS_DEBUG_PANEL = false" in html
-    assert html.count('class="suggestion"') == 11  # one example question per FORRT cluster, in prod too
+    home = client.get("/?bg_color=abc")
+    assert home.status_code == 302 and home.location == "https://forrt.org/just-os-chatbot/"
     assert client.get("/up").status_code == 200
-
-
-@pytest.mark.parametrize("model,provider", [("openscholar-8b", "scholar.example.org"),
-                                            ("gemma-4-31B-it", "uniGPT Münster")])
-def test_prod_notice_uses_per_model_routes(app, model, provider):
-    app.config.update(PROD_MODE=True, BASE_URL="https://openrouter.ai/api/v1", CITATION_MODEL=model,
-                      GENERAL_MODEL=model, FORRT_ANSWER_MODEL="", OPENSCHOLAR_MODEL="openscholar-8b",
-                      OPENSCHOLAR_BASE_URL="https://scholar.example.org/v1?secret=hidden",
-                      UNIGPT_BASE_URL="https://gpt.uni-muenster.de/v1", UNIGPT_API_KEY="test")
-    html = app.app.test_client().get("/").get_data(as_text=True)
-    notice = html.split('id="chat-notice">')[1].split("</div>")[0]
-    assert provider in notice and "no permanent chat log" in notice
-    assert "hidden" not in notice and "OpenRouter" not in notice.split(provider)[0]
 
 
 def test_oversized_requests_get_413(app):
@@ -848,10 +832,27 @@ def test_settings_page_shows_provider_rules_and_where_question_text_goes():
 
     shown = settings_page.privacy(
         {"LLM_PROVIDER_ROUTING": "", "EMBEDDING_MODEL": "BAAI/bge-m3", "BASE_URL": "https://openrouter.ai/api/v1",
-         "DECISION_URL": "https://openrouter.ai/api/alpha/decisions"}, '{"zdr": true, "ignore": ["x"]}')
+         "DECISION_URL": "https://openrouter.ai/api/v1/decisions"}, '{"zdr": true, "ignore": ["x"]}')
     assert shown["steps"][0][1] == "stays on this server" and shown["steps"][2][2] == "none set on this server"
-    assert ("Only providers that keep no data", "not set", "True") in shown["rules"]
+    assert ("Request zero data retention (check account exceptions)", "not set", "True") in shown["rules"]
+    assert "denies data collection" in shown["steps"][-1][2]
     assert settings_page.provider_rules("not json") == {}
+
+
+def test_privacy_table_shows_the_configured_forrt_answer_destination():
+    from just_os import settings_page
+
+    config = {"FORRT_PAGES": True, "CITATION_MODEL": "gemma-4-31B-it", "FORRT_ANSWER_MODEL": "google/gemma-4-31b-it",
+              "UNIGPT_API_KEY": "test", "UNIGPT_BASE_URL": "https://gpt.uni-muenster.de/v1",
+              "BASE_URL": "https://openrouter.ai/api/v1", "LLM_PROVIDER_ROUTING": '{"zdr": true}'}
+    library = ("Writing a library answer", "gpt.uni-muenster.de", "not OpenRouter")
+    label = "Writing an answer from FORRT pages"
+    steps = settings_page.privacy(config, "")["steps"]
+    assert library in steps and (label, "openrouter.ai", "yes") in steps
+    config["FORRT_ANSWER_MODEL"] = ""
+    assert (label, *library[1:]) in settings_page.privacy(config, "")["steps"]
+    config["FORRT_PAGES"] = False
+    assert all(name != label for name, _, _ in settings_page.privacy(config, "")["steps"])
 
 
 @pytest.mark.parametrize("outage", [False, True])
@@ -916,3 +917,15 @@ def test_public_chat_quota_behind_one_trusted_proxy(monkeypatch, tmp_path):
     batch(63, 20)
     blocked(65)  # minute and hour have capacity, day full
     batch(24 * 60 + 1, 1)
+
+
+def test_a_hit_rate_limit_does_not_log_the_client_address(monkeypatch, tmp_path, caplog):
+    flask_app = memory_limited_app(monkeypatch, tmp_path)
+    flask_app.config.update(RATE_LIMIT="1/minute")
+    client = flask_app.app.test_client()
+    with caplog.at_level("INFO"):
+        for _ in range(2):
+            response = client.post("/chat", json={"message": "Hello", "chat_id": "c"}, buffered=True,
+                                   environ_overrides={"REMOTE_ADDR": "203.0.113.9"})
+    assert response.status_code == 429
+    assert "203.0.113.9" not in caplog.text

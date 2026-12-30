@@ -37,7 +37,7 @@ jobs:
           touch .env
           docker compose --profile prod -f compose.yaml -f compose.contabo.yaml config --quiet
           docker compose --profile prod -f compose.yaml -f compose.prod.yaml config --quiet
-      - name: Build the CPU image and check the public page offline
+      - name: Build the CPU image and check the production redirect and development assets offline
         run: |
           docker build --target app -t just-os-test .
           docker run --rm -i --network none -e PROD_MODE=true -e HF_HUB_OFFLINE=1 just-os-test python - <<'PY'
@@ -45,10 +45,16 @@ jobs:
           from just_os.app import get_app
           from just_os.rag_service import create_rag_service
 
-          client = get_app().test_client()
+          app = get_app()
+          client = app.test_client()
           assert client.get("/up").status_code == 200
           assert client.get("/eval").status_code == 404
           assert client.get("/ready").status_code == 503  # no index mounted
+          home = client.get("/")
+          assert home.status_code == 302 and home.location == "https://forrt.org/just-os-chatbot/"
+
+          # The standalone page and its bundled assets are used on team servers.
+          app.extensions["just_os"].config["PROD_MODE"] = False
           home = client.get("/")
           assert home.status_code == 200
           page = BeautifulSoup(home.data, "html.parser")

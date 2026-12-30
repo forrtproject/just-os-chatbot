@@ -789,7 +789,6 @@ def test_a_failed_forrt_pages_answer_is_not_written_into_the_chat_history():
 
 
 def test_prod_logs_hold_no_question_text(caplog):
-    import hashlib
     import logging
 
     secret = "Is my unpublished dataset on depression in Leipzig open?"
@@ -799,7 +798,7 @@ def test_prod_logs_hold_no_question_text(caplog):
         final = list(q.get_response(secret, "chat"))[-1]
     assert final["outcome"] == "no_sources"
     assert secret not in caplog.text and "Leipzig" not in caplog.text
-    assert f"<{len(secret)} chars, sha256 {hashlib.sha256(secret.encode()).hexdigest()[:12]}>" in caplog.text
+    assert f"<{len(secret)} chars>" in caplog.text and "sha256" not in caplog.text
 
     caplog.clear()
     q.config = CONFIG  # dev: the question is logged for debugging
@@ -816,7 +815,7 @@ def test_prod_logs_hold_no_rewritten_question(caplog):
                               {**CONFIG, "PROD_MODE": True}, FakeChatManager())
     with caplog.at_level(logging.WARNING, logger="just_os.qualle"):
         assert p.rephrase_query("And for Leipzig data?", "chat") == "And for Leipzig data?"
-    assert "open data open data" not in caplog.text and "chars, sha256" in caplog.text
+    assert "open data open data" not in caplog.text and "chars>" in caplog.text
 
     retriever = object.__new__(qualle.DocumentRetriever)
     retriever.config, retriever.search_mode, retriever.min_vector_similarity = {"PROD_MODE": True}, "vector", 0.55
@@ -898,7 +897,7 @@ def test_prod_logs_hold_no_classifier_echo_or_rewrite(caplog):
         caplog.clear()
         with caplog.at_level(logging.ERROR, logger="just_os.qualle"):
             assert getattr(p, method)("q") is None
-        assert "Failed to classify" in caplog.text and "leipzig" not in caplog.text.lower() and "chars, sha256" in caplog.text
+        assert "Failed to classify" in caplog.text and "leipzig" not in caplog.text.lower() and "chars>" in caplog.text
         dev = qualle.QueryProcessor(FakeClient(completion(tool_arguments=echo)), CONFIG, FakeChatManager())
         caplog.clear()
         with caplog.at_level(logging.ERROR, logger="just_os.qualle"):
@@ -1216,3 +1215,24 @@ def test_checked_completions_never_return_token_truncated_text(monkeypatch):
     with pytest.raises(qualle.StreamInterrupted):
         list(manager.stream_chat_completion("m", []))
     assert stream.closed
+
+
+def test_public_openrouter_chat_always_sends_privacy_rules_on_streams_and_retries(monkeypatch):
+    sent = []
+
+    def create(**kwargs):
+        sent.append(kwargs["extra_body"]["provider"])
+        if kwargs.get("stream"):
+            return FakeStream([chunk("Answer")])
+        if len(sent) == 1:
+            raise ConnectionError("retry")
+        return completion("Answer")
+
+    monkeypatch.setattr(qualle.time, "sleep", lambda s: None)
+    manager = fake_manager(create, PROD_MODE=True, BASE_URL="https://openrouter.ai/api/v1")
+    assert manager.create_chat_completion("model", []) is not None
+    manager.config["LLM_PROVIDER_ROUTING"] = '{"zdr":false,"data_collection":"allow","ignore":["example"]}'
+    assert list(manager.stream_chat_completion("model", [])) == ["Answer"]
+    required = {"data_collection": "deny", "zdr": True}
+    assert sent == [required, required, {**required, "ignore": ["example"]}]
+    assert manager.provider_routing(SimpleNamespace(base_url="https://example.org/v1")) == {}

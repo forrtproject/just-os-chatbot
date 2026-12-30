@@ -6,4 +6,9 @@ set -e
 # into your volume persisted public directory.
 cp -r /public /app
 
+# Contabo only. One key lookup per server start, before accepting any questions.
+if [[ "${1:-}" == gunicorn && -v OPENROUTER_DAILY_LIMIT_USD ]]; then
+  python -m just_os.openrouter_check
+fi
+
 exec "$@"

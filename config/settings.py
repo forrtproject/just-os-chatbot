@@ -29,8 +29,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # whose answers take minutes. All tries share LLM_DEADLINE. With MAX_CONCURRENT_LLM_CALLS a try may first
     # wait for a free slot; a try that gets none within LLM_TIMEOUT ends the retries
     "LLM_RETRIES": 3,
-    # OpenRouter's `provider` request field as a JSON object, sent with every call to OpenRouter (empty = none, OpenRouter's
-    # default routing). OpenRouter then picks the provider by these rules and switches to the next one when one fails.
+    # Optional OpenRouter chat routing rules. Production always requests ZDR and denies data collection
+    # on OpenRouter chat and decision calls, including when this is empty. Additional chat rules control
+    # which eligible endpoints can serve the answer and rewrite models.
     # compose.contabo.yaml sets it for Gemma 4 31B (zero data retention, price cap, no OpenInference); the prices in it fit
     # that model only. docs/deploy-contabo.md
     "LLM_PROVIDER_ROUTING": "",
@@ -122,7 +123,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "OPENROUTER_API_KEY": os.getenv("OPENROUTER_API_KEY") or None,
     "DECISION_ROUTER_MODEL": "cloudflare/clef-flash",  # best of Jev/Clef/Clef-flash in docs/evaluation.md 3.6
     "DECISION_ROUTER_MIN_CONFIDENCE": 0.5,
-    "DECISION_URL": "https://openrouter.ai/api/alpha/decisions",
+    "DECISION_URL": "https://openrouter.ai/api/v1/decisions",
     "DECISION_TIMEOUT": 8,  # seconds; on timeout or error the LLM classifier decides
     # FORRT page router (just_os/forrt_pages.py): "forrt" questions are answered from forrt.org's
     # own pages. Mixed questions need both website and library evidence. Needs the page
@@ -257,10 +258,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # Debug panel on the built-in chat page: per turn the rewritten question, topic check scores,
     # source scores, step times and model costs. False: no panel, and /chat ignores "debug" requests
     "DEBUG_PANEL": True,
-    # Public deployment (service web-prod in compose.yaml): no chat log, feedback or arena round is saved
-    # (file or Redis), no Good/Bad buttons, no debug panel, only CITATION_MODEL on the chat page, logs show a
-    # question's length and hash instead of its text, and the team pages (/eval, /review, /topics, /arena) answer
-    # 404, whatever the settings above say. The chat memory for follow-ups stays (MESSAGE_TTL: 1 hour in Redis)
+    # Production redirects / to FORRT, disables team pages, chat logs, feedback and debugging.
+    # Access logs omit the request URL and IP. Application warnings about questions use only
+    # their length. Follow-up context stays in Redis for MESSAGE_TTL (one hour by default).
     "PROD_MODE": False,
     # The public deployment refuses to start on partial data or missing provider credentials.
     "REQUIRE_RELEASE_INPUTS": False,

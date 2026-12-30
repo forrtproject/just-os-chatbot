@@ -152,6 +152,7 @@ def test_contabo_keeps_gemma_and_its_provider_rules():
 
     override = yaml.safe_load((ROOT / "compose.contabo.yaml").read_text())["services"]["web-prod"]["environment"]
     env = web_prod()["environment"] | override
+    assert env["OPENROUTER_DAILY_LIMIT_USD"] == "${OPENROUTER_DAILY_LIMIT_USD:-1}"
     assert env["BASE_URL"] == "https://openrouter.ai/api/v1"
     assert env["LLM_API_KEY"] == env["DECISION_API_KEY"] == env["OPENROUTER_API_KEY"]
     assert env["CITATION_MODEL"] == env["GENERAL_MODEL"] == "google/gemma-4-31b-it"

@@ -12,7 +12,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Dict, Any, Generator, Optional, Tuple
 
-from flask import Flask, Response, abort, render_template, request, jsonify, send_file
+from flask import Flask, Response, abort, redirect, render_template, request, jsonify, send_file
 from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_cors import CORS
 from flask_limiter import Limiter
@@ -26,7 +26,7 @@ from just_os.database import redis_timeouts
 from just_os import article_list, criteria
 from just_os import eval_report
 from just_os.scores import SCALE as SCORE_SCALE, row as scores_row
-from just_os.decisions import ROUTERS, is_unigpt_model, model_host, origin
+from just_os.decisions import ROUTERS, is_unigpt_model, origin
 from just_os.extensions import flask_static_digest
 from just_os import messages as msg
 from just_os.references import normalize_doi
@@ -36,6 +36,8 @@ logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+# Flask-Limiter reports a hit limit at INFO with the client IP in the line: keep addresses out of the logs
+logging.getLogger("flask-limiter").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 # a: A is better, b: B is better, tie: both are good, bad: both are bad
@@ -402,23 +404,15 @@ class FlaskApp:
 
         @self.app.route("/")
         def home():
-            """Home page route."""
-            # Background colour from ?bg_color= (the forrt.org embed): a hex colour or the default
+            if self.config.get("PROD_MODE"):
+                return redirect("https://forrt.org/just-os-chatbot/")
             bg_color = request.args.get("bg_color", "")
             if not HEX_COLOR.fullmatch(bg_color):
                 bg_color = DEFAULT_BG_COLOR
 
-            models = [self.config["CITATION_MODEL"], self.config["GENERAL_MODEL"]]
-            if self.config.get("FORRT_PAGES") and self.config.get("FORRT_ANSWER_MODEL"):
-                models.append(self.config["FORRT_ANSWER_MODEL"])
-            providers = {"gpt.uni-muenster.de": "uniGPT Münster", "openrouter.ai": "OpenRouter", "?": "the answer provider"}
-            hosts = (model_host(self.config, model) for model in models)
             return render_template(
                 "index.html",
                 bg_color=bg_color,
-                answer_providers=list(dict.fromkeys(providers.get(h, h) for h in hosts)),
-                decision_host=(origin(self.config.get("DECISION_URL")) or ("", ""))[1],
-                memory_seconds=self.config["MESSAGE_TTL"],
                 models=self.chat_models(),
                 default_model=self.config["CITATION_MODEL"],
                 routers=ROUTERS,
