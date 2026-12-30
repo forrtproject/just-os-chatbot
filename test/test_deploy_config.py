@@ -85,3 +85,87 @@ def test_the_probes_wait_longer_than_one_redis_timeout():
     for probe in ("startupProbe", "readinessProbe"):
         assert container[probe]["httpGet"]["path"] == "/ready"
         assert container[probe]["timeoutSeconds"] > DEFAULT_CONFIG["REDIS_TIMEOUT"], probe
+
+
+def test_compose_isolates_production_memory_and_checks_readiness():
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text())
+    services = compose["services"]
+    web = services["web-prod"]
+    host = web["environment"]["REDIS_HOST"]
+    assert "FLASK_DEBUG=false" in web["build"]["args"]
+    assert int(web["stop_grace_period"].removesuffix("s")) > 30
+    assert host != "redis" and set(web["depends_on"]) == {host}
+    memory = services[host]
+    assert memory["profiles"] == web["profiles"] == ["prod"]
+    assert memory["tmpfs"] == ["/data"] and not memory.get("volumes")
+    assert memory["networks"] == ["prod-memory"] and "prod-memory" in web["networks"]
+    assert compose["networks"]["prod-memory"]["internal"]
+    redis = next(d for d in kind("Deployment") if d["metadata"]["name"] == "just-os-redis")
+    assert memory["command"] == ["redis-server", *redis["spec"]["template"]["spec"]["containers"][0]["args"]]
+    assert memory["command"][1:5] == ["--save", "", "--appendonly", "no"]
+    assert web["healthcheck"]["test"] == "curl -fsS localhost:8000/ready"
+
+
+def test_release_data_rejects_incomplete_and_changed_copies(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+
+    import pytest
+
+    from scripts import release_data
+
+    for folder, names in release_data.REQUIRED.items():
+        directory = tmp_path / folder
+        directory.mkdir(parents=True)
+        for name in names:
+            (directory / name).write_text('{"embedding_model":"BAAI/bge-m3","dimension":1024,"vector_count":1}')
+    monkeypatch.setattr(sys, "argv", ["release_data", "--data", str(tmp_path)])
+    release_data.main()
+    manifest = tmp_path / "expected.json"
+    manifest.write_text(capsys.readouterr().out)
+    assert "indexes/forrt_content/atlas.npy" in json.loads(manifest.read_text())
+    sys.argv.extend(["--check", str(manifest)])
+    release_data.main()
+    target = tmp_path / "indexes/forrt_content/atlas.npy"
+    target.write_bytes(b"changed")
+    with pytest.raises(SystemExit, match="2"):
+        release_data.main()
+    assert "atlas.npy" in capsys.readouterr().err
+    target.unlink()
+    with pytest.raises(ValueError, match="Missing or empty"):
+        release_data.fingerprint(tmp_path)
+
+
+def test_production_access_log_omits_visitor_fields(monkeypatch):
+    import runpy
+
+    monkeypatch.setenv("PROD_MODE", "true")
+    fmt = runpy.run_path(str(ROOT / "config/gunicorn.py"))["access_log_format"]
+    assert "%(s)s" in fmt and all(f"%({field})s" not in fmt for field in ("h", "r", "f", "a", "q", "U"))
+
+
+def test_contabo_keeps_gemma_and_its_provider_rules():
+    import json
+
+    override = yaml.safe_load((ROOT / "compose.contabo.yaml").read_text())["services"]["web-prod"]["environment"]
+    env = web_prod()["environment"] | override
+    assert env["BASE_URL"] == "https://openrouter.ai/api/v1"
+    assert env["LLM_API_KEY"] == env["DECISION_API_KEY"] == env["OPENROUTER_API_KEY"]
+    assert env["CITATION_MODEL"] == env["GENERAL_MODEL"] == "google/gemma-4-31b-it"
+    rules = json.loads(env["LLM_PROVIDER_ROUTING"])
+    assert rules["zdr"] is True and rules["data_collection"] == "deny"
+    assert rules["max_price"] == {"prompt": 0.2, "completion": 0.5}
+
+
+def test_serving_page_index_matches_its_manifest():
+    import json
+
+    import numpy as np
+
+    from just_os.manifest import read_manifest
+
+    directory = ROOT / "data/indexes/forrt_pages"
+    manifest = read_manifest(directory)
+    assert manifest["embedding_model"] == "BAAI/bge-m3"
+    assert manifest["vector_count"] == len(json.loads((directory / "index.json").read_text()))
+    assert np.load(directory / "vectors.npy").shape == (manifest["vector_count"], manifest["dimension"])

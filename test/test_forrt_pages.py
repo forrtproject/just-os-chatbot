@@ -707,3 +707,79 @@ def test_page_selection_without_openrouter_llm_and_search(tmp_path):
     assert pages.select("Which teams?", candidates, strict=True) == []  # next to the papers: nothing when it failed
     pages.config = {**pages.config, "FORRT_SELECT_MODEL": "search", "FORRT_MAX_PAGES": 1}
     assert [r["title"] for r in pages.select("Which teams?", candidates)] == ["Teams"]
+
+
+def test_invalid_decision_responses_allow_the_fallback(monkeypatch, caplog):
+    client = decisions.DecisionClient({"PROD_MODE": True})
+    for reply in ([], {"answers": []}, {"route": {"choice": []}},
+                  {"route": {"choice": "forrt", "confidence": "nan"}},
+                  {"route": {"choice": "forrt", "probabilities": ["invalid"]}}):
+        monkeypatch.setattr(decisions.httpx, "post", lambda *a, **k: SimpleNamespace(raise_for_status=lambda: None, json=lambda: reply))
+        assert client.route("model", "question")[:2] == (None, 0.0)
+
+    def fail(*args, **kwargs):
+        raise ValueError("PRIVATE_QUESTION")
+
+    monkeypatch.setattr(decisions.httpx, "post", fail)
+    assert client.route("model", "question")[2]["error"] == "ValueError"
+    assert "PRIVATE_QUESTION" not in caplog.text
+
+
+def test_page_cache_bounds_both_text_and_entries_and_refresh_work(tmp_path, monkeypatch):
+    import sys
+    import time
+
+    pages, _ = make_pages(tmp_path, [], [])
+    monkeypatch.setattr(forrt_pages, "MAX_CACHE_PAGES", 2)
+    first, second = LIVE_PAGES
+    entry = {"markdown": "some text", "ts": time.time()}
+    pages._cache_page(first, entry)
+    pages._cache_page(second, entry)
+    assert pages.fetch(first)["status"] == "cache"
+    pages._cache_page("third", entry)
+    assert list(pages.cache) == [first, "third"]
+    size = sys.getsizeof(entry["markdown"])
+    monkeypatch.setattr(forrt_pages, "MAX_CACHE_BYTES", size)
+    pages._cache_page(first, entry)
+    assert list(pages.cache) == [first] and pages._cache_bytes == size
+    pages._cache_page("large", {"markdown": "a" * 500})
+    assert list(pages.cache) == [first]
+    pages._revalidating.update(["other", "another"])
+    pages._revalidate_async(first, entry)
+    assert first not in pages._revalidating
+
+
+def test_page_stream_recovery_clears_the_draft_and_shares_the_deadline(tmp_path):
+    pages, client = make_pages(tmp_path, ["Full answer [1]."], [0.95, 0.1])
+    attempts = []
+
+    def interrupted(**kwargs):
+        attempts.append(kwargs)
+        yield "Draft"
+        raise qualle.StreamInterrupted("busy", retry_after=2, sent=5)
+
+    client.stream_chat_completion = interrupted
+    events = list(pages.stream_answer("Which teams can I join?"))
+    assert [e["status"] for e in events] == ["partial", "in-progress", "complete"]
+    assert client.calls[0]["deadline"] == attempts[0]["deadline"]
+    assert client.calls[0]["first_wait"] == 2
+    assert events[-1]["result"]["text"] == "Full answer [1]."
+
+    def busy(**kwargs):
+        raise qualle.LLMSlotTimeout("busy")
+
+    client.stream_chat_completion = busy
+    assert list(pages.stream_answer("Which teams can I join?"))[-1]["result"]["text"] is None
+    assert len(client.calls) == 1
+
+
+def test_page_decisions_require_a_valid_probability_for_every_page(monkeypatch):
+    client = decisions.DecisionClient({})
+    questions = {"page_1": {"type": "noul"}, "page_2": {"type": "noul"}}
+    for answers in ({}, {"page_1": 1}, *({"page_1": 0.5, "page_2": {"noul": p}}
+                                        for p in (-1, 2, True, None, float("nan"), float("inf")))):
+        monkeypatch.setattr(decisions.httpx, "post", lambda *a, **k: SimpleNamespace(
+            raise_for_status=lambda: None, json=lambda: {"answers": answers}))
+        assert client.decide("model", "question", questions)[0] is None
+    answers = {"page_1": 0, "page_2": {"noul": 1}}
+    assert client.decide("model", "question", questions)[0] == answers

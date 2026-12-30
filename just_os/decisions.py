@@ -10,6 +10,7 @@ The endpoint is in alpha: every caller falls back when a call fails.
 """
 
 import logging
+import math
 import time
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse
@@ -119,6 +120,7 @@ def decision_api_key(config: Dict[str, Any], url: str) -> str:
 
 class DecisionClient:
     def __init__(self, config: Dict[str, Any]):
+        self.prod_mode = config.get("PROD_MODE", False)
         self.criteria = routes_for(config)
         self.url = config.get("DECISION_URL", DEFAULT_DECISION_URL)
         # its own key: with BASE_URL on another provider (uniGPT), the decision models stay on OpenRouter
@@ -135,15 +137,25 @@ class DecisionClient:
                               json={"model": model, "state": state, "questions": questions})
             resp.raise_for_status()
             out = resp.json()
+            if not isinstance(out, dict) or not isinstance(out.get("answers", out), dict):
+                raise ValueError("invalid decision response")
+            answers = out.get("answers", out)
+            for key, question in questions.items():
+                answer = answers[key]  # partial replies take the same fallback as a failed request
+                if question.get("type") == "noul":
+                    score = answer.get("noul") if isinstance(answer, dict) else answer
+                    if type(score) not in (int, float) or not 0 <= score <= 1:
+                        raise ValueError("invalid decision probability")
         except Exception as exc:
-            info.update(ms=round((time.perf_counter() - start) * 1000), error=f"{exc.__class__.__name__}: {str(exc)[:200]}")
+            detail = type(exc).__name__ if self.prod_mode else f"{type(exc).__name__}: {str(exc)[:200]}"
+            info.update(ms=round((time.perf_counter() - start) * 1000), error=detail)
             logger.error(f"Decision model {model} failed: {info['error']}")
             trace.decision_call(model, start, info, questions, None)
             return None, info
-        usage = out.get("usage") or {}
+        usage = out["usage"] if isinstance(out.get("usage"), dict) else {}
         info.update(ms=round((time.perf_counter() - start) * 1000), cost=usage.get("cost"))
-        trace.decision_call(model, start, info, questions, out.get("answers", out))
-        return out.get("answers", out), info
+        trace.decision_call(model, start, info, questions, answers)
+        return answers, info
 
     def route(self, model: str, question: str) -> Tuple[Optional[str], float, Dict[str, Any]]:
         """(route, probability of that route, info). Route is None when the call fails."""
@@ -153,9 +165,15 @@ class DecisionClient:
                                                "criteria": self.criteria}})
         best = (answers or {}).get("route") or {}
         route = best.get("choice") if isinstance(best, dict) else None
-        if route not in ROUTES:
-            info.setdefault("error", f"no valid choice in {str(best)[:120]}")
+        if not isinstance(route, str) or route not in ROUTES:
+            info.setdefault("error", "no valid choice")
             return None, 0.0, info
         probs = best.get("probabilities") or {}
+        try:
+            confidence = float(probs.get(route, best.get("confidence", 0.0)))
+            if not math.isfinite(confidence) or not 0 <= confidence <= 1:
+                raise ValueError
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            return None, 0.0, {**info, "error": "invalid decision confidence"}
         info["probabilities"] = probs
-        return route, float(probs.get(route, best.get("confidence", 0.0)) or 0.0), info
+        return route, confidence, info

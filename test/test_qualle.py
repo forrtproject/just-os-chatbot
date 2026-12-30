@@ -76,6 +76,7 @@ def test_classify_falls_back_to_plain_json():
         completion(content='Sure: {"concerns_open_science": false}'),
     )
     assert processor(client).classify_query("q") is False
+    assert client.calls[0]["deadline"] == client.calls[1]["deadline"]
     assert "tools" not in client.calls[1]
 
 
@@ -1168,3 +1169,10 @@ def test_provider_routing_goes_only_to_openrouter_calls_and_a_bad_value_stops_th
     for bad in ("{not json", "[1, 2]"):
         with pytest.raises(ValueError, match="LLM_PROVIDER_ROUTING"):
             qualle.OpenAIClientManager({**base, "BASE_URL": "https://openrouter.ai/api/v1", "LLM_PROVIDER_ROUTING": bad})
+
+
+def test_invalid_rewrite_is_private_in_production(caplog):
+    client = FakeClient(completion(), completion('{"mode":"wrong","query":"PRIVATE_QUESTION"}'))
+    proc = qualle.QueryProcessor(client, {**CONFIG, "PROD_MODE": True}, FakeChatManager())
+    assert proc._structured_object("prompt", {}, ["mode"], validator=lambda x: False) is None
+    assert "validation failed" in caplog.text and "PRIVATE_QUESTION" not in caplog.text

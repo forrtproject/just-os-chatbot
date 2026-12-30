@@ -2,6 +2,17 @@
 
 For the people who keep JUST-OS running on the University of Münster servers. Setup: [deploy/kubernetes/README.md](../deploy/kubernetes/README.md); why things are as they are: [deployment-checklist.md](deployment-checklist.md).
 
+## Freeze and verify release data
+
+For the standard bge-m3 configuration, run `python3 -m scripts.release_data > release-data.json` on a stable copy **before** evaluation. Keep this file privately with the results, commit, image digest, model revision, provider settings and a backup of that copy. The index and the PDFs are not public release assets. The check covers the three indexes, Atlas files and serving CSVs. It catches changes between copies. It cannot assess source quality or model outputs.
+
+Stage each release in a new, empty data directory or new PVC with the paths from [the deployment guide](../deploy/kubernetes/README.md#4-copy-the-data-and-the-model-once). Use the same checkout and Python 3.12 on the destination.
+
+- With Compose, securely copy the private `release-data.json` from the evaluated build to the project root on the destination alongside `compose.yaml` (see [transfer steps](deploy-contabo.md#3-data-local-from-a-machine-with-the-index)). Run the remaining commands from that directory. Explicitly export `PROD_DATA_DIR` as the absolute path of the staged directory. For a fresh default install use `export PROD_DATA_DIR="$PWD/data"`. Run `python3 -m scripts.release_data --data "${PROD_DATA_DIR:?export the staged absolute path}" --check release-data.json`. After success, persist that same path in the project `.env` and start Compose from this shell. The exported value controls both mounts and overrides any previous value in `.env`.
+- On Kubernetes, use the [copy pod instructions](../deploy/kubernetes/README.md#4-copy-the-data-and-the-model-once). The helper mounts the staged PVC at `/data`. Copy the script and fingerprint to `/tmp` on the pod and run `python /tmp/release_data.py --data /data --check /tmp/release-data.json` in it.
+
+Do not switch traffic on any mismatch. Keep the old data and image together until the rollback has been rehearsed.
+
 ## Deploy a new version
 
 1. Run the tests on the commit you deploy: `docker compose exec web python -m pytest -q` (all green).

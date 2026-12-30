@@ -72,19 +72,21 @@ EOF
 chmod 600 .env
 ```
 
-The key goes only into this `.env` on the server, never into Git. A separate key per server lets you revoke it alone.
+Unset any shell override with `unset OPENROUTER_API_KEY` before running Compose. Use `docker compose --profile prod config --quiet` to validate without displaying keys. The key goes only into this `.env` on the server, never into Git. A separate key per server lets you revoke it alone.
 
 ### 3. Data (*local*, from a machine with the index)
 
-`data/` is not in Git or the image. The server needs four paths, ~1.4 GB (the same list as [deploy/kubernetes/README.md](../deploy/kubernetes/README.md) step 4):
+The image excludes `data/`. Git supplies `data/indexes/forrt_pages/` and the publication years and sheet CSVs. Copy the matching paper index, FORRT content (including the Atlas files) and cluster list from the evaluated build. The full inventory is in [deploy/kubernetes/README.md](../deploy/kubernetes/README.md) step 4.
 
 ```bash
 # local, from the repository root
 ssh <user>@<server> 'mkdir -p just-os-chatbot/data/lists/resources just-os-chatbot/data/indexes'
 scp -r data/indexes/open_science_papers data/indexes/forrt_content <user>@<server>:just-os-chatbot/data/indexes/
-scp data/lists/resources/pub_years.csv data/lists/resources/forrt_sheet1_261028.csv <user>@<server>:just-os-chatbot/data/lists/resources/
+scp release-data.json <user>@<server>:just-os-chatbot/
 scp data/lists/resources/forrt_article_list.csv <user>@<server>:just-os-chatbot/data/lists/resources/
 ```
+
+For this fresh install, run `export PROD_DATA_DIR="$PWD/data"` in the project root on the server. Verify the [release fingerprint](runbook.md#freeze-and-verify-release-data) with `python3 -m scripts.release_data --data "${PROD_DATA_DIR:?}" --check release-data.json`. Continue in this shell only on success. For an existing custom data directory, follow the update instructions below.
 
 ### 4. Build, fetch the model once, start
 
@@ -93,40 +95,43 @@ docker compose build web-prod
 # web-prod runs with HF_HUB_OFFLINE=1: download bge-m3 (~2.3 GB) into the hf-cache volume once
 docker compose run --rm --no-deps -e HF_HUB_OFFLINE=0 web-prod \
   python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-m3')"
-docker compose up -d redis web-prod     # name both: a plain "up" would also start the dev service web
+docker compose up -d --wait --wait-timeout 300 web-prod  # starts redis-prod too
 ```
+
+Production uses a separate Redis with snapshots and append-only logging disabled. Restarting it clears chat memory and rate counters. When upgrading an existing deployment, review previous Redis snapshots and backups for retained conversations. Keep the development volume intact.
 
 Never run plain `docker compose up -d` here: `web` (the dev service, no `PROD_MODE`, team pages open) would start too.
 
-### 5. HTTPS with Caddy
+### 5. Prepare DNS and HTTPS
+
+Confirm the [FORRT widget](https://github.com/forrtproject/forrtproject.github.io/blob/9d6a14e1b225d15495e23f24a0df59aecc9eed98/static/js/just-os-chat.js#L8) still calls `https://bot.just-os.org/chat` in the [served script](https://forrt.org/js/just-os-chat.js). Save the current records and lower their TTL a day in advance. Leave `www` unchanged.
 
 `web-prod` listens on `127.0.0.1:8001` only. Caddy in front gets a Let's Encrypt certificate by itself:
 
 ```bash
 sudo apt -y install caddy
 sudo tee /etc/caddy/Caddyfile <<'EOF'
-www.just-os.org {
+bot.just-os.org {
     request_body {
         max_size 64KB
     }
     reverse_proxy 127.0.0.1:8001
 }
 EOF
-sudo systemctl reload caddy
 ```
 
 `request_body` turns away large requests before they reach the app, which itself accepts at most 32 KB on `/chat` and 1 MB elsewhere (HTTP 413). `web-prod` already sets `PROXY_FIX_X_FOR=1` (one proxy in front), so the rate limit sees the visitor's IP. CORS allows `https://forrt.org` (`ALLOWED_ORIGINS` in `config/settings.py`).
 
-### 6. Point the widget at it
+### 6. Cut over the widget API
 
-The widget calls `https://www.just-os.org/chat` (README). Set the DNS **A record of `www.just-os.org`** to the server's IPv4 address, at whoever manages that domain. Caddy fetches its certificate once the record resolves. Lower the record's TTL a day before so a rollback is quick.
+After staging and sign-off, create or update the A record for `bot.just-os.org` to the VPS IPv4 address and the AAAA record to its working IPv6 address. If IPv6 is unavailable, remove any stale AAAA record. Check both record types, then run `sudo systemctl reload caddy` on the VPS. Verify TLS over each published address family and restore the saved records if the checks fail.
 
 ### 7. Check
 
 ```bash
-curl https://www.just-os.org/up                               # ok
-curl https://www.just-os.org/ready                            # {"status": "ready", "rag": "ok", "redis": "ok"} (~35 s after a start)
-curl -s -o /dev/null -w "%{http_code}\n" https://www.just-os.org/eval   # 404: team pages off
+curl https://bot.just-os.org/up                               # ok
+curl https://bot.just-os.org/ready                            # {"status": "ready", "rag": "ok", "redis": "ok"} (~35 s after a start)
+curl -s -o /dev/null -w "%{http_code}\n" https://bot.just-os.org/eval   # 404: team pages off
 docker stats --no-stream                                      # web-prod ~3.3 GB
 ```
 
@@ -134,17 +139,17 @@ Then, on forrt.org: "Hello" gets the greeting, "What is a registered report?" ge
 
 ## Running it
 
-- **Deploy a new version:** `git pull && docker compose build web-prod && docker compose up -d web-prod`. The bot is down for ~35 s while it loads; at this traffic that is acceptable. Run the tests on the commit first ([runbook.md](runbook.md)).
+- **Deploy a new version:** `git pull --ff-only && docker compose build web-prod && docker compose up -d --wait --wait-timeout 300 web-prod`. The bot is down for ~35 s while it loads; at this traffic that is acceptable. Run the tests on the commit first ([runbook.md](runbook.md)).
 - **Logs:** `docker compose logs -f web-prod`. In `PROD_MODE` they show a question's length and hash, not its text.
 - **Restarts:** both services restart on their own after a crash or reboot (`unless-stopped`).
-- **Update the index:** build it on a dev machine ([runbook.md](runbook.md)), copy the new folder as in step 3, then `docker compose restart web-prod`.
+- **Update the index:** stage the complete data tree in a new directory outside the checkout. Transfer the new fingerprint to the server alongside the release. In the checkout, set the shell variable `staged` to the absolute path of the staged directory and run `python3 -m scripts.release_data --data "${staged:?}" --check release-data.json`. Only on success, set `PROD_DATA_DIR` in the project `.env` to that same path. Unset any shell override with `unset PROD_DATA_DIR`. Recreate with `docker compose up -d --wait --wait-timeout 300 web-prod`. To roll back, restore the previous path and matching image and recreate again.
 - **Rotate the key:** new key on openrouter.ai, put it in `.env`, `docker compose up -d web-prod`, ask one question, revoke the old key.
-- **Backups:** nothing on the server is unique (code in Git, index on the dev machine, no chats saved). Rebuilding from this guide replaces a backup; no Contabo backup add-on needed.
-- **Monitoring:** a free uptime check on `https://www.just-os.org/up` (e.g. UptimeRobot) that emails the team.
+- **Backups:** retain an access-controlled copy of the evaluated data and fingerprint off the server for each release.
+- **Monitoring:** alert the team if `https://bot.just-os.org/ready` fails or its JSON status differs from `ready`. A Redis outage returns HTTP 200 with `degraded`. The `/up` endpoint only checks that the process answers.
 
 ## Choosing and switching the LLM provider
 
-OpenRouter already moves a request to another provider of the same model when one fails. `LLM_PROVIDER_ROUTING` (set in `compose.contabo.yaml`, sent with every OpenRouter call) adds the rules, using OpenRouter's own `provider` options, so there is no switching code of ours:
+OpenRouter already moves a request to another provider of the same model when one fails. `LLM_PROVIDER_ROUTING` (set in `compose.contabo.yaml`, sent with OpenRouter chat completions) adds the rules, using OpenRouter's own `provider` options, so there is no switching code of ours:
 
 | Rule | Setting | Value | Hard or soft |
 |---|---|---|---|
@@ -156,17 +161,17 @@ OpenRouter already moves a request to another provider of the same model when on
 
 On 16 Dec 2026 this left 10 providers for Gemma 4 31B (CoreWeave, Makora, NextBit, ModelRun, Amazon Bedrock, Crusoe, Friendli, Parasail, PrimeIntellect, DeepInfra). Provider lists and prices change: re-check them (`https://openrouter.ai/api/v1/models/google/gemma-4-31b-it/endpoints`, `https://openrouter.ai/api/v1/endpoints/zdr`) before changing the rules. If no provider meets the hard rules, the call fails and the user sees the usual error with **Try again**.
 
-Not covered: an outage of OpenRouter itself (there is no second service). Not measured: whether answers stay the same with this provider set (the evaluation runs used OpenRouter's default routing). Not checked: whether the rules also apply to the topic-check and FORRT-page calls (the decision models, `DECISION_URL`); those models do have zero-retention endpoints. An account-level setting for zero data retention at https://openrouter.ai/settings/privacy covers every call; the OpenRouter account's own input/output logging should be off.
+Not covered: an outage of OpenRouter itself (there is no second service). Not measured: whether answers stay the same with this provider set (the evaluation runs used OpenRouter's default routing). The topic check and FORRT page selection use a separate decisions request that omits these routing rules. Verify account-level settings and retention for those calls before launch. An account-level setting for zero data retention at https://openrouter.ai/settings/privacy covers every call; the OpenRouter account's own input/output logging should be off.
 
 ## Before it goes live
 
-- [ ] PR #83 merged and the commit's tests green.
+- [ ] Test the final release commit and its image. PR #83 has merged into `dev`.
 - [ ] Contabo account in the project's name (not a personal card), plan and term chosen at checkout.
 - [ ] Who manages the `just-os.org` DNS, and who changes the A record.
-- [ ] The privacy notice: questions now go to **OpenRouter** (answers and topic check), not uniGPT, and are processed on a Contabo server in Germany. The conversation is kept 1 hour in Redis for follow-ups; nothing else is saved.
+- [ ] The privacy notice: questions now go to **OpenRouter** (answers and topic check), not uniGPT, and are processed on a Contabo server in Germany. Server memory expires after an hour of inactivity. The [external widget](https://github.com/forrtproject/forrtproject.github.io/blob/9d6a14e1b225d15495e23f24a0df59aecc9eed98/static/js/just-os-chat.js) separately stores up to 50 conversations in browser local storage. Its Google Apps Script feedback includes questions and answers on ratings, and it sends usage signals including copies, follow-ups and fast exits. Confirm these are disabled or explicitly approved and disclosed before launch. Backend PROD_MODE cannot control them.
 - [ ] A monthly spending limit on the OpenRouter key.
 - [ ] Who looks after the server until the move (updates, the uptime emails).
-- [ ] The forrt.org widget currently refuses "Hello", which today's code greets: after the switch, check it really calls the new server.
+- [ ] Test the widget against staging and after cutover. Check a greeting, a sourced answer, a follow-up, a reset and retry after 413, 429 and 503.
 
 ## Moving to Münster later
 

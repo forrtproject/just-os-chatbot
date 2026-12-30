@@ -275,3 +275,13 @@ def test_history_baseline_never_runs_rephrase_or_transform():
     q.query_processor.rephrase_with_mode = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no rephrase"))
     res = list(q.get_response("Make that shorter", "chat"))[-1]
     assert res["outcome"] == "answered"
+
+
+def test_edit_preserves_literal_angle_brackets_beside_a_citation():
+    processor = qualle.ReferenceProcessor()
+    snapshot = processor.build_paper_snapshot("Original [0].", [_chunk("Paper", "Evidence")], [0], frozenset(), [])
+    html, _, refs, _, _ = processor.render_from_snapshot("A&lt;B&gt;C and &lt;b&gt;literal&lt;/b&gt; [0].", snapshot)
+    soup = BeautifulSoup(html, "html.parser")
+    assert soup.get_text() == "A<B>C and <b>literal</b> [1]."
+    assert len(soup.select("a.reference-link")) == len(refs) == 1
+    assert json.loads(soup.a["data-reference"])["title"] == "Paper"

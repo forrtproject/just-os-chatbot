@@ -17,7 +17,7 @@ USER node
 
 COPY --chown=node:node assets/package.json assets/*yarn* ./
 
-RUN yarn install && yarn cache clean
+RUN yarn install --frozen-lockfile && yarn cache clean
 
 ARG NODE_ENV="production"
 ENV NODE_ENV="${NODE_ENV}" \
@@ -106,7 +106,7 @@ COPY --from=app-build /usr/local/bin/uv /usr/local/bin/uvx /usr/local/bin/
 COPY --chown=python:python --from=app-build /app/bin bin
 COPY --chown=python:python just_os just_os
 COPY --chown=python:python config config
-# small vector indexes kept in Git (FORRT page index for FORRT_PAGES, ~1 MB)
+# Experimental Voyage index. The default page index is mounted from data/indexes.
 COPY --chown=python:python vector_data vector_data
 
 RUN if [ "${FLASK_DEBUG}" != "true" ]; then \

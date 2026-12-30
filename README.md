@@ -2,7 +2,7 @@
 
 [JUST-OS](https://www.just-os.org/) answers questions about open and reproducible research with cited sources from the [FORRT](https://forrt.org/) resource library. It runs as the chat widget on forrt.org.
 
-It is a retrieval-augmented generation (RAG) app: Flask + Redis, LlamaIndex + FAISS over 513 open-access documents (embedding `BAAI/bge-m3`), a local re-ranker, and any OpenAI-compatible LLM (OpenRouter by default, or a self-hosted OpenScholar-8B).
+It is a retrieval-augmented generation (RAG) app: Flask + Redis, LlamaIndex + FAISS over the [paper and FORRT indexes](docs/data.md) (embedding `BAAI/bge-m3`), an optional local re-ranker, and any OpenAI-compatible LLM (OpenRouter by default, or a self-hosted OpenScholar-8B).
 
 ## Documentation
 
@@ -57,7 +57,7 @@ The LLM provider is any OpenAI-compatible API, by default [OpenRouter](https://o
 | `EMBEDDING_MODEL` + `VECTOR_STORE` | search; the two must match (default `BAAI/bge-m3` and `data/indexes/open_science_papers`; the FORRT content in `FORRT_CONTENT_STORE` is searched with it, see [data/README.md](data/README.md)) |
 | `ARENA_MODELS` | models offered on `/arena` and in the chat's model list, comma separated (default: the 9 OpenRouter candidates + `openscholar-8b`); with `AUTO_DEFAULTS` replaced by the eval's top 10 |
 | `OPENSCHOLAR_TIMEOUT` | seconds for one OpenScholar answer (default 600, no retry): the self-hosted CPU server needs minutes for the chatbot's long prompt |
-| `LLM_TIMEOUT` | seconds before an LLM call gives up (default 120); a slow model then shows an error instead of holding up the answer |
+| `LLM_TIMEOUT` | seconds per attempt (default 60). Retries share a deadline (`LLM_DEADLINE`, default 120 seconds) |
 | `ROUTER` | default topic check for every question: `banded` (default; tied with `jev` for the best accuracy and cheaper, `docs/evaluation.md` 3.17-3.18), `clef-flash`, `clef`, `jev`, `llm`, `cosine`, `none`, or empty (= `DECISION_ROUTER` with `DECISION_ROUTER_MODEL`); the chat and arena pages can choose another per question |
 | `COSINE_PAPER_MIN`, `COSINE_PAGE_MIN` | thresholds of the `cosine` router (0.62, 0.51; docs/evaluation.md 3.7) |
 | `MAX_ANSWER_TOKENS` | longest answer in tokens (default 2000; `0` = no cap): stops answers that loop, seen in Kannada and Marathi |
@@ -150,10 +150,10 @@ Send a message and receive a streaming response.
 
 ### Response
 
-The endpoint returns a Server-Sent Events stream with JSON objects:
+The endpoint uses `text/event-stream` and sends one JSON object per line. Split on newlines and keep incomplete lines between reads.
 
 ```json
-{"status": "processing", "message": "Searching knowledge base..."}
+{"status": "in-progress", "message": "Searching knowledge base..."}
 {"status": "complete", "message": "<formatted HTML response>"}
 ```
 
@@ -165,7 +165,7 @@ The endpoint returns a Server-Sent Events stream with JSON objects:
 let chatId = crypto.randomUUID();
 
 async function sendMessage(userMessage) {
-  const response = await fetch('https://www.just-os.org/chat', {
+  const response = await fetch('https://bot.just-os.org/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -174,26 +174,21 @@ async function sendMessage(userMessage) {
     })
   });
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-
+  if (!response.ok) throw new Error(`Chat request failed (${response.status})`);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
   while (true) {
     const { value, done } = await reader.read();
-    if (done) break;
-    
-    const text = decoder.decode(value);
-    const lines = text.split('\n').filter(line => line.trim());
-    
+    buffer += value || "";
+    const lines = buffer.split('\n');
+    buffer = done ? "" : lines.pop();
     for (const line of lines) {
+      if (!line.trim()) continue;
       const data = JSON.parse(line);
-      if (data.status === 'complete') {
-        // Display the final response
-        console.log(data.message);
-      } else {
-        // Show processing status
-        console.log('Status:', data.message);
-      }
+      if (data.status === 'error' || data.outcome === 'error') throw new Error("Please try again.");
+      if (data.status === 'complete') return data;
     }
+    if (done) throw new Error("The answer was interrupted.");
   }
 }
 ```
