@@ -301,13 +301,61 @@ def test_the_proxy_secret_opens_nothing_else_on_the_public_bot(app):
     app._rag_service = ChatRag(dict(final), dict(final))
     client = app.app.test_client()
     headers = {"X-Test-Chat": "s3cret"}
-    for path in ("/eval", "/settings", "/architecture", "/topics", "/test-chat/other"):
+    for path in ("/architecture", "/arena", "/arena/leaderboard", "/review", "/recommend", "/articles", "/articles.csv",
+                 "/test-chat/other", "/eval/", "/settings/x"):
         assert client.get(path, headers=headers).status_code == 404, path
+    for path in ("/chat/feedback", "/review/save", "/recommend/save", "/arena/chat", "/arena/rate"):
+        assert client.post(path, json={}, headers=headers).status_code == 404, path
     body = {"message": "What is open data?", "chat_id": "c", "debug": True}
     assert client.post("/chat", json=body, headers=headers).data
     assert app._rag_service.debug is False
     assert client.post("/test-chat/chat", json=body, headers=headers).data
     assert app._rag_service.debug is True
+
+
+@pytest.fixture
+def password_pages(app, tmp_path):
+    (tmp_path / "results").mkdir()
+    (tmp_path / "results" / "topic_map_261231.html").write_text("<p>map</p>", encoding="utf-8")
+    app.config.update(PROD_MODE=True, TEST_CHAT_SECRET="s3cret", EVAL_RESULTS_DIR=str(tmp_path / "results"),
+                      SCORES_DIR=str(tmp_path / "scores"), ANSWERS_DIR=str(tmp_path / "none"))
+    return app
+
+
+@pytest.mark.parametrize("path", ["/eval", "/settings", "/topics", "/topics/map"])
+@pytest.mark.parametrize("header, served", [("s3cret", True), ("wrong", False), (None, False)])
+def test_password_opens_eval_settings_and_topics_on_the_public_bot(password_pages, path, header, served):
+    client = password_pages.app.test_client()
+    headers = {} if header is None else {"X-Test-Chat": header}
+    assert client.get(path, headers=headers).status_code == (200 if served else 404)
+    # read-only: a POST never reaches the page, even with the password
+    assert client.post(path, json={}, headers={"X-Test-Chat": "s3cret"}).status_code == 404
+
+
+def test_password_pages_stay_closed_without_a_secret_on_the_server(password_pages):
+    password_pages.config["TEST_CHAT_SECRET"] = ""
+    client = password_pages.app.test_client()
+    for path in ("/eval", "/settings", "/topics", "/topics/map"):
+        assert client.get(path, headers={"X-Test-Chat": ""}).status_code == 404, path
+
+
+def test_eval_page_masks_reviewer_names_on_the_public_bot(password_pages, tmp_path):
+    (tmp_path / "scores").mkdir()
+    rows = [{"answer_id": "r#a", "question_id": "a", "criterion": "clarity", "score": s, "scale": [1, 5],
+             "scorer_kind": "person", "scorer": n, "setting": "default", "time": "", "note": ""}
+            for s, n in [(4, "Zelda Quill"), (5, "Orson Pike")]]
+    (tmp_path / "scores" / "scores_r.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    html = password_pages.app.test_client().get("/eval", headers={"X-Test-Chat": "s3cret"}).get_data(as_text=True)
+    assert "reviewer 1 / reviewer 2" in html and "Zelda" not in html and "Orson" not in html
+
+
+def test_settings_page_on_the_public_bot_shows_no_paths_addresses_or_secrets(password_pages):
+    import re
+    password_pages.config.update(OPENROUTER_API_KEY="sk-or-SECRET-1", TEST_CHAT_SECRET="s3cret",
+                                 REDIS_URL="redis://:SECRET-2@10.1.2.3:6379/1")
+    html = password_pages.app.test_client().get("/settings", headers={"X-Test-Chat": "s3cret"}).get_data(as_text=True)
+    assert "SECRET" not in html.replace("s3cret", "") and "s3cret" not in html
+    assert not re.search(r"\b\d{1,3}(\.\d{1,3}){3}\b", html) and not re.search(r"[A-Za-z]:\\|/(home|Users|root)/", html)
 
 
 def test_oversized_requests_get_413(app):

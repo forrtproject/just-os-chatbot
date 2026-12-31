@@ -158,14 +158,14 @@ docker stats --no-stream                                      # web-prod ~3.3 GB
 
 Then, on forrt.org: "Hello" gets the greeting, "What is a registered report?" gets an answer that cites papers, and a question naming a library DOI (e.g. 10.1177/25152459211007467) is answered from that paper.
 
-### 8. Optional: the test chat behind a password
+### 8. Optional: the test chat and three team pages behind a password
 
-`/test-chat` is the chat page with the debug panel. It posts to `/test-chat/chat`. In `PROD_MODE` both answer 404 unless the request carries the value of `TEST_CHAT_SECRET` in an `X-Test-Chat` header, and `/chat` never returns debug data. The public bot serves them itself: a second copy of the bot does not fit in 8 GB of memory.
+`/test-chat` is the chat page with the debug panel. It posts to `/test-chat/chat`. The evaluation (`/eval`), settings (`/settings`) and topic map (`/topics`, with `/topics/map` for its frame) pages are read-only. In `PROD_MODE` all of them answer 404 unless the request carries the value of `TEST_CHAT_SECRET` in an `X-Test-Chat` header (the three pages only for GET), and `/chat` never returns debug data. On the evaluation page the reviewers show as reviewer 1, 2, and so on. The public bot serves them itself: a second copy of the bot does not fit in 8 GB of memory.
 
 Put a long random value in the project `.env` (`TEST_CHAT_SECRET=$(openssl rand -hex 32)`), recreate `web-prod`, and let Caddy add the header after its password. `header_up` replaces anything the browser sent.
 
 ```
-    @test path /test-chat /test-chat/chat
+    @test path /test-chat /test-chat/chat /eval /settings /topics /topics/map
     handle @test {
         basic_auth {
             team <hash from `caddy hash-password`>
@@ -179,7 +179,7 @@ Put a long random value in the project `.env` (`TEST_CHAT_SECRET=$(openssl rand 
     }
 ```
 
-Without `TEST_CHAT_SECRET` the page does not exist. Test questions use the public bot's OpenRouter key, daily limit and rate limits. Nothing about them is saved, like any public question. The other team pages (evaluation, settings, topics) stay off; open them on your own computer.
+Without `TEST_CHAT_SECRET` the page does not exist. Test questions use the public bot's OpenRouter key, daily limit and rate limits. Nothing about them is saved, like any public question. The other team pages (arena, review, recommend, articles, architecture, feedback) stay off; open them on your own computer. Check: `curl -s -o /dev/null -w "%{http_code}\n" https://chat.forrt.org/eval` is 401 without the password (Caddy), and 404 when the app itself is asked without the header.
 
 ## Running it
 
