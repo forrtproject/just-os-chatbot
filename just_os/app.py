@@ -50,6 +50,8 @@ APPEND_LOCK = threading.Lock()  # chat, feedback and arena logs (_append_jsonl)
 # 404 in PROD_MODE (with /chat/feedback: nothing to rate, nowhere to save)
 TEAM_PAGES = ("/eval", "/review", "/topics", "/arena", "/chat/feedback", "/recommend", "/articles", "/architecture",
               "/settings", "/test-chat")
+# the GET pages the proxy password also opens in PROD_MODE (_test_chat_allowed); /topics/map is the topics page's iframe
+PASSWORD_PAGES = ("/eval", "/settings", "/topics", "/topics/map")
 # ?bg_color= on the home page (forrt.org embed): #RGB, #RRGGBB or #RRGGBBAA, else the default
 HEX_COLOR = re.compile(r"#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})")
 DEFAULT_BG_COLOR = "#fefdf6"
@@ -664,6 +666,13 @@ class FlaskApp:
             classifier_models = eval_report.by_model(classifiers, "accuracy")
             embeddings = eval_report.embedding_runs(folder)
             chunking = eval_report.chunking_runs(folder)
+            people = eval_report.people_and_judges(self.config.get("SCORES_DIR", "data/scores"),
+                                                   self.config.get("ANSWERS_DIR", "data/answers"))
+            if self.config.get("PROD_MODE"):  # behind the password, but names stay with the team
+                names = sorted({n for r in people.get("reviewers", []) for n in (r["a"], r["b"])})
+                alias = {n: f"reviewer {i}" for i, n in enumerate(names, 1)}
+                for r in people.get("reviewers", []):
+                    r["a"], r["b"] = alias[r["a"]], alias[r["b"]]
             return render_template(
                 "eval.html",
                 answer_today=answer_today,
@@ -674,8 +683,7 @@ class FlaskApp:
                 pair_margins={"correct": eval_report.PAIR_CORRECT_MARGIN, "score": eval_report.PAIR_SCORE_MARGIN,
                               "p95": eval_report.PAIR_P95_TARGET},
                 pairs=eval_report.pair_results(folder),
-                people=eval_report.people_and_judges(self.config.get("SCORES_DIR", "data/scores"),
-                                                     self.config.get("ANSWERS_DIR", "data/answers")),
+                people=people,
                 answer_models=group("full pipeline", False, "correct"),
                 papers_models=sorted(group("papers", False, "judge"), key=lambda r: -(r["score"] or -1)),
                 defaults=defaults,
@@ -910,9 +918,12 @@ class FlaskApp:
         return list(dict.fromkeys([self.config["CITATION_MODEL"], *self.arena_models()]))
 
     def _test_chat_allowed(self) -> bool:
-        """A test chat request that passed the reverse proxy's password (TEST_CHAT_SECRET; empty: never)."""
+        """A request for the test chat or a PASSWORD_PAGES page (GET) that passed the reverse proxy's password
+        (TEST_CHAT_SECRET; empty: never)."""
         secret = self.config.get("TEST_CHAT_SECRET")
-        return (bool(secret) and request.path in ("/test-chat", "/test-chat/chat")
+        return (bool(secret)
+                and (request.path in ("/test-chat", "/test-chat/chat")
+                     or (request.method == "GET" and request.path in PASSWORD_PAGES))
                 and hmac.compare_digest(request.headers.get("X-Test-Chat", "").encode(), secret.encode()))
 
     def _debug_panel(self) -> bool:
