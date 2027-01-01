@@ -389,6 +389,7 @@ def test_price_note_does_not_hide_the_cited_paper(note):
     "The fee was $500 [1, 2] (in US$).",
     "The fee was $500 [1][2] – US$.",
     'The fee was $500 [1][2] "in USD$".',
+    "Fee **$500** (incl. 20% VAT) [1][2] US$.",
     "| Fee | Year | Currency |\n| --- | --- | --- |\n| $500 [1] | 2024 | US$ [2] |",
     "| Fee | Sources | Note | Currency |\n| --- | --- | --- | --- |\n| $500 | [1][2] | APC | US$ |",
     "Fee $500 [1][2]. Fees are listed in €/$ for authors.",
@@ -539,6 +540,8 @@ def test_abbreviation_in_next_claim_does_not_break_a_joint_citation(subject):
 
 @pytest.mark.parametrize("answer,number,claim", [
     ("Background only\n- Enrollment [0]\n- Interviews [1]", 1, "Enrollment [1]"),
+    ("The answer remains no. A replication failed [0]. The grant was No. ERC-42 [1].",
+     2, "The grant was No. ERC-42 [2]."),
     ("Study | Result\n--- | ---\nA | Enrollment [0]\nThe model used P(A | B) [1].",
      2, "The model used P(A | B) [2]."),
     ("Study | Result\n--- | ---\nA | Enrollment [0]\nThe model used P((A) | B) [1].",

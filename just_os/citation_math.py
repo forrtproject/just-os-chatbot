@@ -8,7 +8,9 @@ AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
 # Attached variables and operators (2xy, 2(x+y), 2 * beta) indicate a formula.
 PRICE = (
     rf"{AMOUNT.pattern}(?:[-–]{AMOUNT.pattern})?"
-    r"(?:[\u3400-\u9fff]+|(?:[;,]?[ \t]+|/)[^\W\d_]{2}[^$\n\[\ue002|=+*\\]*)?"
+    r"(?:[*_)]*"
+    r"(?:[\u3400-\u9fff]+|(?:[;,]?[ \t]+|/)[^\W\d_]{2}[^$\n\[\ue002|=+*\\]*"
+    r"|[ \t]+[(（][\d.,% \t]*[^\W\d_]{2}[^()（）$\n\[\ue002|=+*\\]*[)）]))?"
     r"[+*_)]*[ \t]*"
 )
 # Only a plausible price can make the second dollar the start of a new

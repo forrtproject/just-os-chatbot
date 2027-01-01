@@ -6,8 +6,11 @@ from typing import Iterator
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
-NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?no(?P<plural>s)?\.$", re.I)
-REPLY_PREFIX = re.compile(r"or|is|was|are|were|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
+NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
+REPLY_PREFIX = re.compile(r"or|is|was|are|were|be|been|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
+LABEL_CONTINUATION = re.compile(
+    r"$|[\[,.;:!?，。；：！？]|(?:in|on|at|of|for|to|by|from|with|as|under|during|before|after|and|or|is|was|has|had)\b"
+)
 IDENTIFIER = re.compile(r"(?P<code>[A-Za-z]+[-/]?\d\w*)|[A-Z]+\b")
 # Allow "version A. [0]" and "No. A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s|\b(?i:nos?)\.\s+)[A-Z]\.$")
@@ -46,6 +49,7 @@ ABSOLUTE_VALUE = re.compile(
     # At line start, require an expression and a scalar comparison. A topic
     # or percentage can occupy a compact table cell (2024|Open data|> 5%).
     rf"|^{COEFFICIENT}\|{TERM}(?:{BINARY}{TERM})*\|\s*(?:[<>]=?|[=≤≥≠])\s*{SCALAR}(?![\w%]|\.\d)"
+    rf"(?!.*{CELL_BREAK.pattern})"  # A further column, e.g. 100|p|< 0.05|Significant.
 )
 # Asterisks can touch CJK prose. Underscores inside Unicode identifiers
 # are literal, just as they are in the Markdown renderer.
@@ -248,15 +252,17 @@ def _continues_label(label: re.Match, value: str) -> bool:
     identifier = IDENTIFIER.match(value)
     if not identifier:
         return False
-    # "Nos." is unambiguous. A bare "No." needs a code such as "No. A12".
-    if label["plural"]:
+    # An explicit code can follow a verb ("the grant was No. ERC-42").
+    number = label["label"]
+    if number.lower() == "nos" or (number[0].isupper() and identifier["code"]):
         return True
     name = label["name"]
-    if not name:
-        return bool(identifier["code"])
-    # The preceding word can name an item in either case ("study No. IV
-    # in our analysis"). Exclude replies like "they said no" or "yes or no".
-    return not REPLY_PREFIX.fullmatch(name)
+    if not name or REPLY_PREFIX.fullmatch(name):
+        return False
+    # In lowercase prose look for a boundary or connector after the identifier.
+    # This distinguishes "study no. A in ..." from "probably no. A replication ...".
+    return bool(name[0].isupper() or number[0].isupper()
+                or LABEL_CONTINUATION.match(value[identifier.end():].lstrip()))
 
 
 def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
