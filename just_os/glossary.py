@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from enum import Enum, auto
 from functools import cache
 
 
@@ -180,8 +181,8 @@ def split_questions(query):
 # An adjacent language mention only changes the lookup if it requests an
 # edition of this entry. A paper can have its own translation in the same turn.
 DETERMINER = re.compile(r"^(?:the|this|that|a|an|der|die|das|den|dem|des|diesem|dieses) ")
-REQUEST_CONTEXT = re.compile(
-    r"\b(?:please|bitte|i|we|us|me|you|ich|wir|du|mir|mich|entry|page|term|eintrag|link|url)\b|"
+REQUEST_PREDICATE = re.compile(
+    r"\b(?:please|bitte|i|we|us|me|you|ich|wir|du|mir|mich)\b|"
     r"^(?:(?:(?:what|which|how|where) )?(?:is|are)|(?:wie|wo|was|welche) (?:ist|sind)|"
     r"does (?:it|this|that) have|gibt es|am besten|what about|send|show|give|use|would)\b|^(?:请|我需要)"
 )
@@ -189,6 +190,7 @@ REQUEST_CONTEXT = re.compile(
 # Check both sides of the noun: German negation and possession can follow it.
 NON_REQUEST = re.compile(
     r"\b(?:not|no|never|\w+n t|nicht|kein\w*|nie)\b|"
+    r"^(?:the|this|that) (?:paper|study|article|authors?)\b|"
     r"^(?:i|we) (?:(?:already|still|just|previously) )?(?:(?!need\b)\w+ed|read|saw|use|found|have(?! a question)|ve|own|know)\b|"
     r"^(?:ich|wir) (?:(?:schon|bereits) )?(?:habe|haben|hatte|hatten|kenne|kennen|besitze|besitzen)\b|"
     r"\b(?:habe|haben|kenne|kennen|besitze|besitzen) (?:ich|wir)\b|"
@@ -267,17 +269,22 @@ def request_context(left, right=""):
     # Allow courtesies and unfamiliar request verbs but not a third-party
     # subject or a research question that merely mentions an edition.
     if prefix not in {"", "a", "an", "the", "its", "die", "der", "den", "eine", "ein", "einen"}:
-        if not REQUEST_CONTEXT.search(prefix) or re.search(r"\b(?:research|paper|studies|study|studie|artikel)\b", prefix):
+        context = REQUEST_PREDICATE.search(prefix) or re.search(r"\b(?:entry|page|term|eintrag|link|url)\b", prefix)
+        if not context or re.search(r"\b(?:research|paper|studies|study|studie|artikel)\b", prefix):
             return False
     elif re.match(r"\s+(?:studies|research|was|were|has|had|is(?! preferred)|ist|war)\b", right, re.I):
         return False
     return True
 
 
-def refers_to_entry(left, right, link, clause, aliases):
-    """Check the request and any explicit object of 'version of ...' or 'link to ...'."""
-    if not request_context(left, right):
-        return False
+class EditionTarget(Enum):
+    ENTRY = auto()
+    OTHER = auto()
+    IMPLICIT = auto()
+
+
+def edition_target(right, link, clause, aliases):
+    """An omitted object or pronoun can refer to a sibling's explicit object."""
     qualifier = r"of|von|vom|des|der|eines|einer"
     if link:
         qualifier += r"|zu|zum|zur|für|über|to|for|on|about"
@@ -286,11 +293,13 @@ def refers_to_entry(left, right, link, clause, aliases):
         qualifier += r"|for|für"
     complement = re.match(rf"\s+(?:{qualifier})\s+(.+)", right, re.I)
     if not complement:
-        return True
+        return EditionTarget.IMPLICIT
     obj = entry_object(complement[1])
     bare = DETERMINER.sub("", obj)
-    if re.fullmatch(ENTRY_REFERENCE, bare) or bare in {"it", "this", "that"}:
-        return True
+    if bare in {"it", "this", "that", "es", "davon"}:
+        return EditionTarget.IMPLICIT
+    if re.fullmatch(ENTRY_REFERENCE, bare):
+        return EditionTarget.ENTRY
     if aliases and clause:
         names, pattern = aliases
         concept = names.get(requested_name(clause, pattern))
@@ -298,8 +307,8 @@ def refers_to_entry(left, right, link, clause, aliases):
         # name, never match a substring of a longer, unlisted concept.
         for name in (obj, bare, re.sub(rf" {ENTRY_REFERENCE}$", "", bare)):
             if name in names:
-                return bool(concept and names[name] == concept)
-    return False
+                return EditionTarget.ENTRY if concept and names[name] == concept else EditionTarget.OTHER
+    return EditionTarget.OTHER
 
 
 def language_groups(text):
@@ -311,7 +320,11 @@ def language_groups(text):
         label = (match["cjk"] or match["label"]).lower().replace("\u0307", "")
         if label not in names:
             continue
-        between = re.sub(r"\b(?:an?|the|eine?)\s+$", "", text[end:match.start()], flags=re.I)
+        between = text[end:match.start()]
+        # "X in French and the German translation" starts a new noun phrase.
+        # With no determiner, "in French and German" shares the same object.
+        if not re.search(r"\b(?:in|auf|на)\s+$", text[:start], re.I):
+            between = re.sub(r"\b(?:an?|the|eine?)\s+$", "", between, flags=re.I)
         if group and not EDITION_SEPARATOR.fullmatch(between):
             yield start, end, group
             group = set()
@@ -330,33 +343,59 @@ REQUEST_JOIN = re.compile(
 )
 
 
-def edition_request(text, clause="", aliases=None):
-    """Collect all requested editions, checking each object's scope independently."""
-    if background(text):
-        return set()
-    editions = set()
+def edition_phrases(text):
+    """Separate coordinated objects, keeping each language group intact."""
     groups = []
     left = 0
     for start, end, languages in language_groups(text):
         if groups:
             join = REQUEST_JOIN.search(text, groups[-1][1], start)
-            # A second noun alone inherits the first predicate, including
-            # descriptive subjects like "the paper compared X and Y".
-            if join and (request_context(text[left:groups[0][0]]) or
-                         REQUEST_CONTEXT.search(normalize(text[join.end():start]))):
-                editions.update(phrase_editions(text, left, join.start(), groups, clause, aliases))
-                left = join.end()
-                groups = []
+            if join:
+                yield left, join.start(), groups
+                left, groups = join.end(), []
         groups.append((start, end, languages))
     if groups:
-        editions.update(phrase_editions(text, left, len(text), groups, clause, aliases))
+        yield left, len(text), groups
+
+
+def edition_request(text, clause="", aliases=None):
+    """An independent request resets the predicate and any shared object."""
+    if background(text):
+        return set()
+    editions, implicit = set(), set()
+    active, other = True, False
+    for left, right, groups in edition_phrases(text):
+        first = groups[0][0]
+        before = NOUN_BEFORE_LANGUAGE.search(text, left, first)
+        prefix = text[left:before.start() if before else first]
+        # A bare "entry in German" inherits "the paper compared ...".
+        # Only a new predicate can turn it into a separate request.
+        if not left or REQUEST_PREDICATE.search(normalize(prefix)):
+            if not other:
+                editions.update(implicit)
+            implicit.clear()
+            other = False
+            active = request_context(prefix) and not background(text[left:right])
+        elif not active:
+            continue
+        target, languages = phrase_editions(text, left, right, groups, clause, aliases)
+        if target == EditionTarget.ENTRY:
+            editions.update(languages)
+        elif target == EditionTarget.OTHER:
+            other = True
+        else:
+            implicit.update(languages)
+    # "The French version and the German one of the survey" and the
+    # reverse share the survey. A qualified glossary entry stands alone.
+    if not other:
+        editions.update(implicit)
     return editions
 
 
 def phrase_editions(text, left, right, groups, clause, aliases):
-    """Check the whole language group against the surrounding noun and object."""
+    """Classify the object of a request before resolving implicit references."""
     if background(text[left:right]):
-        return set()
+        return EditionTarget.OTHER, set()
     for start, end, languages in groups:
         # "The Chinese entry" and "the entry in Chinese" share the same checks.
         link = ENTRY_NOUN.match(text[end:right])
@@ -367,20 +406,25 @@ def phrase_editions(text, left, right, groups, clause, aliases):
                 start, link = before.start(), before["entry"]
             if noun:
                 end += noun.end()
-            if not refers_to_entry(text[left:start], text[end:right], link, clause, aliases):
-                return set()
-            return languages
+            if not request_context(text[left:start], text[end:right]):
+                return EditionTarget.OTHER, set()
+            target = edition_target(text[end:right], link, clause, aliases)
+            if target == EditionTarget.IMPLICIT and GLOSSARY.search(text, start, end):
+                target = EditionTarget.ENTRY
+            return target, languages
 
     # Bare names need a stronger check on the surrounding sentence.
     rest, editions = split_edition(text[left:right], standalone=True)
     if not editions:
-        return set()
+        return EditionTarget.OTHER, set()
     # Treat the qualified noun as a unit for postnominal requests such as
     # "the FORRT glossary entry in German". Bare "term" remains vocabulary.
     rest = re.sub(rf"\b{QUALIFIED_ENTRY}\b", "entry", rest, flags=re.I)
     rest = re.sub(rf"\b(?:either|entweder|in|auf|на)\b|{EDITION_JOINER}", " ", rest, flags=re.I)
     rest = re.sub(r"^(?:what about|how about|wie wäre es mit)\b", "", rest.strip(), flags=re.I)
-    return editions if BARE_REQUEST_WORDS.issuperset(normalize(rest).split()) else set()
+    if BARE_REQUEST_WORDS.issuperset(normalize(rest).split()):
+        return EditionTarget.IMPLICIT, editions
+    return EditionTarget.OTHER, set()
 
 
 def generic_reference(part):
