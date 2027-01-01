@@ -241,7 +241,14 @@ def test_reference_list_snippet_follows_the_cited_chunk_and_the_licence():
     "Received: 1 May 2020; accepted: 2 June 2020\n\n# **Introduction**",
     "Keywords: Replication; false positives; researcher flexibility; selective reporting.",
     "Keywords: Open Science; U.S. Replication; Selective reporting; False positives; Preregistration.",
+    "**Keywords**: Replication; false positives; selective reporting.",
+    "**Keywords** Replication · False positives · Selective reporting.",
     "1 Department of Psychology, University of Example, City, Country.",
+    "¹,² Department of Psychology, University of Example, City, Country.",
+    "<sup>1,2</sup>Department of Psychology, University of Example, City, Country.",
+    "1. Department of Psychology, University of Example, City, Country.",
+    "Why Do Replication Studies Produce False Positives in Selective Reporting?\n"
+    "Alice M. Smith and Bob Jones\nDepartment of Psychology, University of Example.\nAbstract",
     "# **Replication and False Positives in Selective Reporting**\n\n"
     "**Alice Smith[a](https://orcid.org/0000)1 · Bob Jones<sup>2</sup>**\n\n"
     "Accepted: 1 May 2020 / Published online: 2 June 2020 © The Authors\n\n# **Abstract**",
@@ -256,6 +263,9 @@ def test_snippets_skip_front_matter_even_when_it_matches_the_claim(header):
     assert best_snippet(claim, header) == ""
     passage = f"{header}\nWe simulated experiments under the null hypothesis. {evidence}"
     assert best_snippet(claim, passage) == evidence
+    node = chunk("Reporting", "10.1234/r", passage)
+    assert qualle.ReferenceProcessor().reference_data(node)["text"] == (
+        "We simulated experiments under the null hypothesis. " + evidence)
 
 
 def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
@@ -272,7 +282,10 @@ def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
     "#### **Keywords**\n\nMethods; statistics;\nReplication; selective reporting; false positives\n\n",
     "Keywords: methods;\nStatistics; replication; selective reporting. ",
     "Keywords: methods; scoring\n",
+    "**Keywords** Peer review · Research funding · Grant proposal ## **Introduction** ",
     "**Introduction**\n",
+    "**1. Introduction**\n",
+    "Alice A. Example [ORCID](https://orcid.org/0000-0000-0000-0000)\n",
     "Methods\n",
     "> ",
 ])
@@ -313,12 +326,32 @@ def test_metadata_only_and_restricted_sources_have_no_quote():
     assert [data["text"] for _, data in links(html)] == ["No readable passage is available.", ""]
 
 
-def test_snippet_splits_after_sentence_final_citations():
+@pytest.mark.parametrize(("numbers", "raised"), [
+    ("2,3", "²,³"), ("+30", "⁺³⁰"), ("-30", "⁻³⁰"), ("7 8", "⁷ ⁸"),
+])
+def test_snippet_splits_after_sentence_final_citations(numbers, raised):
     from just_os.references import best_snippet
 
     passage = ("Open data improves verification across studies.<sup>1</sup> "
-               "Preregistration reduces selective reporting in experiments.<sup>2,3</sup>")
-    assert best_snippet("selective reporting", passage) == "Preregistration reduces selective reporting in experiments.²,³"
+               f"Preregistration reduces selective reporting in experiments.<sup>{numbers}</sup>")
+    assert best_snippet("selective reporting", passage) == f"Preregistration reduces selective reporting in experiments.{raised}"
+
+
+@pytest.mark.parametrize("header", ["Keywords: methods; scoring", "**Keywords: methods; scoring.**"])
+def test_wrapped_prose_after_keywords(header):
+    from just_os.references import best_snippet
+
+    passage = f"{header}\nIn this study, we tested whether\npreregistration reduces selective reporting."
+    assert best_snippet("selective reporting", passage) == (
+        "In this study, we tested whether preregistration reduces selective reporting.")
+
+
+def test_blockquote_paragraph_separator():
+    from just_os.references import best_snippet
+
+    evidence = "Open data improves verification across laboratories."
+    passage = f"> We surveyed researchers in three countries about their habits.\n>\n> {evidence}"
+    assert best_snippet("open data", passage) == evidence
 
 
 @pytest.mark.parametrize("prose", [

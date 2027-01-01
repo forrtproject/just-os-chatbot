@@ -186,60 +186,71 @@ WORD = re.compile(r"[a-z0-9]{3,}")
 
 
 MIN_LETTER_SHARE = 0.75  # below this a "sentence" is mostly numbers, links or table cells
-SUPERSCRIPT = re.compile(r"<sup(?:>|\s)\s*([+−-]?\d+(?:\s*[,–-]\s*\d+)*)\s*</sup\b>?", re.I)
+SUPERSCRIPT = re.compile(r"<sup(?:>|\s)\s*([+−-]?\d+(?:(?:\s*[,–-]\s*|\s+)\d+)*)\s*</sup\b>?", re.I)
 RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
 # A citation after the full stop belongs to the sentence that precedes it.
-SENTENCE_END = re.compile(r'[.!?]["”’]?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:\s*[,⁻–]\s*[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
-KEYWORDS = re.compile(r"^key\s*words?\b(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}[;·])", re.I)
+SENTENCE_END = re.compile(r'[.!?]["”’]?(?:[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
+KEYWORDS = re.compile(r"^key\s*words?\b(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}\s*[;·])", re.I)
+KEYWORD_HEADING = re.compile(r"key\s*words?\s*:?", re.I)
 SECTION_HEADING = re.compile(
-    r"(?:introduction|background|methods?|materials and methods|results|discussion|conclusions?)\s*:?", re.I
+    r"(?:\d+(?:\.\d+)*\.?\s+)?(?:introduction|background|methods?|materials and methods|results|discussion|conclusions?)\s*:?", re.I
 )
 FRONT_MATTER = re.compile(
     r"^(?:received|accepted|revised|published online|corresponding author|e-?mail|doi)\s*:"
-    r"|^(?:(?:[\d¹²³⁴⁵⁶⁷⁸⁹]+|[a-z])\s*)?(?:department|faculty|school) of\b|^©", re.I
+    r"|^(?:(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]+|[a-z])(?:\s*[,;]\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹a-z]+)*\.?\s*)?"
+    r"(?:department|faculty|school) of\b|^©", re.I
 )
+
+
+def _author_line(line: str) -> bool:
+    """Names and initials before an identifier, as distinct from prose about ORCID."""
+    names = re.split(r"\[|https?://|orcid\.org/", line, maxsplit=1, flags=re.I)[0]
+    words = re.findall(r"[^\W\d_]+", names)
+    return len(words) >= 2 and all(w[0].isupper() or w in {"and", "de", "van", "von", "der"} for w in words)
 
 
 def passage_paragraphs(passage: str) -> Iterator[str]:
     """Keep prose separate from PDF headings and metadata before flattening Markdown."""
-    # A FORRT card may also have useful summary prose before its Abstract.
-    passage = re.sub(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", "\n\n", passage, flags=re.I | re.M)
+    # Remove a leading title/byline pair, preserving summary prose before the Abstract.
+    parts = re.split(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", passage, flags=re.I | re.M)
+    if len(parts) > 1:
+        header = re.split(r"\s*\n\s*", parts[0].strip(), maxsplit=2)
+        if len(header) >= 2 and _author_line(header[1]):
+            parts[0] = "\n".join(header[2:])
     paragraph = []
-    keyword_heading = in_keywords = False
-    for line in passage.splitlines():
+    previous_terms = ""
+    for line in "\n\n".join(parts).splitlines():
         # Strip blockquote prefixes before joining lines. Keep comparisons such as "scores > 10".
-        line = re.sub(r"^\s*(?:>\s*)+(?=[^\s\d.=>])", "", line)
-        label = line.strip(" \t#*_")
-        keywords = KEYWORDS.match(label)
-        byline = "orcid.org/" in line and ("·" in line or not SENTENCE_END.search(line))
+        line = re.sub(r"^\s*(?:>\s*)+(?=[^\s\d.=>]|$)", "", line)
+        line = SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), line.strip())
+        label = re.sub(r"[*_]", "", line).strip(" \t#")
+        byline = "orcid.org/" in line.lower() and ("·" in line or _author_line(line))
         boundary = (not label or line.lstrip().startswith("#") or SECTION_HEADING.fullmatch(label)
                     or FRONT_MATTER.match(label) or byline)
-        # An unpunctuated list can be followed directly by a full sentence.
-        if in_keywords and not keyword_heading and not re.search(r"[,;·]", label):
-            if SENTENCE_END.search(label) and readable(label):
-                in_keywords = False
-        if boundary or keywords or in_keywords:
+        # A list can follow a separate heading or wrap after a separator.
+        continuation = previous_terms and not boundary and (
+            KEYWORD_HEADING.fullmatch(previous_terms) or previous_terms.endswith((";", ",", "·"))
+            or re.search(r"[;·]|,.*,", label)
+        )
+        keywords = KEYWORDS.match(label) or continuation
+        if boundary or keywords:
             if paragraph:
                 yield " ".join(paragraph)
                 paragraph = []
-            # The heading can be a separate paragraph. Once terms start, a blank line ends the list.
-            if not label:
-                in_keywords = keyword_heading
+            if not label and KEYWORD_HEADING.fullmatch(previous_terms):
                 continue
-            keyword_heading = bool(re.fullmatch(r"key\s*words?\s*:?", label, re.I))
-            if boundary and not keywords:
-                in_keywords = False
+            if not keywords:
+                previous_terms = ""
                 continue
-            # A list may wrap or end before prose on the same line. Ignore initials like U.S.
-            end = re.search(r"(?<!\.\w)\.(?:\s+|$)", line)
-            in_keywords = end is None
+            # Flattened PDFs can start prose on the same line. Ignore initials like U.S.
+            end = re.search(r"(?<!\.\w)\.[*_]*(?:\s+|$)|\s+#{1,6}\s+\*\*[^*]+\*\*\s+", line)
             if not end:
+                previous_terms = label
                 continue
             line = line[end.end():]
-            if not line:
-                continue
-        # Keep citation numbers and exponents even when a closing angle bracket is missing.
-        paragraph.append(SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), line.strip()))
+        previous_terms = ""
+        if line:
+            paragraph.append(line)
     if paragraph:
         yield " ".join(paragraph)
 
