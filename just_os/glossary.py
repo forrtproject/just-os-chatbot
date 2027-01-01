@@ -54,10 +54,9 @@ EDITION_NOUN = re.compile(
 # "The German term" requests vocabulary. "The German glossary term" and
 # "the German version of the term" explicitly refer to the glossary edition.
 TERM_NOUN = rf"(?:term|{GERMAN_TERM})"
-ENTRY_REFERENCE = (
-    r"(?:(?:forrt[- ]+)?(?:glossary[- ]+|glossar[- ]?))?"
-    rf"(?:url|link|permalink|{ENTRY_NAME})"
-)
+ENTRY_OBJECT = rf"(?:url|link|permalink|{ENTRY_NAME})"
+QUALIFIED_ENTRY = rf"(?:forrt[- ]+)?(?:glossary[- ]+|glossar[- ]?){ENTRY_OBJECT}"
+ENTRY_REFERENCE = rf"(?:{QUALIFIED_ENTRY}|{ENTRY_OBJECT})"
 ENTRY_NOUN = re.compile(
     rf"(?:[- ]language)?\s+(?!{TERM_NOUN}\b){ENTRY_REFERENCE}\b|"
     r"\s*(?:FORRT\s*)?(?:术语表|詞彙表)?(?:条目|词条|詞條)", re.I
@@ -166,8 +165,10 @@ def split_edition(text, *, standalone=False):
 
 def split_questions(query):
     """Separate research and navigation, keeping commas and semicolons inside titles."""
+    # Preserve abbreviations within titles (e.g. German "dt."). Short words
+    # such as "it" and "es" can still end a sentence before a new request.
     return re.split(
-        r"[?!؟。！？]|(?<!\b\w\w)\.(?:\s|$)|(?:\b(?:and|und|и|ve)\s+|[.,;，；\n]\s*)"
+        r"[?!؟。！？]|(?<!\b(?:dt|dr|mr|vs))\.(?:\s|$)|(?:\b(?:and|und|и|ve)\s+|[.,;，；\n]\s*)"
         r"(?=(?:where|what|which|how|can|does|is|show|give|find|tell|also|wo|was|wie|къде|nerede)\b)",
         query,
         flags=re.I,
@@ -209,8 +210,13 @@ def request_parts(query):
         if not background(sentence):
             parts.append(sentence)
             continue
-        # A contrast can introduce a new request even without repeating a noun.
-        for part in re.split(r"\b(?:but|aber|sondern)\b|[,;]\s*(?=(?:please|bitte)\s+\w)", sentence, flags=re.I):
+        # Split a fresh request from background, keeping coordinated language
+        # names together ("I already have the English and German versions").
+        clauses = re.split(
+            r"\b(?:but|aber|sondern)\b|(?:[,;–—]|\b(?:and|und)\b)\s*(?=(?:please|bitte|i|we|ich|wir)\s+\w)",
+            sentence, flags=re.I,
+        )
+        for part in clauses:
             labels = list(edition_pattern()[0].finditer(part))
             start = 0
             for first, second in zip(labels, labels[1:]):
@@ -221,10 +227,11 @@ def request_parts(query):
                 if rejected:
                     cut = first.end() + rejected.start()
                 else:
-                    # In the reverse order require a fresh phrase. "I don't
-                    # need German or Chinese" rejects both alternatives.
-                    restart = re.search(r"[,;–—]\s*(?=(?:the|die|den|das|i|we|ich|wir)\b)", gap, re.I)
-                    if not restart or not background(part[start:first.start()]):
+                    restart = re.search(r"[,;–—]\s*(?=(?:the|die|den|das)\b)", gap, re.I)
+                    # Only a bare contrast ("not X, the Y one") implies
+                    # a switch. A list after "I have" or "I don't need"
+                    # shares the same predicate across all its members.
+                    if not restart or not re.match(r"\s*(?:(?:please|bitte)\s+)?(?:not|nicht)\b", part[start:], re.I):
                         continue
                     cut = first.end() + restart.end()
                 parts.append(part[start:cut].rstrip(" ,;–—-"))
@@ -321,6 +328,9 @@ def edition_request(text, clause="", aliases=None):
     rest, editions = split_edition(text, standalone=True)
     if not editions:
         return set()
+    # Treat the qualified noun as a unit for postnominal requests such as
+    # "the FORRT glossary entry in German". Bare "term" remains vocabulary.
+    rest = re.sub(rf"\b{QUALIFIED_ENTRY}\b", "entry", rest, flags=re.I)
     rest = re.sub(rf"\b(?:either|entweder|in|auf|на)\b|{EDITION_JOINER}", " ", rest, flags=re.I)
     rest = re.sub(r"^(?:what about|how about|wie wäre es mit)\b", "", rest.strip(), flags=re.I)
     return editions if BARE_REQUEST_WORDS.issuperset(normalize(rest).split()) else set()

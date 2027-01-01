@@ -377,9 +377,13 @@ class ForrtPages:
         typed = clause
         if language_text != question:
             lookup = glossary_clause(language_text, aliases)
-            if lookup and not background(lookup) and requested_name(lookup, aliases[1]):
+            active = lookup and not background(lookup)
+            requested = split_edition(lookup)[1] if active else set()
+            # Multiple explicit editions make the request ambiguous even
+            # though requested_name refuses to choose a single target.
+            if active and (len(requested) > 1 or requested_name(lookup, aliases[1])):
                 typed = lookup
-                current = split_edition(lookup)[1]
+                current = requested
             else:
                 parts = request_parts(language_text)
                 current = set().union(*(edition_request(part, target, aliases) for part in parts))

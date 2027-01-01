@@ -4,7 +4,7 @@ import re
 from typing import TYPE_CHECKING, Dict
 from urllib.parse import urlparse
 
-from just_os.glossary import GLOSSARY, glossary_clause, name_pattern, normalize, requested_name, split_edition, split_questions
+from just_os.glossary import GLOSSARY, QUALIFIED_ENTRY, glossary_clause, name_pattern, normalize, requested_name, split_edition, split_questions
 from just_os.references import GLOSSARY_TYPE, plain_metadata
 
 if TYPE_CHECKING:
@@ -89,7 +89,7 @@ def asks_for_definition(query, aliases=None):
     if GLOSSARY.search(query):
         website = re.search(
             r"\b(?:permalink|link|url|access (?:the|a|an)|where|wo|رابط|مدخل|"
-            r"glossary[- ](?:entry|page)|glossar[- ]?(?:eintrag|seite)|"
+            rf"{QUALIFIED_ENTRY}|"
             r"(?:entry|page) (?:for|of|on|about)|(?:eintrag|seite) (?:zu|zum|zur|für|über))\b|链接|条目|词条",
             query, re.I,
         )
