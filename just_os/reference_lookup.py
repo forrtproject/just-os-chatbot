@@ -293,12 +293,17 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     # A parenthetical title can narrow an author citation even if that
     # title isn't indexed. It needn't be a separate comparison row.
     possible_titles = works.copy()
-    for _, title in _title_candidates(question):
+    for candidate, title in _title_candidates(question):
         if short_title(title):
             possible_titles.setdefault(title, [])
+            # Leave the author and year visible in "Author (Title, 2020)"
+            # even when the title has no catalog entry.
+            if (question[:candidate.start()].rstrip().endswith("(")
+                    and re.match(r"\s*[,;]\s*" + YEAR.pattern + r"\)", question[candidate.end():])):
+                citations = citations[:candidate.start()] + " " * len(candidate.group()) + citations[candidate.end():]
     for ym in YEAR.finditer(citations):
         year = ym.group()
-        before = citations[:ym.start()].rstrip(" (,")
+        before = citations[:ym.start()].rstrip(" (,;")
         org = _group_author(before, orgs)
         if org:
             label = org
@@ -340,7 +345,8 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
             work = rf"""["“‘']?{re.escape(title)}\b["”’']?"""
             if re.search(
                 rf"{actor},?\s+(?:(?:\(?{year}\)?\s*,?\s*)?I\s+mean(?:t)?|\(?{year}\)?\s*[:—–(-])\s*{work}"
-                rf"|{actor}\s+\({year},\s*{work}\)|(?<!\w){work}\s*\({actor},?\s+{year}\)", question, re.I,
+                rf"|{actor}\s+\((?:{year}[,;]\s*{work}|{work}[,;]\s*{year})\)"
+                rf"|(?<!\w){work}\s*(?:\({actor},?\s+{year}\)|\s+by\s+{actor}\s+\(?{year}\)?)", question, re.I,
             ):
                 group = [p for p in candidates if not p.year or p.year == year]
                 named = []
