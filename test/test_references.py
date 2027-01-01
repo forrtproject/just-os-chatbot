@@ -921,6 +921,23 @@ def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
     assert list(cited_clauses(table + "\n" + prose)) == ["A B (pilot) Enrollment [0]", prose]
 
 
+@pytest.mark.parametrize("formula", ["$|x[1]|$", "$2|r[1]|$", "$|x[1] - y|$", "$$|x[1]|$$"])
+@pytest.mark.parametrize("bridge", ["", "The results follow.\n"])
+def test_inline_math_after_a_table_keeps_bars_and_a_separate_source(formula, bridge):
+    from just_os.claims import cited_clauses, separate_tables
+
+    table = "Study|Group|Data\n---|---|---\nA|B|Values [2]"
+    prose = f"See {formula} [3]."
+    answer = f"{table}\n{bridge}{prose}"
+    separated = f"{table}\n\n{bridge}{prose}"
+    assert separate_tables(answer) == separate_tables(separated) == separated
+    rendered = qualle.render_markdown(separated, extensions=qualle.MARKDOWN_EXTENSIONS)
+    assert BeautifulSoup(rendered, "html.parser").p.get_text().endswith(prose)
+    # Saved answers shield literal indices before extracting the cited prose.
+    saved = answer.replace("[1]", "［1］")
+    assert list(cited_clauses(saved, rendered=True)) == ["A B Values [2]", prose.replace("[1]", "［1］")]
+
+
 @pytest.mark.parametrize("value", ["2|r| > .6", "-3|x|≥0.6", "0.5|y| < 1", "2|x - y| = 1"])
 def test_line_initial_absolute_value_comparison_ends_a_table(value):
     from just_os.claims import cited_clauses, separate_tables
@@ -946,6 +963,7 @@ def test_line_initial_absolute_value_comparison_ends_a_table(value):
     "Year|Group|Delta|Note\n---|---|---|---\n2024|A|= 1|Stable [0]\n2025|B|> 2|Growing [1]",
     "N|Metric|Threshold|Outcome\n---|---|---|---\n100|p|< 0.05|Significant [0]\n200|p|< 0.01|Highly significant [1]",
     "N|Metric|Threshold\n---|---|---\n100|p | < 0.05 [0]\n200|p | < 0.01 [1]",
+    "Fee|Study|Limit\n---|---|---\n$20|A|$30 [0]\nUS$|B|$500 [1]",
 ])
 def test_framed_and_compact_rows_remain_in_the_table(table):
     from just_os.claims import cited_claims, separate_tables
@@ -1166,10 +1184,13 @@ def test_a_citation_or_comma_after_the_next_subject_cannot_extend_a_negative_rep
     "The answer remains no.", "Short answer: no.",
     "The study [0] found the answer remains no.", "The study [0] reported: no.",
 ])
-def test_a_cited_acronym_can_start_a_sentence_after_a_negative_reply(reply):
+@pytest.mark.parametrize("following", [
+    "OSF [1] hosts the data.", "LLM [1] failed.", "ML [1] failed.", "CI [1] was wide.",
+    "OSF is a repository [1].", "OSF [1], however, hosts the data.", "WHO [1] (2024) reports gains.",
+])
+def test_a_cited_acronym_can_start_a_sentence_after_a_negative_reply(reply, following):
     from just_os.claims import cited_clauses
 
-    following = "OSF [1] hosts the data."
     expected = [reply, following] if "[0]" in reply else [following]
     assert list(cited_clauses(f"{reply} {following}")) == expected
 

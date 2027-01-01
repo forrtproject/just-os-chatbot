@@ -9,7 +9,7 @@ from just_os.inline_code import INLINE_CODE
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
-REPLY_PREFIX = re.compile(r"or|is|was|are|were|be|been|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
+REPLY_PREFIX = re.compile(r"or|is|was|are|were|be|been|remain(?:s|ed)?|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
 CLOSING_MARK = r"""["'”’“‘»›«‹」』》】）)\]}]"""
 LABEL_BOUNDARY = re.compile(rf"""\s*(?:$|[\[,.;:!?，。；：！？])| [»›]|(?!["'’“‘«‹]\w){CLOSING_MARK}""")
 LABEL_CONNECTOR = re.compile(r"(?:in|on|at|of|for|to|by|from|with|as|under|during|before|after|and|or|is|was|has|had)\b")
@@ -54,6 +54,9 @@ CELL_BREAK = re.compile(r"(?<!\\)\|")
 PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
 ABSOLUTE_VALUE = re.compile(
     rf"""(?:^|[\s"'‘“„«‹「『=<>≤≥≠+−:–-]){PAIRED_BARS}(?!\w)"""
+    # A formula can occupy a line after a table. A currency suffix or
+    # a second amount in a compact row (US$|A|$500) still denotes cells.
+    rf"|(?<![\w\\$])(?P<dollars>\${{1,2}})(?:{COEFFICIENT})?{PAIRED_BARS}(?P=dollars)(?![\w$]|[.,]\d)"
     rf"|(?<=\s){COEFFICIENT}{PAIRED_BARS}\s*[=<>≤≥≠]"
     # At line start, require an expression and a scalar comparison. A topic
     # or percentage can occupy a compact table cell (2024|Open data|> 5%).
@@ -306,12 +309,15 @@ def _continues_label(label: re.Match, value: str) -> bool:
     # the quote introduces the next word rather than closing a label.
     tail = value[identifier.end():]
     name = label["name"]
-    # "OSF [1] hosts ..." is a cited subject. Preserve standalone letters
-    # and Roman numerals as identifiers even when prose follows a citation.
-    if len(identifier[0]) > 1 and not identifier["code"] and not re.fullmatch(r"[IVXLCDM]+", identifier[0]):
+    # A cited subject can start the next sentence. In "reported: no. ML
+    # [1] failed" the reply ends even though ML is also a Roman numeral.
+    if len(identifier[0]) > 1 and not identifier["code"]:
         cited = REFERENCE_GROUP.match(tail.lstrip())
-        if cited and WORD.match(cited.string[cited.end():].lstrip()):
-            return False
+        reply = number == "no" and not name and label.string[:label.start()].rstrip().endswith((":", "："))
+        if cited and (reply or not re.fullmatch(r"[IVXLCDM]+", identifier[0])):
+            after = cited.string[cited.end():].lstrip()
+            if WORD.match(after) or (reply and after.startswith((",", "("))):
+                return False
     boundary = bool(LABEL_BOUNDARY.match(tail))
     if name and REPLY_PREFIX.fullmatch(name):
         # "The answer is no. OSF [1] ..." starts a separately cited sentence.
