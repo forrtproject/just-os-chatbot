@@ -202,8 +202,13 @@ RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻"
 # A citation after the full stop belongs to the sentence that precedes it.
 SENTENCE_END = re.compile(r'[。！？؟।]|[.!?]["”’]?(?:[ \t]*[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
-CLAIM_END = re.compile(r'(?:[。！？؟।]|[.!?](?=["”’*_]*(?:\s|\[|$)))["”’*_]*(?:[ \t]*\[\d+\](?!\())*')
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
+REFERENCE_GROUP = re.compile(
+    rf"{REFERENCE_MARKER.pattern}(?:\s*(?:[,;、，]\s*)?(?:(?:and|or)\s+)?{REFERENCE_MARKER.pattern})*", re.I
+)
+CLAIM_END = re.compile(r'(?:[。！？؟।]|[.!?](?=["”’*_]*(?:\s|\[|$)))["”’*_]*' + rf"(?:\s*{REFERENCE_GROUP.pattern})?", re.I)
+CONNECTOR = r"(?:while|whereas|but|although|yet|and|or)\b"
+CLAUSE_BREAK = re.compile(rf"(?:[;；]|^\s*[,，،—–])\s*(?:{CONNECTOR})?|^\s*{CONNECTOR}", re.I)
 KEYWORD_LABEL = r"(?:key\s*words?|schlüsselwörter|palabras clave|mots[ -]clés)"
 KEYWORDS = re.compile(rf"^{KEYWORD_LABEL}\b" + r"(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}\s*[;·])", re.I)
 KEYWORD_HEADING = re.compile(KEYWORD_LABEL + r"\s*:?", re.I)
@@ -267,12 +272,36 @@ def _sentence_ends(text: str) -> Iterator[re.Match]:
             yield end
 
 
+def _claim_blocks(answer: str) -> Iterator[str]:
+    """Keep prose wraps together, but separate paragraphs, list items and table cells."""
+    prose = []
+    for line in answer.splitlines():
+        # Escaped pipes and inline code are content, not cell or citation boundaries.
+        line = re.sub(r"(`+).*?\1|\\\|", lambda m: m[0].replace("|", " ").replace("[", " "), line).strip()
+        if prose and (not line or "|" in line or re.match(r"(?:[-*+]|\d+\.)\s", line)):
+            yield " ".join(prose)
+            prose = []
+        if "|" in line:
+            # A dedicated source column cites the adjacent claim. A leading
+            # source column instead supplies the markers for the cell to its right.
+            cells = [cell.strip(" *_") for cell in line.split("|") if cell.strip()]
+            leading = cells and REFERENCE_GROUP.fullmatch(cells[0])
+            claims = []
+            for cell in reversed(cells) if leading else cells:
+                if claims and REFERENCE_GROUP.fullmatch(cell):
+                    claims[-1] += " " + cell
+                else:
+                    claims.append(cell)
+            yield from reversed(claims) if leading else claims
+        elif line:
+            prose.append(line)
+    if prose:
+        yield " ".join(prose)
+
+
 def _answer_sentences(answer: str) -> Iterator[str]:
     """Keep trailing citation groups with their sentence, including after closing quotes."""
-    # A list item, table row or paragraph can end without punctuation.
-    for block in re.split(r"\r?\n[ \t]*(?=\r?\n|\||(?:[-*+]|\d+\.)\s)", answer):
-        # Within a block, a soft line break can precede a trailing [n].
-        block = " ".join(block.split())
+    for block in _claim_blocks(answer):
         start = 0
         for end in CLAIM_END.finditer(block):
             if ABBREVIATION.search(block, start, end.start() + 1):
@@ -283,13 +312,28 @@ def _answer_sentences(answer: str) -> Iterator[str]:
             yield block[start:]
 
 
+def _cited_clauses(sentence: str) -> Iterator[str]:
+    """Split only between distinct citations. A single trailing group can cite all clauses."""
+    start = 0
+    previous = None
+    for group in REFERENCE_GROUP.finditer(sentence):
+        if previous:
+            gap = sentence[previous.end():group.start()]
+            boundary = CLAUSE_BREAK.search(gap)
+            if boundary and WORD.search(gap, boundary.end()):
+                yield sentence[start:previous.end() + boundary.start()]
+                start = previous.end() + boundary.end()
+        previous = group
+    yield sentence[start:]
+
+
 def cited_claims(answer: str) -> Iterator[tuple[str, list[int]]]:
-    """Yield each claim and its reference numbers, excluding Markdown links."""
+    """Yield each locally cited claim and its reference numbers, excluding Markdown links."""
     for sentence in _answer_sentences(answer):
-        refs = {int(n) for n in REFERENCE_MARKER.findall(sentence)}
-        if refs:
-            claim = REFERENCE_MARKER.sub("", sentence).strip()
-            if claim:
+        for clause in _cited_clauses(sentence):
+            refs = {int(n) for n in REFERENCE_MARKER.findall(clause)}
+            claim = REFERENCE_GROUP.sub("", clause).strip()
+            if refs and claim:
                 yield claim, sorted(refs)
 
 
@@ -422,6 +466,8 @@ def readable(sentence: str) -> bool:
     prose = re.sub(r"\[[\d, –-]+\]|\([^()]*\b(?:19|20)\d{2}[a-z]?[^()]*\)", "", sentence)
     chars = [c for c in prose if not c.isspace()]
     first = sentence[:1]
+    # A numbered list can start with a circled numeral. A raised citation belongs to earlier text.
+    numbered = first.isnumeric() and first not in "⁰¹²³⁴⁵⁶⁷⁸⁹"
     return (
         len(prose) >= (14 if HAN.search(prose) else 40)
         and not re.search(r"</?sup\b", sentence, re.I)
@@ -429,7 +475,7 @@ def readable(sentence: str) -> bool:
         and not DISCLOSURE.match(sentence)
         and not KEYWORDS.match(sentence)
         and not _term_list(sentence)
-        and (first.isdecimal() or (first.isalpha() and not first.islower()))
+        and (numbered or (first.isalpha() and not first.islower()))
         and sum(c.isalpha() for c in chars) >= MIN_LETTER_SHARE * len(chars)
     )
 

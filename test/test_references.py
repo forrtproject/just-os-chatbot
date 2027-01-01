@@ -367,6 +367,15 @@ def test_metadata_only_and_restricted_sources_have_no_quote():
     assert [data["text"] for _, data in links(html)] == ["No readable passage is available.", ""]
 
 
+def test_numbered_findings_can_start_with_a_circled_number_but_not_a_stray_citation():
+    from just_os.references import best_snippet
+
+    finding = "Sharing materials enables independent verification."
+    for number in ("1", "①", "⑩"):
+        assert best_snippet("sharing materials", f"{number} {finding}") == f"{number} {finding}"
+    assert best_snippet("sharing materials", f"¹ {finding}") == ""
+
+
 @pytest.mark.parametrize(("numbers", "raised"), [
     ("2,3", "²,³"), ("+30", "⁺³⁰"), ("-30", "⁻³⁰"), ("7 8", "⁷ ⁸"),
 ])
@@ -656,3 +665,49 @@ def test_prose_after_bold_heading_survives_in_sources_and_popovers(evidence):
     assert best_snippet(evidence, passage) == evidence
     node = chunk("Finding", "10.1234/r", passage)
     assert qualle.ReferenceProcessor().reference_data(node)["text"] == evidence
+
+
+@pytest.mark.parametrize("template", [
+    "| Practice | Effect |\n|---|---|\n| {a} [0] | {b} [1] |",
+    "| Practice | Source | Effect | Source |\n|---|---|---|---|\n| {a}. | [0] | {b} | [1] |",
+    "| Source | Practice | Source | Effect |\n|---|---|---|---|\n| [0] | {a} | [1] | {b} |",
+    "{a} [0]; {b} [1].",
+    "{a} [0], whereas {b} [1].",
+    "{a} [0] but {b} [1].",
+    "{a} [0] while {b} [1].",
+])
+def test_independent_claims_do_not_borrow_each_others_evidence(template):
+    a = "Sharing materials enables independent verification"
+    b = "Blinding reduces observer bias in clinical trials"
+    answer = template.format(a=a, b=b)
+    first, second = a + ".", b + "."
+    processor = qualle.ReferenceProcessor()
+    for passages, expected in [
+        ([first, first], [first, ""]),
+        ([second, first], ["", ""]),
+        ([second + " " + first, first + " " + second], [first, second]),
+    ]:
+        nodes = [chunk(str(i), f"10.1234/{i}", text) for i, text in enumerate(passages)]
+        html, used = processor.process_markdown_with_references(answer, nodes)
+        refs = processor.reference_list(nodes, used, answer=answer)
+        assert [entry["snippet"] for entry in refs] == expected
+        assert [data["text"] for _, data in links(html)] == passages
+
+
+@pytest.mark.parametrize("answer", [
+    "Sharing materials; independent verification [0][1].",
+    "Sharing materials, independent verification [0] and [1].",
+    "Sharing materials, independent verification.\n[0], [1]",
+    "Sharing materials and independent verification. [0], and [1]",
+    "| Sharing materials and independent verification | **[0], [1]** |",
+    "| Sharing materials and independent verification | [0][1] |",
+    "| Sharing materials and independent verification | [0] | [1] |",
+    r"| Sharing materials \| independent verification [0][1] |",
+    "| Sharing materials `a | b` independent verification [0][1] |",
+])
+def test_shared_citations_retain_the_whole_claim(answer):
+    from just_os.references import cited_claims
+
+    [(claim, refs)] = list(cited_claims(answer))
+    assert refs == [0, 1]
+    assert "Sharing materials" in claim and "independent verification" in claim
