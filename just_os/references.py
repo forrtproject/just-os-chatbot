@@ -188,35 +188,56 @@ WORD = re.compile(r"[a-z0-9]{3,}")
 MIN_LETTER_SHARE = 0.75  # below this a "sentence" is mostly numbers, links or table cells
 SUPERSCRIPT = re.compile(r"<sup(?:>|\s)\s*([+−-]?\d+(?:\s*[,–-]\s*\d+)*)\s*</sup\b>?", re.I)
 RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
-KEYWORDS = re.compile(r"^key\s*words?\b(?:\s*[:–-]|\s*$|.*[;,·])", re.I)
+# A citation after the full stop belongs to the sentence that precedes it.
+SENTENCE_END = re.compile(r'[.!?]["”’]?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:\s*[,⁻–]\s*[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
+KEYWORDS = re.compile(r"^key\s*words?\b(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}[;·])", re.I)
+SECTION_HEADING = re.compile(
+    r"(?:introduction|background|methods?|materials and methods|results|discussion|conclusions?)\s*:?", re.I
+)
 FRONT_MATTER = re.compile(
     r"^(?:received|accepted|revised|published online|corresponding author|e-?mail|doi)\s*:"
-    r"|^(?:department|faculty|school) of\b|orcid\.org/|©", re.I
+    r"|^(?:(?:[\d¹²³⁴⁵⁶⁷⁸⁹]+|[a-z])\s*)?(?:department|faculty|school) of\b|^©", re.I
 )
 
 
 def passage_paragraphs(passage: str) -> Iterator[str]:
     """Keep prose separate from PDF headings and metadata before flattening Markdown."""
-    # An Abstract heading separates the title, byline and affiliations from the paper.
-    abstract = re.search(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", passage, re.I | re.M)
-    if abstract:
-        passage = passage[abstract.end():]
+    # A FORRT card may also have useful summary prose before its Abstract.
+    passage = re.sub(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", "\n\n", passage, flags=re.I | re.M)
     paragraph = []
-    after_keywords = False
+    keyword_heading = in_keywords = False
     for line in passage.splitlines():
+        # Strip blockquote prefixes before joining lines. Keep comparisons such as "scores > 10".
+        line = re.sub(r"^\s*(?:>\s*)+(?=[^\s\d.=>])", "", line)
         label = line.strip(" \t#*_")
-        is_list = after_keywords or KEYWORDS.match(label)
-        if not label or is_list or line.lstrip().startswith("#") or FRONT_MATTER.search(label):
+        keywords = KEYWORDS.match(label)
+        byline = "orcid.org/" in line and ("·" in line or not SENTENCE_END.search(line))
+        boundary = (not label or line.lstrip().startswith("#") or SECTION_HEADING.fullmatch(label)
+                    or FRONT_MATTER.match(label) or byline)
+        # An unpunctuated list can be followed directly by a full sentence.
+        if in_keywords and not keyword_heading and not re.search(r"[,;·]", label):
+            if SENTENCE_END.search(label) and readable(label):
+                in_keywords = False
+        if boundary or keywords or in_keywords:
             if paragraph:
                 yield " ".join(paragraph)
                 paragraph = []
+            # The heading can be a separate paragraph. Once terms start, a blank line ends the list.
             if not label:
+                in_keywords = keyword_heading
                 continue
-            # A keyword heading can stand alone, or a list can end before prose on the same line.
-            after_keywords = bool(re.fullmatch(r"key\s*words?\s*:?", label, re.I))
-            if not is_list or ". " not in line:
+            keyword_heading = bool(re.fullmatch(r"key\s*words?\s*:?", label, re.I))
+            if boundary and not keywords:
+                in_keywords = False
                 continue
-            line = line.split(". ", 1)[1]
+            # A list may wrap or end before prose on the same line. Ignore initials like U.S.
+            end = re.search(r"(?<!\.\w)\.(?:\s+|$)", line)
+            in_keywords = end is None
+            if not end:
+                continue
+            line = line[end.end():]
+            if not line:
+                continue
         # Keep citation numbers and exponents even when a closing angle bracket is missing.
         paragraph.append(SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), line.strip()))
     if paragraph:
@@ -239,7 +260,6 @@ def readable(sentence: str) -> bool:
     first = sentence[:1]
     return (
         len(sentence) >= 40
-        and sentence.rstrip('"”’').endswith((".", "!", "?"))
         and not re.search(r"</?sup\b", sentence, re.I)
         and (first.isdigit() or (first.isalpha() and not first.islower()))
         and sum(c.isalpha() for c in chars) >= MIN_LETTER_SHARE * len(chars)
@@ -250,8 +270,15 @@ def best_snippet(claim: str, passage: str) -> str:
     """The readable sentence of the passage that shares the most words with the claim
     citing it, cut at SNIPPET_MAX. Empty when no sentence is readable: a broken quote
     (reference lists, tables, link debris) is withheld rather than shown."""
-    sentences = [s for p in passage_paragraphs(passage)
-                 for s in re.split(r"(?<=[.!?])\s+", clean_markdown(p)) if readable(s)]
+    sentences = []
+    for paragraph in passage_paragraphs(passage):
+        text = clean_markdown(paragraph)
+        start = 0
+        for end in SENTENCE_END.finditer(text):
+            sentence = text[start:end.end()].strip()
+            if readable(sentence):
+                sentences.append(sentence)
+            start = end.end()
     if not sentences:
         return ""
     words = set(WORD.findall(claim.lower()))

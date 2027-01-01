@@ -240,6 +240,8 @@ def test_reference_list_snippet_follows_the_cited_chunk_and_the_licence():
     "#### **Keywords**\n\nReplication; false positives; researcher flexibility; selective reporting\n\n"
     "Received: 1 May 2020; accepted: 2 June 2020\n\n# **Introduction**",
     "Keywords: Replication; false positives; researcher flexibility; selective reporting.",
+    "Keywords: Open Science; U.S. Replication; Selective reporting; False positives; Preregistration.",
+    "1 Department of Psychology, University of Example, City, Country.",
     "# **Replication and False Positives in Selective Reporting**\n\n"
     "**Alice Smith[a](https://orcid.org/0000)1 · Bob Jones<sup>2</sup>**\n\n"
     "Accepted: 1 May 2020 / Published online: 2 June 2020 © The Authors\n\n# **Abstract**",
@@ -261,7 +263,27 @@ def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
 
     evidence = "The researchers retained participants with scores > 10 on the first test."
     assert best_snippet("scores", "Keywords: scoring; participants; tests. " + evidence) == evidence
+    assert best_snippet("scores", evidence.replace(" > ", "\n> ")) == evidence
     assert best_snippet("scores", "Keywords: scoring; participants; tests.\n" + evidence[:-1]) == ""
+
+
+@pytest.mark.parametrize("prefix", [
+    "Keywords: methods;\nStatistics; replication; selective reporting.\n\n",
+    "#### **Keywords**\n\nMethods; statistics;\nReplication; selective reporting; false positives\n\n",
+    "Keywords: methods;\nStatistics; replication; selective reporting. ",
+    "Keywords: methods; scoring\n",
+    "**Introduction**\n",
+    "Methods\n",
+    "> ",
+])
+def test_paragraph_boundaries_in_sources_and_popovers(prefix):
+    from just_os.references import best_snippet
+
+    evidence = "The researchers retained participants with scores > 10 on the first test."
+    passage = prefix + evidence
+    assert best_snippet("replication selective reporting scores", passage) == evidence
+    node = chunk("Test scores", "10.1234/s", passage)
+    assert qualle.ReferenceProcessor().reference_data(node)["text"] == evidence
 
 
 @pytest.mark.parametrize("marker", ["<sup>30,31</sup>", "<sup 30,31</sup"])
@@ -289,3 +311,28 @@ def test_metadata_only_and_restricted_sources_have_no_quote():
     html, used = processor.process_markdown_with_references(answer, nodes)
     assert [entry["snippet"] for entry in processor.reference_list(nodes, used, answer=answer)] == ["", ""]
     assert [data["text"] for _, data in links(html)] == ["No readable passage is available.", ""]
+
+
+def test_snippet_splits_after_sentence_final_citations():
+    from just_os.references import best_snippet
+
+    passage = ("Open data improves verification across studies.<sup>1</sup> "
+               "Preregistration reduces selective reporting in experiments.<sup>2,3</sup>")
+    assert best_snippet("selective reporting", passage) == "Preregistration reduces selective reporting in experiments.²,³"
+
+
+@pytest.mark.parametrize("prose", [
+    "Researchers can register an identifier at https://orcid.org/ and link it to open datasets.",
+    "Unlike traditional copyright (© All Rights Reserved), a CC BY licence permits reuse with attribution.",
+    "Keywords such as replication, preregistration, and open data were used to search PsycINFO.",
+    "Summary (FORRT): Preregistration reduces researcher degrees of freedom.",
+])
+def test_prose_before_an_abstract_survives_in_snippets_and_popovers(prose):
+    from just_os.references import best_snippet
+
+    abstract = "We tested three interventions across five hundred laboratories."
+    passage = f"{prose}\n\nAbstract: {abstract}"
+    assert best_snippet(prose, passage) == prose
+    assert best_snippet("interventions", passage) == abstract
+    node = chunk("Article", "10.1234/a", passage)
+    assert qualle.ReferenceProcessor().reference_data(node)["text"] == f"{prose}\n\n{abstract}"
