@@ -251,6 +251,8 @@ def test_saved_price_range_retains_its_source_but_subtraction_keeps_literal_indi
     "Fees are **$500** [1] and **$600** [2].", "The fee is $500 [1]. The grant is **$600** [2].",
     "$500 [1] (members)—$600 [2] (non-members).", "$500 [1]/year—$600 [2]/year.",
     "$500 [1] (~$600 [2]).", "$500 [1] (<$600 [2]).", "$500 [1] (>$600 [2]).",
+    "The fees are $500 [1] and *~$.75* [2].", "The fees are $500 [1] and ~_CA$800_ [2].",
+    "$500 [1] and **≤$600 per article** [2].", "$500 [1] and ≥__US$600 (tax included)__ [2].",
     "|$500 [1]|$600 [2]|", "A$500 [1], A$600 [2].", "C$500 [1], C$600 [2].",
     "R$500 [1], R$600 [2].", "$500 (2024) [1]—$.50 [2].",
 ])
@@ -259,6 +261,13 @@ def test_successive_prices_keep_each_source_during_edits(text):
     assert citations.citation_ids(text, PAGES) == [1, 2]
     assert forrt_checks.clean_citations(explicit, len(PAGES)) == text
     assert citations.for_editor(text, PAGES) == explicit
+
+
+def test_unpaired_emphasis_does_not_split_a_formula_before_a_number():
+    for op in ("*", "_", "*≤", "_≥", "≈_", "≤*"):
+        formula = f"$2 [1] {op}$2"
+        assert citations.for_editor(formula, PAGES) == formula
+        assert citations.citation_ids(formula, PAGES) == []
 
 
 @pytest.mark.parametrize("separator", ["-", "—", "–", "，", "；", "。", " **", " /", "「"])

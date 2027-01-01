@@ -24,9 +24,18 @@ SEPARATOR = r"[—–,，、;:：。！？；…「/|.-]"
 PRICE_BREAK = (
     rf"{PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)(?:[^$\n]*(?:[ \t]|{SEPARATOR}))?"
     rf"|\|[^$\n]*\||{SEPARATOR})?"
-    r"[ \t]*(?:(?<=\s)'|[(（])?[~≈<>≥≤]?[*_]{0,3}"
+    r"[ \t]*(?:(?<=\s)'|[(（])?"
 )
 SINGLE_CURRENCY = "ABCHJLNRS"
+DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex", "BR", "USD", "CAD", "AUD", "NZD"}
+SIGN = r"[~≈<>≥≤]"
+# The sign may be inside or outside the emphasis. Require a matching
+# closer on the amount so an operator or subscript cannot open emphasis.
+NEXT_PRICE = (
+    rf"(?<![\]\ue003]){SIGN}?(?:(?P<em>\*{{1,3}}|_{{1,3}}){SIGN}?)?"
+    rf"(?-i:[{SINGLE_CURRENCY}]|{'|'.join(sorted(DOLLAR_PREFIXES))})?\$"
+    rf"(?(em){PRICE}(?P=em)|{AMOUNT.pattern})"
+)
 LITERAL = r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
 INLINE = re.compile(
     LITERAL
@@ -34,14 +43,12 @@ INLINE = re.compile(
     # that cell even when there is no space before the next column.
     + r"|(?<![\\$])\$(?!\s)(?!(?<=[A-Za-z]\$)\|)(?=[^$\n]*\w)"
     # Do not consume the opening dollar of a following formula or amount.
-    rf"(?!{PRICE_BREAK}(?:\$(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$"
-    rf"|(?<![\]\ue003])(?-i:[{SINGLE_CURRENCY}])?\$(?:\d|[.,]\d)))"
+    rf"(?!{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$"
+    rf"|{NEXT_PRICE}))"
     r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"""(?<![\\\s(\[{（“‘"])\$(?!\$)""", re.I | re.S
 )
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
-# Without prose, arbitrary upper-case words can be mathematical factors.
-DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex", "BR", "USD", "CAD", "AUD", "NZD"}
 
 
 TABLE_DIVIDER = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?")
