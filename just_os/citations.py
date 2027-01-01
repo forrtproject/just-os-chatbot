@@ -5,14 +5,13 @@ and evaluation keep the existing [n] format, with numeric literals escaped.
 """
 
 import re
-from typing import Callable, Collection, Iterable, List, Optional
+from typing import Callable, Collection, List, Optional
 
-from bs4 import BeautifulSoup
 from markdown.blockprocessors import ReferenceProcessor
 from markdown.inlinepatterns import ReferenceInlineProcessor
 
+from just_os.citation_code import code_spans
 from just_os.citation_math import AMOUNT, INLINE, price_with_source
-from just_os.sanitize import render_markdown
 
 
 def nested(atom: str, delimiters: str) -> str:
@@ -33,41 +32,6 @@ MD_LINK = re.compile(
     r"""(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?\s*\)"""
 )
 AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^>\s]+)>")
-
-# Fences can contain multiple paragraphs. Inline code ends at a paragraph boundary.
-PAGE_CODE = re.compile(
-    r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<body>[^\n]*\n(?s:.*?))^ {0,3}(?P=fence)[ \t]*(?=\r?$)"
-    r"|(?<![\\`])(?:\\\\)*(?P<ticks>`+)(?!`)(?:[^\n]|\n(?!\s*\n))*?(?<!`)(?P=ticks)(?!`)",
-    re.M,
-)
-
-
-def flush_left_fences(text: str) -> str:
-    """Python-Markdown requires both fences at column zero. Leave the code itself unchanged."""
-    return PAGE_CODE.sub(lambda m: m["fence"] + m["body"] + m["fence"] if m["fence"] else m[0], text)
-
-
-INDENTED = re.compile(r"^(?: {0,3}> ?)*(?: {4}|\t)[^\r\n]+", re.M)
-
-
-def render_answer(text: str) -> str:
-    """Use the same block and list rules for identifying code and rendering citations."""
-    return render_markdown(flush_left_fences(text), extensions=["tables", "fenced_code"])
-
-
-def code_spans(text: str) -> Iterable[re.Match]:
-    """Four spaces can introduce either a code block or a paragraph inside a list.
-    Tag indented lines in a throwaway copy so the Markdown block parser can distinguish them.
-    """
-    spans = list(PAGE_CODE.finditer(text))
-    if INDENTED.search(text):
-        tagged = INDENTED.sub(lambda m: f"{m[0]}\ue000{m.start()}", text)
-        tree = BeautifulSoup(render_answer(tagged), "html.parser")
-        offsets = {int(n) for code in tree.select("pre code")
-                   for n in re.findall(r"\ue000(\d+)$", code.get_text(), re.M)}
-        spans.extend(m for m in INDENTED.finditer(text) if m.start() in offsets)
-        spans.sort(key=lambda m: m.start())
-    return spans
 
 
 def reference_id(key: str) -> str:

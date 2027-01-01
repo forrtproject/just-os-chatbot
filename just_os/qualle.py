@@ -32,7 +32,7 @@ from just_os.forrt_lookup import ForrtLookup
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
 from just_os.hybrid import retrieve_with_vector, vector_cosine
-from just_os import citations, messages as msg
+from just_os import citation_code, citations, messages as msg
 from just_os.sanitize import render_markdown, sanitize_html
 from just_os.openscholar import generation_instance_prompts_w_references, system_prompt
 from llama_index.core.schema import NodeWithScore, TextNode
@@ -1504,7 +1504,7 @@ class ReferenceProcessor:
 
     @staticmethod
     def _citation_nodes(tagged):
-        soup = BeautifulSoup(citations.render_answer(tagged), "html.parser")
+        soup = BeautifulSoup(citation_code.render_answer(tagged), "html.parser")
         nodes = []
         for text in soup.find_all(string=citations.TAG):
             if text.find_parent(["a", "code", "pre"]):

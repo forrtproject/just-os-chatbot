@@ -7,7 +7,7 @@ AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
 # Require a complete amount, optionally a range, a rate or a prose description.
 # Attached variables and operators (2xy, 2(x+y), 2 * beta) indicate a formula.
 PRICE = (
-    rf"{AMOUNT.pattern}(?:[-–]{AMOUNT.pattern})?"
+    rf"{AMOUNT.pattern}(?:[^\S\r\n]*[-–—][^\S\r\n]*{AMOUNT.pattern})?"
     r"(?:[*_)]*"
     r"(?:[\u3400-\u9fff]+|(?:[;,]?[ \t]+|/)[^\W\d_]{2}[^$\n\[\ue002|=+*\\]*"
     r"|[ \t]+[(（][\d.,% \t]*[^\W\d_]{2}[^()（）$\n\[\ue002|=+*\\]*[)）]))?"

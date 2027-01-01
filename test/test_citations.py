@@ -122,6 +122,8 @@ def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
 @pytest.mark.parametrize("text", [
     "费用为$500[cite:3]，$α[2]=0$。", "Fee $500 [cite:3]—$-x[2]$.", "Fee $500 [cite:3]—$|x[2]|$.",
     "Fee $500 [cite:3]—$α[2]$.", "Fee $500 [cite:3]-$[2]+x$.",
+    "Fee $500 - 600 [cite:3] - US$.", "Fee $20.50 – 30.50 (tax included) [cite:3] in CA$.",
+    "Fee $1,250 — 1,500 per article [cite:3] (in US$).",
     "Fee $500 (tax included) [cite:3] in US$.", "Fee **$500** (incl. 20% VAT) [cite:3] US$.",
     "Fee $2,000 (students only) [cite:3]—$α[2]$.", "$500 per article [cite:3] US$.", "$10/month [cite:3] (in USD$).", "$2k [cite:3] — NZ$.",
     "$500 [cite:3] - in US$.", "$500 [cite:3] *in US$*.", "$500 [cite:3] _in US$_.",
@@ -211,6 +213,13 @@ def test_explicit_marker_survives_ambiguous_dollars_in_saved_markdown():
         edited = citations.for_editor(saved, {1})
         assert "[cite:1]" in edited and "$2x[1]$" in edited
         result = processor.render_from_snapshot(edited, snapshot)
+
+
+@pytest.mark.parametrize("separator", [" - ", " – ", "—", "\u00a0–\u00a0"])
+def test_saved_price_range_retains_its_source_but_subtraction_keeps_literal_indices(separator):
+    text = f"Fee $500{separator}600 [1] - US$. Formula $2 - 3x[2] - CI$."
+    assert citations.citation_ids(text, PAGES) == [1]
+    assert citations.for_editor(text, PAGES) == text.replace("[1]", "[cite:1]")
 
 
 def test_price_displays_and_adjacent_formula_citations():
