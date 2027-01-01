@@ -93,6 +93,7 @@ def test_inline_math(source, expected):
 @pytest.mark.parametrize("source", [
     r"$p \approx$ and $p \le$ and $p \times$ and $1 + 2 +$",
     r"$5-$10, $5 and $10 or US$99.99. $HOME_DIR$",
+    r"$from 5-10$ and $ From 2*5 dollars $",
     r"\$p=.05\$ and $$p=.05$$ and $\frac{a}{b}$",
     r"$p = \unknown{1}$ and $x^{1+{2}}$",
     r"$\text{hello world}$ and $plain text$",

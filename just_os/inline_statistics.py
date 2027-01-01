@@ -52,8 +52,10 @@ def _formula(source: str) -> str | None:
     # size or a price range. Require numeric-leading spans to be math.
     if value[0].isdigit() and (value.endswith((",", ";")) or re.search(r"\b[a-z]{2,}\b", plain)):
         return None
+    # A range inside prose (e.g. "from 5-10") does not make the span math.
+    arithmetic = _ARITHMETIC.search(value) and not re.search(r"\b[a-zA-Z]{2,}\b", plain)
     if not (len(value) == 1 and value.isalpha() or plain != value or _OPERATOR.search(value)
-            or _NUMBER.fullmatch(value) or _ARITHMETIC.search(value) or re.search(r"[|±∓∞α-ωΑ-Ω]", value)):
+            or _NUMBER.fullmatch(value) or arithmetic or re.search(r"[|±∓∞α-ωΑ-Ω]", value)):
         return None
 
     def script(match):
