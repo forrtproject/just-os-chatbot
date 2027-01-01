@@ -694,6 +694,24 @@ def test_a_parenthesised_list_item_is_not_necessarily_an_operand():
     assert list(cited_clauses(answer)) == ["(a) Reported outcomes [0]", "(b) Missing outcomes [1]"]
 
 
+@pytest.mark.parametrize("expression", ["The difference is A\n- B", "The product is 2\n* 3 = 6"])
+@pytest.mark.parametrize("ending", [" [0]:", ": [0]", " [0][1]：", " [0]?", " [0]!"])
+def test_an_equation_can_introduce_a_list(expression, ending):
+    from just_os.claims import cited_clauses
+
+    marker = expression.splitlines()[1][0]
+    text = f"{expression}{ending}\n{marker} First [2]\n{marker} Second [3]"
+    assert list(cited_clauses(text)) == [expression.replace("\n", " ") + ending, "First [2]", "Second [3]"]
+
+
+@pytest.mark.parametrize("heading", ["## Model 1", "**Group A**"])
+def test_a_heading_ending_with_a_scalar_is_separate_from_an_equation(heading):
+    from just_os.claims import cited_clauses
+
+    text = f"{heading}\n- y = a + b [0]\n- z = c + d [1]"
+    assert list(cited_clauses(text)) == ["y = a + b [0]", "z = c + d [1]"]
+
+
 @pytest.mark.parametrize("intro,marker,rest", [
     ("**Reporting bias**:", "-", ""),
     ("## Reporting bias", "+", ""),
@@ -884,6 +902,7 @@ def test_no_at_the_end_of_a_sentence_is_not_a_number_label():
     "Report no. 12", "Studies Nos. 2 and 3", "Experiment No. B", "Trial no. C15",
     "Registration No. ISRCTN12345", "Case No. IV", "Record Nos. A and B", "Appendices Nos. C and D",
     "Appendix No. IV", "Dataset No. II", "Survey No. V", "Registry No. X", "Cohort no. B",
+    "protocol no. A12", "studies Nos. A and B", "record nos. A and B", "nos. A12 and B14",
 ])
 def test_number_labels_keep_their_identifiers_with_the_claim(label):
     from just_os.claims import cited_clauses
@@ -891,6 +910,24 @@ def test_number_labels_keep_their_identifiers_with_the_claim(label):
     claim = f"We registered {label} before collecting data [0]."
     assert list(cited_clauses(claim)) == [claim]
     assert list(cited_clauses(f"Data were shared. [1]; [2] {claim}")) == ["Data were shared. [1]; [2]", claim]
+
+
+@pytest.mark.parametrize("prefix", ["We used", "See", "Compare"])
+@pytest.mark.parametrize("label", ["study No. A", "study No. IV", "trial No. B", "dataset no. II", "survey No. V"])
+def test_identifier_boundary_preserves_lowercase_labels(prefix, label):
+    from just_os.claims import cited_clauses
+
+    for name in (label, label[0].upper() + label[1:]):
+        for suffix in (" [0].", ". [0]", ", as reported [0]."):
+            claim = f"{prefix} {name}{suffix}"
+            assert list(cited_clauses(claim)) == [claim]
+
+
+def test_plural_label_can_open_a_sentence_without_a_name():
+    from just_os.claims import cited_clauses
+
+    claim = "Nos. A and B showed improvements [0]."
+    assert list(cited_clauses(claim)) == [claim]
 
 
 @pytest.mark.parametrize("reply,following", [

@@ -6,9 +6,8 @@ from typing import Iterator
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
-NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
-NUMBER_CODE = re.compile(r"[A-Za-z]+[-/]?\d")
-LETTER_CODE = re.compile(r"[A-Z]+\b")
+NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>no)(?P<plural>s)?\.$", re.I)
+IDENTIFIER = re.compile(r"(?P<code>[A-Za-z]+[-/]?\d\w*)|[A-Z]+\b")
 # Allow "version A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s)[A-Z]\.$")
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
@@ -26,7 +25,8 @@ SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+|[a-zA-Z])"
 BINARY = r"\s*[-+*/=−]\s*"
 TERM = rf"(?:{SCALAR}|\({SCALAR}(?:{BINARY}{SCALAR})*\))"
 OPERAND = re.compile(rf"(?<!\w){TERM}$")
-CALCULATION = re.compile(rf"{TERM}(?:{BINARY}{TERM})*[,.;]?(?:\s*{REFERENCE_GROUP.pattern}[,.;]?)?", re.I)
+PUNCTUATION = r"[,.;:!?。！？：]?"
+CALCULATION = re.compile(rf"{TERM}(?:{BINARY}{TERM})*{PUNCTUATION}(?:\s*{REFERENCE_GROUP.pattern}{PUNCTUATION})?", re.I)
 # Only a closing guillemet conventionally has a space before it. A space
 # before an opening quote belongs to the next sentence.
 CLOSERS = r"""(?:["'”’“‘»›«‹」』》】）)]| [»›])*"""
@@ -192,7 +192,8 @@ def _claim_blocks(answer: str) -> Iterator[str]:
                     item = None
             elif marker != expected:
                 tail = line[item.end():]
-                if OPERAND.search(prose[-1]) and CALCULATION.fullmatch(tail):
+                if (OPERAND.search(prose[-1]) and CALCULATION.fullmatch(tail)
+                        and not HEADING.fullmatch(lines[i - 1][0].strip().rstrip(":："))):
                     item = None
                 elif re.match(r"[.,]?\d", tail) and not _numeric_bullet(lines, i, indent, marker):
                     item = None
@@ -237,21 +238,35 @@ def _mixed_pair(markers: str, tail: str, *, after_period: bool = False) -> re.Ma
     return pair
 
 
+def _continues_label(label: re.Match, value: str) -> bool:
+    """Distinguish study identifiers from a negative reply ending in 'no.'."""
+    if value[:1].isdigit():
+        return True
+    identifier = IDENTIFIER.match(value)
+    if not identifier:
+        return False
+    name = label["name"] or ""
+    if label["plural"] or name[:1].isupper():
+        return True
+    # In running prose the name can be lowercase. A citation or punctuation
+    # closes the identifier in "see study No. IV [0]", unlike "no. IV estimates".
+    tail = value[identifier.end():].lstrip()
+    if name and (not tail or tail[0] in "[,.;:!?()，。；：！？"):
+        return True
+    # A joined code like A12 is stronger evidence than a hyphenated word
+    # starting another sentence, as in "The answer was no. COVID-19 ...".
+    return bool(identifier["code"] and (label["label"][0].isupper() or "-" not in identifier[0]))
+
+
 def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
     """Skip abbreviations both when splitting a block and when looking ahead."""
     for end in CLAIM_END.finditer(block, start):
         period = end.start() + 1
         if not end["after"] and INLINE_ABBREVIATION.search(block, start, period):
             continue
-        if label := NUMBER_LABEL.search(block, start, period):
-            # A capitalised name distinguishes "Appendix No. IV" from
-            # "The answer was no. IV estimates changed." Plural labels
-            # and unambiguous numbers do not need the name.
-            value = block[period:].lstrip()
-            named = label["label"].lower() == "nos." or (label["name"] or "")[:1].isupper()
-            if (value[:1].isdigit() or (named and LETTER_CODE.match(value))
-                    or ((named or label["label"][0].isupper()) and NUMBER_CODE.match(value))):
-                continue
+        label = NUMBER_LABEL.search(block, start, period)
+        if label and _continues_label(label, block[period:].lstrip()):
+            continue
         if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
             continue
         yield end
