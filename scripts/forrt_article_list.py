@@ -124,21 +124,25 @@ def records():
                                         doi=r["Official URL"], type="Website", clusters=r["Topic cluster"])
 
 
+def list_doi(value):
+    """The resource list groups OSF preprint versions under one DOI."""
+    return OSF_VERSION.sub(r"\1", normalize_doi(value) or "")
+
+
 def corrected_row(row):
     """Repair the list before deduplication, card text generation and PDF curation."""
-    fields = verified_fields({"title": row.get("title"), "doi": row.get("doi"), "link_to_resource": row.get("url")})
+    doi = list_doi(row.get("doi"))
+    fields = verified_fields({"title": row.get("title"), "doi": doi, "link_to_resource": list_doi(row.get("url"))})
     if fields:
         return {**row, "title": fields["title"], "authors": fields["creators"], "year": fields["pub_year"],
                 "doi": fields["doi"], "url": fields["link_to_resource"]}
-    return row
+    return {**row, "doi": doi}
 
 
 def merge(rows):
     """Rows -> one dict per resource. Keys: DOI; else the title of a resource with a DOI; else link; else title."""
     by_key, title_of_doi = {}, {}
     rows = ((src, i, corrected_row(r)) for src, i, r in rows)
-    # OSF preprint versions (osf.io/ab12c_v3) are the same preprint
-    rows = [(src, i, {**r, "doi": OSF_VERSION.sub(r"\1", normalize_doi(r.get("doi")) or "")}) for src, i, r in rows]
     for src, i, r in sorted(rows, key=lambda x: not x[2]["doi"]):  # DOI rows first, so titles can join them
         tk = title_key(r.get("title"))
         if r["doi"]:

@@ -121,3 +121,24 @@ def test_rebuild_from_lists_markdown_and_own_documents(tmp_path):
     (_, meta), = build_forrt_content.own_documents(tmp_path)
     assert meta["link_to_resource"] == "https://osf.io/ad2w6"
     assert "doi" not in meta and "pub_year" not in meta
+
+
+def test_clean_title_accepts_the_verified_repository_doi_but_requires_a_match():
+    title = "Scholarly Communication and Open Access in Psychology: Current Considerations for Researchers"
+    repository = {"title": title, "link_to_resource": "https://doi.org/10.7282/T3-BZ87-C177"}
+    assert plain_metadata(repository) == plain_metadata(sources()[4])
+    for other in ({"title": title}, {**repository, "doi": "10.1234/another"}):
+        assert plain_metadata(other) == other
+
+
+def test_list_checks_versioned_osf_identifiers_in_both_columns_before_merging():
+    from scripts.forrt_article_list import merge
+
+    doi = "10.31235/osf.io/pz9jr"
+    url = "https://doi.org/" + doi + "_v1"
+    for fields in ({"doi": doi + "_v1"}, {"url": url}, {"doi": doi, "url": url}):
+        item = merge([("ORxD", 1, {"title": HAVEN, **fields})])["doi:" + doi]
+        assert item["title"] == DELPHI and item["year"] == "2020"
+        assert item["url"] == "https://doi.org/" + doi
+    conflict = {"title": HAVEN, "doi": doi, "url": "https://doi.org/10.31235/osf.io/other_v1"}
+    assert merge([("ORxD", 1, conflict)])["doi:" + doi]["title"] == HAVEN

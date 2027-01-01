@@ -85,7 +85,7 @@ def verified_fields(meta: Dict) -> Dict:
         return {}
     doi = record["doi"]
     identifiers = {normalize_doi(meta.get("doi")), normalize_doi(link)} - {None}
-    if identifiers - {doi, record.get("alternate_doi")} or (title == record["title"] and doi not in identifiers):
+    if identifiers - {doi, record.get("alternate_doi")} or (title == record["title"] and not identifiers):
         return {}
     return {"title": record["title"], "creators": record["creators"], "pub_year": record["pub_year"],
             "doi": doi, "link_to_resource": f"https://doi.org/{doi}"}
