@@ -75,6 +75,10 @@ def test_requested_entry_reaches_writer_and_sources(tmp_path, route, question):
 
 
 @pytest.mark.parametrize("question,expected", [
+    ("Where is the Chinese page for publication bias in the FORRT glossary?", ZH),
+    ("Where is the Chinese definition of publication bias in the FORRT glossary?", ZH),
+    ("Does the FORRT glossary have a Chinese page for publication bias?", ZH),
+    ("In Chinese: where is the FORRT glossary entry for publication bias?", ZH),
     ("Does FORRT's glossary address publication bias?", EN),
     ("What is the FORRT glossary's explanation of citation bias?", OTHER),
     ("How would you describe publication bias according to the FORRT glossary?", EN),
@@ -267,6 +271,7 @@ def test_line_wrap_before_partial_question_word_keeps_the_term(tmp_path, term):
     ("请问德语FORRT术语表中的预注册条目在哪里？", "german"),
     ("请问英语 FORRT 术语表中的预注册条目在哪里？", "english"),
     ("أين مدخل التسجيل المسبق في مسرد FORRT الألماني؟", "german"),
+    ("Wo ist die englische Seite zu Präregistrierung im FORRT-Glossar?", "english"),
     ("Findet man Präregistrierung im FORRT-Glossar?", "german"),
     ("Wie definiert das FORRT-Glossar Präregistrierung?", "german"),
     ("Schlag bitte Präregistrierung im FORRT-Glossar nach.", "german"),
@@ -383,6 +388,17 @@ def test_audit_samples_only_available_titles():
 
 
 @pytest.mark.parametrize("query", [
+    "Wo finde ich regionale publication bias im FORRT-Glossar?",
+    "Kann ich automatisierte publication bias im FORRT-Glossar finden?",
+    "Schlag bitte regionale citation bias im FORRT-Glossar nach.",
+    "Kannst du bitte klinische citation bias im FORRT-Glossar suchen?",
+    "Find, please, regional publication bias in the FORRT glossary.",
+    "Could you explain measuring publication bias in the FORRT glossary?",
+    "Please check mitigating citation bias in the FORRT glossary.",
+    "I want to understand testing publication bias in the FORRT glossary.",
+    "Does the FORRT glossary have a German or Chinese page for publication bias?",
+    "Where is the German or Chinese definition of publication bias in the FORRT glossary?",
+    "In German or Chinese: where is the FORRT glossary entry for publication bias?",
     "Ist die Theorie zu publication bias im FORRT-Glossar aufgeführt?",
     "Steht im Glossar etwas über Tests für citation bias?",
     "Enthält das Glossar ein Kapitel über publication bias?",
@@ -440,8 +456,15 @@ def test_explicit_navigation_keeps_the_website_route_with_evidence_routing(tmp_p
     assert record["forrt"]["trace"]["selected"] == [urls[expected]]
 
 
-def test_access_in_a_concept_is_not_a_navigation_verb():
-    assert asks_for_definition("What is open access in the FORRT glossary?")
+@pytest.mark.parametrize("query", [
+    "What is open access in the FORRT glossary?",
+    "What is data entry in the FORRT glossary?",
+    "What is a title page in the FORRT glossary?",
+    "Was bedeutet der Eintrag im FORRT-Glossar?",
+    "Was ist eine Seite im FORRT-Glossar?",
+])
+def test_generic_definitions_are_not_navigation(query):
+    assert asks_for_definition(query)
 
 
 @pytest.mark.parametrize("target,expected", [("citation bias", OTHER), ("quasar sparkle", INDEX)])
@@ -459,6 +482,8 @@ def test_mixed_short_name_keeps_an_independent_definition(tmp_path, target, expe
 
 
 @pytest.mark.parametrize("query,expected", [
+    ("Can the FORRT glossary be open access?", INDEX),
+    ("Will the FORRT glossary remain open access?", INDEX),
     ("Can you tell me if the FORRT glossary is open access?", INDEX),
     ("FORRT术语表的DOI是什么？", INDEX),
     ("How is contribution to the FORRT glossary credited?", INDEX),

@@ -88,7 +88,9 @@ def asks_for_definition(query):
     """A question about finding or editing an entry still needs the website."""
     if GLOSSARY.search(query):
         website = re.search(
-            r"\b(?:permalink|link|url|access (?:the|a|an)|where|wo|رابط|مدخل|entry|page|(?:glossar[- ]?)?(?:eintrag|seite))\b|链接|条目|词条",
+            r"\b(?:permalink|link|url|access (?:the|a|an)|where|wo|رابط|مدخل|"
+            r"glossary[- ](?:entry|page)|glossar[- ]?(?:eintrag|seite)|"
+            r"(?:entry|page) (?:for|of|on|about)|(?:eintrag|seite) (?:zu|zum|zur|für|über))\b|链接|条目|词条",
             query, re.I,
         )
         if website or split_edition(glossary_clause(query))[1]:

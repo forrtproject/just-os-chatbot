@@ -85,7 +85,7 @@ def split_edition(text):
             r"(?:[- ]language)?(?:\s+(?:version|edition|translation|fassung|sürüm|версия)\b|版本?)", right, re.I
         )
         modifier = re.match(
-            r"(?:[- ]language)?[ -]+(?:FORRT[ -]+)?(?:glossary|glossar\w*|entry|eintrag|sözlü\w+|речник\w*)\b|\s*(?:FORRT\s*)?(?:术语表|词条|条目)",
+            r"(?:[- ]language)?[ -]+(?:FORRT[ -]+)?(?:glossary|glossar\w*|entry|page|definition|explanation|eintrag|seite|erklärung|sözlü\w+|речник\w*)\b|\s*(?:FORRT\s*)?(?:术语表|词条|条目)",
             right,
             re.I,
         )
@@ -94,7 +94,10 @@ def split_edition(text):
         if label not in names:
             continue
         before_target = prep and re.match(r"\s+(?:for|on|about|für|zu|from|in|den|der|das)\b", right, re.I)
-        if previous and (end or modifier or version or before_target) and EDITION_SEPARATOR.fullmatch(text[previous[0] : match.start()]):
+        # A colon can close a leading edition instruction ("In German: ...").
+        coordinated = previous and EDITION_SEPARATOR.fullmatch(text[previous[0] : match.start()])
+        prefix = re.match(r"\s*[:：]", right) and (prep or not left.strip() or coordinated)
+        if coordinated and (end or modifier or version or before_target or prefix):
             editions.add(previous[1])
             editions.add(names[label])
         previous = match.end(), names[label]
@@ -103,6 +106,7 @@ def split_edition(text):
             or postpositive
             or modifier
             or before_target
+            or prefix
             or (end and (prep or not left.strip() or match[0].startswith("ب") or end["courtesy"] or left.endswith(("(", "（"))))
         ):
             continue
@@ -162,8 +166,8 @@ GERMAN_SUBJECT = re.compile(
 # A term preceding the collection needs both a subject/object boundary and
 # an explicit connection to the collection, e.g. "How is X described in ...".
 REQUEST = re.compile(
-    r"\b(?:(?:(?:can|could|would|will|should|may) (?:you|i|we) (?:please )?|please |bitte |ich |(?:\w+ing|like|want|need) to )"
-    r"\w+(?: up| me| \w+ing)?|(?:wie|was|wo) \w+|is|are|was|does|wird|ist|ich|du|man|me|mir|bitte|find|access)(?: the)?$"
+    r"\b(?:(?:(?:can|could|would|will|should|may) (?:you|i|we) (?:please )?|^(?:please|bitte|ich) |(?:\w+ing|like|want|need) to )"
+    r"(?:mind \w+ing|\w+(?: up| me)?)|(?:wie|was|wo) \w+|is|are|was|does|wird|ist|ich|du|man|me|mir|bitte|find|access)(?: the)?$"
 )
 MEMBERSHIP = re.compile(
     r"(?:(?:mean )?according to|(?:(?:entry|definition|\w+ed|(?:einen )?eintrag) )?"
@@ -195,6 +199,8 @@ def follows_marker(before, left, right, separated):
     """A noun following the collection can be a property rather than a requested entry."""
     if not left:
         return bool(right or separated or GERMAN_SUBJECT.search(before))
+    if left in ("be", "remain", "become"):
+        return False
     if left in ("is", "are"):
         return bool(re.search(r"\bwhere in\b", before))
     return bool(GLOSSARY_SUBJECT.search(before) and re.fullmatch(r"\w+(?: the)?", left))
