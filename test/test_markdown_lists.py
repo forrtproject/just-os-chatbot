@@ -90,6 +90,7 @@ def test_lookup_and_arena():
     ("One step:", "* Share"),
     ("**Results**:", "- 0.25 SD units"),
     ("Estimates:", "- 0.25 SD units\n- 0.50 SD units"),
+    ("Estimates:", "- 0.25 SD units\n  in the first trial\n- 0.50 SD units"),
     ("Estimates", "+ .25 units\n\n+ .50 units"),
     ("Estimates", "- .25 units\n  - First trial"),
     ("A full sentence.", "- 2 examples"),
@@ -169,6 +170,24 @@ def test_wrapped_measurement_keeps_its_sign_and_citation(intro, value, sign):
     soup = BeautifulSoup(final["message"], "html.parser")
     assert " ".join(soup.p.text.split()) == f"{intro} {sign} {value} [1]."
     assert soup.p.select_one("a.reference-link").text == "[1]"
+    assert not soup.li
+
+
+@pytest.mark.parametrize("heading", ["**Key takeaways:**", "Key takeaways:"])
+def test_signed_value_before_a_list_keeps_its_sign(heading):
+    source = f"The estimate was:\n- 0.25 SD units [0].\n{heading}\n- First point\n- Second point"
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert soup.p.text == "The estimate was:\n- 0.25 SD units [0].\nKey takeaways:"
+    assert [item.text for item in soup.select("li")] == ["First point", "Second point"]
+
+
+@pytest.mark.parametrize("sign", ["-", "+"])
+@pytest.mark.parametrize("colon", [":", ""])
+def test_separate_sentences_do_not_confirm_a_numeric_list(sign, colon):
+    source = (f"The first estimate was{colon}\n{sign} 0.25 SD units [0].\n"
+              f"The second estimate was{colon}\n{sign} 0.50 SD units [1].")
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert soup.p.text == source
     assert not soup.li
 
 

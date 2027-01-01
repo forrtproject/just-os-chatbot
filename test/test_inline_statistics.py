@@ -258,6 +258,8 @@ def test_formatted_left_operand_keeps_the_citation(operand, visible):
     ("x <b [0] and t(20)>0", "x <b [1] and t(20)>0"),
     ("x<b and p = .05 [0] and z>0", "x<b and p = .05 [1] and z>0"),
     ("x<math and p=.05 [0] and z>0", "x<math and p=.05 [1] and z>0"),
+    ("x<b and p=.05[0] and z>0", "x<b and p=.05[1] and z>0"),
+    ("x <math and r=-0.25[0] and z>0", "x <math and r=-0.25[1] and z>0"),
     ("x<a [0] and |z|>0", "x<a [1] and |z|>0"),
     ("x<i [0] and **z**>0", "x<i [1] and z>0"),
     ("x<q [0] and `z`>0", "x<q [1] and z>0"),
@@ -276,12 +278,19 @@ def test_prose_and_citations_cannot_become_tag_attributes(comparison, visible):
     assert [ref["title"] for ref in final["metadata"]["references"]] == ["Original", "Replication"]
 
 
+@pytest.mark.parametrize("equation", ["p = .05", "M r = 0.197", "r = -0.25"])
+def test_plain_equation_between_comparisons(equation):
+    source = f"Given x<b and {equation} and z>0 [0]."
+    assert BeautifulSoup(render_markdown(source), "html.parser").text == source
+
+
 def test_attribute_values_can_contain_brackets():
     source = 'See<a href=https://example.org/a[0] title="p = .05 [1]" hidden>study</a>'
     link = BeautifulSoup(render_markdown(source), "html.parser").a
     assert link["href"] == "https://example.org/a[0]"
     assert link["title"] == "p = .05 [1]"
     assert link.text == "study"
+    assert render_markdown("x<b x=1 hidden>z</b>") == "<p>x<b>z</b></p>"
 
 
 def test_adjacent_html_with_valueless_attributes_stays_markup():

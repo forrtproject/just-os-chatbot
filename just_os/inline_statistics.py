@@ -100,21 +100,28 @@ def _comparison(match) -> bool:
     start, end = match.span()
     data = match.string
     body = match[0][1:-1].rstrip()
-    if not re.match(r"[a-zA-Z][\w:.-]*[,;]?\s+", body) or body.endswith("/"):
+    tag = re.match(r"([a-zA-Z][\w:.-]*)[,;]?\s+", body)
+    if not tag or body.endswith("/"):
         return False
     if not _TAG.fullmatch(body):
         return True
+
+    # A numeric equation between comparisons can look like an unquoted
+    # attribute, even with an attached citation: x<var and p=.05[0] and z>0.
+    if not start:
+        return False
     if "=" in body:
+        if '"' in body or "'" in body or not re.search(r"\s\w\s*=\s*[+−-]?[.,]?\d\S*\s+[^=]+$", body):
+            return False
+    elif (len(tag[1]) != 1 or not data[start - 1].isalnum()
+          or (start > 1 and data[start - 2:start].isalpha())):
         return False
 
-    # With only words between the operators, favor HTML unless this
-    # looks like x<b and z>0. Preserve pairs even with nested markup.
+    # Require a right operand and preserve pairs even with nested markup.
     tail = data[end:]
-    if (not start or not data[start - 1].isalnum() or not re.match(r"[a-zA-Z]\s+", body)
-            or len(body.split()) < 3 or not re.match(r"\s*[+−-]?(?:\w\b|\d|\.\d)", tail)
-            or (start > 1 and data[start - 2:start].isalpha())):
+    if len(body.split()) < 3 or not re.match(r"\s*[+−-]?(?:\w\b|\d|\.\d)", tail):
         return False
-    following = re.search(rf"<(/?){body[0]}(?=[\s>])", tail, re.I)
+    following = re.search(rf"<(/?){re.escape(tag[1])}(?=[\s>])", tail, re.I)
     return not (following and following[1])
 
 

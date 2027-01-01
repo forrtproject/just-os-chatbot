@@ -58,7 +58,15 @@ def _list_start(blocks, lines):
     for i in range(1, len(lines)):
         intro = lines[i - 1].strip()
         marker = _ITEM.match(lines[i])
-        if i in code or not marker:
+        if i in code:
+            continue
+        if not marker:
+            # A new sentence or heading between two signed measurements
+            # ends the first one. Only indented text can continue its item.
+            if first is not None:
+                _, previous, signed = first
+                if signed and not lines[i].startswith(" " * previous.end(1)):
+                    first = None
             continue
 
         # A sibling or a nested item can confirm that a wrapped number
