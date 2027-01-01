@@ -212,8 +212,14 @@ def test_project_and_author_matching_different_copies_create_one_group():
     "Open Science Collaboration (2015) [0] tested 100 studies (36%), Camerer et al. (2018) [1] tested 21 studies (62%).",
     "**Open Science Collaboration (2015)** [0]\n- Studies: 100\n- Rate: 36%\n\n"
     "**Camerer et al. (2018)** [1]\n- Studies: 21\n- Rate: 62%",
+    "1. **Open Science Collaboration (2015)** [0]: 100 studies, 36%.\n"
+    "2. **Camerer et al. (2018)** [1]\n- Studies: 21\n- Rate: 62%",
+    "Open Science Collaboration (2015) [0] found 36% across 100 studies. Camerer found 62% across 21 studies [1].",
+    "Open Science Collaboration tested 100 studies, 36% [0]. Camerer (2018) [1] tested 21 studies, 62%.",
+    "- Open Science Collaboration (2015) [0]: 100 studies. About 36% replicated.\n"
+    "- Camerer (2018) [1]: 21 studies. About 62% replicated.",
 ])
-def test_same_line_citations_do_not_transfer_results(prior):
+def test_citation_layouts_keep_figures_with_their_studies(prior):
     q = comparison(prior=prior + "\nKlein is unclear [2].")
     client = q.response_generator.client_manager = FakeClient(completion(GOOD.replace("62%", "36%")), completion(GOOD))
     result = list(q.get_response(TABLE, "chat"))[-1]
@@ -245,3 +251,44 @@ def test_clarifying_title_retains_comparison_in_rewrite(clarification):
     studies = q.chat_manager.messages[-1]["citations"]["studies"]
     assert len(studies) == 3 and studies["Klein et al. (2018)"]["ids"] == ["2"]
     assert q.references.match("Many Labs 2", rewrite) == ([OSC, CAM, indexed], "authors")
+
+
+def test_project_number_is_neither_a_result_nor_a_reason_to_drop_it():
+    prior = PRIOR.split("Klein")[0] + "3. Many Labs 2 (2018) [2]: 28 studies, 54%."
+    q = comparison([*CATALOG, LABS], (OSC, CAM, LABS), prior, QUESTION + " By Klein (2018) I mean Many Labs 2.")
+    table = GOOD.replace("Unavailable | Ambiguous, no rate in the guide", "28 | 54%")
+    client = q.response_generator.client_manager = FakeClient(completion(table.replace("28", "2")), completion(table))
+    result = list(q.get_response(TABLE, "chat"))[-1]
+    assert result["outcome"] == "answered" and len(client.calls) == 2
+
+
+def test_clarification_by_year_or_author_keeps_rewritten_comparison():
+    indexed = paper("indexed", LABS.title, LABS.doi, "2018")
+    rewrite = QUESTION + " By Klein et al. (2018) I mean Many Labs 2."
+    for clarification, project in [("By Klein (2018) I mean Many Labs 2 (2018).", indexed),
+                                   ("I mean Richard Klein (2018)", LABS)]:
+        q = comparison([*CATALOG, project], (OSC, CAM, project), PRIOR.split("Klein")[0] + "Many Labs 2 [2].",
+                       question=clarification, rewrite=rewrite)
+        assert q.references.match(clarification, rewrite) == ([OSC, CAM, project], "authors")
+        assert len(q.chat_manager.messages[-1]["citations"]["studies"]) == 3
+
+
+def test_one_year_and_numbered_project_comparison_skips_cache():
+    question = "Compare Camerer (2018) and Many Labs 2."
+    q = comparison([*CATALOG, LABS], (CAM, LABS), "Camerer [0] and Many Labs 2 [1].", question=question)
+    q.chat_manager = MemoryChatManager()
+    q.answer_cache = object()
+    result = list(q.get_response(question, "chat"))[-1]
+    assert result["outcome"] == "answered"
+    assert len(q.chat_manager.messages[-1]["citations"]["studies"]) == 2
+
+
+def test_rewrite_length_allows_restoring_study_names_but_not_pasting_results():
+    q = comparison([*CATALOG, LABS], (OSC, CAM, GUIDE, LABS), PRIOR.split("An earlier")[0])
+    rewrite = QUESTION + " By Klein et al. (2018) I mean Many Labs 2."
+    query = "Many Labs 2"
+    router = FakeClient(*(completion(tool_arguments=json.dumps({"mode": "retrieve", "reformulated_query": text}))
+                          for text in (rewrite, rewrite + " " + PRIOR)))
+    processor = QueryProcessor(router, q.config, q.chat_manager)
+    assert processor.rephrase_with_mode(query, "chat") == (rewrite, "retrieve")
+    assert processor.rephrase_with_mode(query, "chat") == (query, "retrieve")

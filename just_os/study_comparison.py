@@ -66,11 +66,25 @@ def _figures(text):
     return set(NUMBER.findall(re.sub(r"\s*(?:percent\b|%)", "%", CITE.sub("", text), flags=re.I)))
 
 
-def _claims(prior):
+def _claim_lines(prior, projects):
+    """Separate cited sentences so a leading citation can follow a trailing one or vice versa."""
+    for project in projects:
+        prior = re.sub(r"\b" + re.escape(project) + r"\b", "project", prior, flags=re.I)
+    for line in prior.splitlines():
+        line = re.sub(r"^\s*\d+[.)]\s+", "", line)
+        start = 0
+        for boundary in re.finditer(r"(?<!\bal)[.!?;]\s+", line):
+            if CITE.search(line, start, boundary.start()) and CITE.search(line, boundary.end()):
+                yield line[start:boundary.end()]
+                start = boundary.end()
+        yield line[start:]
+
+
+def _claims(prior, projects):
     """A citation may introduce a result, close a bullet block, or sit anywhere in a table row."""
     pending = []
     heading = set()
-    for line in prior.splitlines():
+    for line in _claim_lines(prior, projects):
         if not line.strip():
             pending.clear()
             heading = set()
@@ -83,22 +97,24 @@ def _claims(prior):
                 heading = set()
                 pending.append(line)
             continue
-        # A citation before the figures introduces its own clause. A citation at
-        # the end of a claim must never inherit the next (possibly uncited) sentence.
+        # "100 studies [0]" ends the claim. "Project (2015) [0]: ..." introduces it.
         prefix = line[:markers[0].start()]
         suffix = line[markers[0].end():]
-        leading = not _figures(YEAR.sub("", prefix)) and not re.match(r"[.,;!?]|$", suffix)
+        introductory = not _figures(YEAR.sub("", prefix))
+        leading = introductory and not re.match(r"[.,;!?]|$", suffix)
         heading = set()
-        if not suffix.strip(": ") and not _figures(YEAR.sub("", prefix)) and YEAR.search(prefix):
+        if introductory and not suffix.strip(": ") and YEAR.search(prefix):
             heading = set(CITE.findall(markers[0].group()))
         for i, marker in enumerate(markers):
-            if leading:
+            if "|" in line and len(markers) == 1:
+                text = line
+            elif leading:
                 end = markers[i + 1].start() if i + 1 < len(markers) else len(line)
-                text = re.split(r"[.!?;](?:\s|$)", line[marker.end():end], 1)[0]
+                text = line[marker.end():end]
+                # A different dated study in an uncited sentence cannot supply this one's figures.
+                text = re.split(r"[.!?;]\s+(?=[^.!?;]*" + YEAR.pattern + ")", text, 1)[0]
             else:
                 text = line[markers[i - 1].end() if i else 0:marker.start()]
-                if "|" in line and len(markers) == 1:
-                    text = line
             text = " ".join(pending + [text])
             yield set(CITE.findall(marker.group())), _figures(re.sub(r"\(\d{4}\)", "", text))
             pending.clear()
@@ -110,7 +126,8 @@ def faithful_table(markdown, prior, studies, chunks):
     rows = soup.select("tbody tr")
     if len(rows) != len(studies):
         return False
-    claims = list(_claims(prior))
+    projects = {p for study in studies.values() for p in study.get("projects", [])}
+    claims = list(_claims(prior, projects))
     remaining = {_label(label): study for label, study in studies.items()}
     for row in rows:
         cells = [cell.get_text(" ", strip=True) for cell in row.find_all("td")]

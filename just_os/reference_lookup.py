@@ -161,22 +161,25 @@ def _group_author(before: str, orgs: List[str]) -> str:
     return ""
 
 
+def may_compare_studies(question: str) -> bool:
+    """Include comparisons of one author/year citation with a numbered project."""
+    dates = YEAR.findall(question or "")
+    return len(dates) >= 2 or bool(dates and re.search(r"\b(compare|versus|vs)\b", question, re.I))
+
+
 def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Paper]]:
     """Candidates per cited work, including explicit references with no matching evidence."""
-    dates = list(YEAR.finditer(question or ""))
-    if not dates:
+    if not may_compare_studies(question):
         return {}
     phrase = _title_phrase(question)
     # A numbered project can be a separate study, or clarify an author citation even
     # when the index contains its title but no authors.
     projects = [p for p in papers if p.short_title and p.short_title[-1].isdigit()
                 and f" {p.short_title} " in phrase]
-    if len(dates) < 2 and not (projects and re.search(r"\b(compare|versus|vs)\b", question, re.I)):
-        return {}
     orgs = sorted({org for p in papers for org in p.orgs}, key=len, reverse=True)
     groups = {}
     seen = set()
-    for ym in dates:
+    for ym in YEAR.finditer(question):
         year = ym.group()
         before = question[:ym.start()].rstrip(" (,")
         org = _group_author(before, orgs)
@@ -211,7 +214,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
             title = re.escape(project.short_title)
             actor = rf"\b{re.escape(name)}(?:\s+et al\.?)?"
             if project.year == year and re.search(
-                rf"{actor}\s+(?:I\s+mean|\(?{year}\)?\s*[:—(-])\s*{title}\b"
+                rf"{actor}\s+(?:(?:\(?{year}\)?\s*,?\s*)?I\s+mean|\(?{year}\)?\s*[:—(-])\s*{title}\b"
                 rf"|\b{title}\s*\({actor},?\s+{year}\)", question, re.I,
             ):
                 named = [project]
@@ -332,11 +335,12 @@ class ReferenceLookup:
         return cls(list(papers.values()), chunks, rows, faiss_index, embed_model, index.docstore)
 
     def match(self, *questions: str) -> Tuple[List[Paper], str]:
-        """Prefer the typed reference. A title clarification may complete a rewritten comparison."""
+        """Use a rewritten comparison only when it retains the user's clarification."""
         for question in questions:
             if question:
                 found, why = match(question, self.papers)
-                if why == "title" and questions[-1] != question:
+                if (why in ("title", "authors") and questions[-1] != question
+                        and not comparison_groups(question, self.papers)):
                     comparison = _comparison_papers(questions[-1], self.papers)
                     if any(_identifiers(p) & _identifiers(hit) for p in comparison for hit in found):
                         return comparison, "authors"

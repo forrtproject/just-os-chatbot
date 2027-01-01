@@ -22,7 +22,7 @@ from sentence_transformers import CrossEncoder
 
 from config.settings import DEFAULT_CONFIG
 from just_os.answer_cache import AnswerCache
-from just_os.reference_lookup import YEAR
+from just_os.reference_lookup import may_compare_studies
 from just_os import trace, study_comparison
 from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
@@ -615,7 +615,9 @@ Return your answer as a valid JSON object with a single string entry "category"
             lines.append(f"{'User' if message['role'] == 'user' else 'Assistant'}: {text}")
         prompt = REPHRASE_PROMPT.format(conversation="\n".join(lines), question=query)
 
-        if conversation_history and (conversation_history[-1].get("citations") or {}).get("studies"):
+        snapshot = (conversation_history[-1].get("citations") or {}) if conversation_history else {}
+        studies = snapshot.get("studies") or {}
+        if studies:
             prompt += ("\nA request to put the previous comparison in a table with one row per study and "
                        "citations is transform_only. Keep missing values unavailable. Use retrieve if "
                        "the user asks to look up new evidence.")
@@ -643,8 +645,11 @@ Return your answer as a valid JSON object with a single string entry "category"
         if mode == "transform_only":
             return query, "transform_only"
         result = parsed["reformulated_query"].strip()
+        # Restoring the requested labels in a short clarification can exceed the
+        # normal rewrite allowance even without adding any facts from the answer.
+        restored = sum(len(label.split()) for label in studies if label.casefold() in result.casefold())
         typed, rewritten = len(query.split()), len(result.split())
-        if rewritten > max(2 * typed, typed + REWRITE_MAX_ADDED_WORDS):
+        if rewritten - restored > max(2 * typed, typed + REWRITE_MAX_ADDED_WORDS):
             logger.warning(f"Rewrite of {typed} words grew to {rewritten}, using the question as typed: "
                            f"{loggable(result, self.config)}")
             return query, "retrieve"
@@ -2206,7 +2211,7 @@ class Qualle:
             conversation_history = self.chat_manager.get_history(chat_id)
 
             # Similar wording can refer to different studies even when reference lookup is off.
-            use_cache = self.answer_cache is not None and not conversation_history and len(YEAR.findall(query)) < 2
+            use_cache = self.answer_cache is not None and not conversation_history and not may_compare_studies(query)
             if use_cache:
                 cached = self.answer_cache.lookup(query, model, router=router, **with_vector(vectors.get_or_none(query)))
                 if cached:
