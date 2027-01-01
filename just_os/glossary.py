@@ -200,7 +200,7 @@ REQUEST_PREDICATE = re.compile(
 NON_REQUEST = re.compile(
     r"\b(?:not|no|never|\w+n t|nicht|kein\w*|nie)\b|"
     r"^(?:the|this|that) (?:paper|study|article|authors?)\b|"
-    r"^(?:i|we) (?:(?:already|still|just|previously) )?(?:(?!need\b)\w+ed|read|saw|use|found|have(?! a question)|ve|own|know)\b|"
+    r"^(?:also )?(?:i|we) (?:(?:also|already|still|just|previously) )*(?:(?!need\b)\w+ed|read|saw|use|found|have(?! a question)|ve|own|know)\b|"
     r"^(?:ich|wir) (?:(?:schon|bereits) )?(?:habe|haben|hatte|hatten|kenne|kennen|besitze|besitzen)\b|"
     r"\b(?:habe|haben|kenne|kennen|besitze|besitzen) (?:ich|wir)\b|"
     rf"^(?:the|this|that|der|die|das) .*\b{ENTRY_REFERENCE} (?:was|were|war|ist|is(?! preferred))\b"
@@ -234,13 +234,16 @@ def request_parts(query):
             r"\w+ (?:ich|wir))\s+\w|(?:i|we)['’]d\b))",
             sentence, flags=re.I,
         )
-        # Only separate background from requests. Keep the original conjunction
-        # between instructions so a reply language cannot hide an edition.
+        # Keep the conjunction between competing editions, but don't attach
+        # unrelated instructions ("answer briefly") to an edition request.
         clauses = [pieces[0]]
+        language = edition_pattern()[0]
         for left, join, right in zip(pieces[::2], pieces[1::2], pieces[2::2]):
             if background(left) or background(right):
                 clauses.append(right)
-            else:
+            elif not (language.search(clauses[-1]) or GLOSSARY.search(clauses[-1])):
+                clauses[-1] = right
+            elif language.search(right) or GLOSSARY.search(right):
                 clauses[-1] += join + right
         for i, part in enumerate(clauses):
             # "The authors ... but prefer ..." keeps its third-party subject.
