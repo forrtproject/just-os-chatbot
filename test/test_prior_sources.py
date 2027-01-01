@@ -440,6 +440,20 @@ def test_ambiguous_marker_pairs_do_not_produce_fragments_for_a_single_source(ans
     assert qualle.retained_claims(answer, {"1"}) == qualle.retained_claims(answer, {"2"}) == ""
 
 
+@pytest.mark.parametrize("subject", ["Lee et al.", "A. Smith", "The U.S. team"])
+def test_abbreviation_in_next_claim_does_not_break_a_joint_citation(subject):
+    nodes = [node("Survey"), node("Protocol"), node("Report")]
+    answer = f"Teachers enrolled. [0]; [1] {subject} reported interviews [2]."
+    q = make_qualle(True, nodes, nodes, answer)
+    q.chat_manager = MemoryChatManager()
+    ask(q, "How did the study work?")
+    discuss(q, "Which papers did you cite for each part?", "Enrollment [1][2]. Interviews [3].")
+    _, both = discuss(q, "Just the last link.", "Report [3].")
+    assert "Teachers enrolled. [1]; [2]" in both["earlier_claims"]
+    _, selected = discuss(q, "What was it used for?", "Interviews [3].")
+    assert selected["earlier_claims"] == f"{subject} reported interviews [3]."
+
+
 @pytest.mark.parametrize("lead", ["95% CI:", "95% CrI", "x =", "Intervalle de confiance", "Werte im Intervall"])
 def test_legacy_interval_with_two_valid_ids_does_not_add_them_to_a_claim(lead):
     nodes = [node("Plan"), node("Design"), node("Results")]

@@ -111,14 +111,21 @@ def _mixed_pair(markers: str, tail: str, *, after_period: bool = False) -> re.Ma
     return pair
 
 
+def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
+    """Skip abbreviations both when splitting a block and when looking ahead."""
+    for end in CLAIM_END.finditer(block, start):
+        period = end.start() + 1
+        if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
+            continue
+        yield end
+        start = end.end()
+
+
 def _answer_sentences(answer: str) -> Iterator[str]:
     """Keep trailing citation groups with their sentence, including after closing quotes."""
     for block in _claim_blocks(answer):
         start = 0
-        for end in CLAIM_END.finditer(block):
-            period = end.start() + 1
-            if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
-                continue
+        for end in _claim_ends(block):
             stop = end.end()
             # If the first sentence is already cited, a group introducing more
             # prose belongs to the next sentence ("[0] A. [1] B.").
@@ -127,7 +134,7 @@ def _answer_sentences(answer: str) -> Iterator[str]:
                     stop = end.start("after")
                 elif pair := _mixed_pair(end["after"], block[stop:], after_period=True):
                     # Keep the pair joint if the next sentence has its own source.
-                    following = CLAIM_END.search(block, stop)
+                    following = next(_claim_ends(block, stop), None)
                     limit = following.end() if following else len(block)
                     if not REFERENCE_MARKER.search(block, stop, limit):
                         yield block[start:end.start("after") + pair.start("gap")]
