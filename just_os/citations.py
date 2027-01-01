@@ -7,9 +7,11 @@ and evaluation keep the existing [n] format, with numeric literals escaped.
 import re
 from typing import Callable, Collection, Iterable, List, Optional
 
-from markdown import Markdown
+from bs4 import BeautifulSoup
 from markdown.blockprocessors import ReferenceProcessor
 from markdown.inlinepatterns import ReferenceInlineProcessor
+
+from just_os.sanitize import render_markdown
 
 
 def nested(atom: str, delimiters: str) -> str:
@@ -48,6 +50,11 @@ def flush_left_fences(text: str) -> str:
 INDENTED = re.compile(r"^(?: {0,3}> ?)*(?: {4}|\t)[^\n]+", re.M)
 
 
+def render_answer(text: str) -> str:
+    """Use the same block and list rules for identifying code and rendering citations."""
+    return render_markdown(flush_left_fences(text), extensions=["tables", "fenced_code"])
+
+
 def code_spans(text: str) -> Iterable[re.Match]:
     """Four spaces can introduce either a code block or a paragraph inside a list.
     Tag indented lines in a throwaway copy so the Markdown block parser can distinguish them.
@@ -55,9 +62,9 @@ def code_spans(text: str) -> Iterable[re.Match]:
     spans = list(PAGE_CODE.finditer(text))
     if INDENTED.search(text):
         tagged = INDENTED.sub(lambda m: f"{m[0]}\ue000{m.start()}", text)
-        tree = Markdown().parser.parseDocument(tagged.expandtabs(4).split("\n"))
-        offsets = {int(n) for code in tree.findall(".//pre/code")
-                   for n in re.findall(r"\ue000(\d+)$", code.text or "", re.M)}
+        tree = BeautifulSoup(render_answer(tagged), "html.parser")
+        offsets = {int(n) for code in tree.select("pre code")
+                   for n in re.findall(r"\ue000(\d+)$", code.get_text(), re.M)}
         spans.extend(m for m in INDENTED.finditer(text) if m.start() in offsets)
         spans.sort(key=lambda m: m.start())
     return spans
@@ -71,10 +78,10 @@ def reference_id(key: str) -> str:
 # code span in place lets Markdown labels and line anchors work across the span.
 INLINE = re.compile(
     r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
-    # A price followed by prose or a citation cannot open inline math, even
-    # after history has converted [cite:n] to [n].
-    r"|(?<![\\$])\$(?!\s)(?!\d[\d,.]*(?:\[|\s+[\w(\[]))"
-    r"(?:(?!\[ *cite:)[^$\n])+(?<![\\\s])\$(?![\d$])", re.I | re.S
+    # A dollar after an opening parenthesis or a currency prefix (US$, CAD$)
+    # cannot close math. Otherwise a price can swallow a whole cited claim.
+    r"|(?<![\\$])\$(?!\s)(?:(?!\[ *cite:)[^$\n])+"
+    r"(?<![\\\s(\[{])(?<!(?-i:\b[A-Z]{2}))(?<!(?-i:\b[A-Z]{3}))\$(?![\d$])", re.I | re.S
 )
 
 
@@ -220,7 +227,7 @@ def for_editor(markdown: str, valid_ids: Collection[int]) -> str:
 def preview(raw: str) -> str:
     """Hide incomplete markers while streaming. Final numbering needs the full answer."""
     cut = raw.rfind("[")
-    if cut != -1 and "]" not in raw[cut:]:
+    if cut != -1 and "]" not in raw[cut:] and "\n" not in raw[cut:]:
         raw = raw[:cut]
 
     if "cite:" not in raw.lower():
@@ -230,8 +237,10 @@ def preview(raw: str) -> str:
         # Complete links and code have been masked. An unfinished label or code
         # span can still close in the next chunk, after the client has appended it.
         parts, start, depth = [], 0, 0
-        for token in re.finditer(r"(?<!\\)[`\[\]]|^ {0,3}~~~", prose, re.M):
-            if token[0] == "]":
+        for token in re.finditer(r"(?<!\\)[`\[\]]|^ {0,3}~~~|\n[ \t]*\n", prose, re.M):
+            if token[0].startswith("\n"):
+                depth = 0  # Markdown labels cannot span paragraphs
+            elif token[0] == "]":
                 depth = max(0, depth - 1)
             elif token[0] == "[":
                 marker = MARKER.match(prose, token.start()) if not depth else None

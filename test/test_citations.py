@@ -66,6 +66,21 @@ def test_currency_and_streamed_groups():
         assert qualle.ReferenceProcessor().render_from_snapshot(saved, snapshot)[0] == html
 
 
+@pytest.mark.parametrize("price", ["**$500**", "($500)", "$500/year", "$500; see details", "$500+"])
+def test_prices_leave_saved_citations_outside_math(price):
+    for suffix in ("(in CAD$)", "($p < .05$)"):
+        text = f"Fee {price} [cite:2] {suffix}."
+        clean = forrt_checks.clean_citations(text, len(PAGES))
+        assert citations.citation_ids(clean, PAGES) == [2]
+        assert citations.for_editor(clean, PAGES) == text
+
+
+def test_unfinished_label_cannot_hide_later_paragraphs_in_stream():
+    start = "Type an opening [ here.\n \nMore prose."
+    assert citations.preview(start) == start
+    assert citations.preview(start + " Details [cite:2].") == start + " Details [2]."
+
+
 def test_streamed_markers_leave_code_and_link_labels_literal_across_chunks():
     group = "[cite:1, cite:2]"
     example = f"Use `{group}`, [Label {group}](https://forrt.org/) or {group}(https://forrt.org/)."
@@ -77,6 +92,30 @@ def test_streamed_markers_leave_code_and_link_labels_literal_across_chunks():
         assert visible.startswith(shown)
         shown = visible
     assert shown == f"{example} Result [1][2]."
+
+
+@pytest.mark.parametrize("indent", [2, 3, 4])
+def test_list_citations_follow_rendered_blocks_in_saved_and_edited_answers(indent):
+    # Some renderers treat a loose list item as code. Only actual code can
+    # keep literal tokens, including the separate indented example at the end.
+    text = ("Results:\n1. Plan [cite:1]\n" + " " * indent + "- Method [cite:2]\n\n"
+            + " " * (2 * indent) + "- Details [cite:3]\n2. Results [cite:4]"
+            + "\n\nExample:\n\n    x = [cite:2]")
+    blocks = BeautifulSoup(qualle.render_markdown(text, extensions=["tables", "fenced_code"]), "html.parser")
+    expected = [1, 2, 3, 4] if blocks.select_one("li li li") else [1, 2, 4]
+    processor = qualle.ReferenceProcessor()
+    result = processor.render_forrt_answer(text, PAGES)
+    for _ in range(2):
+        html, _, refs, saved, snapshot = result
+        soup = BeautifulSoup(html, "html.parser")
+        assert [r["title"] for r in refs] == [f"Page {n}" for n in expected]
+        assert len(soup.select(".reference-link")) == len(expected)
+        assert "x = [cite:2]" in soup.select("pre code")[-1].text
+        for code in soup.select("pre code"):
+            code.decompose()
+        assert "[cite:" not in soup.get_text()
+        edited = citations.for_editor(saved, range(1, len(expected) + 1))
+        result = processor.render_from_snapshot(edited, snapshot)
 
 
 @pytest.mark.parametrize("link", [
@@ -209,6 +248,34 @@ def test_dashes_in_allowed_paths_and_following_prose(dash):
         soup = BeautifulSoup(qualle.render_markdown(checked), "html.parser")
         assert not removed and [a["href"] for a in soup.select("a")] == [url, url]
         assert soup.get_text() == text
+
+
+@pytest.mark.parametrize("dash", ["—", "–"])
+def test_prose_dashes_after_normalized_addresses_and_between_urls(dash):
+    osf = "https://osf.io/th254/"
+    base = "https://forrt.org/about/teams"
+    pages = [{"url": base + "/", "excerpt": f"Visit {osf}{dash}our OSF project."}]
+    text = f"See {osf}{dash}a hub. {osf}{dash}{base}/"
+    for draft in (text, forrt_checks.autolink(text)):
+        checked, removed = forrt_checks.strip_unsupported_links(draft, pages, strict=True)
+        for rendered in (checked, forrt_checks.autolink(draft)):
+            soup = BeautifulSoup(qualle.render_markdown(rendered), "html.parser")
+            assert not removed and [a["href"] for a in soup.select("a")] == [osf, osf, base + "/"]
+            assert soup.get_text() == text
+    for url in (base, base + "/#credit", base.replace("forrt", "www.forrt")):
+        draft = f"See {url}{dash}a hub."
+        checked, removed = forrt_checks.strip_unsupported_links(draft, pages, strict=True)
+        assert not removed and checked == f"See <{url}>{dash}a hub."
+    rejected = "https://example.invalid/missing/"
+    checked, removed = forrt_checks.strip_unsupported_links(f"{base}{dash}{rejected}", pages, strict=True)
+    assert removed == [rejected] and checked == f"<{base}>{dash}"
+
+
+def test_rejected_links_preserve_code_and_remove_reference_ids():
+    raw = "Read [Use `x[1]`](https://example.org/bad) or [Guide][1]. Details [2].\n\n[1]: <https://example.org/a)b>"
+    clean, removed = forrt_checks.strip_unsupported_links(raw, list(PAGES.values()), strict=True)
+    assert len(removed) == 2 and clean.strip() == "Read Use `x[1]` or Guide. Details [2]."
+    assert citations.citation_ids(clean, PAGES) == [2]
 
 
 @pytest.mark.parametrize("route", ["forrt", "open_science", "both"])

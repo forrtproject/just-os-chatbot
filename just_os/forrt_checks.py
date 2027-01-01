@@ -19,11 +19,13 @@ from just_os import citations, messages as msg
 from just_os.citations import MD_LINK, AUTOLINK, LINK_LABEL, reference_id, edit_prose
 
 # Keep Unicode paths, but stop at sentence punctuation even without a following space.
-URL_CHAR = r"""[^\s()\[\]<>"'`，。！？、；：…（）“”‘’《》「」『』【】〈〉〔〕［］]"""
+# A dash may belong to a path, but after a trailing slash or between two
+# addresses it separates the URL from the following prose.
+URL_CHAR = r"""(?:[^\s()\[\]<>"'`，。！？、；：…（）“”‘’《》「」『』【】〈〉〔〕［］—–]|(?<!/)[—–](?!(?:https?://|mailto:)))"""
 # Keep a literal unmatched '(' in a path, but leave '(see note)' outside it.
 URL_BODY = rf"(?:{citations.nested(URL_CHAR, '()')}|\((?![^()\s]*\s[^()\n]*\)))+"
 TRAILING = ".,;:!?*'\""
-URL_IN_TEXT = re.compile(rf"(?:(?<=<)https?://[^<>\s]+(?=>)|https?://{URL_BODY})")
+URL_IN_TEXT = re.compile(rf"(?:(?<=<)https?://[^<>\s]+(?=>)|https?://{URL_BODY})", re.I)
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 BARE = re.compile(rf"(?<!\]\()(?<![<a-z0-9_/])https?://{URL_BODY}", re.I)
 # Every URL left after the link passes, whatever precedes it: a Markdown link the patterns above do not
@@ -100,8 +102,10 @@ def autolink(text: str) -> str:
     in [label](url) or <url> are left as they are; a trailing full stop or bracket stays outside."""
     def wrap(match: re.Match) -> str:
         raw = match[0]
-        suffix = raw[len(raw.rstrip(TRAILING)):]
-        return f"<{clean_url(raw)}>{suffix}"
+        # A dash immediately after a domain is prose, not part of the host.
+        host = re.match(r"https?://[^/—–?#]+(?=[—–])", raw, re.I)
+        address = host[0] if host else raw.rstrip(TRAILING)
+        return f"<{clean_url(address)}>{raw[len(address):]}"
 
     return edit_prose(text, lambda prose: BARE.sub(wrap, prose), links=True)
 
@@ -126,7 +130,7 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
         if not supported or not ok(url):
             if supported:
                 removed.append(clean_url(url))
-            return "" if label.lower().startswith(("http", "www.")) else citations.literal_label(label)
+            return "" if label.lower().startswith(("http", "www.")) else edit_prose(label, citations.literal_label)
         url = clean_url(url)
         if re.search(r"[\s()]", url):
             url = f"<{url}>"
@@ -138,10 +142,11 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
         # a prose dash. The paper route may have already wrapped a bare URL.
         url = m[1] if m.re is AUTOLINK else m[0]
         suffix = ""
-        if re.search("[—–]", url) and clean_url(url) not in urls:
-            prefix = max((u for u in urls if url.startswith((u + "—", u + "–"))), key=len, default="")
-            if prefix and not ANY_URL.search(url, len(prefix)):
-                url, suffix = prefix, url[len(prefix):]
+        if re.search("[—–]", url) and clean_url(url) not in urls and not ANY_URL.search(url, 1):
+            for dash in reversed(list(re.finditer("[—–]", url))):
+                if ok(url[:dash.start()]):
+                    url, suffix = url[:dash.start()], url[dash.start():]
+                    break
         if not ok(url):
             removed.append(clean_url(url))
             return ""
@@ -157,7 +162,7 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
 
     def check_definition(m: re.Match) -> str:
         url = m[2].strip("<>")
-        if not ANY_URL.fullmatch(url) or ok(url):
+        if not url.lower().startswith(("http://", "https://", "mailto:")) or ok(url):
             return m[0]
         rejected.add(m[1].strip().lower())
         removed.append(clean_url(url))
@@ -174,11 +179,14 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
             text = edit_prose(text, lambda prose: LINK_LABEL.sub(unwrap, prose))
 
     text = MD_LINK.sub(md, text)
+    # Freeze bare destinations while separators still have their original
+    # context. Removing a rejected neighbour must not extend the first href.
+    text = autolink(text)
     text = AUTOLINK.sub(remaining, text)
     text = ANY_URL.sub(remaining, text)
     text = edit_prose(text, lambda prose: re.sub(r"\(\s*\)|\[\s*\]", "", prose), links=True)
     text = re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
-    return autolink(text), removed
+    return text, removed
 
 
 # ---------- citations ----------

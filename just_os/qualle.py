@@ -1504,8 +1504,7 @@ class ReferenceProcessor:
 
     @staticmethod
     def _citation_nodes(tagged):
-        html = render_markdown(citations.flush_left_fences(tagged), extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"])
-        soup = BeautifulSoup(html, "html.parser")
+        soup = BeautifulSoup(citations.render_answer(tagged), "html.parser")
         nodes = []
         for text in soup.find_all(string=citations.TAG):
             if text.find_parent(["a", "code", "pre"]):
