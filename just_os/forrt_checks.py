@@ -190,6 +190,12 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
                 return m[0]
 
             text = edit_prose(text, lambda prose: LINK_LABEL.sub(unwrap, prose))
+            # Numeric shortcuts also lose their definition. Keep their visible
+            # label literal even when the same number is an available source.
+            def shortcut(m: re.Match) -> str:
+                return citations.literal_label(m[0]) if m[1] in rejected else m[0]
+
+            text = edit_prose(text, lambda prose: re.sub(r"(?<!\\)\[([0-9]+)\]", shortcut, prose), links=True)
 
     text = MD_LINK.sub(md, text)
     # Freeze bare destinations while separators still have their original

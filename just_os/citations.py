@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from markdown.blockprocessors import ReferenceProcessor
 from markdown.inlinepatterns import ReferenceInlineProcessor
 
-from just_os.citation_math import INLINE, price_with_source
+from just_os.citation_math import AMOUNT, INLINE, price_with_source
 from just_os.sanitize import render_markdown
 
 
@@ -48,7 +48,7 @@ def flush_left_fences(text: str) -> str:
     return PAGE_CODE.sub(lambda m: m["fence"] + m["body"] + m["fence"] if m["fence"] else m[0], text)
 
 
-INDENTED = re.compile(r"^(?: {0,3}> ?)*(?: {4}|\t)[^\n]+", re.M)
+INDENTED = re.compile(r"^(?: {0,3}> ?)*(?: {4}|\t)[^\r\n]+", re.M)
 
 
 def render_answer(text: str) -> str:
@@ -84,6 +84,7 @@ def protect_references(prose, definitions, hide, valid_ids):
     """Consume a second bracket only if it names a definition. In [1] [guide][2],
     [guide] can still start a link even though it follows another bracket."""
     parts, start = [], 0
+    explicit = any(m["cite"] for m in MARKER.finditer(prose))
     for label in re.finditer(MD_LABEL, prose):
         if label.start() < start:
             continue
@@ -93,11 +94,14 @@ def protect_references(prose, definitions, hide, valid_ids):
             continue
         end = suffix.end() if suffix else label.end()
         link = prose[label.start():end]
-        # A standalone valid [n] wins over a same-number shortcut definition.
+        # Legacy writers may use [n] as both a source and a link ID. With
+        # explicit tokens, a numeric shortcut can only refer to its definition.
         if not suffix and key.isdigit() and valid_ids is not None:
-            if int(key) in valid_ids:
+            if not explicit and int(key) in valid_ids:
                 continue
             link = f"[{key}][{key}]"
+        elif suffix and valid_ids is not None:
+            link = f"[{literal_label(label[1])}]{suffix[0]}"
         parts.extend((prose[start:label.start()], hide(AUTOLINK.sub(r"\1", link))))
         start = end
     return "".join(parts) + prose[start:]
@@ -177,6 +181,8 @@ def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> boo
     if not all(i in valid_ids for i in ids) or VALUE_CUE.search(before) or before.rstrip().endswith("="):
         return False
     if len(ids) != 2 or ids[0] > ids[1] or ";" in m[0] or SOURCE_CUE.search(before):
+        return True
+    if "$" in before and AMOUNT.fullmatch(before.rsplit("$", 1)[1].rstrip("*_) \t")):
         return True
     # A protected link ends in the placeholder delimiter. A pair on its own
     # or following a value/operator has no evidence of being a citation.

@@ -2513,7 +2513,7 @@ class Qualle:
                     retry_note += " Do not describe past events as upcoming."
             if (
                 response_text
-                and (retry_note or not citations.citation_ids(visible, valid_ids))
+                and (retry_note or not citations.citation_ids(draft, valid_ids))
                 and time.time() - start < self.config.get("LLM_TIMEOUT", 60)
             ):
                 logger.info("Answer failed citation or FORRT checks, asking again")
@@ -2539,14 +2539,17 @@ class Qualle:
                 )
                 # As on the website route, judges must see the checked text and its surviving citations.
                 turn["unchecked_draft"] = response_text
-            processed_message = _normalize_and_filter_citations(processed_message, valid_ids)
+            # The renderer validates the writer's explicit tokens. Only the
+            # stored answer and evaluation need their plain Markdown form.
+            render_input = processed_message
+            processed_message = _normalize_and_filter_citations(render_input, valid_ids)
             turn.update(raw=processed_message if mixed or checked else response_text, answer=processed_message)
             unverified = set()
             if self.config.get("VERIFY_CITATIONS"):
                 yield {"status": "in-progress", "message": "Checking citations"}
                 unverified = self.document_retriever.unsupported_citations(processed_message, ranked_nodes)
             html_message, used_refs = self.response_generator.process_with_references(
-                processed_message, ranked_nodes, unverified
+                render_input, ranked_nodes, unverified
             )
             if checked and not used_refs:
                 # Never cache or remember an uncited draft, even if the citation retry failed.

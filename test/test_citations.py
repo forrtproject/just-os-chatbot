@@ -37,7 +37,8 @@ def test_markers_survive_two_edits_without_reinterpreting_intervals(marker):
     "95% CI [0, 1]", "99% CrI [2; 4]", "Range [2, 3]", "limits [10, 13]", "[1, 4]",
     r"\[2\]", "&#91;3&#93;", "$CI=[1,2]$", "[2](https://forrt.org/)",
     "$$a[1] = 0$$", "$$\nx \\in [1, 2]\n$$", "Vector x = [1, 2, 3]",
-    '> Quote\n>\n>     data[1] = 0', '<a href="https://forrt.org/">See [1]</a>',
+    '> Quote\n>\n>     data[1] = 0', "Example:\r\n\r\n    x = data[1]\r\n\r\n",
+    '<a href="https://forrt.org/">See [1]</a>',
 ])
 def test_literal_numbers_cannot_supply_evidence(literal):
     assert not citations.citation_ids(literal, range(5))
@@ -96,6 +97,8 @@ def test_formula_indices_are_literal_across_operators_and_edits(gap):
     "$2x + beta [1]$", r"$2x[1] \approx CI$", r"$2x[1] \leq SD$", "$2x[1] ≈ CI$",
     "$2x + x[1] y$", "$2x[1] Y$", r"$2x[1] \cdot \beta$", "$2x[1] (y + z)$",
     "$2 [1] Y$", "$2x[1]'$", r"$2x[1] \approx 2 CI$", "$2x[1] + beta CI$",
+    "$2 + x[1] RR$", "$2 [1] CI$", "$2 [1] SD$", "$2 [1] OR$", "$2 [1] Hz$", "$2 [1] AB$",
+    "$2 + x[1] - CI$",
 ])
 def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
     processor = qualle.ReferenceProcessor()
@@ -122,6 +125,13 @@ def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
     "Fee $500 [cite:3], expressed in constant **2020** NZ$.",
     "Fee $500 [cite:3]. The comparison price was 1,250.50 R$.",
     "费用为$500美元[cite:3]，以 2024 US$ 计。",
+    "The APC is $2,000 per article [cite:3]. Prices are in 2024 US$.",
+    "Registration is $500 for open access [cite:3], in US$.",
+    "APCs range from $500–1,000 [cite:3] in US$.", "The fee is **$500 [cite:3]** — US$.",
+    "Funding of $1.5M [cite:3] in Can$.", "Grants of $500k [cite:3]. Amounts in 2024 US$.",
+    "Fee $500 [cite:3] US$.", "Fee $500 [cite:3] CA$.",
+    'Fee $500 [cite:3], "$x[2]=0$".', "Fee $500 [cite:3]（$x[2]=0$）。", "Fee $500 [cite:3]—$x[2]=0$.",
+    r'Fee $500 [cite:3] "$\beta[2]$".', 'Fee $500 [cite:3] "$(x[2])$".',
 ])
 def test_price_notes_preserve_the_cited_page_on_render_and_edit(text):
     processor = qualle.ReferenceProcessor()
@@ -132,6 +142,21 @@ def test_price_notes_preserve_the_cited_page_on_render_and_edit(text):
     edited = citations.for_editor(saved, {1})
     assert edited == text.replace("[cite:3]", "[cite:1]")
     assert processor.render_from_snapshot(edited, snapshot)[0] == html
+
+
+@pytest.mark.parametrize("text", ["Fee $500 [cite:3][cite:2] - US$.", "费用为$500美元[cite:3][cite:2]，以 2024 US$ 计。"])
+def test_price_keeps_both_adjacent_sources(text):
+    saved = forrt_checks.clean_citations(text, len(PAGES))
+    assert citations.citation_ids(saved, PAGES) == [3, 2]
+    assert citations.for_editor(saved, PAGES) == text
+
+
+def test_legacy_price_groups_and_table_cells_survive_edits():
+    text = "Fee $500 [1, 2] (in US$).\n\n| Plan | $500 [0] | US$ |"
+    assert citations.citation_ids(text, {0, 1, 2}) == [1, 2, 0]
+    assert citations.for_editor(text, {0, 1, 2}) == (
+        "Fee $500 [cite:1][cite:2] (in US$).\n\n| Plan | $500 [cite:0] | US$ |"
+    )
 
 
 @pytest.mark.parametrize("note", ["Amounts in 2020/21 US$.", "Currency: 2025 R$.",
@@ -211,6 +236,30 @@ def test_link_label_numbers_stay_inside_the_link(link):
             soup = BeautifulSoup(rendered, "html.parser")
             assert "1" in soup.find("a", href=PAGES[1]["url"]).get_text()
             assert "\ue002" not in rendered and len(soup.select("a.reference-link")) == 1
+
+
+def test_numeric_shortcuts_and_nested_labels_do_not_create_extra_anchors():
+    draft = ("See [1] for teams [cite:2]. Also [Label [1]][ref].\n\n"
+             "[1]: https://forrt.org/1/\n[ref]: https://forrt.org/3/")
+    processor = qualle.ReferenceProcessor()
+    clean = forrt_checks.clean_citations(draft, len(PAGES))
+    html, _, refs, saved, snapshot = processor.render_forrt_answer(clean, PAGES)
+    assert [r["title"] for r in refs] == ["Page 2"]
+    for result in (html, processor.render_from_snapshot(saved, snapshot)[0]):
+        soup = BeautifulSoup(result, "html.parser")
+        assert [(a["href"], a.text) for a in soup.select("a:not(.reference-link)")] == [
+            (PAGES[1]["url"], "1"), (PAGES[3]["url"], "Label [1]")]
+        assert len(soup.select(".reference-link")) == 1
+
+
+def test_rejected_shortcut_does_not_cite_the_same_numbered_page():
+    draft = "See [1] for details. Actual claim [2].\n\n[1]: https://example.org/invented"
+    text, removed = forrt_checks.strip_unsupported_links(draft, list(PAGES.values()), strict=True)
+    assert removed == ["https://example.org/invented"]
+    assert citations.citation_ids(text, PAGES) == [2]
+    html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)
+    assert [r["title"] for r in refs] == ["Page 2"]
+    assert qualle.ReferenceProcessor().render_from_snapshot(saved, snapshot)[0] == html
 
 
 def test_rejected_reference_label_cannot_create_a_paper_citation(tmp_path):
@@ -405,7 +454,7 @@ def test_real_routing_validation_cache_and_two_edits(tmp_path, route):
     question = "How do FORRT teams teach open science?"
     draft = "95% CI [0, 1]. `x[0]` and [0](https://forrt.org/)."
     source = {"forrt": 1, "open_science": 2, "both": 3}[route]
-    revised = f"95% CI [0, 1]. Example [0]. Fee $500 [cite:{source}] (in US$)."
+    revised = f"95% CI [0, 1]. Example [0]. Fee $2,000 per article [cite:{source}]. Prices in 2024 US$."
     if route == "forrt":
         q.forrt_pages, writer = make_pages(tmp_path, [draft, revised], [0.95, 0.1])
     else:
@@ -433,7 +482,7 @@ def test_real_routing_validation_cache_and_two_edits(tmp_path, route):
         if question == "Make it shorter":
             assert len(editor.calls) == 2 and "preserve the original citation tokens" in prompt
         soup = BeautifulSoup(result["message"], "html.parser")
-        assert soup.get_text() == "95% CI [0, 1]. Example [0]. Fee $500 [1] (in US$)."
+        assert soup.get_text() == "95% CI [0, 1]. Example [0]. Fee $2,000 per article [1]. Prices in 2024 US$."
         assert [json.loads(a["data-reference"])["url"] for a in soup.select("a.reference-link")] == [url]
         snapshot = q.chat_manager.messages[-1]["citations"]
         assert list(snapshot.get("pages") or snapshot["chunks"]) == [str(source)]
