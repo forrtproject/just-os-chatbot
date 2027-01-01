@@ -388,6 +388,11 @@ def test_price_note_does_not_hide_the_cited_paper(note):
     "    $$\n\nFinding [1][2].\n\n    $$",
     "The fee was $500 [1, 2] (in US$).",
     "The fee was $500 [1][2] – US$.",
+    'The fee was $500 [1][2] "in USD$".',
+    "| Fee | Year | Currency |\n| --- | --- | --- |\n| $500 [1] | 2024 | US$ [2] |",
+    "| Fee | Sources | Note | Currency |\n| --- | --- | --- | --- |\n| $500 | [1][2] | APC | US$ |",
+    "Fee $500 [1][2]. Fees are listed in €/$ for authors.",
+    "The result was $x[1]$[1] and the comparison used $x[2]$[2].",
     "| Fee | Currency |\n| --- | --- |\n| $500 [1] | US$ [2] |",
 ])
 def test_dollars_in_markdown_do_not_hide_intervening_citations(content):
@@ -402,6 +407,27 @@ def test_dollars_in_markdown_do_not_hide_intervening_citations(content):
     assert qualle.CITATION_GROUP.findall(record["answer"]) == ["1", "2"]
     soup = qualle.BeautifulSoup(result["message"], "html.parser")
     assert [a.text for a in soup.select("a.reference-link")] == ["[1]", "[2]"]
+
+
+@pytest.mark.parametrize("tag", ["a", "code", "pre"])
+def test_formula_protection_leaves_html_with_links_intact(tag):
+    text = f"<{tag}>$x[0]$ [doc](https://example.org/) $y[1]$</{tag}> [2]."
+    assert qualle.protect_values(text) == text
+
+
+@pytest.mark.parametrize("example", [
+    "Use `df[1, 2]`.", "```r\ndf[1, 2]\n```", "    df[1, 2]", "<code>df[1, 2]</code>",
+])
+def test_discussion_normalizes_citation_groups_only_in_prose(example):
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "Indexing?", "Rows [1]. Columns [2].",
+                            {"outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
+    result, _ = discuss(q, "How do I select that cell?", f"{example}\n\nUse both [1, 2].")
+    soup = qualle.BeautifulSoup(result["message"], "html.parser")
+    assert soup.code.get_text().strip() == "df[1, 2]"
+    assert [a.text for a in soup.select("a.reference-link")] == ["[1]", "[2]"]
+    assert q.chat_manager.messages[-1]["content"] == f"{example}\n\nUse both [1][2]."
 
 
 def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_work():
@@ -519,6 +545,8 @@ def test_abbreviation_in_next_claim_does_not_break_a_joint_citation(subject):
      2, "The model used P((A) | B) [2]."),
     ("Study | Group | N\n--- | --- | ---\nA | B | 25 [0]\nThe test used |r|>.3 [1].",
      2, "The test used |r|>.3 [2]."),
+    ("Study | Group | N\n--- | --- | ---\nA | B | 25 [0]\n2|r| > .6 [1].",
+     2, "2|r| > .6 [2]."),
     ("Study | Group | N\n--- | --- | ---\nA | B | 25 [0]\nThe distance was |x - y| [1].",
      2, "The distance was |x - y| [2]."),
     ("Study | Group | N | Result\n--- | --- | --- | ---\nA | B | 25 | Enrollment [0]\nThe test used |r| > .3 [1].",
@@ -680,12 +708,12 @@ def test_legacy_interval_before_a_group_keeps_both_actual_citations():
 
 def test_history_classifier_sees_display_numbers_on_the_first_followup():
     nodes = [node("First"), node("Second")]
-    q = make_qualle(True, nodes, nodes, "Method [0]. Results [1].")
+    q = make_qualle(True, nodes, nodes, "Method [0]. Results [1]. Use `x[0]`.")
     q.chat_manager = MemoryChatManager()
     ask(q, "What happened?")
     discuss(q, "Which work is [2]?", "Second [2].", "history")
     prompt = q.response_generator.client_manager.calls[0]["messages"][-1]["content"]
-    assert "Method [1]. Results [2]." in prompt
+    assert "Method [1]. Results [2]. Use `x[0]`." in prompt
 
 
 def test_legacy_interval_cannot_add_an_unrelated_paper_to_a_claim():

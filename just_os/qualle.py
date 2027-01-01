@@ -298,15 +298,17 @@ INTERVAL_CUE = re.compile(r"\b\w*interval\w*(?:[ \t]+(?:is|was|of|de[ \t]+confia
 INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
 # Dollars in separate R examples, code fences or link destinations are
 # independent of the intervening prose, even before Markdown is rendered.
-MATH_BOUNDARY = re.compile(
+PROSE_BOUNDARY = re.compile(
     r"^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n(?s:.*?)^ {0,3}(?P=fence)[ \t]*\r?$|^[ \t]*\r?\n"
     r"|(?<![\\`])(?P<ticks>`+)(?!`)(?:[^\n]|\n(?!\s*\n))*?(?<!`)(?P=ticks)(?!`)"
+    r"|(?is:<(?P<html>a|code|pre)\b[^>]*>.*?</(?P=html)>)"
+    r"|(?:\A|(?<=\n\n)|(?<=\r\n\r\n))(?:(?: {4}|\t)[^\n]*(?:\n|$))+"
     rf"|{checks.MD_LINK.pattern}|{checks.URL_IN_TEXT.pattern}", re.M
 )
 
 
-def protect_values(content: str) -> str:
-    """Fullwidth square brackets preserve closed endpoints without creating citation markers."""
+def protect_values(content: str, edit: Optional[Callable[[str], str]] = None) -> str:
+    """Protect literal numbers and apply citation edits only to Markdown prose."""
     def protect_formula(match):
         # Saved formulas keep their array indices. A second currency sign
         # can also close a dollar span, as in "$500 [1] (in US$)".
@@ -314,16 +316,21 @@ def protect_values(content: str) -> str:
             return match[0]
         return literal_numbers(match[0])
 
-    if "$" in content:
-        parts, start = [], 0
-        for literal in MATH_BOUNDARY.finditer(content):
-            parts.extend((INLINE.sub(protect_formula, content[start:literal.start()]), literal[0]))
-            start = literal.end()
-        parts.append(INLINE.sub(protect_formula, content[start:]))
-        content = "".join(parts)
-    content = content.replace(r"\[", "［").replace(r"\]", "］")
-    return re.sub(r"(?i)((?:\b(?:CI|CrI|HDI|confidence interval|scale|range)\s*[:：]?|=)\s*)"
-                  r"\[([0-9, ]+,[0-9, ]+)\]", r"\1［\2］", content)
+    def prose(text):
+        # Fullwidth brackets preserve closed endpoints without creating markers.
+        if "$" in text:
+            text = INLINE.sub(protect_formula, text)
+        text = text.replace(r"\[", "［").replace(r"\]", "］")
+        text = re.sub(r"(?i)((?:\b(?:CI|CrI|HDI|confidence interval|scale|range)\s*[:：]?|=)\s*)"
+                      r"\[([0-9, ]+,[0-9, ]+)\]", r"\1［\2］", text)
+        return edit(text) if edit else text
+
+    parts, start = [], 0
+    for literal in PROSE_BOUNDARY.finditer(content):
+        parts.extend((prose(content[start:literal.start()]), literal[0]))
+        start = literal.end()
+    parts.append(prose(content[start:]))
+    return "".join(parts)
 
 
 def source_prose(content: str) -> str:
@@ -394,12 +401,17 @@ def paper_numbers(snapshot):
 
 def classifier_text(message):
     """Show both follow-up classifiers the same citation numbers as the reader."""
-    text = " ".join(protect_values(str(message["content"])).split())
     snapshot = message.get("citations") or {}
-    if snapshot.get("kind") == "papers" and snapshot.get("docs") and snapshot.get("chunks"):
-        numbers = paper_numbers(snapshot)
-        text = REFERENCE_MARKER.sub(lambda m: f"[{numbers[m[1]]}]" if m[1] in numbers else "", text)
-    return text
+    content = str(message["content"])
+    if snapshot.get("kind") != "papers" or not snapshot.get("docs") or not snapshot.get("chunks"):
+        return " ".join(protect_values(content).split())
+
+    numbers = paper_numbers(snapshot)
+
+    def renumber(text):
+        return REFERENCE_MARKER.sub(lambda m: f"[{numbers[m[1]]}]" if m[1] in numbers else "", text)
+
+    return " ".join(protect_values(content, renumber).split())
 
 
 def source_metadata(snapshot):
@@ -3016,14 +3028,16 @@ class Qualle:
         text = response.choices[0].message.content or ""
         # Discussion numbers are part of the question. Keep [2] as [2] even when it is
         # the only citation or appears first. A subsequent edit may renumber normally.
-        text = separate_tables(protect_values(text))
-        for ref in refs:
-            for field in ("title", "snippet"):
-                value = ref.get(field)
-                if value and CITATION_GROUP.search(value):
-                    text = text.replace(value, literal_numbers(value))
-        text = re.sub(r"【(\d+)】", r"[\1]", text)
-        text = CITATION_GROUP.sub(lambda m: "".join(f"[{n.strip()}]" for n in m[1].split(",")), text)
+        def normalize(prose):
+            for ref in refs:
+                for field in ("title", "snippet"):
+                    value = ref.get(field)
+                    if value and CITATION_GROUP.search(value):
+                        prose = prose.replace(value, literal_numbers(value))
+            prose = re.sub(r"【(\d+)】", r"[\1]", prose)
+            return CITATION_GROUP.sub(lambda m: "".join(f"[{n.strip()}]" for n in m[1].split(",")), prose)
+
+        text = separate_tables(protect_values(text, normalize))
         soup = BeautifulSoup(render_markdown(text, extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"]), "html.parser")
         if soup.find("a") or checks.URL_IN_TEXT.search(text) or checks.EMAIL.search(text):
             return None

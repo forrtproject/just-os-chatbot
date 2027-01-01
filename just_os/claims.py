@@ -6,14 +6,11 @@ from typing import Iterator
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
-NUMBER_LABEL = re.compile(r"\bnos?\.$", re.I)
-NUMBER_CODE = re.compile(r"[A-Za-z]+[-/]?\d")
-LETTER_LABEL = re.compile(
-    r"\b(?:stud(?:y|ies)|trials?|protocols?|experiments?|reports?|grants?|projects?|"
-    r"registrations?|cases?|items?|issues?|volumes?|figures?|tables?|samples?|records?)\s+no\.$", re.I
-)
-# Allow "version A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
-CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s)[A-Z]\.$")
+NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?no(?P<plural>s)?\.$", re.I)
+REPLY_PREFIX = re.compile(r"or|is|was|are|were|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
+IDENTIFIER = re.compile(r"(?P<code>[A-Za-z]+[-/]?\d\w*)|[A-Z]+\b")
+# Allow "version A. [0]" and "No. A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
+CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s|\b(?i:nos?)\.\s+)[A-Z]\.$")
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
 # Keep a complete marker list together, including within parentheses and quotes.
 SEPARATOR = r"[,，،;；؛]"
@@ -29,7 +26,8 @@ SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+|[a-zA-Z])"
 BINARY = r"\s*[-+*/=−]\s*"
 TERM = rf"(?:{SCALAR}|\({SCALAR}(?:{BINARY}{SCALAR})*\))"
 OPERAND = re.compile(rf"(?<!\w){TERM}$")
-CALCULATION = re.compile(rf"{TERM}(?:{BINARY}{TERM})*[,.;]?(?:\s*{REFERENCE_GROUP.pattern}[,.;]?)?", re.I)
+PUNCTUATION = r"[,.;:!?。！？：]?"
+CALCULATION = re.compile(rf"{TERM}(?:{BINARY}{TERM})*{PUNCTUATION}(?:\s*{REFERENCE_GROUP.pattern}{PUNCTUATION})?", re.I)
 # Only a closing guillemet conventionally has a space before it. A space
 # before an opening quote belongs to the next sentence.
 CLOSERS = r"""(?:["'”’“‘»›«‹」』》】）)]| [»›])*"""
@@ -40,12 +38,14 @@ TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"(`+).*?\1")
 CELL_BREAK = re.compile(r"(?<!\\)\|")
-# A quote or operator can introduce an absolute value. A leading number
-# can also be the first cell of a compact row (2024|Open data|> 5%).
 PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
+COEFFICIENT = r"[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
 ABSOLUTE_VALUE = re.compile(
     rf"""(?:^|[\s"'‘“„«‹「『=<>≤≥≠+−:–-]){PAIRED_BARS}(?!\w)"""
-    rf"|(?<=\s)[+−-]?\d+(?:[.,]\d+)?{PAIRED_BARS}\s*[=<>≤≥≠]"
+    rf"|(?<=\s){COEFFICIENT}{PAIRED_BARS}\s*[=<>≤≥≠]"
+    # At line start, require an expression and a scalar comparison. A topic
+    # or percentage can occupy a compact table cell (2024|Open data|> 5%).
+    rf"|^{COEFFICIENT}\|{TERM}(?:{BINARY}{TERM})*\|\s*(?:[<>]=?|[=≤≥≠])\s*{SCALAR}(?![\w%]|\.\d)"
 )
 # Asterisks can touch CJK prose. Underscores inside Unicode identifiers
 # are literal, just as they are in the Markdown renderer.
@@ -195,7 +195,8 @@ def _claim_blocks(answer: str) -> Iterator[str]:
                     item = None
             elif marker != expected:
                 tail = line[item.end():]
-                if OPERAND.search(prose[-1]) and CALCULATION.fullmatch(tail):
+                if (OPERAND.search(prose[-1]) and CALCULATION.fullmatch(tail)
+                        and not HEADING.fullmatch(lines[i - 1][0].strip().rstrip(":："))):
                     item = None
                 elif re.match(r"[.,]?\d", tail) and not _numeric_bullet(lines, i, indent, marker):
                     item = None
@@ -240,20 +241,33 @@ def _mixed_pair(markers: str, tail: str, *, after_period: bool = False) -> re.Ma
     return pair
 
 
+def _continues_label(label: re.Match, value: str) -> bool:
+    """Distinguish study identifiers from a negative reply ending in 'no.'."""
+    if value[:1].isdigit():
+        return True
+    identifier = IDENTIFIER.match(value)
+    if not identifier:
+        return False
+    # "Nos." is unambiguous. A bare "No." needs a code such as "No. A12".
+    if label["plural"]:
+        return True
+    name = label["name"]
+    if not name:
+        return bool(identifier["code"])
+    # The preceding word can name an item in either case ("study No. IV
+    # in our analysis"). Exclude replies like "they said no" or "yes or no".
+    return not REPLY_PREFIX.fullmatch(name)
+
+
 def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
     """Skip abbreviations both when splitting a block and when looking ahead."""
     for end in CLAIM_END.finditer(block, start):
         period = end.start() + 1
         if not end["after"] and INLINE_ABBREVIATION.search(block, start, period):
             continue
-        if label := NUMBER_LABEL.search(block, start, period):
-            # Plural "Nos." cannot be a negative reply. For singular "No.",
-            # require a label noun before a bare letter or Roman numeral.
-            value = block[period:].lstrip()
-            named = label[0].lower() == "nos." or LETTER_LABEL.search(block, start, period)
-            if (value[:1].isdigit() or (named and re.match(r"[A-Z]+\b", value))
-                    or ((named or label[0][0].isupper()) and NUMBER_CODE.match(value))):
-                continue
+        label = NUMBER_LABEL.search(block, start, period)
+        if label and _continues_label(label, block[period:].lstrip()):
+            continue
         if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
             continue
         yield end
