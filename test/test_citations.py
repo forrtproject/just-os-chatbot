@@ -95,7 +95,7 @@ def test_formula_indices_are_literal_across_operators_and_edits(gap):
 @pytest.mark.parametrize("formula", [
     "$2x + beta [1]$", r"$2x[1] \approx CI$", r"$2x[1] \leq SD$", "$2x[1] ≈ CI$",
     "$2x + x[1] y$", "$2x[1] Y$", r"$2x[1] \cdot \beta$", "$2x[1] (y + z)$",
-    "$2 [1] Y$", "$2x[1]'$",
+    "$2 [1] Y$", "$2x[1]'$", r"$2x[1] \approx 2 CI$",
 ])
 def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
     processor = qualle.ReferenceProcessor()
@@ -118,6 +118,9 @@ def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
     "|Currency|Note|\n|---|---|\n|US$|Waived [cite:3] (CA$)|", "Fee $.50 [cite:3] (in US$).",
     "Fee $500 [cite:3] (n = 5) in US$.", "Fee $500 [cite:3], where n = 2 in US$.",
     "Fee $500 [cite:3] - US$.", "Fee $500 [cite:3] *in* US$.",
+    "Fee $500 [cite:3]. Prices are in 2024 US$.",
+    "Fee $500 [cite:3], expressed in constant **2020** NZ$.",
+    "Fee $500 [cite:3]. The comparison price was 1,250.50 R$.",
 ])
 def test_price_notes_preserve_the_cited_page_on_render_and_edit(text):
     processor = qualle.ReferenceProcessor()

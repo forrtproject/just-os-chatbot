@@ -80,6 +80,13 @@ INLINE = re.compile(
     r"|(?<![\\$])\$(?!\s)(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"(?<![\\\s(\[{])\$(?![\d$])", re.I | re.S
 )
+# Match from the last prose word before a currency prefix. Years and amounts
+# can intervene ("in 2024 US$", "was 1,250.50 R$"). Exclude TeX commands.
+PRICE_NOTE = re.compile(
+    r"(?:^|[\s*_])[^\W\d_]{2,}[*_]*"
+    r"(?:\s+[*_]*\d+(?:[.,–-]\d+)*[*_]*)*"
+    r"\s+[*_]*[A-Z]{1,3}$"
+)
 
 
 def price_with_source(value: str) -> bool:
@@ -96,9 +103,7 @@ def price_with_source(value: str) -> bool:
     # "Fee $500 [1] (in US$)." The first dollar may itself end a label (US$).
     if re.search(r"""(?:\s["'“‘]|[(（][^()（）]*)$""", note):
         return True
-    # Prose before a currency prefix ("amounts in US$", "costs in R$").
-    # A TeX command or an implicit factor in x[1] y is not a prose word.
-    if re.search(r"(?:^|[\s*_])[^\W\d_]{2,}[*_]*\s+[A-Z]{1,3}$", note):
+    if PRICE_NOTE.search(note):
         return True
     # A bare currency label needs an amount and a prose separator ("$500 [1] - US$").
     return bool(re.fullmatch(r"[\d.,]+\s*\[\d+\]\s*[-–—]\s*[A-Z]{1,3}", value))
