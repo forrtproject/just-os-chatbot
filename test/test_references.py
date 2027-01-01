@@ -284,6 +284,16 @@ def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
     assert best_snippet("scores", "Keywords: scoring; participants; tests.\n" + evidence[:-1]) == ""
 
 
+def test_flattened_keywords_after_prose_cannot_win_the_quote():
+    from just_os.references import best_snippet
+
+    claim = "Selective reporting and questionable research practices"
+    keywords = "Keywords: selective reporting; questionable research practices."
+    evidence = "Selective reporting increased false positives in our simulations."
+    assert best_snippet(claim, f"{evidence} {keywords}") == evidence
+    assert best_snippet(claim, f"We tested three methods. {keywords}") == ""
+
+
 @pytest.mark.parametrize("prefix", [
     "Keywords: methods;\nStatistics; replication; selective reporting.\n\n",
     "#### **Keywords**\n\nMethods; statistics;\nReplication; selective reporting; false positives\n\n",
@@ -363,8 +373,9 @@ def test_metadata_only_and_restricted_sources_have_no_quote():
 def test_snippet_splits_after_sentence_final_citations(numbers, raised):
     from just_os.references import best_snippet
 
-    passage = ("Open data improves verification across studies.<sup>1</sup> "
+    passage = ("Open data improves verification across studies. <sup>1</sup> "
                f"Preregistration reduces selective reporting in experiments.<sup>{numbers}</sup>")
+    assert best_snippet("open data", passage) == "Open data improves verification across studies. ¹"
     assert best_snippet("selective reporting", passage) == f"Preregistration reduces selective reporting in experiments.{raised}"
 
 

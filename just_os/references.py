@@ -200,7 +200,7 @@ MIN_LETTER_SHARE = 0.75  # below this a "sentence" is mostly numbers, links or t
 SUPERSCRIPT = re.compile(r"<sup(?:>|\s)\s*([+−-]?\d+(?:(?:\s*[,–-]\s*|\s+)\d+)*)\s*</sup\b>?", re.I)
 RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
 # A citation after the full stop belongs to the sentence that precedes it.
-SENTENCE_END = re.compile(r'[。！？؟।]|[.!?]["”’]?(?:[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
+SENTENCE_END = re.compile(r'[。！？؟।]|[.!?]["”’]?(?:[ \t]*[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 CLAIM_END = re.compile(r'(?:[。！？؟।]|[.!?](?=["”’*_]*(?:\s|\[|$)))["”’*_]*(?:[ \t]*\[\d+\](?!\())*')
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
@@ -427,8 +427,9 @@ def readable(sentence: str) -> bool:
         and not re.search(r"</?sup\b", sentence, re.I)
         and not _flattened_metadata(prose)
         and not DISCLOSURE.match(sentence)
+        and not KEYWORDS.match(sentence)
         and not _term_list(sentence)
-        and (first.isdigit() or (first.isalpha() and not first.islower()))
+        and (first.isdecimal() or (first.isalpha() and not first.islower()))
         and sum(c.isalpha() for c in chars) >= MIN_LETTER_SHARE * len(chars)
     )
 
