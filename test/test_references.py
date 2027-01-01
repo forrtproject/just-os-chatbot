@@ -809,12 +809,51 @@ def test_numbered_heading_can_introduce_cited_equations(marker, gap):
 @pytest.mark.parametrize("text", [
     "The product is 2\n* 3 [0]\n* 4 = 24 [1].",
     "The result is 2\n+ 3 [0]\n+ 4 = 9 [1]",
+    "The product is 2\n* 3 [0]\n* 4 = 24. [1]",
+    "The result is 2\n* 3 [0]\n+ 4 = 10 [1]",
+    "The result is 2\n+ 3 [0]\n- 1 = 4 [1]",
+    "The result is 2\n+ 3 + 1 [0]\n+ 4 = 10 [1]",
+    "The calculated value\nis 2\n* 3 [0]\n* 4 = 24 [1].",
+    "The total sum\nequals 2\n+ 3 [0]\n+ 4 = 9 [1]",
 ])
 def test_another_factor_is_not_a_list_sibling(text):
     from just_os.claims import cited_claims, cited_clauses
 
     assert list(cited_clauses(text)) == [text.replace("\n", " ")]
     assert [refs for _, refs in cited_claims(text)] == [[0, 1]]
+
+
+@pytest.mark.parametrize("expression,bullet", [
+    ("The product is 2\n* 3 [0]\n* 4 = 24 [1].", "* 5 [2]"),
+    ("The result is 2\n+ 3 [0]\n+ 4 = 9 [1]", "+ 2 + 2 = 4 [2]"),
+    ("The result is 2\n+ 3 [0]\n- 1 [1]!", "- 5 [2]"),
+])
+def test_a_completed_calculation_ends_before_a_numeric_bullet(expression, bullet):
+    from just_os.claims import cited_clauses
+
+    assert list(cited_clauses(expression + "\n" + bullet)) == [expression.replace("\n", " "), bullet[2:]]
+
+
+@pytest.mark.parametrize("prefix", ["", "Round 2\n- 12 [0]\n- "])
+@pytest.mark.parametrize("width", [1, 2, 3])
+def test_only_paired_code_delimiters_hide_bracketed_numbers(prefix, width):
+    from just_os.claims import cited_clauses
+
+    ticks = "`" * width
+    for escapes in range(4):
+        raw = "\\" * escapes + ticks + "array " + ticks + "` value [1] end" + ticks
+        clauses = list(cited_clauses(prefix + raw))
+        assert any("[1]" in clause for clause in clauses) == bool(escapes % 2)
+        if prefix and escapes % 2:
+            assert clauses == ["12 [0]", raw]
+
+
+def test_inline_code_can_wrap_but_does_not_hide_citations_in_rendered_prose():
+    from just_os.claims import cited_clauses
+
+    assert list(cited_clauses("Example `array\n[1]` here. Evidence [2].")) == ["Evidence [2]."]
+    assert list(cited_clauses(r"\` See [1] \`")) == [r"\` See [1] \`"]
+    assert list(cited_clauses("` See [1] `", rendered=True)) == ["` See [1] `"]
 
 
 @pytest.mark.parametrize("literal", ["`arr[1]`", r"\[1]", "[1](https://example.org)"])
