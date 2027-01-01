@@ -69,7 +69,7 @@ NOUN_BEFORE_LANGUAGE = re.compile(
 # A separate predicate or object ("teach", "answer", "studies") changes scope.
 BARE_REQUEST_WORDS = GERMAN_ACTIONS | frozenset("""
     a an the it that this one its link to for entry page version edition instead please just now same thanks thank danke also auch
-    i we me us you d am m can could may would will like need want prefer have get use send give show
+    i we me us you d ll am m can could may would will like need want prefer have get use send give show
     provide share find include looking receive
     der die das den eine einen es ihn sie mir uns du ihr ich wir bitte lieber stattdessen
     hatte gern gerne brauche brauchen mochte mochten bevorzuge wurde wurden kannst konnt konntest
@@ -179,9 +179,11 @@ def split_questions(query, *, keep_question_mark=False):
         if not GLOSSARY.search(sentence):
             parts.append(sentence)
             continue
+        # A shared subject in "I have X and can send Y" describes possession.
+        can = r"can\s+(?:you|i|we|the|this|that|it|forrt)" if background(sentence) else "can"
         parts.extend(re.split(
             r"(?:\b(?:and|und|и|ve)\s+|[.,;，；\n]\s*)"
-            r"(?=(?:where|what|which|how|can|does|is|show|give|find|tell|also|wo|was|wie|къде|nerede)\b)",
+            rf"(?=(?:where|what|which|how|{can}|does|is|show|give|find|tell|also|wo|was|wie|къде|nerede)\b)",
             sentence, flags=re.I,
         ))
     return parts
@@ -200,15 +202,16 @@ REQUEST_PREDICATE = re.compile(
 # An edition mentioned as background is neither a new lookup nor a switch.
 # Check both sides of the noun: German negation and possession can follow it.
 THIRD_PARTY = r"^(?:the|this|that) (?:paper|study|article|authors?)\b"
-# Read the first-person predicate through modifiers, stopping at a new
-# subject, object or modal ("I would like to have" is not possession).
+# Allow one free modifier plus regular -ly adverbs. Do not scan past a
+# modal ("I'd use") or across a clause ("I teach students who need").
 FIRST_PERSON = re.compile(
-    r"^(?:also )?(?:i|we) (?:(?!(?:i|we|you|the|an?|this|that|and|but|or|to|"
-    r"would|could|should|can|will|may|might|not|never|\w+n t)\b)\w+ )*?"
+    r"^(?:also )?(?:i|we) (?:\w+ly )*"
+    r"(?:(?!(?:i|we|you|the|an?|this|that|and|but|or|to|who|if|whether|"
+    r"would|could|should|can|cannot|will|may|might|d|ll|ve|not|never)\b)\w+ (?:\w+ly )*)?"
     r"(?P<verb>need|want|prefer|have|own|use)\b"
 )
 NON_REQUEST = re.compile(
-    r"\b(?:not|no|never|\w+n t|nicht|kein\w*|nie)\b|"
+    r"\b(?:not|no|never|cannot|\w+n t|nicht|kein\w*|nie)\b|"
     rf"{THIRD_PARTY}|"
     r"^(?:also )?(?:i|we) (?:(?:also|already|still|just|previously) )*(?:(?!need\b)\w+ed|read|saw|found|ve|know)\b|"
     r"^(?:ich|wir) (?:(?:schon|bereits) )?(?:habe|haben|hatte|hatten|kenne|kennen|besitze|besitzen)\b|"
@@ -245,9 +248,10 @@ def request_parts(query):
             r"(\b(?:but|aber|sondern)\b|[;；\n]\s*(?=(?:is|are)\b)|"
             r"(?:[,;–—，；\n]|\s-\s|\b(?:and|und)\b)\s*"
             r"(?:(?:so|also|deshalb)\s+)?"
-            r"(?=(?:please|bitte|i|we|ich|wir|can|could|would|may|send|show|give|share|könntest|würdest|"
+            r"(?=(?:please|bitte|i|we|ich|wir|(?:can|could|would|may) (?:you|i|we|it)|"
+            r"would (?:like|prefer)|send|show|give|share|könntest|würdest|"
             r"where|what|how|does|(?:is|are) (?:there|the|an?|this|that)|find|tell|wo|was|wie|"
-            r"(?:brauchen?|möchten?|bevorzugen?|suchen?|hätten?) (?:ich|wir))\s+\w|(?:i|we)['’]d\b))",
+            r"(?:brauchen?|möchten?|bevorzugen?|suchen?|finden?|hätten?) (?:ich|wir))\s+\w|(?:i|we)['’](?:d|ll)\b))",
             sentence, flags=re.I,
         )
         # Keep the conjunction between competing editions, but don't attach
@@ -269,6 +273,12 @@ def request_parts(query):
             elif language.search(right) or GLOSSARY.search(right):
                 # An intervening instruction may have consumed the space.
                 clauses[-1] += " " + join + right
+        # Compare requests on both sides of a parenthetical statement
+        # without counting the edition someone already has.
+        if len(clauses) > 2 and not GLOSSARY.search(sentence):
+            requests = [part.strip(" ,;") for part in clauses if language.search(part) and not background(part)]
+            if len(requests) > 1:
+                clauses = [", ".join(requests)]
         for i, part in enumerate(clauses):
             # "The authors ... but prefer ..." keeps its third-party subject.
             if i and re.match(rf"{SHARED_PREFERENCE}\b", normalize(part)):
@@ -498,6 +508,10 @@ def phrase_editions(text, left, right, groups, clause, aliases):
         # the German rating scale"). A separate clause or a noun with its
         # own predicate ("the French study was helpful") is context.
         if not lead:
+            if obj["name"] and not re.match(
+                r"^(?:$|(?:too|also|as well|for|with|in|on|to|at|by|auch|fur|mit)\b)", entry_object(text[end:right])
+            ):
+                return EditionTarget.IGNORE, set()
             separate = not left or re.search(r"[;；]\s*$", text[:left])
             if separate and " " in name:
                 return EditionTarget.IGNORE, set()
