@@ -748,6 +748,8 @@ def test_polite_reordering_keeps_all_rows_and_their_own_measurements():
 
 @pytest.mark.parametrize("correct_first", [True, False])
 @pytest.mark.parametrize("prior,a,b", [
+    ("As documented in the secondary analysis from Allen (2020) [0], 14% improved, while Baker (2021) [1] reported no change.",
+     "14%", "No change"),
     ("In Allen (2020) [0], 14% improved — Baker (2021) [1] reported no change.", "14%", "No change"),
     ("Allen (2020) reported 14% [0] — Baker (2021) [1] reported 35%.", "14%", "35%"),
     ("Participation declined in Allen (2020) [0] while 35% improved in Baker (2021) [1].", "Decline", "35%"),
@@ -958,6 +960,14 @@ def test_numbered_caption_does_not_claim_the_next_study_citation(heading):
 
 
 @pytest.mark.parametrize("bad_last", [
+    "Klein et al. (2018) is a practical guide. Martinez found 86% [2].",
+    "Klein et al. (2018) is a practical guide.\nMartinez found 86% [2].",
+    "Klein et al. (2018) [2] is a practical guide (Many Labs 1 found 86%).",
+    "Klein et al. (2018) [2] is a practical guide, and Many Labs 1 found 86%.",
+    "Klein et al. (2018) [2] is a practical guide (Many Labs 1: 86%).",
+    "Klein et al. (2018) [2] reported no change and a 3-site audit observed 86%.",
+    "Klein et al. (2018) [2] reported no change and Martinez, in a follow-up, reported 86%.",
+    "Klein et al. (2018) reported no change (86% in Martinez's study) [2].",
     "Klein et al. (2018) [2] is a practical guide to transparency (an earlier project found 86%).",
     "Klein et al. (2018) [2] reports no change and other researchers observe 86%.",
     "Klein et al. (2018) [2] reported no change, with 86% reported by an earlier project.",
@@ -1229,6 +1239,18 @@ def test_possessive_citations_and_multi_measurement_results_keep_the_original_ro
 
 
 @pytest.mark.parametrize("phrase", [
+    "stratified by age group and reported 37%",
+    "conducted a survey with volunteers and found 37%",
+    "screened abstracts, applied strict criteria, and found 37%",
+    "compared X and Y and found 37%",
+    "evaluated cognitive and behavioral measures in 120 children",
+    "evaluated preregistration and registered reports in 100 studies",
+    "analyzed data with clinical records from 120 patients",
+    "tested 100 studies (overall estimate 36%)",
+    "tested Group E and found 37%",
+    "a analysé 120 participants en France et a trouvé 28%",
+    "evaluó 120 participantes en España y encontró 28%",
+    "reported a 14% rate (subgroup data not reported)",
     "reported that, after controlling for age, scores improved by 37%",
     "evaluated open science and data sharing across 37% of labs",
     "reported that, in the preregistered sample, 37% improved",
@@ -1288,6 +1310,12 @@ def test_new_reporting_subject_cannot_supply_a_table_value(subject, finding):
 
 
 @pytest.mark.parametrize("clause", [
+    "analysed two independent samples of 50 students each",
+    "analysed an independent holdout sample (n = 100)",
+    "recruited an independent sample of 120 participants",
+    "replicated earlier psychology studies (n = 100) and found 36%",
+    "tested 28 effects across independent labs (k = 125) and found 54%",
+    "performed a separate analysis showing 37%",
     "replicated 100 earlier studies and found a 37% success rate",
     "reanalysed data from 100 previous studies",
     "analysed 100 independent samples",
@@ -1326,3 +1354,36 @@ def test_repeating_a_name_cannot_erase_an_unavailable_primary_result():
     prior = ("Allen (2020) reported 14% [0]. Baker (2021) reported no rate [1]. "
              "Baker (2021) reported 89% [1].")
     assert not check_answer(prior, studies, {"0", "1"}, initial=True)
+
+
+@pytest.mark.parametrize("foreign", [
+    "Practical guide. Martinez found 86%.", "Practical guide (Many Labs 1 found 86%).",
+    "Many Labs 1 found 86%", "Study 4 reported 86%", "Martinez: 86%",
+    "In an unrelated trial of 120 participants, 86% improved",
+])
+def test_initial_table_retry_keeps_the_requested_format_and_correct_row_citations(foreign):
+    wrong = GOOD.replace("Ambiguous, no rate in the guide", foreign)
+    question = QUESTION + " Use a table with study counts, rates and citations."
+    q = conversation(question, CATALOG, wrong, GOOD)
+    saved = q.chat_manager.messages[-1]
+    assert saved["content"] == GOOD
+    assert saved["citations"]["studies"]["Klein et al. (2018)"]["uncertain"]
+    retry = q.response_generator.client_manager.calls[1]["messages"][-1]["content"]
+    assert "Keep the user's requested format" in retry
+    assert "one row per requested label" in retry
+    assert "one bullet" not in retry
+
+
+@pytest.mark.parametrize("first", [
+    "- Open Science Collaboration (2015) [0] — 100 studies, 36% replicated.",
+    "Open Science Collaboration (2015) [0] attempted 100 replications, and they found 36% succeeded.",
+    "Open Science Collaboration (2015) [0] tested 100 studies, but only 36% replicated.",
+    "**Open Science Collaboration (2015)** [0]\n- 100 studies\n- Approximately 36% replicated.",
+])
+def test_coordinated_objects_and_same_study_subjects_keep_their_table_rows(first):
+    prior = (first + "\nCamerer et al. (2018) [1] replicated 21 social science experiments in Nature and Science "
+             "and found 62%.\nKlein et al. (2018) is ambiguous [2].")
+    q = conversation(QUESTION, CATALOG, prior, GOOD.replace("62%", "36%"), GOOD, modes=[("transform_only", "table")])
+    assert q.chat_manager.messages[-1]["content"] == prior
+    assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == GOOD

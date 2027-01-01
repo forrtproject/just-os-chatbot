@@ -51,7 +51,7 @@ def study_instructions(studies, chunks=None):
         "result unavailable. Never substitute another project or year."
     ]
     if chunks is None:
-        lines.append("Give each study its own line.")
+        lines.append("Keep the requested format. Give each requested label its own line in prose or row in a table.")
     else:
         lines.append("Preserve uncertainty and copy the original citation tokens exactly. Copy measurements "
                      "with their signs, units and meanings. In tables use one row per study, with name and "
@@ -68,10 +68,11 @@ def study_instructions(studies, chunks=None):
 
 
 def comparison_retry(studies):
-    """Give the answer retry one independently citable line per requested work."""
+    """Pair each requested label with its candidate titles and allowed passages."""
     lines = [
-        "Rebuild the comparison from the passages. Return one bullet per study below, starting with its "
-        "exact label and year. On that line give only that work's findings, with units and its own citation "
+        "Rebuild the comparison from the passages. Keep the user's requested format. For a table, use one row "
+        "per requested label with a citation in that row. Otherwise give each label its own line. Keep its exact "
+        "label and year. Include only that work's findings, with units and its own citation "
         "tokens. Keep supported findings. Where the title is ambiguous or the result is unsupported, "
         "write Unavailable or — and ask for the title. Do not include other projects' results.",
     ]
@@ -267,7 +268,8 @@ def _claim_lines(prior, studies):
 # ("A [0] found 14%, whereas B [1] ..."). Its position matters.
 OPPOSITION = (r"\b(?:but|while|whereas|although|yet|however|versus|vs|unlike|compared (?:with|to)|in contrast to"
               r"|während|tandis que|mientras que|enquanto|terwijl)\b\.?")
-CONTRAST = rf"(?:\b(?:and|und|et|y|e|en)\b|{OPPOSITION})"
+CONJUNCTION = r"\b(?:and|und|et|y|e|en)\b"
+CONTRAST = rf"(?:{CONJUNCTION}|{OPPOSITION})"
 CLAUSE_BREAK = re.compile(rf",\s+{CONTRAST}(?:,\s*)?|[—–]\s+", re.I)
 # A new subject or contrast needs its own source. A conjunction can
 # also join measures or predicates ("100 studies and found 36%").
@@ -333,7 +335,7 @@ def _continues_claim(left, right, refs, studies):
 
 def _measurement_fragment(text):
     """A compact list item like '21 studies' or 'about 36% replicated'."""
-    match = re.fullmatch(rf"(?:about\s+)?{NUMBER.pattern}\s*(%?)\s*(\w*)[.!]?", text.strip(), re.I)
+    match = re.fullmatch(rf"(?:(?:about|approximately|roughly)\s+)?{NUMBER.pattern}\s*(%?)\s*(\w*)[.!]?", text.strip(), re.I)
     return match and (match[2].lower() in MEASURE or (match[1] and not match[2]))
 
 
@@ -343,9 +345,10 @@ def _measurement_fragment(text):
 REPORT = re.compile(
     r"\b(?:(?:report|record|show|suggest|yield|reveal)(?:s|ed|ing)?|(?:observ|indicat|measur|estimat|describ)"
     r"(?:e|es|ed|ing)|found|finds?|saw|got|gave|gives?|ran|logged|trouv\w*|bericht\w*|observaron|"
-    r"encontr\w*|fand\w*|vond\w*)\b", re.I,
+    r"encontr\w*|fand\w*|vond\w*|obtained|achieved|documented|identified|noted|replicated|"
+    r"montré|obtuvo|meldete)\b", re.I,
 )
-SUBJECT_BREAK = re.compile(rf"[,(;—]|\b(?:with|despite|by|followed by)\b|{CONTRAST}", re.I)
+SUBJECT_BREAK = re.compile(rf"[,(;—]|\b(?:with|despite|by)\b|{CONTRAST}", re.I)
 # An attribution can also follow its measurement, with no reporting
 # verb ("86% in an earlier study"). Require a source cue in that case.
 OUTSIDE = re.compile(
@@ -353,14 +356,44 @@ OUTSIDE = re.compile(
     r"subsequent|neighboring|neighbouring)\s+(?:[\w-]+\s+){0,2}"
     r"(?:stud(?:y|ies)|projects?|teams?|researchers?|investigators?|trials?|surveys?|registr(?:y|ies)|"
     r"analys[ei]s|samples?|labs?|experiments?|investigations?|reviews?|papers?|work|data|sources?)\b"
-    r"|\b(?:elsewhere|others)\b", re.I,
+    r"|\b(?:elsewhere|others|früheren? Studie|autre étude|otro estudio)\b", re.I,
+)
+
+
+# A statistical object can precede or follow its quantity. Only treat an
+# outside-source phrase as an attribution in a source position. For
+# example "in an earlier paper" differs from "replicated earlier papers".
+SOURCE_POSITION = re.compile(
+    r"(?:^|[(,;—]|\b(?:in|from|by|per|according to|compared to|compared with|of|and|with|cites?|citing)\s+)"
+    r"\s*(?:an? |the |einer )?$", re.I,
+)
+SAME_SUBJECT = re.compile(
+    r"(?:then|a|ont|did|also|did not|they|it|we|(?:the |their |these |its )?"
+    r"(?:authors?|researchers?|investigators?|team|study|results?|findings?|analysis))", re.I,
 )
 
 
 def _outside_source(text):
+    # A compact attribution can have no verb at all. Retain ordinary
+    # statistic labels such as "(Mean: 4.2)".
+    # A cell can also begin directly with an attribution, without
+    # an intervening clause ("Many Labs 1 found 86%").
+    for label in re.finditer(r"(?:^|\()\s*([A-Z][\w-]+(?:\s+[A-Z][\w-]+)*(?:\s+\d+)?)(?=\s*:\s*\d|\s+\w+)", text):
+        key = label[1].casefold()
+        tail = text[label.end():].lstrip()
+        if tail.startswith(":") and key.split()[0] not in MEASURE:
+            return True
+        if "@" not in tail and REPORT.match(tail) and not SAME_SUBJECT.fullmatch(key):
+            return True
+    if re.search(r"\b[A-Z][\w-]+['’]s\s+(?:study|trial|project|paper)\b", text):
+        return True
     for mention in OUTSIDE.finditer(text):
-        # An explicit quantity describes the object being counted.
-        if not re.search(r"\d\s*$", text[:mention.start()]):
+        before = text[:mention.start()]
+        after = text[mention.end():]
+        if mention[0].lower().endswith(("sample", "samples")) and re.match(
+                r"\s*(?:of\s+|\(\s*[nk]\s*=\s*)\d", after, re.I):
+            continue
+        if mention[0].lower() in {"elsewhere", "others"} or SOURCE_POSITION.search(before):
             return True
     for lead in re.finditer(r"\b(?:according to|(?:reported|found|observed|estimated|measured|stated) by)\s+", text, re.I):
         subject = re.split(r"[,;()]", text[lead.end():], maxsplit=1)[0]
@@ -368,22 +401,35 @@ def _outside_source(text):
             return True
     # An attributed work is represented by @. A verb directly after a
     # conjunction shares that subject ("and then found a 37% rate").
-    for boundary in SUBJECT_BREAK.finditer(text):
-        clause = text[boundary.end():]
+    # Bound each potential subject by its nearest clause markers. A
+    # conjunction in "Nature and Science and found" cannot reach through
+    # the next one. A digit inside "Project 2" does not end the subject.
+    text = re.sub(r",\s+(?:in|during|after|at)\s+[^,.;()\d]+,\s+", " ", text, flags=re.I)
+    spans = list(SUBJECT_BREAK.finditer(text))
+    for i, boundary in enumerate(spans):
+        end = spans[i + 1].start() if i + 1 < len(spans) else len(text)
+        clause = text[boundary.end():end]
         verb = REPORT.search(clause)
-        if not verb:
+        if not verb or not NUMBER.search(text, boundary.end() + verb.end()):
             continue
         subject = clause[:verb.start()].strip(" *_")
-        if not subject or "@" in subject or NUMBER.search(subject) or re.search(r"[,;(]", subject):
+        if not subject or "@" in subject or not re.search(r"[^\W\d_]", subject):
+            continue
+        if SAME_SUBJECT.fullmatch(subject) or re.fullmatch(r"[a-z]+ly", subject):
             continue
         if re.match(r"^(?:which|who|that|where|whose)\b", subject, re.I):
             continue
-        if re.fullmatch(r"(?:then|\w+ly|a|ont|did|also|did not)", subject, re.I):
+        # "clinical records from 120 patients" and "registered reports
+        # in 100 studies" use nouns, not a new reporting predicate.
+        rest = text[boundary.end() + verb.end():]
+        if re.match(r"\s+by\s+@", rest, re.I):
             continue
-        if re.match(r"\s+by\s+@", clause[verb.end():], re.I):
+        if verb[0].lower() in {"measures", "reports", "records", "estimates"} and re.match(
+                r"\s+(?:in|of|from|for|among|across|on|with)\b", rest, re.I):
             continue
-        if re.search(r"\w", subject) and NUMBER.search(clause, verb.end()):
-            return True
+        if verb[0].lower() == "estimate" and subject.lower() in {"overall", "pooled", "mean"}:
+            continue
+        return True
     return bool(re.search(r"\b(?:registry|survey|study|trial|project) estimate of\s+\d", text, re.I))
 
 
@@ -395,16 +441,20 @@ def _extra_result(body, original, label, study):
     # A table cell can contain several sentences. A new sentence cannot
     # silently lend a second measurement to the preceding assertion.
     numbers = list(NUMBER.finditer(body))
-    for left, right in zip(numbers, numbers[1:]):
-        gap = body[left.end():right.start()]
-        if SENTENCE_BREAK.search(gap) or ";" in gap:
-            return True
+    if numbers and SENTENCE_BREAK.search(body, 0, numbers[-1].start()):
+        return True
+    if numbers and ";" in body[:numbers[-1].start()]:
+        return True
     for boundary in NEW_CLAUSE.finditer(body):
         right = body[boundary.end():]
-        if not body[:boundary.start()].strip(" ,:—–*_") or not NUMBER.search(right):
+        if not body[:boundary.start()].strip(" ,:—–*-_") or not NUMBER.search(right):
             continue
         join = boundary.group().strip(" ,.").lower()
-        if join == "and":
+        if re.fullmatch(CONJUNCTION, join):
+            continue
+        if join in {"but", "yet"} and re.match(r"\s*only\s+\d", right, re.I):
+            continue
+        if join in {"compared to", "compared with"} and re.search(r"\boriginally\b", right, re.I):
             continue
         if join in {"vs", "versus"}:
             roles = {MEASURE.get(word) for word in re.findall(r"\w+", body.lower().replace("follow-up", "followup"))}
@@ -417,7 +467,7 @@ def _extra_result(body, original, label, study):
 def _headed_measurement(body):
     # A bullet label is part of the layout, not free-standing narrative.
     item = re.sub(r"^\s*[-*+]\s+[^:\d\n]{1,80}:\s*", "", body)
-    return bool(re.match(r"^[\s*_:–-]*(?:about\s+)?[+−-]?\d", item, re.I) or
+    return bool(re.match(r"^[\s*_:–-]*(?:(?:about|approximately|roughly)\s+)?[+−-]?\d", item, re.I) or
                 re.match(r"^[\s*_:–-]*(?:mean|sd|median|n|rate|studies)\b", item, re.I))
 
 
@@ -460,7 +510,7 @@ def _claims(prior, studies):
                 if NUMBER.search(_strip_names(line, studies)) and not bullet:
                     yield set(), line
                     return
-                if MISSING.search(line):
+                if MISSING.search(line) or re.search(r"(?<!\bal)[.!?;]\s*$", line):
                     pending.clear()
                 elif len(named) < 2:
                     pending.append(line)
@@ -647,7 +697,7 @@ def _check_prose(text, studies, chunks, initial, seen):
                 if not name or not caveat:
                     return False
                 introductory = MISSING.search(claim, 0, name.start()) and not MISSING.search(claim, name.end())
-                if not introductory and not re.search(r"\d[^\n]*,\s+\w+", body[:caveat.start()]):
+                if not introductory and not re.search(r"\d[^\n]*(?:,\s+|\()\w+", body[:caveat.start()]):
                     return False
                 if NUMBER.search(body, caveat.end()) and not introductory:
                     return False
