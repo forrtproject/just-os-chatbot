@@ -46,11 +46,27 @@ def test_literal_numbers_cannot_supply_evidence(literal):
 
 
 def test_explicit_markers_keep_other_brackets_literal():
-    text = "Labels [2] and [3, 1] are examples [cite:4]. See [cite:99]."
+    text = "Labels [2] and [3, 1] are examples [cite:4]. See [cite:99].\n\nThe label is [1]."
     html, _, refs, saved, snap = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)
     assert BeautifulSoup(html, "html.parser").get_text().startswith("Labels [2] and [3, 1] are examples [1].")
     assert [r["title"] for r in refs] == ["Page 4"] and "99" not in saved
     assert qualle.ReferenceProcessor().render_from_snapshot(saved, snap)[0] == html
+
+
+def test_editor_uses_only_stored_ids_and_keeps_literal_numbers():
+    prior = r"Label [3], escaped \[2\], CI [1, 2]. Claim [1]."
+    assert citations.for_editor(prior, {1, 2}) == r"Label \[3\], escaped \[2\], CI \[1, 2\]. Claim [cite:1]."
+
+
+def test_stale_link_format_cannot_replay_a_cached_answer(monkeypatch):
+    from test_answer_cache import cache
+
+    current = cache()
+    with monkeypatch.context() as previous:
+        previous.setattr(current, "LINK_FORMAT", current.LINK_FORMAT - 1)
+        current.store("What is open data?", {"message": "Plain [1]"}, "Plain [1]")
+        assert current.lookup("What is open data?") is not None
+    assert current.lookup("What is open data?") is None
 
 
 def test_legacy_groups_after_claims_and_links_keep_only_supported_ids():

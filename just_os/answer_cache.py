@@ -113,6 +113,9 @@ def index_fingerprint(config: Dict[str, Any]) -> list:
 
 
 class AnswerCache:
+    # Ignore cached answers with unlinked page citations or nested URL anchors.
+    LINK_FORMAT = 2
+
     def __init__(self, redis, embed_model, config: Dict[str, Any]):
         self.redis = redis
         self.embed_model = embed_model
@@ -131,9 +134,7 @@ class AnswerCache:
             values[NAMESPACE_KEYS.index("CITATION_MODEL")] = model
         if router:
             values[NAMESPACE_KEYS.index("ROUTER")] = router
-        # Ignore cached answers with unlinked page citations or nested URL anchors.
-        link_format = 2
-        raw = json.dumps([CACHE_VERSION, link_format, *values, self.fingerprint], default=str)
+        raw = json.dumps([CACHE_VERSION, self.LINK_FORMAT, *values, self.fingerprint], default=str)
         return f"answer_cache:{hashlib.md5(raw.encode()).hexdigest()[:12]}"
 
     def _vector(self, query: str, query_vector: Optional[np.ndarray] = None) -> np.ndarray:

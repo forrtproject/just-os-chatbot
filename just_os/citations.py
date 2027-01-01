@@ -163,7 +163,7 @@ def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> boo
     return bool(claim and (not after or after[0] in ".,;:!?*।。！？"))
 
 
-def tag(text: str, valid_ids: Collection[int]) -> str:
+def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
     """Resolve explicit citations and conservatively read older writer output."""
     def resolve(prose: str) -> str:
         prose = re.sub(r" *\[(?:no|without|not)\b[^\]\n]{0,40}\b(?:page|citation|source|number)s?\b[^\]\n]{0,20}\]", "", prose, flags=re.I)
@@ -173,7 +173,8 @@ def tag(text: str, valid_ids: Collection[int]) -> str:
             key = m["plain"] or m["wide"]
             ids = [int(n) for n in re.split("[,;]", key)]
             if m["plain"] and not m["cite"]:
-                if explicit or (len(ids) > 1 and not legacy_group(m, ids, valid_ids)):
+                if explicit or (history and not all(i in valid_ids for i in ids)) or (
+                        len(ids) > 1 and not legacy_group(m, ids, valid_ids)):
                     return r"\[" + m[0][1:-1] + r"\]"
             return "".join(f"\ue002{i}\ue003" for i in ids if i in valid_ids)
 
@@ -194,9 +195,9 @@ def citation_ids(text: str, valid_ids: Collection[int]) -> List[int]:
     return [int(n) for n in TAG.findall(tag(text, valid_ids))]
 
 
-def for_editor(markdown: str) -> str:
-    """Canonical [n] in history becomes an explicit marker in the editing prompt."""
-    return TAG.sub(r"[cite:\1]", tag(markdown, range(1000)))
+def for_editor(markdown: str, valid_ids: Collection[int]) -> str:
+    """Only IDs from the saved snapshot may become explicit editing instructions."""
+    return TAG.sub(r"[cite:\1]", tag(markdown, valid_ids, history=True))
 
 
 def preview(raw: str) -> str:

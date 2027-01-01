@@ -1030,9 +1030,6 @@ class ResponseGenerator:
         self, prior_markdown: str, instruction: str, model: Optional[str] = None, deadline: Optional[float] = None
     ) -> Optional[str]:
         """Reword, shorten, reformat, or translate a prior sourced answer without new retrieval."""
-        # Stored markers were already checked against the snapshot. Re-encode them for
-        # the editor, then validate its final answer against the actual retained IDs.
-        prior_markdown = citations.for_editor(prior_markdown)
         messages = [
             {"role": "system", "content": TRANSFORM_SYSTEM_PROMPT},
             {
@@ -2499,6 +2496,8 @@ class Qualle:
             valid_ids = set(range(len(ranked_nodes)))
             retry_note = ""
             visible = self.response_generator.post_process_response(response_text) if response_text else ""
+            if checked:
+                visible = _normalize_and_filter_citations(visible, valid_ids)
             if mixed and visible:
                 lang = checks.question_language(user_query)
                 if checks.wrong_language(visible, lang):
@@ -2644,6 +2643,9 @@ class Qualle:
             yield {"status": "complete", "message": render_markdown(notice), "outcome": "no_sources"}
             return
 
+        ids = snapshot["pages" if kind == "forrt" else "chunks"]
+        prompt_text = citations.for_editor(str(last_assistant["content"]), {int(n) for n in ids if str(n).isdigit()})
+        last_assistant = {**last_assistant, "content": prompt_text}  # leave stored history untouched
         yield {"status": "in-progress", "message": "Generating response"}
         start = time.time()
         inherited = len((snapshot.get("pages") if kind == "forrt" else snapshot.get("docs")) or {})
