@@ -18,6 +18,12 @@ FIXTURE = """
   <a href="#" class="reference-link" style="position:fixed; left:1px; top:1px">[1]</a>
   <a href="#" class="reference-link" style="position:fixed; right:1px; bottom:1px">[1]</a>
 </div></div></div>
+<section class="arena-card">
+  <div class="arena-body bot-message">
+    <p style="margin-top:80px"><a href="#" class="reference-link">[1]</a></p>
+    <div style="height:100vh"></div>
+  </div>
+</section>
 """
 CHECKS = """
 const url = "https://forrt.org/glossary/" + "%E5%87%BA%E7%89%88%E5%81%8F%E5%B7%AE".repeat(8);
@@ -35,15 +41,21 @@ const failures = [];
 function check(ok, label) {
   if (!ok) failures.push(label);
 }
+const viewport = document.documentElement;
+function checkBounds(tip) {
+  const {left, top, right, bottom} = tip.getBoundingClientRect();
+  check(left >= 0 && top >= 0 && right <= viewport.clientWidth && bottom <= viewport.clientHeight,
+        `popover outside viewport: ${left}, ${top}, ${right}, ${bottom}`);
+  check(viewport.scrollWidth <= viewport.clientWidth, "horizontal page overflow");
+}
 for (const [index, marker] of card.querySelectorAll(".reference-link").entries()) {
   const title = index === 0 ? url.repeat(3) : ref.title;
   marker.dataset.reference = JSON.stringify({...ref, title});
   marker.click();
   const tip = document.querySelector(".reference-tooltip");
-  const {left, top, right, bottom} = tip.getBoundingClientRect();
-  check(left >= 0 && top >= 0 && right <= document.documentElement.clientWidth && bottom <= innerHeight,
-        `popover outside viewport: ${left}, ${top}, ${right}, ${bottom}`);
-  for (const el of [card, card.querySelector(".sources"), tip, tip.querySelector(".content"), document.documentElement]) {
+  checkBounds(tip);
+  const {top, bottom} = tip.getBoundingClientRect();
+  for (const el of [card, card.querySelector(".sources"), tip, tip.querySelector(".content")]) {
     check(el.scrollWidth <= el.clientWidth, `horizontal overflow in ${el.className || el.tagName}`);
   }
   const source = tip.querySelector(".source-link");
@@ -70,14 +82,33 @@ if (innerWidth === 1280) {
   frameElement.width = 375;
   frameElement.height = 568;
   window.dispatchEvent(new Event("resize"));
-  const rect = tip.getBoundingClientRect();
-  check(innerWidth === 375 && rect.left >= 0 && rect.right <= innerWidth &&
-        rect.top >= 0 && rect.bottom <= innerHeight, "open popover did not fit after resize");
+  check(innerWidth === 375 && tip.isConnected, "popover closed or frame did not resize");
+  checkBounds(tip);
+  table.scrollLeft = table.scrollWidth;
+  table.dispatchEvent(new Event("scroll"));
+  check(!tip.isConnected, "popover stayed open after the cell scrolled out of view");
 }
 document.body.click();
 check(!document.querySelector(".reference-tooltip"), "outside click did not close the popover");
 table.scrollLeft = 10;
 check(table.scrollLeft > 0, "wide table does not scroll");
+
+document.querySelector("#container").remove();
+const arena = document.querySelector(".arena-body");
+const fallback = renderSources(null, url);
+arena.after(fallback);
+check(fallback.scrollWidth <= fallback.clientWidth, "arena source overflow");
+const citation = arena.querySelector(".reference-link");
+citation.dataset.reference = JSON.stringify(ref);
+citation.click();
+const popover = document.querySelector(".reference-tooltip");
+const topBefore = popover.getBoundingClientRect().top;
+arena.scrollTop = 32;
+arena.dispatchEvent(new Event("scroll"));
+check(popover.getBoundingClientRect().top === topBefore - 32, "popover did not follow the arena marker");
+arena.scrollTop = arena.scrollHeight;
+arena.dispatchEvent(new Event("scroll"));
+check(!popover.isConnected, "popover stayed open after the arena marker scrolled out of view");
 parent.document.querySelector("output").textContent = failures.join(", ") || "ok";
 """
 

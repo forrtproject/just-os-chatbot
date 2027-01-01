@@ -75,8 +75,16 @@ export function setupReferenceHandlers() {
       position();
       window.addEventListener("resize", position);
       // Tables and arena cards scroll independently of the document.
-      function onScroll(event) {
-        if (event.target !== document && event.target.contains(link)) position();
+      function onScroll({ target }) {
+        if (target === document || !target.contains(link)) return;
+        const marker = link.getBoundingClientRect();
+        const box = target.getBoundingClientRect();
+        if (marker.bottom <= box.top || marker.top >= box.bottom ||
+            marker.right <= box.left || marker.left >= box.right) {
+          closeReference();
+        } else {
+          position();
+        }
       }
       document.addEventListener("scroll", onScroll, true);
 
