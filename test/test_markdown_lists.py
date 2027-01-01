@@ -79,6 +79,9 @@ def test_lookup_and_arena():
     ("**Ejemplos:**", "1. Uno\n2. Dos"),
     ("Here are two examples.", "+ Collect\n+ Analyse"),
     ("Here are the steps", "* First.\n* Next.\n* Last."),
+    ("Options", "* First\n    * nested\n* Last"),
+    ("Possible values", "* 1\n* 2"),
+    ("Possible labels", "* a\n* b"),
     ("One step:", "* Share"),
 ])
 def test_same_as_a_blank_line_before_the_list(intro, items):

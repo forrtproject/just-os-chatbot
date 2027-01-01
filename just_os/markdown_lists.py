@@ -6,7 +6,7 @@ from markdown.blockprocessors import BlockProcessor
 
 _ITEM = re.compile(r" {0,3}(?:[*+-]|\d+\.) +(?=\S)")
 _BOLD = re.compile(r"(\*\*|__).+\1")
-_OPERAND = re.compile(r"[*+-] +(?:\d+(?:\.\d+)?|[a-z])")
+_OPERAND = re.compile(r"\b(?:\d+(?:\.\d+)?|[a-zA-Z])$")
 
 
 class AnswerListProcessor(BlockProcessor):
@@ -18,6 +18,7 @@ class AnswerListProcessor(BlockProcessor):
     def run(self, parent, blocks):
         lines = blocks[0].split("\n")
         ticks = None
+        first_item = None
         for i in range(1, len(lines)):
             intro = lines[i - 1].strip()
             # Inline code may span lines. Fenced and indented blocks are handled before us.
@@ -29,11 +30,19 @@ class AnswerListProcessor(BlockProcessor):
             if ticks or not _ITEM.match(lines[i]):
                 continue
 
-            # Without an explicit introduction, require consecutive items and
-            # leave wrapped calculations such as "2\n* 3\n* 4" in the paragraph.
-            introduced = intro.endswith((":", "：")) or _BOLD.fullmatch(intro)
-            repeated = i + 1 < len(lines) and _ITEM.match(lines[i + 1])
-            if introduced or (repeated and not _OPERAND.fullmatch(lines[i].strip())):
-                blocks[:1] = ["\n".join(lines[:i]), "\n".join(lines[i:])]
-                return
-        return False
+            # Without an explicit introduction, wait for a second top-level
+            # item. The first may include continuation lines or a nested list.
+            if first_item is not None:
+                break
+            if intro.endswith((":", "：")) or _BOLD.fullmatch(intro):
+                first_item = i
+                break
+            # A wrapped calculation has operands on both sides of the operator.
+            item = lines[i].strip()
+            if item[0] in "*+-" and _OPERAND.search(intro) and _OPERAND.fullmatch(item[1:].strip()):
+                continue
+            first_item = i
+        else:
+            return False
+
+        blocks[:1] = ["\n".join(lines[:first_item]), "\n".join(lines[first_item:])]
