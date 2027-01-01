@@ -84,6 +84,30 @@ def _render_match(match, *, decode=False) -> str | None:
     return render(source)
 
 
+class ComparisonProcessor(InlineProcessor):
+    """Protect the '<' in x<b [1] and z>0 before Markdown consumes a 'b' tag."""
+
+    def __init__(self):
+        # Match whole tags so a comparison inside a quoted attribute is skipped.
+        super().__init__(HTML_RE)
+
+    def handleMatch(self, match, data):
+        start, end = match.span()
+        body = match[0][1:-1].rstrip()
+        # Only reinterpret a single-letter variable followed by prose and
+        # another operand (or an inline formula). Prefer real HTML when
+        # there are quoted attributes, assignments or a matching end tag.
+        if (not start or not data[start - 1].isalnum()
+                or not re.match(r"[a-zA-Z][,;:]?\s+", body)
+                or not (body.endswith("$") or (len(body.split()) >= 3 and re.search(r"\s\w$", body)))
+                or re.search(r"""["']|\s[\w:-]+\s*=""", body)):
+            return None, None, None
+        tail = data[end:]
+        if not re.match(r"\s*[+−-]?(?:\w|\.\d)", tail) or re.match(rf"[^<]*</{body[0]}\s*>", tail, re.I):
+            return None, None, None
+        return "<", start, start + 1
+
+
 class InlineMathProcessor(InlineProcessor):
     """Protect math from HTML, emphasis and escapes until the sanitizer sees it."""
 

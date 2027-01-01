@@ -1,6 +1,7 @@
 """Common statistics in the final answer, beside the server's citation links."""
 
 import json
+import string
 
 import pytest
 from bs4 import BeautifulSoup
@@ -183,6 +184,33 @@ def test_inequalities_inside_code_stay_literal():
 def test_escaped_custom_element_keeps_literal_attribute():
     source = 'See <x-card title="$p_1$"> and $p_1$.'
     assert render_markdown(source) == '<p>See &lt;x-card title="$p_1$"&gt; and p<sub>1</sub>.</p>'
+
+
+@pytest.mark.parametrize("variable", string.ascii_lowercase)
+def test_comparisons_preserve_text_and_citations_for_every_variable(variable):
+    answer = f"When x<{variable} [0] and z>0 [1], compare x<{variable} and $p_1$ > 0."
+    papers = [node("Original"), node("Replication")]
+    q = make_qualle(True, papers, papers, answer)
+    final = list(q.get_response("What did the study find?", "chat"))[-1]
+    soup = BeautifulSoup(final["message"], "html.parser")
+    assert soup.text == f"When x<{variable} [1] and z>0 [2], compare x<{variable} and p1 > 0."
+    assert soup.sub.text == "1"
+    assert [json.loads(a["data-reference"])["title"] for a in soup.select("a.reference-link")] == [
+        "Original", "Replication",
+    ]
+
+
+def test_comparisons_preserve_adjacent_html_and_code():
+    source = ('When a<b and b>c, see<b hidden disabled>bold</b> and '
+              'see<a title="x<b and b>c" href="https://example.org">details</a>. '
+              'Example `x<b and $p_1$ > 0`. <script>alert(1)</script>')
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert soup.p.text.startswith("When a<b and b>c, seebold and seedetails.")
+    assert soup.b.text == "bold"
+    assert soup.a["title"] == "x<b and b>c"
+    assert soup.a["href"] == "https://example.org"
+    assert soup.code.text == "x<b and $p_1$ > 0"
+    assert "alert" not in soup.text
 
 
 def test_entity_after_price_is_decoded_once():
