@@ -435,6 +435,14 @@ def test_absent_named_works_are_gaps():
     ("What are the findings of “Hidden Valley” versus Allen (2020)?", "Hidden Valley"),
     ("What did Allen 2020 and the paper ‘Hidden Valley’ (2017) report?", "Hidden Valley (2017)"),
     ("How does Allen (2020) differ from ‘Hidden Valley’?", "Hidden Valley"),
+    ("Contrast Blue Moon 4 versus Allen (2020)", "Blue Moon 4"),
+    ("Compare Blue Moon 4 against Allen (2020)", "Blue Moon 4"),
+    ("South Coast Survey 5 and Allen (2020) compared", "South Coast Survey 5"),
+    ("Contrast South Coast Survey 5 versus Allen (2020)", "South Coast Survey 5"),
+    ("Compare South Coast Survey 5 against Allen (2020)", "South Coast Survey 5"),
+    ("Eastern Glacier Census 17 alongside Allen 2020", "Eastern Glacier Census 17"),
+    ("Please contrast Allen 2020 with Western Desert Soil Survey 8", "Western Desert Soil Survey 8"),
+    ("Review Panel 2 and Allen 2020", "Review Panel 2"),
 ])
 def test_unindexed_peer_survives_retrieval_and_table_edit(question, missing):
     prior = f"Allen (2020) reported 35% [0].\n{missing} is unavailable."

@@ -182,6 +182,9 @@ def _group_author(before: str, orgs: List[str]) -> str:
 
 QUOTED_TITLE = re.compile(r'''["“]([^"”]+)["”]|(?<!\w)['‘]([^'’]+)['’](?!\w)''')
 SERIES = re.compile(r"\b(?:[A-Z][\w-]+\s+){2,6}\d{1,3}\b")
+# Only trim an opening instruction. Whether a title names a second work is
+# decided separately by its relationship to a reference on either side.
+INSTRUCTION = re.compile(r"^\s*(?:please\s+)?(?:compare|contrast|discuss|review|summari[sz]e|include|consider)\s+", re.I)
 SECTION = re.compile(r"\b(?:study|experiment|phase|section|chapter|table|figure|appendix|part|page)\s+\d+$", re.I)
 JOIN = re.compile(r",|(?:,\s*)?(?:&|\b(?:and|versus|vs|alongside|against|with|"
                   r"(?:compar\w*|contrast\w*|differ\w*)\s+(?:with|to|from))\b\.?)", re.I)
@@ -191,13 +194,10 @@ COMPARISON = re.compile(r"\b(compar\w*|contrast\w*|versus|vs|differ\w*)\b", re.I
 def _title_candidates(question):
     for quoted in QUOTED_TITLE.finditer(question):
         yield quoted, quoted[1] or quoted[2]
-    for series in SERIES.finditer(question):
+    prefix = INSTRUCTION.match(question)
+    start = prefix.end() if prefix and SERIES.match(question, prefix.end()) else 0
+    for series in SERIES.finditer(question, start):
         title = series.group()
-        # In an opening command followed by a list, the initial capital is
-        # usually the imperative. Keep the full name in "X Y Z 2 vs ...".
-        if (not question[:series.start()].strip() and len(title.split()) > 3
-                and re.match(r"\s*(?:,|and\b|with\b|alongside\b)", question[series.end():], re.I)):
-            title = title.split(maxsplit=1)[1]
         if not SECTION.search(title):
             yield series, title
 
