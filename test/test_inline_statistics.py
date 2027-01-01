@@ -260,6 +260,12 @@ def test_formatted_left_operand_keeps_the_citation(operand, visible):
     ("x<math and p=.05 [0] and z>0", "x<math and p=.05 [1] and z>0"),
     ("x<b and p=.05[0] and z>0", "x<b and p=.05[1] and z>0"),
     ("x <math and r=-0.25[0] and z>0", "x <math and r=-0.25[1] and z>0"),
+    ("x<b and df=20[0] and z>alpha", "x<b and df=20[1] and z>alpha"),
+    ("x<math and p=.05[0] and z>$.05$. Conclusion follows", "x<math and p=.05[1] and z>.05. Conclusion follows"),
+    ("x<b and M = 2.5[0] and SD = 1.2 and z>(0)", "x<b and M = 2.5[1] and SD = 1.2 and z>(0)"),
+    ("x<b and z>$0$ [0]", "x<b and z>0 [1]"),
+    ("score<math and df=20[0] and z>0", "score<math and df=20[1] and z>0"),
+    ("x<b and score>0 [0]", "x<b and score>0 [1]"),
     ("x<a [0] and |z|>0", "x<a [1] and |z|>0"),
     ("x<i [0] and **z**>0", "x<i [1] and z>0"),
     ("x<q [0] and `z`>0", "x<q [1] and z>0"),
@@ -278,7 +284,7 @@ def test_prose_and_citations_cannot_become_tag_attributes(comparison, visible):
     assert [ref["title"] for ref in final["metadata"]["references"]] == ["Original", "Replication"]
 
 
-@pytest.mark.parametrize("equation", ["p = .05", "M r = 0.197", "r = -0.25"])
+@pytest.mark.parametrize("equation", ["p = .05", "M r = 0.197", "r = -0.25", "df = 20", "M = 2.5 and SD = 1.2"])
 def test_plain_equation_between_comparisons(equation):
     source = f"Given x<b and {equation} and z>0 [0]."
     assert BeautifulSoup(render_markdown(source), "html.parser").text == source
@@ -298,6 +304,7 @@ def test_adjacent_html_with_valueless_attributes_stays_markup():
     assert soup.b.text == "z nested"
     assert soup.b.i.text == "nested"
     assert render_markdown("Intro<p x y>Paragraph") == render_markdown("Intro<p>Paragraph")
+    assert render_markdown("Intro<p x=1 hidden>Paragraph") == render_markdown("Intro<p>Paragraph")
 
 
 def test_comparisons_preserve_adjacent_html_and_code():

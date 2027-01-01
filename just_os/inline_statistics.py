@@ -108,18 +108,24 @@ def _comparison(match) -> bool:
 
     # A numeric equation between comparisons can look like an unquoted
     # attribute, even with an attached citation: x<var and p=.05[0] and z>0.
-    if not start:
+    if not start or len(body.split()) < 3:
         return False
     if "=" in body:
-        if '"' in body or "'" in body or not re.search(r"\s\w\s*=\s*[+−-]?[.,]?\d\S*\s+[^=]+$", body):
+        # Look for an equation between the two operands, including paired
+        # estimates such as M=2.5 and SD=1.2. Keep quoted attributes intact.
+        if '"' in body or "'" in body or not re.search(r"\s\w+\s*=\s*[+−-]?[.,]?\d\S*\s+\S", body):
             return False
-    elif (len(tag[1]) != 1 or not data[start - 1].isalnum()
-          or (start > 1 and data[start - 2:start].isalpha())):
+        # A numeric first attribute immediately after a word can be
+        # ordinary markup, e.g. Intro<p x=1 hidden>Paragraph.
+        if start > 1 and data[start - 2:start].isalpha() and re.match(r"\w+\s*=", body[tag.end():]):
+            return False
+    elif (not data[start - 1].isalnum() or (start > 1 and data[start - 2:start].isalpha())
+          or (len(tag[1]) > 1 and not re.search(r"\s\w$", body))):
         return False
 
     # Require a right operand and preserve pairs even with nested markup.
     tail = data[end:]
-    if len(body.split()) < 3 or not re.match(r"\s*[+−-]?(?:\w\b|\d|\.\d)", tail):
+    if not re.match(r"\s*[+−-]?(?:\w|\.\d|\$|\()", tail):
         return False
     following = re.search(rf"<(/?){re.escape(tag[1])}(?=[\s>])", tail, re.I)
     return not (following and following[1])

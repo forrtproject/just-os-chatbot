@@ -89,9 +89,13 @@ def _list_start(blocks, lines):
                   and not re.search(r"\b\d{4}$", intro))
         if _HEADING.fullmatch(intro.rstrip(":：")) or (not signed and intro.endswith((":", "："))):
             return i
-        # A wrapped calculation has operands on both sides of the operator.
-        if marker[1] in "*+-" and _OPERAND.search(intro) and _OPERAND.fullmatch(item):
-            continue
+        # Exclude wrapped calculations before a later bullet can confirm
+        # the operator as a list marker. Allow a prose aside after a comma
+        # or semicolon, but keep the comma in a number like 1,000.
+        if marker[1] in "*+-" and _OPERAND.search(intro):
+            expression = re.split(r"[,;]\s", item, maxsplit=1)[0]
+            if _OPERAND.fullmatch(item) or (not intro.endswith(".") and _CALCULATION.fullmatch(expression)):
+                continue
         first = i, marker, signed
     if first is not None:
         start, marker, signed = first
@@ -104,12 +108,6 @@ def _list_start(blocks, lines):
         item = lines[start][marker.end():].strip()
         # A single bullet is enough after prose. Keep a wrapped operand
         # or a change of marker in an ambiguous paragraph as written.
-        if not intro.endswith(".") and _OPERAND.search(intro):
-            # Check the full calculation before a prose aside. A comma in
-            # 1,000 or the first letter of "N = 120 participants" is not enough.
-            expression = re.split(r"[,;]\s", item, maxsplit=1)[0]
-            if _CALCULATION.fullmatch(expression):
-                return None
         if marker[1] in "*+-" and not _ITEM.match(intro) and not _OPERAND.fullmatch(item):
             return start
     return None
