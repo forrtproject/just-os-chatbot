@@ -6,12 +6,9 @@ from typing import Iterator
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
-NUMBER_LABEL = re.compile(r"\bnos?\.$", re.I)
+NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
 NUMBER_CODE = re.compile(r"[A-Za-z]+[-/]?\d")
-LETTER_LABEL = re.compile(
-    r"\b(?:stud(?:y|ies)|trials?|protocols?|experiments?|reports?|grants?|projects?|"
-    r"registrations?|cases?|items?|issues?|volumes?|figures?|tables?|samples?|records?)\s+no\.$", re.I
-)
+LETTER_CODE = re.compile(r"[A-Z]+\b")
 # Allow "version A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s)[A-Z]\.$")
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
@@ -247,12 +244,13 @@ def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
         if not end["after"] and INLINE_ABBREVIATION.search(block, start, period):
             continue
         if label := NUMBER_LABEL.search(block, start, period):
-            # Plural "Nos." cannot be a negative reply. For singular "No.",
-            # require a label noun before a bare letter or Roman numeral.
+            # A capitalised name distinguishes "Appendix No. IV" from
+            # "The answer was no. IV estimates changed." Plural labels
+            # and unambiguous numbers do not need the name.
             value = block[period:].lstrip()
-            named = label[0].lower() == "nos." or LETTER_LABEL.search(block, start, period)
-            if (value[:1].isdigit() or (named and re.match(r"[A-Z]+\b", value))
-                    or ((named or label[0][0].isupper()) and NUMBER_CODE.match(value))):
+            named = label["label"].lower() == "nos." or (label["name"] or "")[:1].isupper()
+            if (value[:1].isdigit() or (named and LETTER_CODE.match(value))
+                    or ((named or label["label"][0].isupper()) and NUMBER_CODE.match(value))):
                 continue
         if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
             continue
