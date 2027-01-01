@@ -140,6 +140,7 @@ def test_summary_of_a_table_can_still_be_prose():
     result = list(q.get_response("Summarize the table in a sentence.", "chat"))[-1]
     assert result["outcome"] == "answered" and "Results differed" in result["message"]
 
+
 @pytest.mark.parametrize("missing", ["Nosek 2018", "Nosek et al. (2018)", "Open Science Collaboration (2015)"])
 def test_one_of_two_studies_missing(missing):
     q = comparison([CAM], [CAM], "Camerer found 62% [0].", f"Compare Camerer 2018 and {missing}.")
@@ -178,10 +179,69 @@ def test_ambiguity_can_name_the_series_and_year_without_claiming_a_result():
     result = list(q.get_response("Tabulate that", "chat"))[-1]
     assert result["outcome"] == "answered" and "Many Labs 2" in result["message"]
 
-def test_comparison_bypasses_semantic_answer_cache():
+
+@pytest.mark.parametrize("lookup", [True, False])
+def test_comparison_bypasses_semantic_answer_cache(lookup):
     q = comparison()
+    if not lookup:
+        q.references = None
     q.chat_manager = MemoryChatManager()
     q.answer_cache = object()  # neither lookup nor store may run
     result = list(q.get_response(QUESTION, "chat"))[-1]
     assert result["outcome"] == "answered"
-    assert len(q.chat_manager.messages[-1]["citations"]["studies"]) == 3
+    if lookup:
+        assert len(q.chat_manager.messages[-1]["citations"]["studies"]) == 3
+
+
+def test_unmatched_dates_are_not_missing_authors():
+    for phrase in ("what changed in 2019", "trends through 2019", "data collected 2019", "published 2010-2015",
+                   "in August 2018", "Studien seit 2010"):
+        assert not comparison_groups(f"Compare Camerer 2018 and {phrase}", CATALOG)
+
+
+def test_project_and_author_matching_different_copies_create_one_group():
+    duplicate = paper("copy", LABS.title, LABS.doi, "2018")
+    groups = comparison_groups(f"{QUESTION} Include Many Labs 2.", [duplicate, *CATALOG, LABS])
+    assert len(groups) == 3 and groups["Klein et al. (2018)"] == [LABS]
+
+
+@pytest.mark.parametrize("prior", [
+    "[0] 100 studies, 36%. [1] 21 studies, 62%.",
+    "Open Science Collaboration (2015) [0]: 100 studies, 36%. Camerer (2018) [1]: 21 studies, 62%.",
+    "100 studies, 36% [0]. 21 studies, 62% [1].",
+    "Open Science Collaboration (2015) [0] tested 100 studies (36%), Camerer et al. (2018) [1] tested 21 studies (62%).",
+    "**Open Science Collaboration (2015)** [0]\n- Studies: 100\n- Rate: 36%\n\n"
+    "**Camerer et al. (2018)** [1]\n- Studies: 21\n- Rate: 62%",
+])
+def test_same_line_citations_do_not_transfer_results(prior):
+    q = comparison(prior=prior + "\nKlein is unclear [2].")
+    client = q.response_generator.client_manager = FakeClient(completion(GOOD.replace("62%", "36%")), completion(GOOD))
+    result = list(q.get_response(TABLE, "chat"))[-1]
+    assert result["outcome"] == "answered" and len(client.calls) == 2
+
+
+def test_year_is_not_a_valid_study_count_in_an_ambiguous_row():
+    q = comparison([*CATALOG, LABS], (OSC, CAM, GUIDE, LABS), PRIOR.split("An earlier")[0])
+    client = q.response_generator.client_manager = FakeClient(
+        completion(GOOD.replace("Unavailable", "2018 studies —")), completion(GOOD))
+    result = list(q.get_response(TABLE, "chat"))[-1]
+    assert result["outcome"] == "answered" and len(client.calls) == 2
+
+
+def test_uncited_result_after_guide_does_not_supply_its_rate():
+    q = comparison(prior=PRIOR.replace(" [3]", ""))
+    client = q.response_generator.client_manager = FakeClient(
+        completion(GOOD.replace("Ambiguous, no rate in the guide", "86%")), completion(GOOD))
+    result = list(q.get_response(TABLE, "chat"))[-1]
+    assert result["outcome"] == "answered" and len(client.calls) == 2
+
+
+@pytest.mark.parametrize("clarification", ["Klein et al. (2018) (Many Labs 2)", "Many Labs 2 (Klein et al., 2018)"])
+def test_clarifying_title_retains_comparison_in_rewrite(clarification):
+    indexed = paper("indexed", LABS.title, LABS.doi, "2018")
+    rewrite = QUESTION.replace("Klein et al. (2018)", clarification)
+    q = comparison([*CATALOG, indexed], (OSC, CAM, indexed), PRIOR.split("Klein")[0] + "Many Labs 2 [2].",
+                   question="By Klein I mean Many Labs 2.", rewrite=rewrite)
+    studies = q.chat_manager.messages[-1]["citations"]["studies"]
+    assert len(studies) == 3 and studies["Klein et al. (2018)"]["ids"] == ["2"]
+    assert q.references.match("Many Labs 2", rewrite) == ([OSC, CAM, indexed], "authors")

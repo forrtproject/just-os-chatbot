@@ -4,7 +4,7 @@ import re
 
 from bs4 import BeautifulSoup
 
-from just_os.reference_lookup import comparison_groups
+from just_os.reference_lookup import YEAR, comparison_groups
 from just_os.references import _doi, paper_key, plain_metadata
 from just_os.sanitize import render_markdown
 
@@ -69,21 +69,39 @@ def _figures(text):
 def _claims(prior):
     """A citation may introduce a result, close a bullet block, or sit anywhere in a table row."""
     pending = []
+    heading = set()
     for line in prior.splitlines():
         if not line.strip():
             pending.clear()
+            heading = set()
             continue
         markers = list(re.finditer(r"(?:\[\d+\][ \t]*)+", line))
         if not markers:
-            pending.append(line)
+            if heading and re.match(r"\s*[-+*]\s", line):
+                yield heading, _figures(line)
+            else:
+                heading = set()
+                pending.append(line)
             continue
-        start = 0
+        # A citation before the figures introduces its own clause. A citation at
+        # the end of a claim must never inherit the next (possibly uncited) sentence.
+        prefix = line[:markers[0].start()]
+        suffix = line[markers[0].end():]
+        leading = not _figures(YEAR.sub("", prefix)) and not re.match(r"[.,;!?]|$", suffix)
+        heading = set()
+        if not suffix.strip(": ") and not _figures(YEAR.sub("", prefix)) and YEAR.search(prefix):
+            heading = set(CITE.findall(markers[0].group()))
         for i, marker in enumerate(markers):
-            end = len(line) if i == len(markers) - 1 else marker.start()
-            text = " ".join(pending + [line[start:end]])
-            yield set(CITE.findall(marker.group())), _figures(text)
+            if leading:
+                end = markers[i + 1].start() if i + 1 < len(markers) else len(line)
+                text = re.split(r"[.!?;](?:\s|$)", line[marker.end():end], 1)[0]
+            else:
+                text = line[markers[i - 1].end() if i else 0:marker.start()]
+                if "|" in line and len(markers) == 1:
+                    text = line
+            text = " ".join(pending + [text])
+            yield set(CITE.findall(marker.group())), _figures(re.sub(r"\(\d{4}\)", "", text))
             pending.clear()
-            start = marker.end()
 
 
 def faithful_table(markdown, prior, studies, chunks):
@@ -106,9 +124,12 @@ def faithful_table(markdown, prior, studies, chunks):
         if not cited <= allowed or (allowed and not cited):
             return False
         if study["ambiguous"] or not allowed:
+            # A year in "Many Labs 2 (2018)" identifies a paper. "2018 studies" is a claim.
+            year = YEAR.search(label)
+            suffix = rf"(?:\s*\({year[0]}\))?" if year else ""
             for project in study.get("projects", []):
-                values = re.sub(r"\b" + re.escape(project) + r"\b", "", values, flags=re.I)
-            if _figures(values) - _figures(label) or not re.search(r"\bunavailable\b|—", values, re.I):
+                values = re.sub(r"\b" + re.escape(project) + r"\b" + suffix, "", values, flags=re.I)
+            if _figures(values) or not re.search(r"\bunavailable\b|—", values, re.I):
                 return False
         else:
             supported = {n for refs, figures in claims if cited.intersection(refs) for n in figures}

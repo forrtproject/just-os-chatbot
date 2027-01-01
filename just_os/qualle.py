@@ -2205,10 +2205,8 @@ class Qualle:
 
             conversation_history = self.chat_manager.get_history(chat_id)
 
-            # A first question very close to a recent one gets the stored answer
-            # Similar wording can refer to different studies. Resolve cited years before reusing an answer.
-            use_cache = (self.answer_cache is not None and not conversation_history
-                         and not (self.references and len(YEAR.findall(query)) >= 2))
+            # Similar wording can refer to different studies even when reference lookup is off.
+            use_cache = self.answer_cache is not None and not conversation_history and len(YEAR.findall(query)) < 2
             if use_cache:
                 cached = self.answer_cache.lookup(query, model, router=router, **with_vector(vectors.get_or_none(query)))
                 if cached:

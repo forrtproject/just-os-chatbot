@@ -121,16 +121,21 @@ class Paper:
     orgs: List[str] = field(default_factory=list)
 
 
+def _identifiers(p: Paper) -> set:
+    keys = {("key", p.key)}
+    if p.doi:
+        keys.add(("doi", p.doi))
+    if title := paper_key({"title": p.title}):
+        keys.add(("title", title))
+    return keys
+
+
 def _distinct(papers: Iterable[Paper]) -> List[Paper]:
     """Different document IDs can be copies of one DOI or versions sharing a title."""
     seen = set()
     out = []
     for p in papers:
-        keys = {("key", p.key)}
-        if p.doi:
-            keys.add(("doi", p.doi))
-        if title := paper_key({"title": p.title}):
-            keys.add(("title", title))
+        keys = _identifiers(p)
         if not seen.intersection(keys):
             out.append(p)
         seen.update(keys)
@@ -188,6 +193,11 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
             if name in COMMON or name in {"since", "until", "during", "between", "around"}:
                 continue
             group = [p for p in papers if p.year == year and name in p.authors]
+            # An unmatched word before a year can just be prose ("through 2020").
+            if not group and not author[2]:
+                cue = re.search(r"(?:\bcompare|\bwith|\band|\bvs\.?|\bversus|[,&])\s*$", before[:author.start()], re.I)
+                if not author[1][0].isupper() or not (cue or question[:ym.start()].rstrip().endswith("(")):
+                    continue
             lead = [p for p in group if p.authors[0] == name]
             group = lead or group
         if (name, year) in seen:
@@ -197,21 +207,31 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
         named = [p for p in group if (p.short_title and f" {p.short_title} " in phrase)
                  or (len(p.title_words) >= MIN_TITLE_WORDS and _title_phrase(p.title) in phrase)]
         for project in projects:
+            # A title next to a citation can supply missing creator metadata.
+            title = re.escape(project.short_title)
+            actor = rf"\b{re.escape(name)}(?:\s+et al\.?)?"
             if project.year == year and re.search(
-                rf"\b{re.escape(name)}\s+(?:I\s+mean|(?:et al\.?\s+)?\(?{year}\)?\s*[:—-])\s*"
-                rf"{re.escape(project.short_title)}\b", question, re.I,
+                rf"{actor}\s+(?:I\s+mean|\(?{year}\)?\s*[:—(-])\s*{title}\b"
+                rf"|\b{title}\s*\({actor},?\s+{year}\)", question, re.I,
             ):
                 named = [project]
         groups[f"{label} ({year})"] = _distinct(named or group)
 
+    grouped = {key for group in groups.values() for p in group for key in _identifiers(p)}
     for project in _distinct(projects):
-        if any(project in group for group in groups.values()):
+        if grouped.intersection(_identifiers(project)):
             continue
         label = re.split(r"[:?]", project.title, maxsplit=1)[0].strip()
         date = re.search(rf" {re.escape(project.short_title)} {YEAR.pattern} ", phrase)
         year = date[1] if date else project.year
         groups[label + (f" ({year})" if year else "")] = [project] if year == project.year else []
     return groups if len(groups) >= 2 and any(groups.values()) else {}
+
+
+def _comparison_papers(question, papers):
+    groups = comparison_groups(question, papers)
+    combined = _distinct(p for group in groups.values() for p in group)
+    return combined if len(combined) <= MAX_MATCHES else []
 
 
 def _org_matches(question: str, p: Paper) -> bool:
@@ -232,11 +252,8 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
 
     # Comparative multi-paper citations run before the title fast path so a fully quoted title cannot shadow
     # the other paper(s) in "Compare 'Title' (Nosek 2018) with Lakens 2019".
-    groups = comparison_groups(question, papers)
-    if groups:
-        combined = _distinct(p for group in groups.values() for p in group)
-        if len(combined) <= MAX_MATCHES:
-            return combined, "authors"
+    if combined := _comparison_papers(question, papers):
+        return combined, "authors"
 
     scored = [(len(p.title_words & asked) / len(p.title_words), p) for p in papers
               if len(p.title_words) >= MIN_TITLE_WORDS]
@@ -315,10 +332,14 @@ class ReferenceLookup:
         return cls(list(papers.values()), chunks, rows, faiss_index, embed_model, index.docstore)
 
     def match(self, *questions: str) -> Tuple[List[Paper], str]:
-        """The first question (as typed, then the rewrite) that names papers."""
+        """Prefer the typed reference. A title clarification may complete a rewritten comparison."""
         for question in questions:
             if question:
                 found, why = match(question, self.papers)
+                if why == "title" and questions[-1] != question:
+                    comparison = _comparison_papers(questions[-1], self.papers)
+                    if any(_identifiers(p) & _identifiers(hit) for p in comparison for hit in found):
+                        return comparison, "authors"
                 if found:
                     return found, why
         return [], ""
