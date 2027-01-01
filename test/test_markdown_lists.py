@@ -157,6 +157,33 @@ def test_ordinary_line_breaks_preserve_years_and_calculations(text):
     assert soup.p.text == text.replace("**", "")
 
 
+@pytest.mark.parametrize("ending", [" [0].", ". [0]", "[0][1].", " [0, 1].", " [cite:1].", " \ue0021\ue003\ue0022\ue003."])
+@pytest.mark.parametrize("lead, op, term", [
+    ("The product is 2", "*", "3 = 6"),
+    ("The total is 4", "+", "5 = 9"),
+    ("The difference is A", "-", "B"),
+    ("The product is 4", "*", "(2 + 3) = 20"),
+])
+def test_citations_do_not_change_a_calculation_into_a_bullet(lead, op, term, ending):
+    intro = f"{lead}\n{op} {term}{ending}\n**Key takeaways:**"
+    soup = BeautifulSoup(render_markdown(f"{intro}\n{op} First\n{op} Second"), "html.parser")
+    assert soup.p.text == intro.replace("**", "")
+    assert [li.text for li in soup.select("ul > li")] == ["First", "Second"]
+
+
+def test_wrapped_calculation_keeps_links_before_a_list():
+    answer = "The product is 2\n* 3 = 6 [0].\nResults:\n* First [1]\n* Second [2]"
+    papers = [node("Calculation"), node("Original"), node("Replication")]
+    q = make_qualle(True, papers, papers, answer)
+    final = list(q.get_response("What did the study find?", "chat"))[-1]
+    soup = BeautifulSoup(final["message"], "html.parser")
+    assert soup.p.text == "The product is 2\n* 3 = 6 [1].\nResults:"
+    assert [li.text for li in soup.select("ul > li")] == ["First [2]", "Second [3]"]
+    assert [json.loads(a["data-reference"])["title"] for a in soup.select("a.reference-link")] == [
+        "Calculation", "Original", "Replication",
+    ]
+
+
 @pytest.mark.parametrize("intro, value", [
     ("The coefficient was", "0.25 SD units"),
     ("The effect was:", ".35 points"),

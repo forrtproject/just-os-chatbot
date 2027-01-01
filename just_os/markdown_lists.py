@@ -12,7 +12,10 @@ _SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+|[a-zA-Z])"
 _BINARY = r"\s*[-+*/=−]\s*"
 _TERM = rf"(?:{_SCALAR}|\({_SCALAR}(?:{_BINARY}{_SCALAR})*\))"
 _OPERAND = re.compile(rf"(?<!\w){_TERM}[,.;]?$")
-_CALCULATION = re.compile(rf"{_TERM}(?:{_BINARY}{_TERM})*[,.;]?")
+# Only classify the line here. Keep the writer's markers, saved numbers and
+# temporary citation tags intact for the reference processor.
+_SOURCE = r"(?:\[(?:cite: *)?\d+(?:[,;] *(?:cite: *)?\d+)*\]|\ue002\d+\ue003)"
+_CALCULATION = re.compile(rf"{_TERM}(?:{_BINARY}{_TERM})*[,.;]?(?:\s*{_SOURCE}[,.;]?)*(?:[,;]\s.*)?")
 _VALUE = re.compile(r"[.,]?\d")
 
 
@@ -93,8 +96,7 @@ def _list_start(blocks, lines):
         # the operator as a list marker. Allow a prose aside after a comma
         # or semicolon, but keep the comma in a number like 1,000.
         if marker[1] in "*+-" and _OPERAND.search(intro):
-            expression = re.split(r"[,;]\s", item, maxsplit=1)[0]
-            if _OPERAND.fullmatch(item) or (not intro.endswith(".") and _CALCULATION.fullmatch(expression)):
+            if _OPERAND.fullmatch(item) or (not intro.endswith(".") and _CALCULATION.fullmatch(item)):
                 continue
         first = i, marker, signed
     if first is not None:
