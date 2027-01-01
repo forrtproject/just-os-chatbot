@@ -14,7 +14,7 @@ from llama_index.embeddings.huggingface import HuggingFaceEmbedding
 from llama_index.vector_stores.faiss import FaissVectorStore
 
 from config.settings import get_config
-from just_os import forrt_content
+from just_os import forrt_content, trace
 from just_os.clusters import CLUSTERS
 from just_os.references import normalize_doi
 from just_os.reference_lookup import ReferenceLookup
@@ -86,9 +86,17 @@ def create_embedding_model(config: Dict[str, Any]):
         raise
 
 
+class TracedFaissVectorStore(FaissVectorStore):
+    """Separate the vector store query from llama-index's subsequent document reads."""
+
+    @trace.span("FAISS")
+    def query(self, query, **kwargs):
+        return super().query(query, **kwargs)
+
+
 def load_index(config: Dict[str, Any], embed_model):
     persist_dir = config["VECTOR_STORE"]
-    vector_store = FaissVectorStore.from_persist_dir(persist_dir)
+    vector_store = TracedFaissVectorStore.from_persist_dir(persist_dir)
     # manifest.json (new indexes): the vectors are the size and model it names (ValueError otherwise); an older folder
     # is only checked against the embedder's vector size, when known
     dimension = getattr(getattr(vector_store, "_faiss_index", None), "d", None)

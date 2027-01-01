@@ -17,6 +17,7 @@ import inspect
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, List, Optional
 
@@ -80,6 +81,44 @@ def note(**values: Any) -> None:
     if t is not None:
         with t.lock:
             t.info.update(values)
+
+
+@contextmanager
+def span(name: str):
+    """Time a synchronous operation without recording inputs, outputs or exception text.
+    Thread CPU excludes other threads (including native helpers). Wall time includes waits.
+    """
+    t = _active.get()
+    if t is None:
+        yield
+        return
+    parent = _step.get()
+    token = _step.set(name)
+    start, cpu = time.perf_counter(), time.thread_time()
+    try:
+        yield
+    finally:
+        entry = {"name": name, "start_ms": t.ms_since_start(start),
+                 "ms": round((time.perf_counter() - start) * 1000),
+                 "thread_cpu_ms": round((time.thread_time() - cpu) * 1000)}
+        _reset_step(token)
+        if parent:
+            entry["parent"] = parent
+        with t.lock:
+            t.steps.append(entry)
+
+
+def wait_since(name: str, start: float) -> None:
+    """Include a wait only if it registers on the millisecond timeline."""
+    t = _active.get()
+    if t is not None:
+        ms = round((time.perf_counter() - start) * 1000)
+        if ms:
+            entry = {"name": name, "start_ms": t.ms_since_start(start), "ms": ms}
+            if parent := _step.get():
+                entry["parent"] = parent
+            with t.lock:
+                t.steps.append(entry)
 
 
 def step(name: str, summary: Optional[Callable[..., Dict[str, Any]]] = None):
