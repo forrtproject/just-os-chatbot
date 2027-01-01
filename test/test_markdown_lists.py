@@ -136,6 +136,7 @@ def test_multiline_inline_code_is_not_a_list():
     "The authors note\n- a qualification.\n* First point",
     "**Alpha** times **beta**\n* 3",
     "The product is A\n* B\n* C",
+    "The product is 2\n* 3 = 6",
     "The product is 2\n* 3,\n* 4.",
     "The product is (a + b)\n* (c + d)\n* (e + f)",
 ])
@@ -173,6 +174,9 @@ def test_nested_list_in_a_second_paragraph():
 @pytest.mark.parametrize("intro, item", [
     ("*Community teams*", "- A single contact"),
     ("A full sentence.", "- A resource"),
+    ("See [FORRT](https://forrt.org/)", "- A resource"),
+    ("See the paper (Smith, 2024)", "- A summary of the methods"),
+    ("Introduced in 2024", "- 2 examples"),
     ("Visit [FORRT](https://forrt.org/).", "- Join the team"),
     ("See the glossary (updated 2024)", "- Open science"),
     ("Introduced in 2024.", "- Read the guidelines"),
@@ -238,3 +242,25 @@ def test_year_after_a_list_continuation(lead):
     soup = BeautifulSoup(render_markdown(lead + "- Appeared in\n    2024. Revised later."), "html.parser")
     assert "2024. Revised later." in soup.li.text
     assert not soup.ol
+
+
+@pytest.mark.parametrize("pad", ["  ", "   "])
+@pytest.mark.parametrize("first, second, tag", [("-", "-", "ul"), ("1.", "2.", "ol")])
+def test_loose_siblings_with_leading_spaces(pad, first, second, tag):
+    source = f"{pad}{first} First\n\n{pad}{second} Second"
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert [li.text.strip() for li in soup.find(tag).find_all("li", recursive=False)] == ["First", "Second"]
+
+
+def test_loose_items_follow_relative_indentation():
+    text = "- Parent\n\n  - First\n\n    - Detail\n\n  - Second\n\n- Next"
+    soup = BeautifulSoup(render_markdown(text), "html.parser")
+    assert soup.select_one("li li li").text == "Detail"
+    assert len(soup.ul.find_all("li", recursive=False)) == 2
+    assert len(soup.ul.li.ul.find_all("li", recursive=False)) == 2
+
+
+def test_loose_code_continuation_keeps_relative_indent():
+    text = "- Parent\n\n  - Use `first\n    second` here\n- Next"
+    soup = BeautifulSoup(render_markdown(text), "html.parser")
+    assert soup.code.text == "first\n  second"

@@ -82,6 +82,7 @@ $P <.05$
     (r"$\text{p-value} < .05$", "p-value &lt; .05"),
     (r"$CI_{95\%} = [.1, .5]$", "CI<sub>95%</sub> = [.1, .5]"),
     (r"Estimate $\times$ weight, threshold $\le$ target", "Estimate × weight, threshold ≤ target"),
+    (r"M $\pm$ SD and $10$ $\mp$ $2$", "M ± SD and 10 ∓ 2"),
     (r"$ x+1 $ and $d \ne 0$", "x+1 and d ≠ 0"),
 ])
 def test_inline_math(source, expected):
@@ -133,3 +134,14 @@ def test_price_before_a_comparison(prefix):
 
 def test_price_range_before_unparenthesized_math():
     assert render_markdown("Cost $ 50-100 and $p < .05$") == "<p>Cost $ 50-100 and p &lt; .05</p>"
+
+
+@pytest.mark.parametrize("prefix", [
+    "Paid $50 per participant (N = 80), yielding",
+    "Participants received $5–$10 (N = 60), with",
+    "Price $100-200,",
+    "Cost $10/h,",
+])
+def test_price_and_sample_size_before_statistics(prefix):
+    source = prefix + r" $p < .05$ and $\alpha=.05$."
+    assert BeautifulSoup(render_markdown(source), "html.parser").text == prefix + " p < .05 and α = .05."

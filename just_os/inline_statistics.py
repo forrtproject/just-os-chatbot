@@ -8,7 +8,9 @@ from markdown.inlinepatterns import InlineProcessor
 
 # Consider adjacent, unescaped single dollars on the same line. A price
 # cannot close a formula, and neither half of a display delimiter counts.
-_INLINE = re.compile(r"(?<![\\$])\$(?=([^\n$]{1,512})(?<!\\)\$(?![\d$]))")
+# After a space, "$p" or "$\alpha" opens a new expression rather than
+# closing a span that started with a price earlier in the sentence.
+_INLINE = re.compile(r"(?<![\\$])\$(?=([^\n$]{1,512})(?<!\\)\$(?![\d$])(?!(?<=\s\$)[\w\\]))")
 _SYMBOLS = {name: chr(value) for name, value in name2codepoint.items() if 0x391 <= value <= 0x3FF}
 _SYMBOLS.update({
     "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "lt": "<", "gt": ">",
@@ -33,7 +35,7 @@ def _formula(source: str) -> str | None:
     value = value.replace("<=", "≤").replace(">=", "≥").replace("!=", "≠")
     plain = _SCRIPT.sub("", value)
     # An operator may stand alone between two terms in prose.
-    if _OPERATOR.fullmatch(value):
+    if _OPERATOR.fullmatch(value) or value in ("±", "∓"):
         return html.escape(value, quote=False)
     if not value or _OPERATOR.fullmatch(value[-1]) or value[-1] in "+-−/±∓":
         return None
@@ -46,11 +48,12 @@ def _formula(source: str) -> str | None:
         return None
     if not re.fullmatch(r"[\w\s.,;%()\[\]|+−±∓*/∞<>=≤≥≠≈∼≡×·÷→∈∝-]+", plain):
         return None
-    # A price range and prose before the next dollar (e.g. "$50-100 and
-    # $p < .05$") must not count as an arithmetic expression.
-    arithmetic = _ARITHMETIC.search(value) and not re.search(r"\b[a-z]{2,}\b", value)
+    # Prose about a price can itself contain an operator, e.g. a sample
+    # size or a price range. Require numeric-leading spans to be math.
+    if value[0].isdigit() and (value.endswith((",", ";")) or re.search(r"\b[a-z]{2,}\b", plain)):
+        return None
     if not (len(value) == 1 and value.isalpha() or plain != value or _OPERATOR.search(value)
-            or _NUMBER.fullmatch(value) or arithmetic or re.search(r"[|±∓∞α-ωΑ-Ω]", value)):
+            or _NUMBER.fullmatch(value) or _ARITHMETIC.search(value) or re.search(r"[|±∓∞α-ωΑ-Ω]", value)):
         return None
 
     def script(match):

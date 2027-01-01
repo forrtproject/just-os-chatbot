@@ -61,7 +61,8 @@ def _list_start(block, lines):
         item = lines[start][marker.end():].strip()
         # A single bullet is enough after prose. Keep a wrapped operand
         # or a change of marker in an ambiguous paragraph as written.
-        if not intro.endswith(".") and _OPERAND.search(intro) and re.match(r"(?:\d|\w\b|\()", item):
+        right = re.split(r"[,;]|\s+[+*/=-]", item, maxsplit=1)[0]
+        if not intro.endswith(".") and _OPERAND.search(intro) and _OPERAND.fullmatch(right):
             return None
         if marker[1] in "*+-" and not _ITEM.match(intro) and not _OPERAND.fullmatch(item):
             return start
@@ -88,34 +89,49 @@ _MARKER = re.compile(r"^( *)(?:[*+-]|\d+\.) +(?=\S)")
 class NestedListProcessor(BlockProcessor):
     """Adapt short child indents to Python-Markdown's four-space list levels."""
 
+    def __init__(self, parser):
+        super().__init__(parser)
+        self.indents = {}
+
     def test(self, parent, block):
-        return bool(_MARKER.match(block)) and ("\n" in block or block.startswith("  "))
+        return bool(_MARKER.match(block))
 
     def run(self, parent, blocks):
         lines = blocks[0].split("\n")
         base = len(_MARKER.match(lines[0])[1])
-        previous_list = len(parent) and parent[-1].tag in ("ol", "ul")
-        if base >= 4 and not (base == 4 and previous_list):
-            return False
+        # A loose sibling can itself have 1–3 leading spaces. Compare
+        # indentation with the open list at this parent, not column zero.
+        levels = self.indents.setdefault(parent, [])
+        if not len(parent) or parent[-1].tag not in ("ol", "ul"):
+            levels.clear()
+        while levels and base < levels[-1]:
+            levels.pop()
+        if base >= 4 and (not levels or base - levels[-1] > 4):
+            return False  # indented code
+        if not levels or base - levels[-1] >= 2:
+            levels.append(base)
         # Prevent the built-in list parser from treating markers inside
         # multiline code spans as either siblings or children.
         code = set(_code_lines(blocks[0], lines))
+        stashed = set()
         # A wrapped year is prose, even in an already-spaced or nested list.
         # Stash the marker so Python-Markdown cannot renumber it.
         for i in range(1, len(lines)):
             pattern = _MARKER if i in code else _WRAPPED_YEAR
-            lines[i] = pattern.sub(lambda m: self.parser.md.htmlStash.store(m[0]), lines[i])
+            if pattern.match(lines[i]):
+                stashed.add(i)
+                lines[i] = pattern.sub(lambda m: self.parser.md.htmlStash.store(m[0]), lines[i])
         # After a blank line the parent list is already in the document.
-        if base >= 2 and previous_list:
+        if len(levels) > 1:
             for i, line in enumerate(lines[1:], 1):
                 marker = _MARKER.match(line)
                 if marker and len(marker[1]) < base:
                     blocks.insert(1, "\n".join(lines[i:]))
                     lines = lines[:i]
                     break
-            padding = " " * (4 - base)
-            blocks[0] = "\n".join(line if i in code else padding + line for i, line in enumerate(lines))
-            return base < 4
+            padding = " " * (4 * (len(levels) - 1) - base)
+            blocks[0] = "\n".join(line if i in stashed else padding + line for i, line in enumerate(lines))
+            return False
 
         # Adjust only marker lines. The normal list processors handle the
         # resulting block, recursing for deeper children and continuations.
