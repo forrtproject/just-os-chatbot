@@ -98,7 +98,10 @@ def test_formula_indices_are_literal_across_operators_and_edits(gap):
     "$2x + x[1] y$", "$2x[1] Y$", r"$2x[1] \cdot \beta$", "$2x[1] (y + z)$",
     "$2 [1] Y$", "$2x[1]'$", r"$2x[1] \approx 2 CI$", "$2x[1] + beta CI$",
     "$2 + x[1] RR$", "$2 [1] CI$", "$2 [1] SD$", "$2 [1] OR$", "$2 [1] Hz$", "$2 [1] AB$",
-    "$2 + x[1] - CI$",
+    "$2 + x[1] - CI$", "($2x[1]'$)", "*$2x[1]'$*", "$2x[1]'$，见",
+    r"$2x[1] \in (0, 1]$", r"$1 - x[1], \text{where } x > 0$",
+    r"$2 \cdot x[1], \text{for } i \ge 1$", r"$2\beta[1], \text{for } i = 1$",
+    "$2 * beta[1] - gamma * SD$", "$1 + x[1] - alpha CI$",
 ])
 def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
     processor = qualle.ReferenceProcessor()
@@ -116,7 +119,10 @@ def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
 @pytest.mark.parametrize("text", [
     "$500 [cite:3] - in US$.", "$500 [cite:3] *in US$*.", "$500 [cite:3] _in US$_.",
     "**$500**[cite:3] (in US$).", "($500)[cite:3] (in US$).", "费用为$500美元[cite:3]（US$）。",
-    "$500 [cite:3]/year (in US$).",
+    "$500 [cite:3]/year (in US$).", "$500 [cite:3]/year in US$.", "$500 [cite:3]/article in US$.",
+    'Fee "$500 [cite:3]" in US$.', "Fee $500 [cite:3] + tax in US$.", "Fee $500 [cite:3] NZD$.",
+    "Fee $500 [cite:3] (2024) US$.", "Fee $500 [cite:3] 2024 US$.", "Fee $500 [cite:3] as of 2020/21 R$.",
+    "Fee $500 [cite:3] **$x[2]=0$**.", "费用为$500[cite:3]，$x[2]=0$。", "Fee $500 [cite:3]-$x[2]=0$.",
     "Fees (US$) are waived [cite:3] (not CA$).", "Fee in US$. Waivers apply [cite:3] for US$.",
     "|Currency|Note|\n|---|---|\n|US$|Waived [cite:3] (CA$)|", "Fee $.50 [cite:3] (in US$).",
     "Fee $500 [cite:3] (n = 5) in US$.", "Fee $500 [cite:3], where n = 2 in US$.",
@@ -149,6 +155,25 @@ def test_price_keeps_both_adjacent_sources(text):
     saved = forrt_checks.clean_citations(text, len(PAGES))
     assert citations.citation_ids(saved, PAGES) == [3, 2]
     assert citations.for_editor(saved, PAGES) == text
+
+
+def test_explicit_marker_survives_ambiguous_dollars_in_saved_markdown():
+    text = "Fee $500 [cite:3] A$. Estimate $2x[1]$."
+    processor = qualle.ReferenceProcessor()
+    result = processor.render_forrt_answer(forrt_checks.clean_citations(text, len(PAGES)), PAGES)
+    for _ in range(3):
+        html, _, refs, saved, snapshot = result
+        assert [r["title"] for r in refs] == ["Page 3"]
+        assert BeautifulSoup(html, "html.parser").get_text() == text.replace("[cite:3]", "[1]")
+        edited = citations.for_editor(saved, {1})
+        assert "[cite:1]" in edited and "$2x[1]$" in edited
+        result = processor.render_from_snapshot(edited, snapshot)
+
+
+def test_price_displays_and_adjacent_formula_citations():
+    price = "Fee $500 [0][1]. Fees are listed in €/$ for authors."
+    assert citations.citation_ids(price, range(3)) == [0, 1]
+    assert citations.for_editor("$x[1]$[2].", PAGES) == "$x[1]$[cite:2]."
 
 
 def test_legacy_price_groups_and_table_cells_survive_edits():
@@ -250,6 +275,27 @@ def test_numeric_shortcuts_and_nested_labels_do_not_create_extra_anchors():
         assert [(a["href"], a.text) for a in soup.select("a:not(.reference-link)")] == [
             (PAGES[1]["url"], "1"), (PAGES[3]["url"], "Label [1]")]
         assert len(soup.select(".reference-link")) == 1
+
+
+@pytest.mark.parametrize("fence", ["~~~", "   ~~~", "```"])
+def test_crlf_code_keeps_literal_indices_in_saved_markdown(fence):
+    code = f"{fence}python\r\nx = data[1]\r\n\r\ny = data[2]\r\n{fence}\r\n\r\n"
+    text = code + "Details [3]."
+    assert citations.citation_ids(text, PAGES) == [3]
+    html, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)
+    assert [r["title"] for r in refs] == ["Page 3"]
+    assert "data[1]" in BeautifulSoup(html, "html.parser").select_one("pre code").text
+    assert saved == code + "Details [1]."
+
+
+@pytest.mark.parametrize("label, key", [("Guide [2]", "ref"), ("Guide", "ref"), ("Guide", "2")])
+def test_rejected_reference_after_a_citation_keeps_only_the_visible_label(label, key):
+    draft = f"Claim [1] [{label}][{key}].\n\n[{key}]: https://example.org/invented"
+    text, removed = forrt_checks.strip_unsupported_links(draft, list(PAGES.values()), strict=True)
+    assert removed == ["https://example.org/invented"]
+    assert citations.citation_ids(text, PAGES) == [1]
+    html = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)[0]
+    assert BeautifulSoup(html, "html.parser").get_text().strip() == f"Claim [1] {label}."
 
 
 def test_rejected_shortcut_does_not_cite_the_same_numbered_page():
@@ -440,7 +486,11 @@ def test_rejected_links_preserve_code_and_remove_reference_ids():
 
 
 @pytest.mark.parametrize("route", ["forrt", "open_science", "both"])
-def test_real_routing_validation_cache_and_two_edits(tmp_path, route):
+@pytest.mark.parametrize("draft", [
+    "95% CI [0, 1]. `x[0]` and [0](https://forrt.org/).",
+    "See [1] for details.\n\n[1]: https://example.org/invented",
+])
+def test_real_routing_validation_cache_and_two_edits(tmp_path, route, draft):
     # Force only the inputs to the router (local vectors) and external model replies.
     # Keep route(), evidence selection, retry decisions, cache and rephrase parsing live.
     embed = CountingEmbed()
@@ -452,7 +502,6 @@ def test_real_routing_validation_cache_and_two_edits(tmp_path, route):
         q.config["ROUTER"] = "none"  # library + pages
     q.chat_manager = MemoryChatManager()
     question = "How do FORRT teams teach open science?"
-    draft = "95% CI [0, 1]. `x[0]` and [0](https://forrt.org/)."
     source = {"forrt": 1, "open_science": 2, "both": 3}[route]
     revised = f"95% CI [0, 1]. Example [0]. Fee $2,000 per article [cite:{source}]. Prices in 2024 US$."
     if route == "forrt":
@@ -486,3 +535,17 @@ def test_real_routing_validation_cache_and_two_edits(tmp_path, route):
         assert [json.loads(a["data-reference"])["url"] for a in soup.select("a.reference-link")] == [url]
         snapshot = q.chat_manager.messages[-1]["citations"]
         assert list(snapshot.get("pages") or snapshot["chunks"]) == [str(source)]
+
+def test_same_paper_cited_twice_retains_both_chunks(tmp_path):
+    draft = "Waivers exist [cite:0]. The APC is $500 [cite:1]/year in US$."
+    q = full_turn_qualle(tmp_path, CountingEmbed(), draft)
+    q.config.update(EVIDENCE_ROUTING=True, CHECK_LIBRARY_ANSWERS=True, FORRT_IN_PAPERS=False, VERIFY_CITATIONS=True)
+    q.chat_manager = MemoryChatManager()
+    nodes = q.document_retriever._retriever.nodes
+    for node in nodes:
+        node.node.metadata = dict(nodes[0].metadata)
+    result = list(q.get_response("How much does publication cost?", "chat"))[-1]
+    assert len(result["metadata"]["references"]) == 1
+    soup = BeautifulSoup(result["message"], "html.parser")
+    assert [a.text for a in soup.select(".reference-link")] == ["[1]", "[1]"]
+    assert list(q.chat_manager.messages[-1]["citations"]["chunks"]) == ["0", "1"]

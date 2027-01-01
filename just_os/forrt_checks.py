@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 from markdown.blockprocessors import ReferenceProcessor
 
 from just_os import citations, messages as msg
-from just_os.citations import MD_LINK, AUTOLINK, LINK_LABEL, reference_id, edit_prose
+from just_os.citations import MD_LINK, AUTOLINK, edit_prose
 
 # Keep Unicode paths, but stop at sentence punctuation even without a following space.
 # A dash may belong to a path, but after a trailing slash or between two
@@ -184,18 +184,17 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
     if "]:" in text:
         text = edit_prose(text, lambda prose: ReferenceProcessor.RE.sub(check_definition, prose))
         if rejected:
-            def unwrap(m: re.Match) -> str:
-                if m[3] is not None and reference_id(m[3] or m[1]) in rejected:
-                    return citations.literal_label(m[1])
-                return m[0]
+            def unwrap(prose: str) -> str:
+                parts, start = [], 0
+                for label, suffix, key, end in citations.reference_links(prose, rejected):
+                    # Keep a shortcut's visible brackets literal after its
+                    # definition is removed, even for a valid source number.
+                    visible = label[1] if suffix else label[0]
+                    parts.extend((prose[start:label.start()], citations.literal_label(visible)))
+                    start = end
+                return "".join(parts) + prose[start:]
 
-            text = edit_prose(text, lambda prose: LINK_LABEL.sub(unwrap, prose))
-            # Numeric shortcuts also lose their definition. Keep their visible
-            # label literal even when the same number is an available source.
-            def shortcut(m: re.Match) -> str:
-                return citations.literal_label(m[0]) if m[1] in rejected else m[0]
-
-            text = edit_prose(text, lambda prose: re.sub(r"(?<!\\)\[([0-9]+)\]", shortcut, prose), links=True)
+            text = edit_prose(text, unwrap, links=True)
 
     text = MD_LINK.sub(md, text)
     # Freeze bare destinations while separators still have their original

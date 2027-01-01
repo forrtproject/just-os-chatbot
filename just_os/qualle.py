@@ -2501,8 +2501,20 @@ class Qualle:
             checked = self.config.get("CHECK_LIBRARY_ANSWERS", False)
             valid_ids = set(range(len(ranked_nodes)))
             retry_note = ""
-            draft = self.response_generator.post_process_response(response_text) if response_text else ""
-            visible = draft
+            if mixed or checked:
+                sources = [{"url": reference_url(plain_metadata(n.metadata)) or "", "excerpt": n.text}
+                           for n in ranked_nodes]
+
+            def checked_draft(response):
+                draft = self.response_generator.post_process_response(response) if response else ""
+                if mixed or checked:
+                    turn["unchecked_draft"] = response
+                    draft, turn["removed_links"] = checks.strip_unsupported_links(draft, sources, strict=checked)
+                return draft
+
+            # A rejected numeric shortcut cannot satisfy the citation requirement.
+            render_input = checked_draft(response_text)
+            visible = render_input
             if checked:
                 visible = _normalize_and_filter_citations(visible, valid_ids)
             if mixed and visible:
@@ -2513,14 +2525,14 @@ class Qualle:
                     retry_note += " Do not describe past events as upcoming."
             if (
                 response_text
-                and (retry_note or not citations.citation_ids(draft, valid_ids))
+                and (retry_note or not citations.citation_ids(render_input, valid_ids))
                 and time.time() - start < self.config.get("LLM_TIMEOUT", 60)
             ):
                 logger.info("Answer failed citation or FORRT checks, asking again")
                 response_text = self.response_generator.generate_response(
                     answer_query, context + retry_note, model, history=history_for_answer, deadline=deadline
                 ) or response_text
-                draft = self.response_generator.post_process_response(response_text)
+                render_input = checked_draft(response_text)
                 timings["answer_s"] = time.time() - start  # with the retry
             if not response_text:
                 logger.error("Failed to generate response")
@@ -2529,25 +2541,14 @@ class Qualle:
                 yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
                 return
 
-            # Keep explicit citation tokens until rejected links have been unwrapped.
-            processed_message = draft
-            if mixed or checked:
-                sources = [{"url": reference_url(plain_metadata(n.metadata)) or "", "excerpt": n.text}
-                           for n in ranked_nodes]
-                processed_message, turn["removed_links"] = checks.strip_unsupported_links(
-                    processed_message, sources, strict=checked
-                )
-                # As on the website route, judges must see the checked text and its surviving citations.
-                turn["unchecked_draft"] = response_text
-            # The renderer validates the writer's explicit tokens. Only the
-            # stored answer and evaluation need their plain Markdown form.
-            render_input = processed_message
+            # Verify, render and snapshot the same explicit tokens. Only
+            # history and evaluation need plain Markdown source numbers.
             processed_message = _normalize_and_filter_citations(render_input, valid_ids)
             turn.update(raw=processed_message if mixed or checked else response_text, answer=processed_message)
             unverified = set()
             if self.config.get("VERIFY_CITATIONS"):
                 yield {"status": "in-progress", "message": "Checking citations"}
-                unverified = self.document_retriever.unsupported_citations(processed_message, ranked_nodes)
+                unverified = self.document_retriever.unsupported_citations(render_input, ranked_nodes)
             html_message, used_refs = self.response_generator.process_with_references(
                 render_input, ranked_nodes, unverified
             )
@@ -2558,7 +2559,7 @@ class Qualle:
                 yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
                 return
             ref_entries = self.reference_processor.reference_list(
-                ranked_nodes, used_refs, unverified, processed_message
+                ranked_nodes, used_refs, unverified, render_input
             )
             final = {
                 "status": "complete",
@@ -2607,7 +2608,7 @@ class Qualle:
                         x for x in (final["metadata"]["sources"], page_source_lines(extra)) if x)
                     final["outcome"] = "both"
             paper_snapshot = self.reference_processor.build_paper_snapshot(
-                processed_message, ranked_nodes, used_refs, unverified, ref_entries, extra_links=extra_links
+                render_input, ranked_nodes, used_refs, unverified, ref_entries, extra_links=extra_links
             )
             # only now, with the final message built (references, FORRT links): a failure above keeps nothing
             remember(processed_message, outcome=final["outcome"], citations=paper_snapshot)

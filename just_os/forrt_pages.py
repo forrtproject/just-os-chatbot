@@ -628,14 +628,16 @@ class ForrtPages:
         stale = checks.past_events_called_upcoming(text, today)
         if stale:
             problems.append(f"it calls events before today ({today.isoformat()}) upcoming: " + " | ".join(stale[:3]))
-        if not citations.citation_ids(text, range(1, len(pages) + 1)):
+        checked, removed = checks.strip_unsupported_links(text, pages)
+        if not citations.citation_ids(checked, range(1, len(pages) + 1)):
             problems.append("it cites no page. Cite each supported claim with [cite:n]. If no excerpt is relevant, "
                             "say so without adding a citation.")
         if problems:  # one rewrite, only when a check failed
-            text = self._chat(model, system, REWRITE_USER.format(original=user, draft=text, problems="; ".join(problems)),
-                              deadline=deadline) or text
-        text, removed = checks.strip_unsupported_links(text, pages)
-        text = checks.clean_citations(text, len(pages))
+            rewrite = self._chat(model, system, REWRITE_USER.format(
+                original=user, draft=text, problems="; ".join(problems)), deadline=deadline)
+            if rewrite:
+                checked, removed = checks.strip_unsupported_links(rewrite, pages)
+        text = checks.clean_citations(checked, len(pages))
         # the pages go to the Sources box under the answer (Qualle), not into the text
         # excerpt: the text the model read (eval/run.py saves it for the judges; the app shows title and url)
         sources = [{"n": p["n"], "title": p["title"], "url": p["url"], "excerpt": p["excerpt"]} for p in pages]

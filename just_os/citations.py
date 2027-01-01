@@ -27,7 +27,6 @@ def nested(atom: str, delimiters: str) -> str:
 DESTINATION = nested(r"(?:\\[^\s]|[^()\s\\])", "()")
 LABEL_CHAR = nested(r"(?:\\.|[^\[\]\\])", "[]")
 MD_LABEL = rf"\[({LABEL_CHAR}+)\]"
-LINK_LABEL = re.compile(rf"{MD_LABEL}(\(|\s?\[([^\]]*)\])")
 MD_LINK = re.compile(
     rf"{MD_LABEL}\(\s*"
     rf"(?:<([^<>\n]*)>|({DESTINATION}+))"
@@ -37,7 +36,7 @@ AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^>\s]+)>")
 
 # Fences can contain multiple paragraphs. Inline code ends at a paragraph boundary.
 PAGE_CODE = re.compile(
-    r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<body>[^\n]*\n(?s:.*?))^ {0,3}(?P=fence)[ \t]*$"
+    r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<body>[^\n]*\n(?s:.*?))^ {0,3}(?P=fence)[ \t]*(?=\r?$)"
     r"|(?<![\\`])(?:\\\\)*(?P<ticks>`+)(?!`)(?:[^\n]|\n(?!\s*\n))*?(?<!`)(?P=ticks)(?!`)",
     re.M,
 )
@@ -80,19 +79,28 @@ def literal_label(label: str) -> str:
     return re.sub(r"\\?([\[\]])", lambda m: f"&#{ord(m[1])};", label)
 
 
-def protect_references(prose, definitions, hide, valid_ids):
+def reference_links(prose, definitions):
     """Consume a second bracket only if it names a definition. In [1] [guide][2],
     [guide] can still start a link even though it follows another bracket."""
-    parts, start = [], 0
-    explicit = any(m["cite"] for m in MARKER.finditer(prose))
+    start = 0
     for label in re.finditer(MD_LABEL, prose):
         if label.start() < start:
             continue
         suffix = ReferenceInlineProcessor.RE_LINK.match(prose, label.end())
         key = reference_id((suffix and suffix[1]) or label[1])
+        if suffix and key not in definitions:
+            suffix, key = None, reference_id(label[1])
         if key not in definitions:
             continue
         end = suffix.end() if suffix else label.end()
+        yield label, suffix, key, end
+        start = end
+
+
+def protect_references(prose, definitions, hide, valid_ids):
+    parts, start = [], 0
+    explicit = any(m["cite"] for m in MARKER.finditer(prose))
+    for label, suffix, key, end in reference_links(prose, definitions):
         link = prose[label.start():end]
         # Legacy writers may use [n] as both a source and a link ID. With
         # explicit tokens, a numeric shortcut can only refer to its definition.
@@ -211,6 +219,16 @@ def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
 
 def markdown(tagged: str, remap: Optional[dict] = None) -> str:
     """Write stable source numbers, collapsing adjacent repeated page markers."""
+    # Explicit markers disambiguate a pair of dollar signs in the draft.
+    # If writing [n] would hide a known source inside math on the next read,
+    # save the literal dollars as Markdown entities. Leave real formulas alone.
+    def dollars(m: re.Match) -> str:
+        if m["math"] and TAG.search(m["math"]) and not price_with_source(TAG.sub(r"[\1]", m["math"])):
+            return f"&#36;{m['math']}&#36;"
+        return m[0]
+
+    if "$" in tagged:
+        tagged = INLINE.sub(dollars, tagged)
     if remap is None:
         return TAG.sub(r"[\1]", tagged)
     return re.sub(r"(\ue002([0-9]+)\ue003)(?:\1)*",
