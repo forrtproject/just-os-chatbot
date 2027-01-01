@@ -293,6 +293,8 @@ def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[st
 
 
 CITATION_GROUP = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\](?!\()")
+INTERVAL_CUE = re.compile(r"\b\w*interval\w*(?:[ \t]+(?:is|was|of|de[ \t]+confiance))?[ \t:：]*$", re.I)
+INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
 
 
 def protect_values(content: str) -> str:
@@ -407,9 +409,15 @@ def source_markers(prose, available):
         # Prefer a value when a separate citation follows, without removing a
         # work whose only citation is the group itself.
         if len(ids) == 2 and singles.issuperset(ids) and int(ids[0]) < int(ids[1]):
-            gap = re.match(r"[ \t]+", prose[match.end():])
-            following = gap and CITATION_GROUP.match(prose, match.end() + gap.end())
-            if following and all(n.strip() in available for n in following[1].split(",")):
+            # Punctuation and line breaks also separate genuine groups of
+            # citations. Require a value cue and never cross a paragraph.
+            gap = INTERVAL_GAP.match(prose, match.end())
+            following = CITATION_GROUP.match(prose, gap.end())
+            if not gap[0] or not following:
+                return match[0]
+            if gap[0].strip(" \t") and not INTERVAL_CUE.search(prose, 0, match.start()):
+                return match[0]
+            if all(n.strip() in available for n in following[1].split(",")):
                 return f"({match[1]})"
         return match[0]
 
@@ -449,7 +457,7 @@ def prior_sources(
         representative = {}
         for n in cited_ids:
             # Do not turn a joint claim into a single-source claim if a
-            # passage or document has expired from the saved answer.
+            # citation entry or its document is missing from the saved answer.
             key = chunks[n]["doc_key"]
             if key not in docs:
                 raise ValueError("Incomplete paper snapshot")

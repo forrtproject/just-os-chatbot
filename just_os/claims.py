@@ -16,6 +16,7 @@ REFERENCE_GROUP = re.compile(
 )
 MARKER_PAIR = re.compile(rf"\s*\[\d+\](?P<gap>\s*(?P<sep>{SEPARATOR})\s*)\[\d+\]")
 LIST_PREFIX = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+")
+HEADING = re.compile(r"#{1,6}\s+.+|(\*\*|__|\*|_)(?:(?!\1).)+\1")
 # Only a closing guillemet conventionally has a space before it. A space
 # before an opening quote belongs to the next sentence.
 CLOSERS = r"""(?:["'”’“‘»›«‹」』》】）)]| [»›])*"""
@@ -27,7 +28,7 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"(`+).*?\1")
 CELL_BREAK = re.compile(r"(?<!\\)\|")
 STRONG = re.compile(r"(?<![\\*\d])(\*{2,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![\d*])")
-EMPHASIS = re.compile(r"(?<![\w\\*])(\*|_{1,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![\w*])")
+EMPHASIS = re.compile(r"(?<![a-zA-Z0-9_\\*])(\*|_{1,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![a-zA-Z0-9_*])")
 WORD = re.compile(r"[^\W\d_]+")
 CONTRAST = re.compile(r"[,，،]?\s*\b(?:whereas|while|but|although|yet|compared (?:with|to)|versus)\b", re.I)
 COORDINATION = re.compile(r"(?:[,，،]|^)\s*(?:and|or)\b", re.I)
@@ -62,14 +63,14 @@ def _table_width(line: str) -> int:
     """Count unescaped column separators, excluding optional outer pipes."""
     line = INLINE_CODE.sub("code", line).strip()
     framed = line.startswith("|") and line.endswith("|")
-    if not framed and re.search(r"(?<!\S)\|(?=[^\s|])[^|]+(?<!\s)\|(?!\w)", line):
+    if not framed and not TABLE_RULE.fullmatch(line) and re.search(r"(?<![^\W\d_])\|(?=[^\s|])[^|]+(?<!\s)\|(?!\w)", line):
         return 0  # absolute values such as |x - y|, including adjacent operators
     line = line.removeprefix("|")
     if not line.endswith(r"\|"):
         line = line.removesuffix("|")
     cells = CELL_BREAK.split(line)
     # A bar inside a parenthesised expression would cut across its delimiters.
-    if not framed and any(cell.count("(") != cell.count(")") for cell in cells):
+    if not framed and any(cell.count("(") > cell.count(")") for cell in cells[:-1]):
         return 0
     return len(cells)
 
@@ -90,7 +91,9 @@ def _table_lines(markdown: str) -> Iterator[tuple[str, bool]]:
             width = 0
             yield raw, False
             continue
-        if width and _table_width(line) != width:
+        # Outer pipes mark a row even when a trailing cell was omitted.
+        framed = line.startswith("|") and line.endswith("|") and not line.endswith(r"\|")
+        if width and not framed and _table_width(line) != width:
             if line:
                 yield "\n", False
             width = 0
@@ -100,8 +103,6 @@ def _table_lines(markdown: str) -> Iterator[tuple[str, bool]]:
                 columns = _table_width(rule)
                 if columns == _table_width(line):
                     width = columns
-        # Previously rendered rows also appear on their own, framed by pipes.
-        framed = line.startswith("|") and line.endswith("|") and not line.endswith(r"\|")
         yield raw, bool(width) or framed
 
 
@@ -114,27 +115,55 @@ def _next_marker(marker: str) -> str:
     return str(int(marker[:-1]) + 1) + marker[-1] if marker[0].isdigit() else marker
 
 
+def _numeric_bullet(lines, i: int, indent: int, marker: str) -> bool:
+    """A heading, sibling or child distinguishes a bullet from a wrapped sign."""
+    intro = lines[i - 1][0].strip()
+    if HEADING.fullmatch(intro.rstrip(":：")) or re.search(r"\b\d{4}$", intro):
+        return True
+    if marker == "*" and intro.endswith((":", "：")):
+        return True
+    for j in range(i + 1, len(lines)):
+        raw, row = lines[j]
+        if row:
+            break
+        if not raw.strip():
+            continue
+        following = LIST_PREFIX.match(raw.lstrip())
+        if following:
+            extra = len(raw) - len(raw.lstrip()) - indent
+            return 2 <= extra <= 4 or (extra == 0 and following[0].strip() == marker)
+        if not lines[j - 1][0].strip() or raw.strip().endswith((".", "?", "!", "。", "！", "？", "]")):
+            break
+    return False
+
+
 def _claim_blocks(answer: str) -> Iterator[str]:
     """Keep prose wraps together, but separate paragraphs, list items and table cells."""
     prose = []
-    next_item = None
+    # Nested lists have independent counters. Returning to the parent must
+    # not attach its marker to the final child.
+    next_items = {}
     lines = list(_table_lines(answer))
     for i, (raw, row) in enumerate(lines):
         # Treat inline code as literal content, including pipes inside cells.
         line = INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), raw)
         line = " ".join(line.split())
+        indent = len(raw) - len(raw.lstrip())
         item = LIST_PREFIX.match(line)
         if item and prose and not prose[-1].endswith((".", "?", "!", "。", "！", "？", "]")):
             # A bullet can start after an unpunctuated introduction. A wrapped
             # number or arithmetic operator can also finish the preceding line.
             marker = item[0].strip()
+            expected = next_items.get(indent)
             if marker[0].isdigit():
                 following = LIST_PREFIX.match(lines[i + 1][0].strip()) if i + 1 < len(lines) else None
                 sequence = (following and following[0].strip() == _next_marker(marker)
                             and WORD.search(following.string, following.end()))
-                if not sequence and (not next_item or marker not in {next_item, "1.", "1)"}):
+                starts_list = marker in {"1.", "1)"} and WORD.search(line, item.end())
+                if not sequence and not starts_list and marker != expected:
                     item = None
-            elif marker != next_item and prose[-1][-1].isdigit():
+            elif (marker != expected and re.match(r"[.,]?\d", line[item.end():])
+                  and not _numeric_bullet(lines, i, indent, marker)):
                 item = None
         # Plain-text lists can lose their bullets when rendered. Separate
         # independently cited lines, but keep a wrapped marker with its claim.
@@ -143,10 +172,10 @@ def _claim_blocks(answer: str) -> Iterator[str]:
         if prose and (not line or row or item or cited_line):
             yield " ".join(prose)
             prose = []
-        if not line or row:
-            next_item = None
+        if row:
+            next_items.clear()
         if item:
-            next_item = _next_marker(item[0].strip())
+            next_items[indent] = _next_marker(item[0].strip())
             line = line[item.end():]
         line = EMPHASIS.sub(r"\2", STRONG.sub(r"\2", line))
         if row:

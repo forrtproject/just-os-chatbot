@@ -546,19 +546,24 @@ def test_recovering_prose_after_a_table_does_not_surface_clipped_citations():
     assert [ref["url"] for ref in refs] == [JOIN["url"]]
 
 
-@pytest.mark.parametrize("lead", ["95% CI:", "95% CrI", "x =", "Intervalle de confiance", "Werte im Intervall"])
-def test_legacy_interval_with_two_valid_ids_does_not_add_them_to_a_claim(lead):
+@pytest.mark.parametrize("lead,gap", [
+    ("95% CI:", " "), ("95% CrI", " "), ("x =", " "), ("Intervalle de confiance", " "),
+    ("Werte im Intervall", " "), ("Werte im Intervall", "; "), ("The interval was", ", "),
+    ("The interval was", "，"), ("Werte im Intervall", "；"), ("The interval was", "\n"),
+    ("The interval was", ",\n"), ("The interval was", "؛ "), ("Intervalle de confiance", " ; "),
+])
+def test_legacy_interval_with_two_valid_ids_does_not_add_them_to_a_claim(lead, gap):
     nodes = [node("Plan"), node("Design"), node("Results")]
     q = make_qualle(True, nodes, nodes, "unused")
     q.chat_manager = MemoryChatManager()
-    content = f"Plan [0]. Design [1]. {lead} [0, 1] [2]."
+    content = f"Plan [0]. Design [1]. {lead} [0, 1]{gap}[2]."
     snapshot = q.reference_processor.build_paper_snapshot(content, nodes, [0, 1, 2], frozenset(), [])
     q.chat_manager.add_turn("chat", "What did they find?", content, {"outcome": "answered", "citations": snapshot})
     ask(q, "List your sources.")
     _, original = discuss(q, "Only the results link.", "Results [3].")
-    assert original["answer"] == f"Plan [1]. Design [2]. {lead} (0, 1) [3]."
+    assert original["answer"] == f"Plan [1]. Design [2]. {lead} (0, 1){gap}[3]."
     _, record = discuss(q, "What did it say?", "The interval [3].")
-    assert record["earlier_claims"] == f"{lead} (0, 1) [3]."
+    assert record["earlier_claims"] == " ".join(f"{lead} (0, 1){gap}[3].".split())
 
 
 @pytest.mark.parametrize("group,ids", [
@@ -570,6 +575,18 @@ def test_legacy_groups_stay_citations_even_if_the_same_sources_also_appear_alone
     prose, markers = qualle.source_markers(answer, {"0", "1", "2"})
     assert prose == answer
     assert markers == ["0", "1"] + ids
+
+
+@pytest.mark.parametrize("tail", [
+    "Shared result [0, 1], [2].",
+    "Shared result [0, 1]; [2].",
+    "Shared result [0, 1]\n[2].",
+    "Werte im Intervall [0, 1]\n\n[2].",
+    "Werte im Intervall [0, 1],\n \n[2].",
+])
+def test_legacy_group_keeps_its_sources_without_a_local_value_cue_and_following_citation(tail):
+    answer = "Plan [0]. Design [1]. " + tail
+    assert qualle.source_markers(answer, {"0", "1", "2"}) == (answer, ["0", "1", "0", "1", "2"])
 
 
 def test_legacy_group_is_the_only_record_of_two_cited_works():
