@@ -230,7 +230,8 @@ def request_parts(query):
             r"(\b(?:but|aber|sondern)\b|(?:[,;–—，；\n]|\s-\s|\b(?:and|und)\b)\s*"
             r"(?:(?:so|also|deshalb)\s+)?"
             r"(?=(?:please|bitte|i|we|ich|wir|can|could|would|may|send|show|give|share|könntest|würdest|"
-            r"where|what|how|does|is there|wo|was|wie)\s+\w|(?:i|we)['’]d\b))",
+            r"where|what|how|does|(?:is|are) (?:there|the|an?|this|that)|find|tell|wo|was|wie|"
+            r"\w+ (?:ich|wir))\s+\w|(?:i|we)['’]d\b))",
             sentence, flags=re.I,
         )
         # Only separate background from requests. Keep the original conjunction
@@ -243,8 +244,8 @@ def request_parts(query):
                 clauses[-1] += join + right
         for i, part in enumerate(clauses):
             # "The authors ... but prefer ..." keeps its third-party subject.
-            if i and re.match(rf"{SHARED_PREFERENCE}\b", normalize(part)) and not re.match(
-                r"(?:i|we|ich|wir)\b", normalize(clauses[i - 1])
+            if i and re.match(rf"{SHARED_PREFERENCE}\b", normalize(part)) and not re.search(
+                r"\b(?:i|we|ich|wir)\b", normalize(clauses[i - 1])
             ):
                 continue
             labels = list(edition_pattern()[0].finditer(part))
@@ -465,9 +466,16 @@ def phrase_editions(text, left, right, groups, clause, aliases):
         lead = normalize(prefix[:obj.start()]).split()
         name = entry_object(obj["name"] or text[end:right])
         # A shared request predicate can govern a multi-word object ("and
-        # the German rating scale"). An initial declaration has no such verb.
-        if not lead and not left and (" " in name or (obj["name"] and normalize(text[end:right]))):
-            return EditionTarget.IGNORE, set()
+        # the German rating scale"). A separate clause or a noun with its
+        # own predicate ("the French study was helpful") is context.
+        if not lead:
+            separate = not left or re.search(r"[;；]\s*$", text[:left])
+            if separate and " " in name:
+                return EditionTarget.IGNORE, set()
+            if obj["name"] and entry_object(text[end:right]):
+                return EditionTarget.IGNORE, set()
+            if re.search(r"\b(?:is|are|was|were|has|have|had|ist|sind|war|waren|hat|haben)\b", name):
+                return EditionTarget.IGNORE, set()
         if "for" in lead or not BARE_REQUEST_WORDS.issuperset(lead):
             return EditionTarget.IGNORE, set()
         if name and not re.match(rf"{TERM_NOUN}\b", name) and request_context(prefix[:obj.start()], name):
