@@ -28,6 +28,11 @@ GLOSSARY_LANGUAGES = {
     "ar": "arabic",
     "bg": "bulgarian",
 }
+PUNCTUATION = r"[\s,，،.)）!?؟。！？]*"
+EDITION_SEPARATOR = re.compile(
+    r"\s*(?:[,，،/、]\s*)?(?:\b(?:or|and|oder|und|ve|veya|или|أو)\b|或者|还是|或|和)?\s*(?:(?:in|auf|на)\s*)?",
+    re.I,
+)
 COURTESY = r"please|instead|bitte|lütfen|моля|من فضلك|olarak|请给我|请用|请"
 
 
@@ -75,22 +80,20 @@ def split_edition(text):
     for match in pattern.finditer(text):
         left, right = text[: match.start()], text[match.end() :]
         prep = re.search(r"(?:\b(?:in|from|auf|на|باللغة)\s+(?:the\s+)?|的|请?用|请给我|请提供)$", left, re.I)
-        postpositive = re.search(r"(?:النسخة|المسرد)\s+$", left)
+        postpositive = re.search(r"(?:النسخة|(?:ال)?مسرد)(?:\s+FORRT)?\s+$", left, re.I)
         version = re.match(
-            r"(?:[- ]language)?(?:\s+(?:version|edition|translation|fassung|sürüm|версия)\b|版)", right, re.I
+            r"(?:[- ]language)?(?:\s+(?:version|edition|translation|fassung|sürüm|версия)\b|版本?)", right, re.I
         )
         modifier = re.match(
-            r"(?:[- ]language)?[ -]+(?:FORRT[ -]+)?(?:glossary|glossar\w*|entry|eintrag|sözlü\w+|речник\w*)\b|术语表|词条|条目",
+            r"(?:[- ]language)?[ -]+(?:FORRT[ -]+)?(?:glossary|glossar\w*|entry|eintrag|sözlü\w+|речник\w*)\b|\s*(?:FORRT\s*)?(?:术语表|词条|条目)",
             right,
             re.I,
         )
-        end = re.fullmatch(rf"[\s,，،.)）!?؟。！？]*(?:(?:{COURTESY})[\s.!?]*)?", right, re.I)
+        end = re.fullmatch(rf"{PUNCTUATION}(?:(?:{COURTESY}){PUNCTUATION})?", right, re.I)
         label = (match["cjk"] or match["label"]).lower().replace("\u0307", "")
         if label not in names:
             continue
-        if previous and re.fullmatch(
-            r"\s*(?:or|and|oder|und|或|和|ve|или|أو)\s*(?:(?:in|auf|на)\s*)?", text[previous[0] : match.start()], re.I
-        ):
+        if previous and EDITION_SEPARATOR.fullmatch(text[previous[0] : match.start()]):
             editions.add(previous[1])
             editions.add(names[label])
         previous = match.end(), names[label]
@@ -138,29 +141,27 @@ def glossary_clause(query):
             if len(editions) > 1:
                 # A separate research question may itself mention several languages.
                 rest = edition_pattern()[0].sub("", rest)
-                rest = re.sub(r"\b(?:in|auf|на|or|and|oder|und|ve|или|أو)\b|或|和", "", rest, flags=re.I)
+                rest = re.sub(r"^\s*(?:in|auf|на)\b", "", rest, flags=re.I)
+                if EDITION_SEPARATOR.fullmatch(rest):
+                    rest = ""
             if editions and not normalize(rest):
                 clause += " in " + " or ".join(sorted(editions))
     return " ".join(clause.split())
 
 
-def explicit_edition(query):
-    _, editions = split_edition(query)
-    return next(iter(editions)) if len(editions) == 1 else None
-
-
-# Check only the boundaries of an indexed span, not a whitelist of whole
-# questions. A neighbouring content word may be part of an unknown longer name.
+# A preposition can introduce a term ("entry for X") or qualify a longer
+# unknown name ("tools for X"). Require a lookup cue before the preposition.
 LEFT = re.compile(
-    r"\b(?:for|on|about|(?:entry|definition|page|url|meaning) of|to|the|is|are|does|find|defines?|includes?|cover(?:s|ing)?|"
-    r"entry|page|term|link|zu|zum|zur|fur|uber|ist|finde|ich|eintrag|مدخل|تعريف|عن|за|запис|icin)$|[的中里于有]",
+    r"(?:^(?:for|on|about|to)|\b(?:entry|definition|page|url|meaning|link|permalink|looking|searching|read|say|point me)"
+    r" (?:for|on|about|of|to)|\b(?:is|are|does|find|access|defines?|includes?|cover(?:s|ing)?|entry|page|term|link))"
+    r"(?: the)?$|\b(?:zu|zum|zur|fur|uber|ist|finde|ich|eintrag|definition von|مدخل|تعريف|عن|за|запис|icin)$|[的中里于有]",
 )
 RIGHT = re.compile(
-    r"^(?:\b(?:please|bitte|lutfen|моля|من فضلك|maddesi|nerede)\b|的?\s*(?:条目|词条|在哪里|在哪|是什么|吗))",
+    r"^(?:\b(?:please|bitte|ist|lutfen|моля|من فضلك|maddesi|nerede)\b|的?\s*(?:条目|词条|链接|在哪里|在哪|是什么|吗))",
 )
 MEMBERSHIP = re.compile(
-    r"(?:(?:entry|definition|mean according|(?:einen )?eintrag) )?"
-    r"(?:in|im|from|to|في|в|在)(?: the| der| من)?(?: forrt)?"
+    r"(?:mean according to|(?:(?:entry|definition|(?:einen )?eintrag) )?"
+    r"(?:in|im|from|في|в|在))(?: the| der| من)?(?: forrt)?"
 )
 
 
@@ -199,6 +200,11 @@ def requested_name(clause, pattern):
                     continue
                 if not (MEMBERSHIP.fullmatch(right) or (not right and re.match(r"(?:entry|definition)\b", after))):
                     continue
+            elif left in ("is", "are") and not re.search(r"\bwhere in\b", before):
+                # "whether the glossary is X" asks about the collection.
+                continue
+            elif left == "的" and right == "是什么":
+                continue
             elif right and not RIGHT.search(right):
                 continue
             elif not left and not right and match[0] not in quoted:

@@ -35,7 +35,7 @@ from just_os import forrt_checks as checks
 from just_os import messages as msg
 from just_os.decisions import DecisionClient
 from just_os.evidence import is_glossary_entry
-from just_os.glossary import GLOSSARY, GLOSSARY_LANGUAGES, explicit_edition, glossary_clause, split_edition
+from just_os.glossary import GLOSSARY, GLOSSARY_LANGUAGES, glossary_clause, split_edition
 from just_os.manifest import check_manifest, embedder_dimension, read_manifest
 from just_os import trace
 
@@ -371,10 +371,12 @@ class ForrtPages:
             return chosen
         # In follow-ups, the latest request can override an edition carried over by the rewrite.
         typed = clause if language_text == question else glossary_clause(language_text) or language_text
-        _, editions = split_edition(typed)
+        # History retrieval concatenates turns. Remove edition modifiers from
+        # the search text and let the current turn replace any previous choice.
+        target, editions = split_edition(clause)
+        if typed != clause:
+            editions = split_edition(typed)[1] or editions
         language = next(iter(editions)) if len(editions) == 1 else None
-        if not language and typed != clause:
-            language = explicit_edition(clause)
         if not language:
             # Use the wording around the glossary, so a long foreign title or a
             # separate research question cannot decide the edition.
@@ -389,7 +391,7 @@ class ForrtPages:
             else:
                 code = language_code or checks.question_language(typed)
                 language = GLOSSARY_LANGUAGES.get(code, GLOSSARY.search(clause).lastgroup)
-        entry = self.content.glossary_entry(clause, language) if len(editions) <= 1 else None
+        entry = self.content.glossary_entry(target, language) if len(editions) <= 1 else None
         if entry:
             return [entry] + [r for r in chosen if not urlparse(r["url"]).path.startswith("/glossary/")]
         # A miss can still point to the collection, even if the page selector skipped it.

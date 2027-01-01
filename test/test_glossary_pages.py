@@ -244,6 +244,10 @@ def test_line_wrap_before_partial_question_word_keeps_the_term(tmp_path, term):
 
 
 @pytest.mark.parametrize("question,language", [
+    ("FORRT术语表中的预注册条目在哪里？请提供德语版本。", "german"),
+    ("请问德语FORRT术语表中的预注册条目在哪里？", "german"),
+    ("请问英语 FORRT 术语表中的预注册条目在哪里？", "english"),
+    ("أين مدخل التسجيل المسبق في مسرد FORRT الألماني؟", "german"),
     ("Wo ist der Glossar-Eintrag für Präregistrierung auf Englisch?", "english"),
     ("Wo ist der FORRT Glossary Eintrag für Präregistrierung?", "german"),
     ("Wo finde ich auf Englisch den FORRT-Glossareintrag für Präregistrierung?", "english"),
@@ -356,6 +360,11 @@ def test_audit_samples_only_available_titles():
 
 
 @pytest.mark.parametrize("query", [
+    "Does the FORRT glossary have a checklist for citation bias?",
+    "Where is the statistical test for publication bias in the FORRT glossary?",
+    "Does the FORRT glossary include tools for publication bias?",
+    "Where is the FORRT glossary link for tools on publication bias?",
+    "Is the theory of the publication bias in the FORRT glossary?",
     "Is publication bias in children in the FORRT glossary?",
     "Where is the theory of citation bias entry in the FORRT glossary?",
     "Does the FORRT glossary include cultural patterns of publication bias?",
@@ -372,6 +381,12 @@ def test_unsupported_modifiers_and_multiple_editions_do_not_select_a_page(tmp_pa
 @pytest.mark.parametrize("query,expected", [
     ("I need a permalink to the FORRT Glossary definition of Preregistration. In Chinese, please.", "chinese"),
     ("How can I access the Preregistration definition in the FORRT glossary?", "english"),
+    ("What is the FORRT glossary entry for Preregistration?", "english"),
+    ("What is the FORRT glossary page for Preregistration?", "english"),
+    ("Was ist die FORRT-Glossar-Seite zu Präregistrierung?", "german"),
+    ("什么是FORRT术语表中预注册的链接？", "chinese"),
+    ("Kannst du mir sagen, wo die FORRT-Glossar-Definition von Präregistrierung ist?", "german"),
+    ("ما هو رابط تعريف التسجيل المسبق في مسرد FORRT؟", "arabic"),
     ("Can you give me the FORRT glossary definition of Preregistration in German?", "german"),
     ("What is the URL for the Preregistration definition in the FORRT glossary?", "english"),
 ])
@@ -381,7 +396,7 @@ def test_explicit_navigation_keeps_the_website_route_with_evidence_routing(tmp_p
     q.forrt_pages.client_manager.create_chat_completion = lambda **kw: completion(content="See the entry [1].")
     content = q.forrt_pages.content
     urls = {lang: add_entry(content, title, "Preregistration", lang, "registration")
-            for lang, title in [("english", "Preregistration"), ("german", "Präregistrierung"), ("chinese", "预注册")]}
+            for lang, title in [("english", "Preregistration"), ("german", "Präregistrierung"), ("chinese", "预注册"), ("arabic", "التسجيل المسبق")]}
     q.document_retriever.glossary_terms = glossary_entries(dict(enumerate(content.nodes)))
     record = {}
     list(q.get_response(query, "chat", evidence=record))
@@ -408,6 +423,9 @@ def test_mixed_short_name_keeps_an_independent_definition(tmp_path, target, expe
 
 
 @pytest.mark.parametrize("query,expected", [
+    ("Can you tell me if the FORRT glossary is open access?", INDEX),
+    ("FORRT术语表的DOI是什么？", INDEX),
+    ("How is contribution to the FORRT glossary credited?", INDEX),
     ("Is the FORRT glossary open access?", INDEX),
     ("What is the FORRT glossary DOI?", INDEX),
     ("Where is the glossary of methods for open science?", INDEX),
@@ -418,16 +436,19 @@ def test_mixed_short_name_keeps_an_independent_definition(tmp_path, target, expe
 ])
 def test_collection_or_adjacent_language_label_on_both_routes(tmp_path, query, expected):
     pages = chat(tmp_path, "both").forrt_pages
-    for title in ("Open access", "Open science", "DOI (digital object identifier)"):
+    for title in ("Open access", "Open science", "Contribution", "DOI (digital object identifier)"):
         add_entry(pages.content, title, title, "english", title.lower().replace(" ", "_"))
     assert pages._prepare_pages(query)[2][0]["url"] == expected
     assert pages.extra_sources(query, None)[0]["url"] == expected
 
 
 @pytest.mark.parametrize("rewrite", [DIRECT, "Where is the Chinese glossary entry for publication bias?"])
-def test_ambiguous_followup_does_not_inherit_an_edition(tmp_path, rewrite):
+@pytest.mark.parametrize("typed", [
+    "In German or Chinese?", "In German, or Chinese?", "German/Chinese?", "德语还是中文？", "德语或者中文？", "Almanca veya Çince?",
+])
+def test_ambiguous_followup_does_not_inherit_an_edition(tmp_path, rewrite, typed):
     pages = chat(tmp_path, "both").forrt_pages
-    typed = "In German or Chinese?"
+    assert pages.extra_sources(f"{rewrite} {typed}", None)[0]["url"] == INDEX
     assert pages._prepare_pages(rewrite, language_text=typed)[2][0]["url"] == INDEX
     assert pages.extra_sources(rewrite, None, language_text=typed)[0]["url"] == INDEX
 
@@ -439,3 +460,23 @@ def test_research_mentions_share_alias_and_collision_rules(tmp_path):
     assert content.research_concepts("What is OSF? Where is the glossary entry for citation bias?") == {
         "open science framework (osf)"}
     assert content.research_concepts("What is a model? Where is the glossary entry for citation bias?") == set()
+
+
+@pytest.mark.parametrize("route", ["forrt", "both"])
+@pytest.mark.parametrize("prior,typed,expected", [
+    ("Chinese", "In English instead?", EN),
+    ("English", "中文，请？", ZH),
+    ("English", "中文，请给我！", ZH),
+    ("English", "بالصينية من فضلك؟", ZH),
+])
+def test_history_edition_override_is_authoritative(tmp_path, route, prior, typed, expected):
+    q = chat(tmp_path, route)
+    q.config["CONTEXT_METHOD"] = "history"
+    previous = f"Where is the {prior} FORRT glossary entry for publication bias?"
+    q.chat_manager.get_history = lambda _: [{"role": "user", "content": previous}]
+    q.forrt_pages.client_manager.create_chat_completion = lambda **kw: completion(content="See the entry [1].")
+    turn = {}
+    list(q.get_response(typed, "chat", evidence=turn))
+    selected = (turn["forrt"]["trace"]["selected"] if route == "forrt" else
+                [n.metadata["link_to_resource"] for n in turn["page_sources"]])
+    assert selected == [expected]

@@ -60,9 +60,13 @@ def glossary_names(concept, versions):
 
 def asks_for_definition(query):
     """A question about finding or editing an entry still needs the website."""
-    if GLOSSARY.search(query) and (re.search(r"\b(?:permalink|link|url|access (?:the|a|an)|where)\b", query, re.I)
-                                  or split_edition(glossary_clause(query))[1]):
-        return False
+    if GLOSSARY.search(query):
+        website = re.search(
+            r"\b(?:permalink|link|url|access (?:the|a|an)|where|wo|رابط|glossary (?:entry|page)|glossar[- ]?seite)\b|链接",
+            query, re.I,
+        )
+        if website or split_edition(glossary_clause(query))[1]:
+            return False
     navigation = re.search(
         r"^\s*(?:where\b|wo\b|أين|在哪里)|\b(?:link to|url of|edit the|contribute to|link zur|nerede)\b", query, re.I,
     )
