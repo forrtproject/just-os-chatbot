@@ -923,3 +923,20 @@ def test_sample_and_outcome_stay_together_in_reordered_rows(prior):
                      modes=[("transform_only", "table")])
     assert list(q.get_response("Put Baker first in the table", "chat"))[-1]["outcome"] == "answered"
     assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("heading", ["Table 1.\n", "### Figure 2\n", "**Table 3.** ", "Section 4: Results\n"])
+def test_numbered_caption_does_not_claim_the_next_study_citation(heading):
+    prior = heading + "[0] Allen (2020) found 14%. [1] Baker (2021) found 35%."
+    table = """| Study | Outcome |
+|---|---|
+| Allen (2020) [0] | 14% |
+| Baker (2021) [1] | 35% |"""
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior,
+                     table.replace("14%", "1"), table, modes=[("transform_only", "table")])
+    saved = q.chat_manager.messages[-1]
+    assert saved["content"] == prior
+    studies = saved["citations"]["studies"]
+    assert [c["facts"] for s in studies.values() for c in s["claims"]] == [[["14", "%", ""]], [["35", "%", ""]]]
+    assert list(q.get_response("Tabulate those findings", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table

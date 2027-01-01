@@ -69,6 +69,10 @@ def study_instructions(studies, chunks=None):
 
 CITE = re.compile(r"\[(\d+)\](?!\()")
 CITE_GROUP = re.compile(rf"(?:{CITE.pattern}[ \t]*)+")
+CAPTION_LABEL = re.compile(
+    r"^\s*(?:#{1,6}\s+)?[*_]*(?:table|figure|section|appendix)\s+\d+[*_]*(?:[.:][*_]*(?=\s|$)|$)",
+    re.I,
+)
 NUMBER = re.compile(r"[+−-]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?")
 MISSING = re.compile(r"(?<!\S)[-—–](?=\s*(?:$|[.,;!?]))|\b(?:unavailable|unknown|unclear|ambiguous|missing|uncertain|n/?a|not (?:reported|available)|no (?:data|rate|result)|nicht verfügbar|unklar)\b", re.I)
 
@@ -200,6 +204,9 @@ def _claim_lines(prior, studies):
     lines = prior.splitlines()
     for i, line in enumerate(lines):
         line = re.sub(r"^\s*(?:#+\s*)?\d+[.)]\s+", "", line)
+        # Caption numbers are structural, like ordered list markers.
+        # Exclude them from both citation placement and the tally of results.
+        line = CAPTION_LABEL.sub("", line.rstrip())
         start = 0
         for boundary in re.finditer(r"(?<!\bal)[.!?;](?=\s|\[)[ \t]*", line):
             stop = boundary.end()
