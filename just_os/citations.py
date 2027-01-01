@@ -84,19 +84,22 @@ MATH_ATOM = nested(r"[\w\s.,%\[\]{}+−*/^=<>≤≥±×÷-]", "()")
 
 
 def price_with_source(value: str) -> bool:
-    """A price and a later currency symbol can enclose a whole cited sentence.
+    """Two currency symbols can enclose a whole cited sentence.
 
-    Only mask a numeric span containing a saved [n] if it can be a formula.
-    Indexing and arithmetic can use single variables, but not words of prose.
+    A trailing dollar (US$) can also be the first one on the line. Check the
+    candidate's contents rather than requiring an amount right after it.
     """
-    if not value[0].isdigit() or not re.search(r"\[[0-9]{1,3}\]", value):
+    if value[0].isalpha() or value.startswith("\\") or not re.search(r"\[[0-9]{1,3}\]", value):
         return False
     plain = re.sub(r"\\[A-Za-z]+", "0", value)
     if plain.count("[") != plain.count("]") or not re.fullmatch(rf"{MATH_ATOM}+", plain):
         return True
     if re.search(r"\][.,;:]?[ \t]*[^\W\d_]$", plain):
         return True
-    return "=" not in plain and bool(re.search(r"[^\W\d_]{2,}", plain))
+    # Keep indexed names and equation operands (array[1], 2x[1] = CI),
+    # but an embedded statistic such as (n = 5) cannot turn prose into math.
+    plain = re.sub(r"[A-Za-z]+(?=\[)|=[ \t]*[A-Za-z]+(?=$|\s*[+*/−-])", "0", plain)
+    return bool(re.search(r"[^\W\d_]{2,}", plain))
 
 
 def literal_label(label: str) -> str:

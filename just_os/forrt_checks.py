@@ -27,7 +27,8 @@ URL_BODY = rf"(?:{citations.nested(URL_CHAR, '()')}|\((?![^()\s]*\s[^()\n]*\)))+
 TRAILING = ".,;:!?*'\""
 URL_IN_TEXT = re.compile(rf"(?:(?<=<)https?://[^<>\s]+(?=>)|https?://{URL_BODY})", re.I)
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-BARE = re.compile(rf"(?<!\]\()(?<![<a-z0-9_/])(_{{0,2}})(https?://{URL_BODY})", re.I)
+BARE = re.compile(rf"(?<!\]\()(?<![<a-z0-9_/])([_*]{{0,3}})(https?://{URL_BODY})", re.I)
+OPEN_EMPHASIS = re.compile(r"(?<![\w\\_*])(_{1,3}|\*{1,3})(?![\s_*])(?:(?!\1(?!\w)).)*$")
 # Every URL left after the link passes, whatever precedes it: a Markdown link the patterns above do not
 # parse ([a [b]](url), a quote inside the title...) must not keep a URL outside the allowlist, while
 # preserving balanced parentheses and unmatched '(' in valid URLs.
@@ -102,13 +103,21 @@ def autolink(text: str) -> str:
     in [label](url) or <url> are left as they are; a trailing full stop or bracket stays outside."""
     def wrap(match: re.Match) -> str:
         emphasis, raw = match.groups()
-        # A dash immediately after a domain is prose, not part of the host.
-        host = re.match(r"https?://[^/—–?#]+(?=[—–])", raw, re.I)
-        address = host[0] if host else raw.rstrip(TRAILING)
-        if emphasis:
-            if not address.endswith(emphasis):
-                return match[0]
-            address = address[:-len(emphasis)]
+        # Handle prose after a host or a handbook HTML page. Other path
+        # segments can contain both dots and dashes, e.g. /osf.io—guide.
+        prefix = re.match(r"https?://(?:[^/—–?#]+|[^?#]*\.html)(?=[—–])", raw, re.I)
+        address = prefix[0] if prefix else raw
+        # The opener may precede the whole phrase ("_see URL_"). Only a
+        # matching delimiter can shorten a path containing underscores.
+        opener = emphasis
+        if not opener and re.search(r"[_*](?=[—–]|[.,;:!?]*$)", address):
+            phrase = OPEN_EMPHASIS.search(match.string, match.string.rfind("\n", 0, match.start()) + 1, match.start())
+            opener = phrase[1] if phrase else ""
+        if opener:
+            closing = re.search(rf"{re.escape(opener[::-1])}(?=[—–]|[.,;:!?]*$)", address)
+            if closing:
+                address = address[:closing.start()]
+        address = address.rstrip(TRAILING)
         return f"{emphasis}<{clean_url(address)}>{raw[len(address):]}"
 
     return edit_prose(text, lambda prose: BARE.sub(wrap, prose), links=True)

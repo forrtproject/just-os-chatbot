@@ -76,7 +76,8 @@ def test_prices_leave_saved_citations_outside_math(price):
 
 
 def test_editor_distinguishes_numeric_formulas_from_prices():
-    text = "Fee $500[1] (x$). Use $2x[1]$, $2 + [1]$, $2 [1] - 3$, $2x[1] = CI$ and $95% CI [1, 2]$."
+    text = ("Fee $500[1] (x$). Use $2x[1]$, $2 + [1]$, $2 [1] - 3$, $2x[1] = CI$, "
+            r"$CI=[1]$, $\mathrm{array}[1]$ and $95% CI [1, 2]$.")
     assert citations.for_editor(text, {1, 2}) == text.replace("$500[1]", "$500[cite:1]")
 
 
@@ -84,6 +85,9 @@ def test_editor_distinguishes_numeric_formulas_from_prices():
     "$500 [cite:3] - in US$.", "$500 [cite:3] *in US$*.", "$500 [cite:3] _in US$_.",
     "**$500**[cite:3] (in US$).", "($500)[cite:3] (in US$).", "费用为$500美元[cite:3]（US$）。",
     "$500 [cite:3]/year (in US$).",
+    "Fees (US$) are waived [cite:3] (not CA$).", "Fee in US$. Waivers apply [cite:3] for US$.",
+    "|Currency|Note|\n|---|---|\n|US$|Waived [cite:3] (CA$)|", "Fee $.50 [cite:3] (in US$).",
+    "Fee $500 [cite:3] (n = 5) in US$.", "Fee $500 [cite:3], where n = 2 in US$.",
 ])
 def test_price_notes_preserve_the_cited_page_on_render_and_edit(text):
     processor = qualle.ReferenceProcessor()
@@ -274,8 +278,26 @@ def test_escaped_and_angle_delimited_destinations():
 
 
 @pytest.mark.parametrize("dash", ["—", "–"])
-def test_dashes_in_allowed_paths_and_following_prose(dash):
-    base = "https://forrt.org/a"
+@pytest.mark.parametrize("mark", ["_", "__", "___", "*", "**", "***"])
+def test_emphasis_can_end_before_or_after_url_description(dash, mark):
+    for url in ("https://forrt.org", "https://forrt.org/", "https://forrt.org/cite_us/",
+                "https://forrt.org/replication-handbook/field_specific_mri.html"):
+        for label, tail in ((url, f"{dash}a resource"), (f"{url}{dash}a resource", ""),
+                            (f"See {url}", "."), (f"{url} for details", "."), (url + ".", "")):
+            text = f"{mark}{label}{mark}{tail}"
+            linked = forrt_checks.autolink(text)
+            for draft in (text, linked):
+                checked, removed = forrt_checks.strip_unsupported_links(draft, [{"url": url}], strict=True)
+                assert not removed and checked == linked
+            soup = BeautifulSoup(qualle.render_markdown(linked), "html.parser")
+            assert [a["href"] for a in soup.select("a")] == [url]
+            assert soup.a.find_parent(["em", "strong"]).get_text() == label
+            assert soup.a.text == url and soup.get_text() == label + tail
+
+
+@pytest.mark.parametrize("dash", ["—", "–"])
+@pytest.mark.parametrize("base", ["https://forrt.org/a", "https://forrt.org/osf.io"])
+def test_dashes_in_allowed_paths_and_following_prose(dash, base):
     url = f"{base}{dash}b"
     pages = [{"url": base, "excerpt": f"See {url}."}]
     text = f"Visit {url} and {url}{dash}a hub."
