@@ -2401,10 +2401,13 @@ class Qualle:
                 page_sources = self.forrt_in_papers_result(pages_job, timings)
             missing = []
             if intent == "both" and GLOSSARY.search(query) and any(
-                    "/glossary/" in n.metadata["link_to_resource"] for n in page_sources):
-                ranked_nodes = research_sources(ranked_nodes, query, page_sources)
+                    "/glossary/" in n.metadata["link_to_resource"] for n in page_sources) and self.forrt_pages.content:
+                # The website already supplies the selected edition or the collection on a miss.
+                concepts = self.forrt_pages.content.research_concepts(query)
+                concepts.difference_update(glossary_concept(n.metadata) for n in page_sources if n.metadata.get("en_title"))
+                ranked_nodes = research_sources(ranked_nodes, concepts)
                 if separate_evidence:
-                    definitions = research_sources(definitions, query, page_sources)
+                    definitions = research_sources(definitions, concepts)
             if separate_evidence and not (found and ref_mode == "exclusive"):
                 ranked_nodes = with_definitions(ranked_nodes, definitions, max_chunks, self.glossary_limit(), glossary_term)
             if mixed:

@@ -18,7 +18,7 @@ from llama_index.core import StorageContext
 from llama_index.vector_stores.faiss import FaissVectorStore
 
 from just_os.evidence import glossary_concept, glossary_entries, glossary_names, is_glossary_entry
-from just_os.glossary import name_pattern, normalize, requested_name
+from just_os.glossary import GLOSSARY, name_pattern, normalize, requested_name, split_questions
 from just_os.manifest import check_index_dir, embedder_dimension
 from just_os.references import DOI_PATTERN, plain_metadata
 
@@ -103,14 +103,20 @@ class ForrtContent:
                 url = plain_metadata(node.metadata).get("link_to_resource")
                 if url in self.pages and is_glossary_entry(url):
                     available[concept][lang] = node
-        names = {name: available[next(iter(keys))] if len(keys) == 1 else None
+        names = {name: next(iter(keys)) if len(keys) == 1 else None
                  for name, keys in (aliases | exact).items() if name}
-        return names, name_pattern(names)
+        return names, name_pattern(names), available
+
+    def research_concepts(self, question):
+        """Resolve independent research terms with the same aliases and ambiguity rules as navigation."""
+        names, pattern, _ = self.glossary_pages
+        return {names[m[0]] for part in split_questions(question) if not GLOSSARY.search(part)
+                for m in pattern.finditer(normalize(part)) if names[m[0]]}
 
     def glossary_entry(self, question, language):
         """Resolve a named website entry independently of vector rank, using only indexed URLs."""
-        names, pattern = self.glossary_pages
-        versions = names.get(requested_name(question, pattern))
+        names, pattern, available = self.glossary_pages
+        versions = available.get(names.get(requested_name(question, pattern)))
         if not versions:
             return None
         node = versions.get(language) or versions.get("english") or next(iter(versions.values()))

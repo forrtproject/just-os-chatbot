@@ -60,8 +60,10 @@ def edition_pattern():
                 names[label[:-1] + "文"] = names[label[:-1] + "語"] = edition
     # Keep word boundaries on alphabetic scripts, but allow unspaced Chinese.
     boundary = r"[^\W\u4e00-\u9fff]"
-    labels = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
-    return re.compile(rf"(?<!{boundary})(?:باللغة\s+|ب)?(?P<label>{labels})(?!{boundary})", re.I), names
+    labels = sorted(names, key=len, reverse=True)
+    chinese = "|".join(re.escape(label) for label in labels if re.search(r"[\u4e00-\u9fff]", label))
+    words = "|".join(re.escape(label) for label in labels if not re.search(r"[\u4e00-\u9fff]", label))
+    return re.compile(rf"(?P<cjk>{chinese})|(?<!{boundary})(?:باللغة\s+|ب)?(?P<label>{words})(?!{boundary})", re.I), names
 
 
 def split_edition(text):
@@ -83,7 +85,7 @@ def split_edition(text):
             re.I,
         )
         end = re.fullmatch(rf"[\s,，،.)）!?؟。！？]*(?:(?:{COURTESY})[\s.!?]*)?", right, re.I)
-        label = match["label"].lower().replace("\u0307", "")
+        label = (match["cjk"] or match["label"]).lower().replace("\u0307", "")
         if label not in names:
             continue
         if previous and re.fullmatch(
@@ -177,7 +179,7 @@ def requested_name(clause, pattern):
         return None
     before, after = text[: marker.start()], text[marker.end() :]
     # The subject of "glossary of ..." names the collection, not an entry.
-    after = re.sub(r"^\s+of\b.*?(?=\b(?:entry|definition|page|is|are|for|on|about)\b|$)", "", after, flags=re.I)
+    after = re.sub(r"^\s+of\b.*?(?=\b(?:entry|definition|page|is|are)\b|$)", "", after, flags=re.I)
     # Quotation marks provide a name boundary even after unfamiliar verbs.
     quoted = {normalize(t) for t in re.findall(r'["“„«「](.+?)["”»“」]', text)}
     before, after = normalize(before), normalize(after)
@@ -193,12 +195,17 @@ def requested_name(clause, pattern):
             if first:
                 # Preceding words can describe the collection. Require evidence of
                 # membership and never use a prefix to fill a missing named target.
-                if re.search(r"\b(?:for|on|about|zu|zum|zur|fur|uber|عن|за)\b|中的|关于", after):
+                if re.search(r"\b(?:for|of|on|about|zu|zum|zur|fur|uber|عن|за)\b|中的|关于", after):
                     continue
                 if not (MEMBERSHIP.fullmatch(right) or (not right and re.match(r"(?:entry|definition)\b", after))):
                     continue
             elif right and not RIGHT.search(right):
                 continue
+            elif not left and not right and match[0] not in quoted:
+                # "Is the glossary open access?" describes the collection. A
+                # quoted term or a lookup separator indicates a named request.
+                if not re.match(r"\s*[:：]", text[marker.end():]):
+                    continue
             # FORRT is also a term. A publisher alongside the marker is not a target.
             if match[0] == "forrt" and not right and (first or not left):
                 continue

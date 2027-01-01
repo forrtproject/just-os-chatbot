@@ -4,7 +4,7 @@ import re
 from typing import TYPE_CHECKING, Dict
 from urllib.parse import urlparse
 
-from just_os.glossary import GLOSSARY, glossary_clause, name_pattern, normalize, split_edition, split_questions
+from just_os.glossary import GLOSSARY, glossary_clause, split_edition
 from just_os.references import GLOSSARY_TYPE, plain_metadata
 
 if TYPE_CHECKING:
@@ -118,24 +118,13 @@ def with_definitions(nodes, definitions, limit, concept_limit, term_from_title):
     return result
 
 
-def research_sources(nodes, query, pages):
-    """Keep papers and independently requested terms on a mixed glossary lookup.
-    The website already supplies the entry or a collection link on a miss.
-    """
-    research = normalize(" ".join(part for part in split_questions(query) if not GLOSSARY.search(part)))
-    selected = {glossary_concept(n.metadata) for n in pages
-                if is_glossary_entry(n.metadata["link_to_resource"])}
+def research_sources(nodes, concepts):
+    """Keep papers and only the independently requested library definitions."""
     kept = []
     for node in nodes:
         meta = plain_metadata(node.metadata)
-        if meta.get("material_type") == GLOSSARY_TYPE:
-            concept = glossary_concept(meta)
-            if not research or concept in selected:
-                continue
-            names = glossary_names(concept, {meta.get("language"): node})
-            if not name_pattern({normalize(n) for n in names if n}).search(research):
-                continue
-        kept.append(node)
+        if meta.get("material_type") != GLOSSARY_TYPE or glossary_concept(meta) in concepts:
+            kept.append(node)
     return kept
 
 

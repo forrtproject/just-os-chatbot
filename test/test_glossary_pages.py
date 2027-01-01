@@ -391,3 +391,51 @@ def test_explicit_navigation_keeps_the_website_route_with_evidence_routing(tmp_p
 
 def test_access_in_a_concept_is_not_a_navigation_verb():
     assert asks_for_definition("What is open access in the FORRT glossary?")
+
+
+@pytest.mark.parametrize("target,expected", [("citation bias", OTHER), ("quasar sparkle", INDEX)])
+@pytest.mark.parametrize("separate", [False, True])
+def test_mixed_short_name_keeps_an_independent_definition(tmp_path, target, expected, separate):
+    q = chat(tmp_path, "both")
+    q.config["EVIDENCE_ROUTING"] = separate
+    publication = q.forrt_pages.content.nodes[-1]
+    paper = TextNode(text="Research.", metadata={"title": "Paper", "link_to_resource": "https://x"})
+    q.document_retriever.retrieve_and_rerank = lambda *a: ([publication, paper], [])
+    record = {}
+    query = f"What is publication bias, and where is the FORRT glossary entry for {target}?"
+    list(q.get_response(query, "chat", evidence=record))
+    assert [n.metadata["link_to_resource"] for n in record["nodes"]] == [EN, "https://x", expected]
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("Is the FORRT glossary open access?", INDEX),
+    ("What is the FORRT glossary DOI?", INDEX),
+    ("Where is the glossary of methods for open science?", INDEX),
+    ("Where is the open science glossary definition of quasar sparkle?", INDEX),
+    ("Where is the open science glossary definition of publication bias?", EN),
+    ("请问FORRT英语术语表中的发表偏倚条目在哪里？", EN),
+    ("请问FORRT术语表中的publication bias中文版在哪里？", ZH),
+])
+def test_collection_or_adjacent_language_label_on_both_routes(tmp_path, query, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    for title in ("Open access", "Open science", "DOI (digital object identifier)"):
+        add_entry(pages.content, title, title, "english", title.lower().replace(" ", "_"))
+    assert pages._prepare_pages(query)[2][0]["url"] == expected
+    assert pages.extra_sources(query, None)[0]["url"] == expected
+
+
+@pytest.mark.parametrize("rewrite", [DIRECT, "Where is the Chinese glossary entry for publication bias?"])
+def test_ambiguous_followup_does_not_inherit_an_edition(tmp_path, rewrite):
+    pages = chat(tmp_path, "both").forrt_pages
+    typed = "In German or Chinese?"
+    assert pages._prepare_pages(rewrite, language_text=typed)[2][0]["url"] == INDEX
+    assert pages.extra_sources(rewrite, None, language_text=typed)[0]["url"] == INDEX
+
+
+def test_research_mentions_share_alias_and_collision_rules(tmp_path):
+    content = chat(tmp_path, "both").forrt_pages.content
+    for i, title in enumerate(("Open Science Framework (OSF)", "Model (statistical)", "Model (computational)")):
+        add_entry(content, title, title, "english", str(i))
+    assert content.research_concepts("What is OSF? Where is the glossary entry for citation bias?") == {
+        "open science framework (osf)"}
+    assert content.research_concepts("What is a model? Where is the glossary entry for citation bias?") == set()
