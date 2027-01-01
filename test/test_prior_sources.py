@@ -578,6 +578,8 @@ def test_abbreviation_in_next_claim_does_not_break_a_joint_citation(subject):
     ("Round 2\n- 10? [0]\n- 20! [1]", 2, "20! [2]"),
     ("The answer remains no. A replication failed [0]. The grant was No. ERC-42 [1].",
      2, "The grant was No. ERC-42 [2]."),
+    ("The study was registered [0]. The answer is no. OSF [1] hosts the data.",
+     2, "OSF [2] hosts the data."),
     ("Study | Result\n--- | ---\nA | Enrollment [0]\nThe model used P(A | B) [1].",
      2, "The model used P(A | B) [2]."),
     ("Study | Result\n--- | ---\nA | Enrollment [0]\nThe model used P((A) | B) [1].",
