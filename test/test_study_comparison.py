@@ -424,6 +424,43 @@ def test_absent_named_works_are_gaps():
     assert comparison_groups(QUESTION + " By Klein I mean Many Labs 2.", CATALOG)["Klein et al. (2018)"] == []
 
 
+@pytest.mark.parametrize("question,missing", [
+    ("Review Many Labs 2 and Allen 2020.", "Many Labs 2"),
+    ("Discuss Ocean Currents 7 alongside Allen (2020).", "Ocean Currents 7"),
+    ("Many Labs 2 vs Allen (2020)", "Many Labs 2"),
+    ("Ocean Currents 7 (2019) vs. Allen (2020)", "Ocean Currents 7 (2019)"),
+    ("How does Northern Lakes 12 compare with Allen (2020)?", "Northern Lakes 12"),
+    ("What did Allen 2020 and Northern Lakes 12 find?", "Northern Lakes 12"),
+    ("Weigh the results of River Basin Survey 3 and Allen 2020.", "River Basin Survey 3"),
+    ("What are the findings of “Hidden Valley” versus Allen (2020)?", "Hidden Valley"),
+    ("What did Allen 2020 and the paper ‘Hidden Valley’ (2017) report?", "Hidden Valley (2017)"),
+    ("How does Allen (2020) differ from ‘Hidden Valley’?", "Hidden Valley"),
+])
+def test_unindexed_peer_survives_retrieval_and_table_edit(question, missing):
+    prior = f"Allen (2020) reported 35% [0].\n{missing} is unavailable."
+    table = f"| Study | Rate |\n|---|---|\n| Allen (2020) [0] | 35% |\n| {missing} | — |"
+    q = conversation(question, [ALLEN], prior, table.replace("—", "35% [0]"), table,
+                     modes=[("transform_only", "Make a table.")])
+    studies = q.chat_manager.messages[-1]["citations"]["studies"]
+    assert set(studies) == {"Allen (2020)", missing}
+    assert studies[missing]["ids"] == [] and studies[missing]["uncertain"]
+    assert list(q.get_response("Make a table.", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"].strip() == table
+    assert len(q.response_generator.client_manager.calls) == 3
+
+
+def test_coordinate_titles_with_identified_works_only():
+    for question, known in (("River Delta vs Mountain Range 8", "River Delta"),
+                            ("Mountain Range 8 and 10.1234/delta", "10.1234/delta")):
+        assert comparison_groups(question, [ALLEN]) == {f"{known} (2020)": [ALLEN], "Mountain Range 8": []}
+    for question in ('What did Allen 2020 say about “Hidden Valley” and “Other Topics”?',
+                     'Compare Allen 2020 and “open science”.',
+                     'What did Allen (2020) mean by “successful replication”?',
+                     'Review Study 2 and Allen 2020.', 'Data Table 2 versus Allen (2020)',
+                     'Compare Allen 2020 and what changed in 2019.'):
+        assert not comparison_groups(question, [ALLEN])
+
+
 def test_audited_identity_beats_colliding_titles_and_preserves_original_doi():
     from just_os.reference_lookup import paper_from_metadata
     from just_os.study_comparison import study_sources

@@ -180,18 +180,46 @@ def _group_author(before: str, orgs: List[str]) -> str:
     return ""
 
 
-QUOTED_TITLE = re.compile(r'''["“]([^"”]+)["”]|(?<!\w)'([^']+)'(?!\w)''')
-# Retain unindexed titles only where the user names a work. A quoted concept
-# after "on" or a numbered section at the start of a question isn't a paper.
-WORK_POSITION = rf"(?:\b(?:compare|contrast|summari[sz]e|include|with|and|versus|vs\.?|{WORK_CUE}|I mean(?:t)?)|[,&])\s+"
-SERIES = re.compile(r"(?i:" + WORK_POSITION + r")((?:[A-Z][\w-]+\s+){2,5}\d{1,3})\b")
+QUOTED_TITLE = re.compile(r'''["“]([^"”]+)["”]|(?<!\w)['‘]([^'’]+)['’](?!\w)''')
+SERIES = re.compile(r"\b(?:[A-Z][\w-]+\s+){2,6}\d{1,3}\b")
+SECTION = re.compile(r"\b(?:study|experiment|phase|section|chapter|table|figure|appendix|part|page)\s+\d+$", re.I)
+JOIN = re.compile(r",|(?:,\s*)?(?:&|\b(?:and|versus|vs|alongside|against|with|"
+                  r"(?:compar\w*|contrast\w*|differ\w*)\s+(?:with|to|from))\b\.?)", re.I)
+COMPARISON = re.compile(r"\b(compar\w*|contrast\w*|versus|vs|differ\w*)\b", re.I)
+
+
+def _title_candidates(question):
+    for quoted in QUOTED_TITLE.finditer(question):
+        yield quoted, quoted[1] or quoted[2]
+    for series in SERIES.finditer(question):
+        title = series.group()
+        # In an opening command followed by a list, the initial capital is
+        # usually the imperative. Keep the full name in "X Y Z 2 vs ...".
+        if (not question[:series.start()].strip() and len(title.split()) > 3
+                and re.match(r"\s*(?:,|and\b|with\b|alongside\b)", question[series.end():], re.I)):
+            title = title.split(maxsplit=1)[1]
+        if not SECTION.search(title):
+            yield series, title
+
+
+def _coordinated(question, candidate, references):
+    """Only a direct link to an identified reference makes a possible title a missing study."""
+    for start, end in references:
+        if end <= candidate.start():
+            gap = question[end:candidate.start()]
+        elif start >= candidate.end():
+            gap = re.sub(r"^\s*\(?" + YEAR.pattern + r"\)?", "", question[candidate.end():start])
+        else:
+            continue
+        if JOIN.fullmatch(gap.strip()):
+            return True
+    return False
 
 
 def may_compare_studies(question: str) -> bool:
     """Avoid a semantic cache hit on a different pair of named works."""
     return (len(YEAR.findall(question)) >= 2 or bool(DOI_PATTERN.search(question))
-            or bool(QUOTED_TITLE.search(question) or SERIES.search(question))
-            or bool(re.search(r"\b(compar\w*|contrast\w*|versus|vs|differ\w*)\b", question, re.I)))
+            or bool(QUOTED_TITLE.search(question) or SERIES.search(question) or COMPARISON.search(question)))
 
 
 def _named_works(question, papers):
@@ -215,16 +243,11 @@ def _named_works(question, papers):
         if any(label != other and p.title.casefold() in folded and label.casefold() in p.title.casefold()
                for other, group in works.items() for p in group):
             del works[label]
-    for quoted in QUOTED_TITLE.finditer(question):
-        title = quoted[1] or quoted[2]
+    for candidate, title in _title_candidates(question):
         if not any(label.casefold() in title.casefold() for label in works):
             matches = [p for p in papers if p.title.casefold() == title.casefold()]
-            if matches or re.search(WORK_POSITION + "$", question[:quoted.start()], re.I):
+            if matches or re.search(rf"\b(?:{WORK_CUE}|I mean(?:t)?)\s+$", question[:candidate.start()], re.I):
                 works[title] = matches
-    # Retain a named but unindexed series as a gap, even without a DOI.
-    for title in SERIES.findall(question):
-        if short_title(title) and not any(label.casefold() in title.casefold() for label in works):
-            works[title] = []
     return works
 
 
@@ -235,12 +258,13 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     works = _named_works(question, papers)
     if len(works) < 2 and not may_compare_studies(question):
         return {}
-    # A year inside a title or DOI is not an author/year citation.
-    citations = DOI_PATTERN.sub(" ", question)
+    # Mask embedded years without moving the offsets of adjoining references.
+    references = []
+    citations = DOI_PATTERN.sub(lambda m: " " * len(m.group()), question)
     for title in sorted(works, key=len, reverse=True):
-        citations = re.sub(re.escape(title), " ", citations, flags=re.I)
-    if not YEAR.search(citations) and len(works) < 2:
-        return {}
+        if works[title]:
+            references.extend(m.span() for m in re.finditer(r"""["“‘']?""" + re.escape(title) + r"""["”’']?""", question, re.I))
+        citations = re.sub(re.escape(title), " " * len(title), citations, flags=re.I)
     orgs = sorted({org for p in papers for org in p.orgs}, key=len, reverse=True)
     groups = {}
     clarified = set()
@@ -270,6 +294,8 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
                     continue
             lead = [p for p in group if p.authors[0] == name]
             group = lead or group
+        if group:
+            references.append((len(before) - len(label), ym.end() + int(question[ym.end():].startswith(")"))))
         if (name, year) in seen:
             continue
         seen.add((name, year))
@@ -294,12 +320,25 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
                 break
         groups[f"{label} ({year})"] = _distinct(named or group)
 
+    linked = False
+    for candidate, title in _title_candidates(question):
+        if not _coordinated(question, candidate, references):
+            continue
+        linked = True
+        if short_title(title) and not any(label.casefold() in title.casefold() for label in works):
+            works[title] = []
+    # A single citation and a title can refer to the same paper even when
+    # the catalog lacks its authors ("What did Smith (2020) find in ...?").
+    if (len(groups) == len(works) == 1 and any(works.values()) and any(groups.values())
+            and not (linked or COMPARISON.search(question) or DOI_PATTERN.search(question))):
+        return {}
+
     grouped = {key for group in groups.values() for p in group for key in _identifiers(p)}
     for label, candidates in works.items():
         candidates = _distinct(p for p in candidates if not grouped.intersection(_identifiers(p)))
         if label in clarified or (not candidates and works[label]):
             continue
-        date = re.search(re.escape(label) + r'["”\']?\s*\(?' + YEAR.pattern, question, re.I)
+        date = re.search(re.escape(label) + r'["”’\']?\s*\(?' + YEAR.pattern, question, re.I)
         if date:
             candidates = [p for p in candidates if p.year == date[1]]
         years = {p.year for p in candidates}
