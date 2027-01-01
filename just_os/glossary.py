@@ -68,7 +68,7 @@ NOUN_BEFORE_LANGUAGE = re.compile(
 # With no edition noun, require a short request referring back to the entry.
 # A separate predicate or object ("teach", "answer", "studies") changes scope.
 BARE_REQUEST_WORDS = GERMAN_ACTIONS | frozenset("""
-    a an the it that this one its link to for entry page version edition instead please just now same thanks thank danke
+    a an the it that this one its link to for entry page version edition instead please just now same thanks thank danke also auch
     i we me us you d am m can could may would will like need want prefer have get use send give show
     provide share find include looking receive
     der die das den eine einen es ihn sie mir uns du ihr ich wir bitte lieber stattdessen
@@ -226,13 +226,21 @@ def request_parts(query):
         # Split a fresh request from background, keeping coordinated language
         # names together ("I already have the English and German versions").
         # A relative clause ("which is ...") still describes the background.
-        clauses = re.split(
-            r"\b(?:but|aber|sondern)\b|(?:[,;–—，；\n]|\s-\s|\b(?:and|und)\b)\s*"
+        pieces = re.split(
+            r"(\b(?:but|aber|sondern)\b|(?:[,;–—，；\n]|\s-\s|\b(?:and|und)\b)\s*"
             r"(?:(?:so|also|deshalb)\s+)?"
             r"(?=(?:please|bitte|i|we|ich|wir|can|could|would|may|send|show|give|share|könntest|würdest|"
-            r"where|what|how|does|is there|wo|was|wie)\s+\w|(?:i|we)['’]d\b)",
+            r"where|what|how|does|is there|wo|was|wie)\s+\w|(?:i|we)['’]d\b))",
             sentence, flags=re.I,
         )
+        # Only separate background from requests. Keep the original conjunction
+        # between instructions so a reply language cannot hide an edition.
+        clauses = [pieces[0]]
+        for left, join, right in zip(pieces[::2], pieces[1::2], pieces[2::2]):
+            if background(left) or background(right):
+                clauses.append(right)
+            else:
+                clauses[-1] += join + right
         for i, part in enumerate(clauses):
             # "The authors ... but prefer ..." keeps its third-party subject.
             if i and re.match(rf"{SHARED_PREFERENCE}\b", normalize(part)) and not re.match(
@@ -454,8 +462,7 @@ def phrase_editions(text, left, right, groups, clause, aliases):
     obj = re.search(r"\b(?:the|an?|this|that|die|der|das|den|eine?)\s+"
                     r"(?:(?P<name>\w+(?:\s+\w+)*)\s+(?:in|auf|на)\s+)?$", prefix, re.I)
     if obj:
-        # “I also need” introduces the same object as “I need”.
-        lead = set(normalize(prefix[:obj.start()]).split()) - {"also", "auch"}
+        lead = normalize(prefix[:obj.start()]).split()
         name = entry_object(obj["name"] or text[end:right])
         # A shared request predicate can govern a multi-word object ("and
         # the German rating scale"). An initial declaration has no such verb.
