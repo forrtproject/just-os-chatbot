@@ -665,6 +665,7 @@ def test_wrapped_values_and_operators_retain_their_context():
     assert list(cited_clauses("The score was:\n10. [0] The baseline was:\n5. [1]")) == [
         "The score was: 10. [0]", "The baseline was: 5. [1]"
     ]
+    assert list(cited_clauses("The coefficient was\n- 0.25 SD units [0].")) == ["The coefficient was - 0.25 SD units [0]."]
     items = "Results:\n1. [0] The first measurement\n2. [1] The second measurement"
     assert list(cited_clauses(items)) == ["[0] The first measurement", "[1] The second measurement"]
     assert list(cited_clauses("- The mean was\n25. [0]\n- The median was\n22. [1]")) == [
@@ -701,7 +702,7 @@ def test_prose_after_a_table_keeps_operators_before_and_after_rendering(value):
     assert soup.find("table") and soup.find("p").get_text() == prose
 
 
-@pytest.mark.parametrize("value", ["|r|>.3", "|r|, adjusted", "|x - y| > 0", "|x−y|≥.2"])
+@pytest.mark.parametrize("value", ["|r|>.3", "|r|, adjusted", "|x - y| > 0", "|x−y|≥.2", "-|r| > -.3", "2|r| > .6"])
 def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
     from just_os.claims import cited_clauses, separate_tables
 
@@ -709,6 +710,19 @@ def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
     prose = f"The test used {value} [1]."
     assert separate_tables(table + "\n" + prose) == table + "\n\n" + prose
     assert list(cited_clauses(table + "\n" + prose)) == ["A B (pilot) Enrollment [0]", prose]
+
+
+@pytest.mark.parametrize("table", [
+    "| Study | Result | Notes |\n| --- | --- | --- |\n| A | Enrollment [0] |\n| B | Retention [1] | Good |",
+    "Study | Note\n--- | ---\nA | 1) Enrollment [0]\nB | 2) Retention [1].",
+])
+def test_framed_rows_with_omissions_and_numbered_cells_remain_in_the_table(table):
+    from just_os.claims import cited_claims, separate_tables
+
+    assert separate_tables(table) == table
+    assert [refs for _, refs in cited_claims(table)] == [[0], [1]]
+    rendered = qualle.render_markdown(separate_tables(table), extensions=qualle.MARKDOWN_EXTENSIONS)
+    assert len(BeautifulSoup(rendered, "html.parser").select("tbody tr")) == 2
 
 
 @pytest.mark.parametrize("fence", ["~~~", "````"])
@@ -728,6 +742,17 @@ def test_numbered_sequence_after_a_heading_preserves_leading_markers(intro):
     assert list(cited_clauses(answer)) == ["[0] Sharing materials enables verification", "[1] Blinding reduces observer bias"]
 
 
+@pytest.mark.parametrize("child", ["- Child", "1. First child\n   2. Second child"])
+def test_wrapped_and_nested_list_items_keep_their_sources(child):
+    from just_os.claims import cited_clauses
+
+    answer = f"**Findings**\n1. [0] First claim\n   continued\n   {child}\n2. [1] Second claim"
+    assert list(cited_clauses(answer)) == ["[0] First claim continued", "[1] Second claim"]
+    assert list(cited_clauses("In [0] Study 1\n- Blinding [1]\n- Reporting [2]")) == [
+        "In [0] Study 1", "Blinding [1]", "Reporting [2]",
+    ]
+
+
 def test_tight_bold_text_cannot_strand_a_citation():
     from just_os.claims import cited_clauses
 
@@ -737,6 +762,7 @@ def test_tight_bold_text_cannot_strand_a_citation():
     assert list(cited_clauses("Open data helps**[0]** and blinding helps**[1]**.")) == [
         "Open data helps[0]", "blinding helps[1]."
     ]
+    assert list(cited_clauses("研究表明*开放数据提高独立验证。*[0]这是后续补充说明。")) == ["研究表明开放数据提高独立验证。[0]"]
 
 
 def test_cited_lines_without_bullets_keep_their_own_sources_and_titles():
