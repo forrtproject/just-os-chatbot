@@ -308,6 +308,8 @@ def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
     "Competing interests: The authors declare none.\n",
     "Disclosure statement: No potential conflict of interest was reported by the authors.\n",
     "Keywords: Open science; J. Cohen; power analysis; selective reporting.\n",
+    "Topics: open data, preregistration, replication,\nselective reporting, statistics.\n",
+    "Topics: open data, preregistration, replication,\n",
     "Alice A. Example [ORCID](https://orcid.org/0000-0000-0000-0000)\n",
     "Alice Smith,<sup>1</sup> [ORCID](https://orcid.org/0000-0000-0000-0000)\n",
     "Methods\n",
@@ -563,6 +565,16 @@ def test_translated_glossary_labels_in_parentheses(by_concept):
      "Open materials make independent verification possible."),
     ("| Sharing | Open materials support independent verification [0] |\n| Trials | Blinding reduces bias [1] |",
      "Open materials make independent verification possible."),
+    ("- Open materials support independent verification [0]\n\nBlinding reduces bias [1].",
+     "Open materials make independent verification possible."),
+    ("Open materials support independent verification [0] (see [1](https://example.org)).",
+     "Open materials make independent verification possible."),
+    ("Nosek et al. [0] showed that preregistration reduces selective reporting. Blinding reduces bias [1].",
+     "Preregistration reduces selective reporting and false positives in experiments."),
+    ("In the U.S. [0] open materials support independent verification. Blinding reduces bias [1].",
+     "Open materials make independent verification possible."),
+    ('“Open materials support independent verification.” [0] Blinding reduces bias. [1]',
+     "Open materials make independent verification possible."),
 ])
 def test_each_source_matches_its_own_claim(answer, evidence):
     nodes = [chunk("First", "10.1234/a", evidence), chunk("Second", "10.1234/b", evidence)]
@@ -596,3 +608,17 @@ def test_inline_keyword_list_ends_at_chinese_full_stop():
 
     evidence = "开放数据允许其他研究人员独立验证研究结果。"
     assert best_snippet("开放数据", "关键词：开放数据，预注册，可重复性。" + evidence) == evidence
+
+
+@pytest.mark.parametrize("evidence", [
+    "研究表明：开放数据不仅提高了科学透明度，还促进了跨实验室合作，并显著降低了假阳性率。",
+    "How can researchers verify these results without access to the original data?",
+    "Other teams can now verify the published calculations independently!",
+])
+def test_prose_after_bold_heading_survives_in_sources_and_popovers(evidence):
+    from just_os.references import best_snippet
+
+    passage = "## **Evidence from the field** " + evidence
+    assert best_snippet(evidence, passage) == evidence
+    node = chunk("Finding", "10.1234/r", passage)
+    assert qualle.ReferenceProcessor().reference_data(node)["text"] == evidence

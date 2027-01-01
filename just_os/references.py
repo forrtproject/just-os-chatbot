@@ -202,6 +202,8 @@ RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻"
 # A citation after the full stop belongs to the sentence that precedes it.
 SENTENCE_END = re.compile(r'[。！？؟।]|[.!?]["”’]?(?:[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
+CLAIM_END = re.compile(r'(?:[。！？؟।]|[.!?](?=["”’*_]*(?:\s|\[|$)))["”’*_]*(?:[ \t]*\[\d+\](?!\())*')
+REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
 KEYWORD_LABEL = r"(?:key\s*words?|schlüsselwörter|palabras clave|mots[ -]clés)"
 KEYWORDS = re.compile(rf"^{KEYWORD_LABEL}\b" + r"(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}\s*[;·])", re.I)
 KEYWORD_HEADING = re.compile(KEYWORD_LABEL + r"\s*:?", re.I)
@@ -227,17 +229,27 @@ DISCLOSURE = re.compile(
 )
 
 
-def _term_list(line: str) -> bool:
-    """A short label followed by parallel terms, irrespective of the language of the label."""
-    parts = re.split(r"[:：]\s*", line, maxsplit=1)
-    if len(parts) != 2 or len(parts[0].split()) > 3:
+TERM_SEPARATORS = ",;·،、，；"
+
+
+def _term_list(line: str, *, continuation: bool = False) -> bool:
+    """Look for parallel short terms after a label or a wrapped list separator."""
+    if not continuation:
+        parts = re.split(r"[:：]\s*", line, maxsplit=1)
+        if len(parts) != 2 or len(parts[0].split()) > 3:
+            return False
+        line = parts[1]
+    # Require at least three actual terms, even when the line wraps after a comma.
+    first = re.split(r"\.\s|[。！？]", line, maxsplit=1)[0]
+    items = re.split(f"[{TERM_SEPARATORS}]", first.rstrip(" " + TERM_SEPARATORS))
+    # Whitespace does not separate the words of a Chinese clause.
+    if (not continuation and len(items) < 3) or any(len(HAN.findall(item)) > 8 for item in items):
         return False
-    items = re.split(r"[,;·،、，；]", parts[1].split(". ", 1)[0])
     lengths = [len(item.split()) for item in items]
     # A list of short coordinated clauses can still report findings.
     if lengths[-1] >= 3 and re.match(r"^\s*(and|or|und|et|y|e)\s", items[-1], re.I):
         return False
-    return len(items) >= 3 and 0 < min(lengths) and max(lengths) <= 3
+    return 0 < min(lengths) and max(lengths) <= 3
 
 
 def _front_matter(line: str) -> bool:
@@ -253,6 +265,30 @@ def _sentence_ends(text: str) -> Iterator[re.Match]:
     for end in SENTENCE_END.finditer(text):
         if end.end() == len(text) or not ABBREVIATION.search(text, 0, end.end()):
             yield end
+
+
+def _answer_sentences(answer: str) -> Iterator[str]:
+    """Keep trailing citation groups with their sentence, including after closing quotes."""
+    # A list item, table row or paragraph can end without punctuation.
+    for block in re.split(r"\n[ \t]*(?=\n|\||(?:[-*+]|\d+\.)\s)", answer):
+        start = 0
+        for end in CLAIM_END.finditer(block):
+            if ABBREVIATION.search(block, start, end.start() + 1):
+                continue
+            yield block[start:end.end()]
+            start = end.end()
+        if start < len(block):
+            yield block[start:]
+
+
+def cited_claims(answer: str) -> Iterator[tuple[str, list[int]]]:
+    """Yield each claim and its reference numbers, excluding Markdown links."""
+    for sentence in _answer_sentences(answer):
+        refs = {int(n) for n in REFERENCE_MARKER.findall(sentence)}
+        if refs:
+            claim = REFERENCE_MARKER.sub("", sentence).strip()
+            if claim:
+                yield claim, sorted(refs)
 
 
 def _author_line(line: str) -> bool:
@@ -292,7 +328,7 @@ def _split_bold_heading(match: re.Match) -> str:
         return heading + "\n" + tail
     # Otherwise require prose after the bold span before treating it as a heading.
     end = next(_sentence_ends(tail), None)
-    if end and label[0].isalpha() and tail[end.start()] in ".。।" and readable(tail[:end.end()]):
+    if end and label[0].isalpha() and readable(clean_markdown(tail[:end.end()])):
         return heading + "\n" + tail
     return match[0]
 
@@ -320,7 +356,8 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
                     or _front_matter(label) or byline)
         # A list can follow a separate heading or wrap after a separator.
         continuation = previous_terms and not boundary and (
-            KEYWORD_HEADING.fullmatch(previous_terms) or previous_terms.endswith((";", ",", "·"))
+            KEYWORD_HEADING.fullmatch(previous_terms)
+            or (previous_terms[-1] in TERM_SEPARATORS and _term_list(label, continuation=True))
         )
         keywords = KEYWORDS.match(label) or continuation or _term_list(label)
         if boundary or keywords:
@@ -423,7 +460,7 @@ def _overlap(claim: tuple, sentence: tuple) -> int:
     # Long cognates in different languages can differ by one letter (replication / Replikation).
     cognate = any(len(a) == len(b) >= 9 and a[:3] == b[:3] and a[:6] != b[:6]
                   and sum(x != y for x, y in zip(a, b)) == 1 for a in words - shared for b in terms - shared)
-    if len(words) > 3 and len(shared) + len(stems) < 2 and not (translations or cognate or identifiers & entities):
+    if len(words) > 2 and len(shared) + len(stems) < 2 and not (translations or cognate or identifiers & entities):
         return 0
     return 2 * len(shared) + len(stems) + cognate + 3 * translations
 

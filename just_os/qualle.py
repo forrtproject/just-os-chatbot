@@ -40,6 +40,7 @@ from llama_index.core.schema import NodeWithScore, TextNode
 from just_os.references import (
     GLOSSARY_TYPE,
     best_snippet,
+    cited_claims,
     is_reference_chunk,
     document_key,
     paper_key,
@@ -1611,13 +1612,9 @@ class ReferenceProcessor:
     def snippets(self, nodes: List[Any], answer: str) -> Dict[str, str]:
         """Use the first citation per document with a matching, licence-permitted excerpt."""
         found: Dict[str, str] = {}
-        # Associate trailing markers with their claim before splitting. Only this
-        # local copy changes, so punctuation in the rendered answer stays intact.
-        answer = re.sub(r"([.!?。！？؟।])((?:[ \t]*\[\d+\](?!\())+)", r"\2\1", answer)
-        for sentence in re.split(r"(?<=[.!?])\s+|(?<=[。！？؟।])\s*|\n(?=[ \t]*(?:\||(?:[-*+]|\d+\.)\s))", answer):
-            claim = re.sub(r"\[\d+\]", "", sentence).strip()
-            for ref in sorted({int(m) for m in re.findall(r"\[(\d+)\]", sentence)}):
-                if not claim or ref >= len(nodes):
+        for claim, refs in cited_claims(answer):
+            for ref in refs:
+                if ref >= len(nodes):
                     continue
                 meta = plain_metadata(nodes[ref].metadata)
                 key = paper_key(meta)
