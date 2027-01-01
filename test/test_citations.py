@@ -97,6 +97,9 @@ def test_formula_indices_are_literal_across_operators_and_edits(gap):
     "$x[1]$foo", r"$\beta[1]$(estimate)", "$2x + coef[1]$2", "$f(x[1])$th term",
     "$0.5*x[1] + beta y$", "$1-x[1] + alpha y$", "$2(x[1]) + beta y$", "$(x, y)[1] + alpha z$",
     "$2 [1]$2", "$2 [1] - 3$2", "$2 [1] CI$2",
+    "$2 [1] + x$2", "$2 [1] - a$2", "$2 [1] + x'$2",
+    "($|x[1]|$) and ($y[2]=0$)", "**$|x[1]|$** and **$|y[2]|$**",
+    "($x[1]'$) and ($y[2]=0$)", "($2 [1]$)，见$y[2]=0$",
     "$2 [1] + | X$", "$2 [1] + | US$", "$2 | x [1] US$", "$x[1]'$—$x[1]$",
     "$2xy[1] US$", "$2.5ab[1] USD$", "$3beta[1] CA$", "$2(x+y)[1] NZ$",
     "$2x + beta [1]$", r"$2x[1] \approx CI$", r"$2x[1] \leq SD$", "$2x[1] ≈ CI$",
@@ -122,6 +125,8 @@ def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
 
 
 @pytest.mark.parametrize("text", [
+    "For *$x'$* [cite:3], prices in US$ or CA$.", "（$|t|$）[cite:3]，见$y[2]=0$。",
+    "For ($x[1]!$) [cite:3] and ($y[2]=0$).", "Fee $500—$x[2]$ [cite:3].",
     "费用为$500[cite:3]，$α[2]=0$。", "Fee $500 [cite:3]—$-x[2]$.", "Fee $500 [cite:3]—$|x[2]|$.",
     "Fee $500 [cite:3]—$α[2]$.", "Fee $500 [cite:3]-$[2]+x$.",
     "Fee $500 (2024) [cite:3]—$x[2]=0$.", "Fee $500 a year [cite:3] **$x[2]=0$**.",
@@ -389,6 +394,29 @@ def test_rejected_reference_after_a_citation_keeps_only_the_visible_label(label,
     assert citations.citation_ids(text, PAGES) == [1]
     html = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)[0]
     assert BeautifulSoup(html, "html.parser").get_text().strip() == f"Claim [1] {label}."
+
+
+def test_reference_definition_and_nested_label_share_whitespace_normalization():
+    text = "See [Guide [1]][my\tref]. Claim [2].\n\n[my\tref]: https://forrt.org/1/"
+    assert citations.citation_ids(text, PAGES) == [2]
+    html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)
+    assert [r["title"] for r in refs] == ["Page 2"]
+    for result in (html, qualle.ReferenceProcessor().render_from_snapshot(saved, snapshot)[0]):
+        soup = BeautifulSoup(result, "html.parser")
+        assert soup.find("a", href=PAGES[1]["url"]).text == "Guide [1]"
+        assert len(soup.select(".reference-link")) == 1
+
+
+@pytest.mark.parametrize("dash", ["—", "–"])
+def test_formula_follows_bare_address_without_becoming_part_of_the_link(dash):
+    url = "https://forrt.org/about/teams"
+    text = f"See {url}{dash}$a[2]=0$ [3]."
+    assert citations.citation_ids(text, PAGES) == [3]
+    checked, removed = forrt_checks.strip_unsupported_links(text, [{"url": url}], strict=True)
+    assert not removed and checked == text.replace(url, f"<{url}>")
+    assert citations.for_editor(checked, PAGES) == checked.replace("[3]", "[cite:3]")
+    path = f"{url}{dash}$score"
+    assert forrt_checks.autolink(path) == f"<{path}>"
 
 
 def test_dollar_in_bare_url_survives_serialization_and_link_checks():

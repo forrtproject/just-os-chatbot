@@ -25,8 +25,12 @@ def nested(atom: str, delimiters: str) -> str:
 
 # Keep Unicode paths, but stop at sentence punctuation even without a following space.
 # A dash may belong to a path, but after a trailing slash or between two
-# addresses it separates the URL from the following prose.
-URL_CHAR = r"""(?:[^\s()\[\]<>|"'`，。！？、；：…（）“”‘’《》「」『』【】〈〉〔〕［］—–]|(?<!/)[—–](?!(?:https?://|mailto:)))"""
+# addresses it separates the URL from the following prose. A following
+# formula may already be hidden by edit_prose when the autolinker runs.
+URL_CHAR = (
+    r"""(?:[^\s()\[\]<>|"'`，。！？、；：…（）“”‘’《》「」『』【】〈〉〔〕［］—–]"""
+    r"|(?<!/)[—–](?!(?:https?://|mailto:|\ue000+math|\$(?!\s)[^$\n]+(?<!\s)\$)))"
+)
 # Keep a literal unmatched '(' in a path, but leave '(see note)' outside it.
 URL_BODY = rf"(?:{nested(URL_CHAR, '()')}|\((?![^()\s]*\s[^()\n]*\)))+"
 URL_IN_TEXT = re.compile(rf"(?:(?<=<)https?://[^<>\s]+(?=>)|https?://{URL_BODY})", re.I)
@@ -94,9 +98,10 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
     while prefix in text:
         prefix += "\ue000"
 
-    def hide(value: str) -> str:
-        saved.append(value)
-        return f"{prefix}{len(saved) - 1}\ue001"
+    def hide(value: str, kind: str = "") -> str:
+        token = f"{prefix}{kind}{len(saved)}\ue001"
+        saved.append((token, value))
+        return token
 
     parts = []
     start = 0
@@ -109,7 +114,7 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
     def inline(m: re.Match) -> str:
         if m["math"] and price_with_source(m["math"]):
             return m[0]
-        return hide(m[0])
+        return hide(m[0], "math" if m[0].startswith("$") else "")
 
     prose = "".join(parts)
     if links:
@@ -121,7 +126,7 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
             return hide(f"[{label}]" + m[0][m.end(1) - m.start() + 1:])
 
         prose = MD_LINK.sub(inline_link, prose)
-        definitions = {m[1].strip().lower() for m in ReferenceProcessor.RE.finditer(prose)}
+        definitions = {reference_id(m[1].strip()) for m in ReferenceProcessor.RE.finditer(prose)}
         if definitions:
             prose = ReferenceProcessor.RE.sub(lambda m: hide(m[0]), prose)
 
@@ -134,8 +139,8 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
             prose = URL_IN_TEXT.sub(lambda m: m[0].replace("$", dollar), prose)
     prose = edit(INLINE.sub(inline, prose) if mask_inline else prose)
     # A link label can itself contain protected inline code.
-    for i in reversed(range(len(saved))):
-        prose = prose.replace(f"{prefix}{i}\ue001", saved[i])
+    for token, value in reversed(saved):
+        prose = prose.replace(token, value)
     return prose
 
 

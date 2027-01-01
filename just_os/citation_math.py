@@ -13,25 +13,25 @@ PRICE = (
     r"|[ \t]*[(（](?:\d{4}|[\d.,% \t]*[^\W\d_]{2}[^()（）$\n\[\ue002|=+*\\]*)[)）]))?"
     r"[+*_)]*[ \t]*"
 )
-# When a complete formula follows punctuation, its opening dollar cannot
-# close a previous span. This holds regardless of the preceding fee wording.
+SOURCE = r"\[ *\d{1,3}(?:[ \t]*[,;][ \t]*\d{1,3})* *\]"
+# Only skip a possible closing dollar after a price and a separator. A
+# formula may itself end in punctuation (factorial, prime or absolute value).
+PRICE_BREAK = (
+    rf"{PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)[ \t]*)*"
+    r"(?:\|[^$\n]*\||[—–,，、;:：「/|.-]|(?<=\s)'|and |or |vs\.? )?"
+)
+SINGLE_CURRENCY = "ABCHJLNRS"
 INLINE = re.compile(
     r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
     # In compact tables the dollar in a currency cell (US$|...) ends
     # that cell even when there is no space before the next column.
-    r"|(?<![\\$])\$(?!\s)(?!(?<=[A-Za-z]\$)\|)"
-    # A citation can touch the next formula, while adjacent formulas can
-    # themselves be separated by only a dash or other punctuation.
-    rf"(?!(?:{PRICE}[\[\ue002][^$\n]*[\]\ue003]|[^$\n]*[^\w\s\])}}′])"
-    r"\$(?!\s)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$)"
-    # Another amount can start right after a separator or a currency
-    # prefix, including across table cells. Leave both amounts in prose.
-    rf"(?!{PRICE}[\[\ue002|][^$\n]*[^\w$\n\]\ue003)]"
-    r"[A-Za-z]?\$(?:\d|[.,]\d))"
+    r"|(?<![\\$])\$(?!\s)(?!(?<=[A-Za-z]\$)\|)(?=[^$\n]*\w)"
+    # Do not consume the opening dollar of a following formula or amount.
+    rf"(?!{PRICE_BREAK}[ \t]*(?:[*_]{{0,3}}\$(?=[\w\\\[({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$"
+    rf"|(?<![\]\ue003])(?-i:[{SINGLE_CURRENCY}])?\$(?:\d|[.,]\d)))"
     r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"""(?<![\\\s(\[{（“‘"])\$(?!\$)""", re.I | re.S
 )
-SOURCE = r"\[ *\d{1,3}(?:[ \t]*[,;][ \t]*\d{1,3})* *\]"
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
 # Without prose, arbitrary upper-case words can be mathematical factors.
 DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex", "BR", "USD", "CAD", "AUD", "NZD"}
@@ -61,5 +61,5 @@ def price_with_source(value: str) -> bool:
     # A parenthetical currency note closes after the dollar. A half-open
     # interval in a formula ends in a bracket instead of a currency label.
     return bool(re.search(r"[(（][^()（）]*$", prefix)
-                or prefix in ("–", "—")
+                or (prefix in ("–", "—") and len(label[0]) == 1 and label[0] in SINGLE_CURRENCY)
                 or re.search(r"(?:^|[\s*_])[^\W\d_]{2,}", prefix))
