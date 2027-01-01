@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 from bs4 import BeautifulSoup
 
-from just_os.reference_lookup import STOP, YEAR, comparison_groups, paper_from_metadata
+from just_os.reference_lookup import YEAR, comparison_groups, paper_from_metadata
 from just_os.references import _doi, normalize_doi, paper_key, plain_metadata
 from just_os.sanitize import render_markdown
 
@@ -225,18 +225,16 @@ def _claim_lines(prior, studies):
         yield last
 
 
+# A comparison can start a new clause immediately after a citation
+# ("A [0], whereas 35% improved in B [1]") or introduce the next label
+# ("A [0] found 14%, whereas B [1] ..."). Its position matters.
+CONTRAST = r"\b(?:and|but|while|whereas|versus|vs|unlike|compared (?:with|to)|in contrast to)\b\.?"
+
+
 def _claim_boundary(before, between, after, next_refs, studies):
     """Split the interval in A [0] ... B [1]. None means the owner is unclear."""
     previous = _strip_names(before, studies)
-    # Look for an assertion after the first label, or a subject and
-    # predicate before it ("Participation declined in A"). A short
-    # attribution like "According to A" alone isn't a finding.
-    end = max((m.end() for k, v in studies.items() for m in _identity(k, v).finditer(before)), default=0)
-
-    def content(text):
-        return [w for w in re.findall(r"\w{3,}", text.casefold()) if w not in STOP and w not in MEASURE]
-
-    if NUMBER.search(previous) or MISSING.search(previous) or content(before[end:]) or len(content(previous)) >= 2:
+    if NUMBER.search(previous) or MISSING.search(previous):
         return 0
     # The next study name stays with its citation. The result can come
     # before that name ("35% in B [1]") or after it ("B [1] found 35%").
@@ -248,18 +246,22 @@ def _claim_boundary(before, between, after, next_refs, studies):
     if not signals:
         return name
 
-    # A second assertion after the next label anchors two leading
-    # citations. A conjunction or a trailing adverb alone cannot do so.
+    # The length of a description before A says nothing about whether
+    # [0] opens or closes its claim. Look for the next clause instead.
     following = _strip_names(between[name:] + " " + after, studies)
-    if NUMBER.search(following) or MISSING.search(following) or len(re.findall(r"\w{3,}", following)) >= 2:
+    if re.search(rf"(?:[,—–]|{CONTRAST})\s*$", middle, re.I) and re.search(r"\w", following):
         return name
-    breaks = [m for m in re.finditer(r"[,—–]\s+", middle) if middle[:m.start()].strip()]
-    if len(breaks) == 1:
-        boundary = breaks[0].end()
-        # Don't divide a list of measurements on its internal comma.
-        if sum(m.start() >= boundary for m in signals) > 1:
+
+    # A plain comma can be internal to a list of measurements. Only
+    # split on a distinctly marked clause, or ask for a clearer draft.
+    breaks = [m for m in re.finditer(rf",\s+{CONTRAST}|[—–]\s+", middle, re.I)
+              if middle[:m.start()].strip()]
+    if breaks:
+        if len(breaks) != 1 or sum(m.start() >= breaks[0].end() for m in signals) > 1:
             return None
-        return boundary
+        return breaks[0].end()
+    if re.match(rf"[\s,—–]*{CONTRAST}|\s*,\s*with\b", middle, re.I):
+        return 0
     return None
 
 
