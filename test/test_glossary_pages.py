@@ -180,3 +180,26 @@ def test_exact_translation_beats_another_concepts_short_name(tmp_path):
     add_entry(content, "Modell (statistisch)", "Alpha", "german", "alpha")
     exact = add_entry(content, "Modell", "Zeta", "german", "zeta")
     assert content.glossary_entry("Wo ist der FORRT-Glossar-Eintrag zu Modell?", "german")["url"] == exact
+
+
+@pytest.mark.parametrize("question,expected", [
+    ("Does FORRT have a glossary of open science terms\nAlso, what is the difference between a preregistration and a registered report?", INDEX),
+    ("Where is the FORRT open science glossary entry for publication bias?", EN),
+    ("Where is the FORRT open science glossary entry for quasar sparkle?", INDEX),
+    ("Where is the FORRT glossary entry for publication\nbias in Chinese?", ZH),
+])
+def test_collection_names_and_line_breaks_on_both_routes(tmp_path, question, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    for title in ("Open Science", "Preregistration", "Registered Report"):
+        add_entry(pages.content, title, title, "english", title.lower().replace(" ", "_"))
+    assert pages._prepare_pages(question)[2][0]["url"] == expected
+    assert pages.extra_sources(question, None)[0]["url"] == expected
+
+
+def test_very_short_followup_uses_language_of_expanded_request(tmp_path):
+    pages = chat(tmp_path, "both").forrt_pages
+    german = add_entry(pages.content, "Publikationsbias", TERM, "german", "publikationsbias")
+    query = "Wo ist der FORRT-Glossar-Eintrag zu Publikationsbias?"
+    typed = "Und Publikationsbias?"
+    assert pages._prepare_pages(query, language_text=typed)[2][0]["url"] == german
+    assert pages.extra_sources(query, None, language_text=typed)[0]["url"] == german

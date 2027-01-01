@@ -72,9 +72,13 @@ def asks_for_definition(query):
 
 def glossary_clause(query):
     """Keep a separate research question's concepts and language out of website navigation."""
-    clauses = re.split(r"[?!;。！？；，]|\.(?:\s|$)|,(?!\s*in\b)|\band\s+(?=where|what|which|how|can|does|is|show|give|find)\b",
-                       query, flags=re.I)
-    return next((part for part in reversed(clauses) if GLOSSARY.search(part)), "")
+    clauses = re.split(
+        r"[?!;。！？；，]|\.(?:\s|$)|,(?!\s*in\b)|(?:\band\s+|\n\s*)(?=where|what|which|how|can|does|is|show|give|find)\b",
+        query, flags=re.I,
+    )
+    # A line wrap can also fall inside a collection name, an edition request or the term itself.
+    clause = next((part for part in reversed(clauses) if GLOSSARY.search(part)), "")
+    return " ".join(clause.split())
 
 
 def explicit_edition(query):

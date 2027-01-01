@@ -107,6 +107,10 @@ class ForrtContent:
         """Resolve a named website entry independently of vector rank, using only indexed URLs."""
         # "Glossary of ..." names the collection, even when its subject also has a definition.
         question = re.sub(r"\bglossary of\b.*?(?=\b(?:entry|definition|page)\b|$)", "glossary ", question, flags=re.I)
+        # A subject before "glossary entry for ..." also describes the collection.
+        target = re.search(r"\bglossary (?:(?:entry|definition|page) (?:in \w+ )?)?(?:for|on|about)\b", question, re.I)
+        if target:
+            question = question[target.start():]
         matches = requested_definitions(question, self.glossary_pages, language, 1)
         if not matches:
             return None
