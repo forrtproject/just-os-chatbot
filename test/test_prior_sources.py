@@ -382,3 +382,45 @@ def test_history_source_decision_without_a_snapshot(mode, question, prior, notic
     q.query_processor = qualle.QueryProcessor(client, q.config, q.chat_manager)
     result = ask(q, question)
     assert messages.message(notice, question) in result["message"]
+
+
+@pytest.mark.parametrize("fallback", ["  PRIOR_SOURCES ", "discuss_SOURCES", "unrecognized", None, ["retrieve"]])
+def test_history_validates_tool_and_plain_json_before_routing(fallback):
+    q = make_qualle(True, [], [], "unused")
+    q.config = {**CONFIG, "CONTEXT_METHOD": "history"}
+    q.chat_manager = MemoryChatManager([{"role": "assistant", "content": "Old answer [2]."}])
+    forbid_search(q)
+    client = FakeClient(completion(tool_arguments='{"mode":"other"}'),
+                        completion(content=json.dumps({"mode": fallback})))
+    q.query_processor = qualle.QueryProcessor(client, q.config, q.chat_manager)
+    evidence = {}
+    result = ask(q, "Which work did you cite?", evidence=evidence)
+    assert len(client.calls) == 2
+    if isinstance(fallback, str) and fallback.strip().lower() in qualle.SOURCE_MODES:
+        assert evidence["route"] == fallback.strip().lower()
+        assert result["outcome"] == "no_sources"
+    else:
+        assert result["outcome"] == "error"
+        assert len(q.chat_manager.messages) == 1
+
+
+@pytest.mark.parametrize("list_first", [True, False])
+def test_missing_paper_tooltip_uses_document_metadata_without_passage(list_first):
+    nodes = [node("Field study", "Restricted passage")]
+    q = make_qualle(True, nodes, nodes, "Observed teachers [0].")
+    q.chat_manager = MemoryChatManager()
+    original = ask(q, "Who participated?")
+    snapshot = q.chat_manager.messages[-1]["citations"]
+    del snapshot["chunks"]["0"]["tooltip"]
+    if list_first:
+        forbid_search(q)
+        evidence = {}
+        assert ask(q, "Sources?", evidence=evidence)["metadata"] == original["metadata"]
+        assert evidence["inherited_sources"][0]["title"] == "Field study"
+    result, _ = discuss(q, "Where did the observation come from?", "The field study [1].")
+    assert result["metadata"] == original["metadata"]
+    link = qualle.BeautifulSoup(result["message"], "html.parser").select_one("a.reference-link")
+    tooltip = json.loads(link["data-reference"])
+    assert tooltip["title"] == "Field study" and tooltip["text"] == ""
+    assert tooltip["url"] == original["metadata"]["references"][0]["url"]
+    assert "tooltip" not in snapshot["chunks"]["0"]

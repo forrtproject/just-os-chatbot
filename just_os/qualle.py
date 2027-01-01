@@ -378,8 +378,17 @@ def prior_sources(
         # Older renderers counted numbers in code or links as papers. Only retain
         # works with a prose marker, keeping their original display numbers.
         retained = {key: doc for key, doc in docs.items() if key in first}
-        saved = {"kind": "papers", "docs": retained,
-                 "chunks": {str(display[first[key]]): chunks[first[key]] for key in retained}}
+        saved = {"kind": "papers", "docs": retained, "chunks": {}}
+        for key, doc in retained.items():
+            marker = first[key]
+            tooltip = chunks[marker].get("tooltip")
+            if not tooltip:
+                # Older snapshots may only have the document reference. Never infer
+                # permission to display a passage from the presence of a citation.
+                ref = doc["ref"]
+                tooltip = {field: ref.get(field) for field in ("title", "authors", "year", "url")}
+                tooltip.update(text="", unverified=bool(ref.get("unverified")))
+            saved["chunks"][str(display[marker])] = {"doc_key": key, "tooltip": tooltip}
     else:
         raise ValueError("Unknown citation snapshot")
 
@@ -768,13 +777,21 @@ Return your answer as a valid JSON object with a single string entry "category"
         return result
 
     @trace.step("source request")
-    def classify_source_request(self, query, previous):
+    def classify_source_request(self, query, previous) -> Optional[str]:
         """History mode needs a source decision even if no snapshot survived, but no rewrite."""
         prompt = (f"Previous answer: {previous[:REPHRASE_ANSWER_CHARS]}\nUser request: {query}\n"
                   f"Classify the request even if the answer lacks citations.\n{SOURCE_INSTRUCTIONS}"
                   "Otherwise return mode retrieve. Only return the mode.")
-        result = self._structured_object(prompt, {"mode": {"type": "string", "enum": ["retrieve", *SOURCE_MODES]}}, ["mode"])
-        return (result or {}).get("mode", "retrieve")
+        modes = ["retrieve", *SOURCE_MODES]
+
+        def valid_mode(obj):
+            mode = obj.get("mode")
+            return isinstance(mode, str) and mode.strip().lower() in modes
+
+        result = self._structured_object(
+            prompt, {"mode": {"type": "string", "enum": modes}}, ["mode"], validator=valid_mode,
+        )
+        return result["mode"].strip().lower() if result else None
 
     @trace.step("rephrase", lambda result, self, query, chat_id, history=None: {"from": query, "to": result[0], "mode": result[1]})
     def rephrase_with_mode(
@@ -2416,6 +2433,11 @@ class Qualle:
             if conversation_history:
                 if method == "history":
                     rephrase_mode = self.query_processor.classify_source_request(query, conversation_history[-1]["content"])
+                    if rephrase_mode is None:
+                        # A failed source decision cannot safely authorize a fresh search.
+                        yield {"status": "error", "outcome": "error",
+                               "message": render_markdown(msg.message("model_unavailable", user_query))}
+                        return
                 else:
                     yield {"status": "in-progress", "message": "Reformulating question"}
                     qp_dict = getattr(self.query_processor, "__dict__", {})
