@@ -94,12 +94,17 @@ def price_with_source(value: str) -> bool:
     plain = re.sub(r"\\[A-Za-z]+", "0", value)
     if plain.count("[") != plain.count("]") or not re.fullmatch(rf"{MATH_ATOM}+", plain):
         return True
-    if re.search(r"\][.,;:]?[ \t]*[^\W\d_]$", plain):
-        return True
-    # Keep indexed names and equation operands (array[1], 2x[1] = CI),
-    # but an embedded statistic such as (n = 5) cannot turn prose into math.
-    plain = re.sub(r"[A-Za-z]+(?=\[)|=[ \t]*[A-Za-z]+(?=$|\s*[+*/−-])", "0", plain)
-    return bool(re.search(r"[^\W\d_]{2,}", plain))
+    # A balanced expression can index any symbol or subexpression. Look for
+    # a trailing currency label after the index instead of parsing its name.
+    # In "2x + beta_t [1] = CI" an operator introduces the last operand.
+    if not plain[-1].isalpha():
+        return False
+    label = re.search(r"\w+$", plain)
+    before = plain[:label.start()].rstrip()
+    if (label[0].isupper() and re.fullmatch(r"[\d.,]+\s*\[\d+\]\s*-", before)
+            or re.search(r"\s\*\w+\*$", before)):
+        return True  # "$500 [1] - US$" or "$500 [1] *in* US$"
+    return not before.endswith(tuple("+−*/^=<>≤≥±×÷-"))
 
 
 def literal_label(label: str) -> str:

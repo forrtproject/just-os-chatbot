@@ -81,6 +81,29 @@ def test_editor_distinguishes_numeric_formulas_from_prices():
     assert citations.for_editor(text, {1, 2}) == text.replace("$500[1]", "$500[cite:1]")
 
 
+@pytest.mark.parametrize("gap", ["", " ", "  ", "\t"])
+def test_formula_indices_are_literal_across_operators_and_edits(gap):
+    for op in "=+−-*/≤≥×÷±":
+        for operand in ("CI", "SD", "beta", "coef2", "X", "beta_t", "theta_{i}", "αβ", r"\beta", "(beta)"):
+            for tail in ("", " + 3", " + gamma_t"):
+                formula = f"$2x {op} {operand}{gap}[1]{tail}$"
+                text = f"{formula} [2]."
+                assert citations.citation_ids(text, {1, 2}) == [2]
+                assert citations.for_editor(text, {1, 2}) == f"{formula} [cite:2]."
+
+
+def test_rebased_source_does_not_turn_a_formula_index_into_a_link():
+    processor = qualle.ReferenceProcessor()
+    formula = "$2x + beta [1]$"
+    html, _, refs, saved, snapshot = processor.render_forrt_answer(f"{formula} [2].", PAGES)
+    assert [r["title"] for r in refs] == ["Page 2"]
+    assert len(BeautifulSoup(html, "html.parser").select(".reference-link")) == 1
+    assert saved == f"{formula} [1]."
+    edited = citations.for_editor(saved, {1})
+    assert edited == f"{formula} [cite:1]."
+    assert processor.render_from_snapshot(edited, snapshot)[0] == html
+
+
 @pytest.mark.parametrize("text", [
     "$500 [cite:3] - in US$.", "$500 [cite:3] *in US$*.", "$500 [cite:3] _in US$_.",
     "**$500**[cite:3] (in US$).", "($500)[cite:3] (in US$).", "费用为$500美元[cite:3]（US$）。",
@@ -88,6 +111,7 @@ def test_editor_distinguishes_numeric_formulas_from_prices():
     "Fees (US$) are waived [cite:3] (not CA$).", "Fee in US$. Waivers apply [cite:3] for US$.",
     "|Currency|Note|\n|---|---|\n|US$|Waived [cite:3] (CA$)|", "Fee $.50 [cite:3] (in US$).",
     "Fee $500 [cite:3] (n = 5) in US$.", "Fee $500 [cite:3], where n = 2 in US$.",
+    "Fee $500 [cite:3] - US$.", "Fee $500 [cite:3] *in* US$.",
 ])
 def test_price_notes_preserve_the_cited_page_on_render_and_edit(text):
     processor = qualle.ReferenceProcessor()
