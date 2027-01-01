@@ -166,12 +166,14 @@ def split_edition(text, *, standalone=False):
     return text.strip(), editions
 
 
-def split_questions(query):
+def split_questions(query, *, keep_question_mark=False):
     """Separate research and navigation, keeping commas and semicolons inside titles."""
     # Preserve abbreviations within titles (e.g. German "dt."). Short words
     # such as "it" and "es" can still end a sentence before a new request.
     parts = []
-    for sentence in re.split(r"[?!؟。！？]|(?<!\b(?:dt|dr|mr|vs))\.(?:\s|$)", query, flags=re.I):
+    for sentence in re.split(r"(?<=[?؟？])|[!。！]|(?<!\b(?:dt|dr|mr|vs))\.(?:\s|$)", query, flags=re.I):
+        if not keep_question_mark:
+            sentence = sentence.rstrip("?؟？")
         # Keep adjacent instructions together so “and give me the German
         # answer” cannot hide a request for a Chinese edition in the same sentence.
         if not GLOSSARY.search(sentence):
@@ -192,15 +194,23 @@ SHARED_PREFERENCE = r"(?:need|prefer|want|brauche|bevorzuge|mochte)"
 REQUEST_PREDICATE = re.compile(
     r"\b(?:please|bitte|i|we|us|me|you|ich|wir|du|mir|mich)\b|"
     r"^(?:(?:(?:what|which|how|where) )?(?:is|are)|(?:wie|wo|was|welche) (?:ist|sind)|"
-    r"does (?:it|this|that) have|gibt es|am besten|what about|send|show|give|share|use|would|"
+    r"does (?:it|this|that) have|gibt es|am besten|what about|send|show|give|share|find|use|would|"
     rf"{SHARED_PREFERENCE})\b|^(?:请|我需要)"
 )
 # An edition mentioned as background is neither a new lookup nor a switch.
 # Check both sides of the noun: German negation and possession can follow it.
+THIRD_PARTY = r"^(?:the|this|that) (?:paper|study|article|authors?)\b"
+# Read the first-person predicate through modifiers, stopping at a new
+# subject, object or modal ("I would like to have" is not possession).
+FIRST_PERSON = re.compile(
+    r"^(?:also )?(?:i|we) (?:(?!(?:i|we|you|the|an?|this|that|and|but|or|to|"
+    r"would|could|should|can|will|may|might|not|never|\w+n t)\b)\w+ )*?"
+    r"(?P<verb>need|want|prefer|have|own|use)\b"
+)
 NON_REQUEST = re.compile(
     r"\b(?:not|no|never|\w+n t|nicht|kein\w*|nie)\b|"
-    r"^(?:the|this|that) (?:paper|study|article|authors?)\b|"
-    r"^(?:also )?(?:i|we) (?:(?:also|already|still|just|previously) )*(?:(?!need\b)\w+ed|read|saw|use|found|have(?! a question)|ve|own|know)\b|"
+    rf"{THIRD_PARTY}|"
+    r"^(?:also )?(?:i|we) (?:(?:also|already|still|just|previously) )*(?:(?!need\b)\w+ed|read|saw|found|ve|know)\b|"
     r"^(?:ich|wir) (?:(?:schon|bereits) )?(?:habe|haben|hatte|hatten|kenne|kennen|besitze|besitzen)\b|"
     r"\b(?:habe|haben|kenne|kennen|besitze|besitzen) (?:ich|wir)\b|"
     rf"^(?:the|this|that|der|die|das) .*\b{ENTRY_REFERENCE} (?:was|were|war|ist|is(?! preferred))\b"
@@ -213,25 +223,31 @@ def background(part):
     # An unsuccessful search still requests the named page.
     if re.search(r"\b(?:not|\w+n t|cannot) (?:find|locate|access|found|located)\b", words):
         return False
+    action = FIRST_PERSON.match(words)
+    if action and action["verb"] in {"have", "own", "use"}:
+        return not words[action.end():].startswith(" a question")
     return bool(NON_REQUEST.search(words))
 
 
 def request_parts(query):
     """Separate competing editions before deciding which one is requested."""
     parts = []
-    for sentence in split_questions(query):
-        if not background(sentence):
+    for sentence in split_questions(query, keep_question_mark=True):
+        question = sentence.endswith(("?", "؟", "？"))
+        sentence = sentence.rstrip("?؟？")
+        if not background(sentence) and (GLOSSARY.search(sentence) or not FIRST_PERSON.match(normalize(sentence))):
             parts.append(sentence)
             continue
         # Split a fresh request from background, keeping coordinated language
         # names together ("I already have the English and German versions").
         # A relative clause ("which is ...") still describes the background.
         pieces = re.split(
-            r"(\b(?:but|aber|sondern)\b|(?:[,;–—，；\n]|\s-\s|\b(?:and|und)\b)\s*"
+            r"(\b(?:but|aber|sondern)\b|[;；\n]\s*(?=(?:is|are)\b)|"
+            r"(?:[,;–—，；\n]|\s-\s|\b(?:and|und)\b)\s*"
             r"(?:(?:so|also|deshalb)\s+)?"
             r"(?=(?:please|bitte|i|we|ich|wir|can|could|would|may|send|show|give|share|könntest|würdest|"
             r"where|what|how|does|(?:is|are) (?:there|the|an?|this|that)|find|tell|wo|was|wie|"
-            r"\w+ (?:ich|wir))\s+\w|(?:i|we)['’]d\b))",
+            r"(?:brauchen?|möchten?|bevorzugen?|suchen?|hätten?) (?:ich|wir))\s+\w|(?:i|we)['’]d\b))",
             sentence, flags=re.I,
         )
         # Keep the conjunction between competing editions, but don't attach
@@ -239,18 +255,26 @@ def request_parts(query):
         clauses = [pieces[0]]
         language = edition_pattern()[0]
         for left, join, right in zip(pieces[::2], pieces[1::2], pieces[2::2]):
-            if background(left) or background(right):
+            # "The paper ... and is the German version" describes the paper.
+            if not question and not re.search(r"[;；\n]", join) and re.match(
+                r"(?:is|are) (?:the|an?|this|that)\b", normalize(right)
+            ):
+                clauses[-1] += " " + join + right
+            elif normalize(clauses[-1]) == "also" and background(right):
+                clauses[-1] = right
+            elif background(left) or background(right):
                 clauses.append(right)
             elif not (language.search(clauses[-1]) or GLOSSARY.search(clauses[-1])):
                 clauses[-1] = right
             elif language.search(right) or GLOSSARY.search(right):
-                clauses[-1] += join + right
+                # An intervening instruction may have consumed the space.
+                clauses[-1] += " " + join + right
         for i, part in enumerate(clauses):
             # "The authors ... but prefer ..." keeps its third-party subject.
-            if i and re.match(rf"{SHARED_PREFERENCE}\b", normalize(part)) and not re.search(
-                r"\b(?:i|we|ich|wir)\b", normalize(clauses[i - 1])
-            ):
-                continue
+            if i and re.match(rf"{SHARED_PREFERENCE}\b", normalize(part)):
+                subject = normalize(clauses[i - 1])
+                if re.match(THIRD_PARTY, subject) or not re.search(r"\b(?:i|we|ich|wir)\b", subject):
+                    continue
             labels = list(edition_pattern()[0].finditer(part))
             start = 0
             for first, second in zip(labels, labels[1:]):
@@ -292,7 +316,7 @@ def request_context(left, right=""):
         return False
     # A question addressed to "you" may still ask about someone else's version.
     if re.search(r"\b(?:has|have)(?: an?| the)?$", prefix) and not re.search(
-        r"\b(?:i|we|you|it|this|that|entry|page|term) (?:please )?(?:has|have)(?: an?| the)?$", prefix
+        r"\b(?:i|we|you|it|this|that|entry|page|term|like to) (?:please )?(?:has|have)(?: an?| the)?$", prefix
     ):
         return False
     # Allow courtesies and unfamiliar request verbs but not a third-party
@@ -456,7 +480,9 @@ def phrase_editions(text, left, right, groups, clause, aliases):
     rest = re.sub(rf"\b{QUALIFIED_ENTRY}\b", "entry", rest, flags=re.I)
     rest = re.sub(rf"\b(?:either|entweder|in|auf|на)\b|{EDITION_JOINER}", " ", rest, flags=re.I)
     rest = re.sub(r"^(?:what about|how about|wie wäre es mit)\b", "", rest.strip(), flags=re.I)
-    if BARE_REQUEST_WORDS.issuperset(normalize(rest).split()):
+    # Check the object, not the adverbs in "I still need the German one".
+    words = FIRST_PERSON.sub(r"\g<verb>", normalize(rest))
+    if BARE_REQUEST_WORDS.issuperset(words.split()):
         return EditionTarget.IMPLICIT, editions
     # A directly requested object ("send the French questionnaire" or
     # "the questionnaire in French") can qualify a sibling. A statement
@@ -466,7 +492,7 @@ def phrase_editions(text, left, right, groups, clause, aliases):
     obj = re.search(r"\b(?:the|an?|this|that|die|der|das|den|eine?)\s+"
                     r"(?:(?P<name>\w+(?:\s+\w+)*)\s+(?:in|auf|на)\s+)?$", prefix, re.I)
     if obj:
-        lead = normalize(prefix[:obj.start()]).split()
+        lead = FIRST_PERSON.sub(r"\g<verb>", normalize(prefix[:obj.start()])).split()
         name = entry_object(obj["name"] or text[end:right])
         # A shared request predicate can govern a multi-word object ("and
         # the German rating scale"). A separate clause or a noun with its
@@ -475,9 +501,8 @@ def phrase_editions(text, left, right, groups, clause, aliases):
             separate = not left or re.search(r"[;；]\s*$", text[:left])
             if separate and " " in name:
                 return EditionTarget.IGNORE, set()
-            if obj["name"] and entry_object(text[end:right]):
-                return EditionTarget.IGNORE, set()
-            if re.search(r"\b(?:is|are|was|were|has|have|had|ist|sind|war|waren|hat|haben)\b", name):
+            description = normalize(text[left:right])
+            if re.search(r"\b(?:is|are|was|were|has|have|had|ist|sind|war|waren|hat|haben)\b", description):
                 return EditionTarget.IGNORE, set()
         if "for" in lead or not BARE_REQUEST_WORDS.issuperset(lead):
             return EditionTarget.IGNORE, set()
@@ -519,7 +544,11 @@ def glossary_clause(query, aliases=None):
     clause = parts[i]
     for step in (-1, 1):
         j = i + step
-        while 0 <= j < len(parts) and background(parts[j]):
+        while 0 <= j < len(parts) and (
+            background(parts[j]) or re.fullmatch(
+                r"(?:please )?(?:answer|reply|respond) in \w+(?: please)?", normalize(parts[j])
+            )
+        ):
             j += step
         if 0 <= j < len(parts):
             editions = edition_request(parts[j], parts[i], aliases)

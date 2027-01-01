@@ -207,6 +207,21 @@ def test_concept_before_language_on_both_paths(tmp_path, question, expected):
     ("The paper is in French, can you send the Chinese version?", ZH),
     ("I already have the English version; where is the Chinese version?", ZH),
     ("I already have the English version; is the Chinese version available?", ZH),
+    ("I already have the English version, is the Chinese version available?", ZH),
+    ("I already have the English version; find the Chinese version.", ZH),
+    ("The paper was translated and is the Chinese version.", EN),
+    ("The paper, published in 2020, is the Chinese version.", EN),
+    ("The authors of Study I read English, but prefer the Chinese version.", EN),
+    ("The authors cited the paper I read, but prefer the Chinese version.", EN),
+    ("Ich habe die englische Version schon, weil ich die chinesische Version schon habe.", EN),
+    ("Ich habe das Papier gelesen, das ich in der chinesischen Version habe.", EN),
+    ("Ich habe die Studie gelesen, die wir in der chinesischen Version verwendet haben.", EN),
+    ("I need the Chinese version and the survey in German too.", EN),
+    ("I need the Chinese version and the survey in German for my study.", EN),
+    ("I already have the English version; please send the Chinese version, can you help me, and please send the German version.", INDEX),
+    ("I already have the English version; please send the Chinese version, can you help me, but prefer the German version.", INDEX),
+    ("I already have the English version; please send the Chinese version, can you help me, and please reply in German.", ZH),
+    ("I already have the English version; please send the Chinese version, I am reading a paper, and can you answer in German?", ZH),
     ("I already have the English version, find me the Chinese version.", ZH),
     ("The paper is in French, tell me where the Chinese version is.", ZH),
     ("Ich habe die englische Version schon, also brauche ich die chinesische Version.", ZH),
@@ -220,6 +235,15 @@ def test_concept_before_language_on_both_paths(tmp_path, question, expected):
     ("I already have the English version; please send the Chinese version and give me the German answer.", ZH),
     ("I need the Chinese version and I also need the German one.", INDEX),
     ("I also need the Chinese one.", ZH),
+    ("I still need the Chinese one.", ZH),
+    ("I now have the Chinese one.", EN),
+    ("I personally own the Chinese version.", EN),
+    ("I currently want the Chinese one, and can you keep this brief?", ZH),
+    ("We urgently need the Chinese one. Please answer in German.", ZH),
+    ("We already own the Chinese one, and can you keep this brief?", EN),
+    ("I need the Chinese version and I now need the German survey.", EN),
+    ("I now want the Chinese questionnaire.", EN),
+    ("I would like to have the Chinese version.", ZH),
     ("I also have the Chinese one.", EN),
     ("Also, I have the Chinese one.", EN),
     ("I also use the Chinese one.", EN),
@@ -735,6 +759,15 @@ def test_unmatched_longer_names_and_ambiguous_requests_abstain(tmp_path, target)
     assert [p["url"] for p in pages.extra_sources(question, None)] == [INDEX]
 
 
+def test_having_another_edition_keeps_the_implicit_question_language(tmp_path):
+    pages = chat(tmp_path, "both").forrt_pages
+    german = add_entry(pages.content, "Publikationsbias", TERM, "german", "publikationsbias")
+    question = "Wo ist der FORRT-Glossareintrag zu publication bias?"
+    for typed in ("Also, I have the Chinese one.", "I also have the Chinese one."):
+        assert pages._prepare_pages(question, language_text=typed)[2][0]["url"] == german
+        assert pages.extra_sources(question, None, language_text=typed)[0]["url"] == german
+
+
 def test_abbreviation_and_full_title_beat_a_shorter_neighbour(tmp_path):
     pages = chat(tmp_path, "both").forrt_pages
     for title in ["Open Science", "Open Science Framework (OSF)", "FORRT"]:
@@ -979,6 +1012,10 @@ def test_research_mentions_share_alias_and_collision_rules(tmp_path):
     ("Chinese", "I need the English glossary entry and I also need the German one.", INDEX),
     ("Chinese", "I also need it in English.", EN),
     ("Chinese", "I also have the English one.", ZH),
+    ("Chinese", "I now have the English one.", ZH),
+    ("Chinese", "I routinely use the English version.", ZH),
+    ("Chinese", "I still need the English one, and can you keep this brief?", EN),
+    ("Chinese", "I really want the English version. Please answer in German.", EN),
     ("Chinese", "I need the English version and I also use the German one.", EN),
     ("English", "I already have the English version; can you help me, and please send the Chinese one?", ZH),
     ("Chinese", "The authors read English, but prefer the German version.", ZH),
