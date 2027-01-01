@@ -110,7 +110,7 @@ def test_bracketed_year_in_page_title_does_not_become_a_citation_on_repeat_or_ed
     page = {**TEAMS, "title": "FORRT Report [2024]"}
     q = make_qualle(True, [], [], "unused")
     q.chat_manager = MemoryChatManager()
-    q.chat_manager.add_turn("chat", "Report?", "See [1].", {
+    q.chat_manager.add_turn("chat", "Report?", "See the FORRT Report [2024] [1].", {
         "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": page}},
     })
     for _ in range(2):
@@ -385,6 +385,7 @@ def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_wo
     ("The threshold was |r| > .4 [0]. The result was |r| < .3 [1].", "|r| > .4", "|r| < .3"),
     ("The prior was P(A | B) [0], whereas the posterior was P(B | A) [1].", "P(A | B)", "P(B | A)"),
     ("The median was\n27. [0] The mean was\n22. [1]", "median was 27", "mean was 22"),
+    ("The score was:\n10. [0] The baseline was:\n5. [1]", "score was: 10", "baseline was: 5"),
     ("Lee et al. wrote “Volunteers enrolled.” [0] Interviews began [1].", "Volunteers", "Interviews"),
     ("志愿者报名了。[0]访谈开始了。[1]", "志愿者", "访谈"),
     ("Volunteers enrolled [0]; interviews began [1].", "Volunteers", "interviews"),
@@ -434,13 +435,16 @@ def test_context_limit_does_not_cut_a_joint_citation_in_half():
     "The result [1], [2] is significant.",
     "The students [1], [2] took part.",
     "Students volunteered [1], [2] teachers were recruited.",
+    "研究人员 [1]，[2] 报告了结果。",
+    "الطلاب [1]، [2] شاركوا في الدراسة.",
+    "शोधकर्ताओं [1], [2] ने परिणाम बताए।",
 ])
 def test_ambiguous_marker_pairs_do_not_produce_fragments_for_a_single_source(answer):
     assert qualle.retained_claims(answer, {"1", "2"}) == answer
     assert qualle.retained_claims(answer, {"1"}) == qualle.retained_claims(answer, {"2"}) == ""
 
 
-@pytest.mark.parametrize("subject", ["Lee et al.", "A. Smith", "The U.S. team"])
+@pytest.mark.parametrize("subject", ["Lee et al.", "A. Smith", "The U.S. team", "Dr. Jones", "Fig. 1"])
 def test_abbreviation_in_next_claim_does_not_break_a_joint_citation(subject):
     nodes = [node("Survey"), node("Protocol"), node("Report")]
     answer = f"Teachers enrolled. [0]; [1] {subject} reported interviews [2]."
@@ -452,6 +456,94 @@ def test_abbreviation_in_next_claim_does_not_break_a_joint_citation(subject):
     assert "Teachers enrolled. [1]; [2]" in both["earlier_claims"]
     _, selected = discuss(q, "What was it used for?", "Interviews [3].")
     assert selected["earlier_claims"] == f"{subject} reported interviews [3]."
+
+
+@pytest.mark.parametrize("answer,number,claim", [
+    ("Background only\n- Enrollment [0]\n- Interviews [1]", 1, "Enrollment [1]"),
+    ("Study | Result\n--- | ---\nA | Enrollment [0]\nThe model used P(A | B) [1].",
+     2, "The model used P(A | B) [2]."),
+    ("Study | Result\n--- | ---\nA | Enrollment [0]\nThe model used P((A) | B) [1].",
+     2, "The model used P((A) | B) [2]."),
+    ("Study | Group | N\n--- | --- | ---\nA | B | 25 [0]\nThe test used |r|>.3 [1].",
+     2, "The test used |r|>.3 [2]."),
+    ("Study | Group | N\n--- | --- | ---\nA | B | 25 [0]\nThe distance was |x - y| [1].",
+     2, "The distance was |x - y| [2]."),
+    ("Study | Group | N | Result\n--- | --- | --- | ---\nA | B | 25 | Enrollment [0]\nThe test used |r| > .3 [1].",
+     2, "The test used |r| > .3 [2]."),
+])
+def test_prose_boundary_after_table_or_before_first_bullet(answer, number, claim):
+    nodes = [node("Plan"), node("Report")]
+    q = make_qualle(True, nodes, nodes, answer)
+    q.chat_manager = MemoryChatManager()
+    original = ask(q, "How did the study work?")
+    assert len(original["metadata"]["references"]) == 2
+    assert claim in qualle.BeautifulSoup(original["message"], "html.parser").get_text()
+    discuss(q, f"Just link {number}.", f"Here it is [{number}].")
+    _, record = discuss(q, "What supported that?", f"See the citation [{number}].")
+    assert record["earlier_claims"] == claim
+
+
+@pytest.mark.parametrize("forrt", [False, True])
+def test_new_answer_and_saved_followups_keep_the_statistic_after_a_table(forrt):
+    first, second = (1, 2) if forrt else (0, 1)
+    answer = f"Study | Result\n--- | ---\nA | Enrollment [{first}]\nThe threshold was |r|>.3 [{second}]."
+    nodes = [node("Plan"), node("Report")]
+    q = make_qualle(True, nodes, nodes, answer)
+    q.chat_manager = MemoryChatManager()
+    if forrt:
+        q.route = lambda *a, **kw: "forrt"
+        pages = [{**TEAMS, "n": 1}, {**JOIN, "n": 2}]
+        q.forrt_pages = SimpleNamespace(answer=lambda *a, **kw: dict(text=answer, sources=pages, found=True))
+    first_answer = ask(q, "How was the threshold set?")
+    soup = qualle.BeautifulSoup(first_answer["message"], "html.parser")
+    assert "Enrollment" in soup.table.get_text()
+    assert "The threshold was |r|>.3 [2]." in soup.p.get_text()
+    assert len(first_answer["metadata"]["references"]) == 2
+    assert f"[{first}]\n\nThe threshold was |r|>.3 [{second}]." in q.chat_manager.messages[-1]["content"]
+    assert ask(q, "List your sources.")["metadata"] == first_answer["metadata"]
+    discuss(q, "Only link two.", "Here [2].")
+    _, record = discuss(q, "Which part came from that one?", "The threshold [2].")
+    assert record["earlier_claims"] == "The threshold was |r|>.3 [2]."
+    assert record["original_question"] == "How was the threshold set?"
+
+
+def test_table_example_in_fenced_code_is_not_rewritten():
+    q = make_qualle(True, [], [], "unused")
+    example = "~~~text\nStudy | Result\n--- | ---\nA | B\nP(A | B)\n~~~"
+    assert q.response_generator.post_process_response(example) == example
+
+
+@pytest.mark.parametrize("missing", ["doc", "chunk"])
+@pytest.mark.parametrize("question", ["Sources?", "Which study supported the result?"])
+def test_missing_joint_paper_prevents_partial_attribution(missing, question):
+    nodes = [node("First"), node("Second")]
+    q = make_qualle(True, nodes, nodes, "Joint claim [0][1].")
+    q.chat_manager = MemoryChatManager()
+    ask(q, "What did they report?")
+    snapshot = q.chat_manager.messages[-1]["citations"]
+    if missing == "doc":
+        del snapshot["docs"][snapshot["chunks"]["1"]["doc_key"]]
+    else:
+        del snapshot["chunks"]["1"]
+    forbid_search(q)
+    if question == "Sources?":
+        result = ask(q, question)
+    else:
+        result, record = discuss(q, question, "Should never be called.")
+        assert record is None
+    assert messages.message("sources_unavailable", question) in result["message"]
+    assert "metadata" not in result
+
+
+def test_recovering_prose_after_a_table_does_not_surface_clipped_citations():
+    answer = "Study | Result\n--- | ---\nA | Enrollment [1]\nThe test used |r| > .3 [2]."
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "Study?", answer, {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
+    # Python-Markdown discarded the third cell, including [2], in this legacy answer.
+    refs = ask(q, "Which sources did you use?")["metadata"]["references"]
+    assert [ref["url"] for ref in refs] == [JOIN["url"]]
 
 
 @pytest.mark.parametrize("lead", ["95% CI:", "95% CrI", "x =", "Intervalle de confiance", "Werte im Intervall"])
@@ -483,6 +575,23 @@ def test_legacy_groups_stay_citations_even_if_the_same_sources_also_appear_alone
 def test_legacy_group_is_the_only_record_of_two_cited_works():
     answer = "Shared result [0, 1] [2]."
     assert qualle.source_markers(answer, {"0", "1", "2"}) == (answer, ["0", "1", "2"])
+
+
+def test_legacy_interval_before_a_group_keeps_both_actual_citations():
+    text = "Plan [0]. Design [1]. Intervall [0, 1] [2, 3]."
+    prose, markers = qualle.source_markers(text, {"0", "1", "2", "3"})
+    assert prose.endswith("Intervall (0, 1) [2, 3].")
+    assert markers == ["0", "1", "2", "3"]
+
+
+def test_history_classifier_sees_display_numbers_on_the_first_followup():
+    nodes = [node("First"), node("Second")]
+    q = make_qualle(True, nodes, nodes, "Method [0]. Results [1].")
+    q.chat_manager = MemoryChatManager()
+    ask(q, "What happened?")
+    discuss(q, "Which work is [2]?", "Second [2].", "history")
+    prompt = q.response_generator.client_manager.calls[0]["messages"][-1]["content"]
+    assert "Method [1]. Results [2]." in prompt
 
 
 def test_legacy_interval_cannot_add_an_unrelated_paper_to_a_claim():

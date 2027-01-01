@@ -24,7 +24,7 @@ from config.settings import DEFAULT_CONFIG
 from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
-from just_os.claims import REFERENCE_GROUP, REFERENCE_MARKER, cited_clauses
+from just_os.claims import REFERENCE_GROUP, REFERENCE_MARKER, cited_clauses, separate_tables
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
                                evidence_routing, is_unigpt_model, origin, routes_for)
@@ -307,6 +307,19 @@ def source_prose(content: str) -> str:
     content = protect_values(content)
     # Python-Markdown needs fences at column zero, even when the saved example is indented.
     content = re.sub(r"^ {1,3}(?=`{3,}|~{3,})", "", content, flags=re.M)
+    prose = _rendered_prose(content)
+    if "|" in content:
+        separated = separate_tables(content)
+        if separated != content:
+            # Recover literal pipes after a table only if the original renderer
+            # showed exactly these citations. It can truncate extra cells.
+            recovered = _rendered_prose(separated)
+            if CITATION_GROUP.findall(recovered) == CITATION_GROUP.findall(prose):
+                return recovered
+    return prose
+
+
+def _rendered_prose(content: str) -> str:
     soup = BeautifulSoup(render_markdown(content, extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"]), "html.parser")
     for tag in soup.select("pre, code"):
         tag.decompose()
@@ -355,6 +368,16 @@ def paper_numbers(snapshot):
     return {n: positions[c["doc_key"]] for n, c in snapshot["chunks"].items() if c.get("doc_key") in positions}
 
 
+def classifier_text(message):
+    """Show both follow-up classifiers the same citation numbers as the reader."""
+    text = " ".join(str(message["content"]).split())
+    snapshot = message.get("citations") or {}
+    if snapshot.get("kind") == "papers" and snapshot.get("docs") and snapshot.get("chunks"):
+        numbers = paper_numbers(snapshot)
+        text = REFERENCE_MARKER.sub(lambda m: f"[{numbers[m[1]]}]" if m[1] in numbers else "", text)
+    return text
+
+
 def source_metadata(snapshot):
     """Build both clients' source lists from a display-numbered snapshot."""
     if snapshot["kind"] == "forrt":
@@ -374,6 +397,8 @@ def source_markers(prose, available):
 
     def citation_or_interval(match):
         if "," not in match[1]:
+            if match[1] not in available and re.fullmatch(r"(?:1[5-9]|20)\d\d", match[1]):
+                return f"({match[1]})"
             return match[0]
         ids = [n.strip() for n in match[1].split(",")]
         if any(n not in available for n in ids):
@@ -382,8 +407,9 @@ def source_markers(prose, available):
         # Prefer a value when a separate citation follows, without removing a
         # work whose only citation is the group itself.
         if len(ids) == 2 and singles.issuperset(ids) and int(ids[0]) < int(ids[1]):
-            following = re.match(r"[ \t]+\[(\d+)\](?!\()", prose[match.end():])
-            if following and following[1] in available:
+            gap = re.match(r"[ \t]+", prose[match.end():])
+            following = gap and CITATION_GROUP.match(prose, match.end() + gap.end())
+            if following and all(n.strip() in available for n in following[1].split(",")):
                 return f"({match[1]})"
         return match[0]
 
@@ -422,12 +448,15 @@ def prior_sources(
         prose, cited_ids = source_markers(prose, display)
         representative = {}
         for n in cited_ids:
-            if n in display:
-                key = chunks[n]["doc_key"]
-                # The follow-up has one tooltip per work. If a citation failed
-                # verification, keep its warning together with the checked passage.
-                if key not in representative or (chunks[n].get("tooltip") or {}).get("unverified"):
-                    representative[key] = n
+            # Do not turn a joint claim into a single-source claim if a
+            # passage or document has expired from the saved answer.
+            key = chunks[n]["doc_key"]
+            if key not in docs:
+                raise ValueError("Incomplete paper snapshot")
+            # The follow-up has one tooltip per work. If a citation failed
+            # verification, keep its warning together with the checked passage.
+            if key not in representative or (chunks[n].get("tooltip") or {}).get("unverified"):
+                representative[key] = n
         # Older renderers counted numbers in code or links as papers. Only retain
         # works with a prose marker, keeping their original display numbers.
         retained = {key: doc for key, doc in docs.items() if key in representative}
@@ -450,8 +479,7 @@ def prior_sources(
         raise ValueError("Unknown citation snapshot")
 
     def renumber(match):
-        return "".join(f"[{n}]" for n in dict.fromkeys(display[k.strip()] for k in match[1].split(",")
-                                                       if k.strip() in display))
+        return "".join(f"[{n}]" for n in dict.fromkeys(display[k.strip()] for k in match[1].split(",")))
 
     # Only the source list loses the preceding prose. Carry it once, never a recursive history
     # or other snapshot fields (suggestions, comparison state, unrelated URLs).
@@ -868,11 +896,7 @@ Return your answer as a valid JSON object with a single string entry "category"
         # an answer ("single-blind" became "double-blind" from a list of review types, docs/evaluation.md)
         lines = []
         for message in conversation_history:
-            text = " ".join(str(message["content"]).split())
-            snapshot = message.get("citations") or {}
-            if snapshot.get("kind") == "papers" and snapshot.get("docs") and snapshot.get("chunks"):
-                numbers = paper_numbers(snapshot)
-                text = re.sub(r"\[(\d+)\](?!\()", lambda m: f"[{numbers[m[1]]}]" if m[1] in numbers else "", text)
+            text = classifier_text(message)
             if message["role"] != "user" and len(text) > REPHRASE_ANSWER_CHARS:
                 text = text[:REPHRASE_ANSWER_CHARS] + " ..."
             lines.append(f"{'User' if message['role'] == 'user' else 'Assistant'}: {text}")
@@ -1346,7 +1370,7 @@ class ResponseGenerator:
                 response = response.split("[Response_Start]", 1)[1]
             if "[Response_End]" in response:
                 response = response.split("[Response_End]")[0]
-            return checks.autolink(response)
+            return separate_tables(checks.autolink(response))
         except Exception as e:
             logger.error(f"Error post-processing response: {str(e)}")
             return raw_response
@@ -2490,7 +2514,7 @@ class Qualle:
             method = self.config.get("CONTEXT_METHOD", "rephrase")
             if conversation_history:
                 if method == "history":
-                    rephrase_mode = self.query_processor.classify_source_request(query, conversation_history[-1]["content"])
+                    rephrase_mode = self.query_processor.classify_source_request(query, classifier_text(conversation_history[-1]))
                     if rephrase_mode is None:
                         # A failed source decision cannot safely authorize a fresh search.
                         yield {"status": "error", "outcome": "error",
@@ -2594,6 +2618,8 @@ class Qualle:
                         answer_question=answer_query, **with_vector(vectors.get(query)),
                     )
                 timings["forrt_pages_s"] = time.time() - step  # page search, live fetch and answer
+                if result["text"]:
+                    result = {**result, "text": separate_tables(result["text"])}
                 turn.update(forrt=result, raw=result["text"], answer=result["text"])
                 if result["text"] is None:
                     # not remembered: Try again asks the question afresh, not as a follow-up to the error
@@ -2959,7 +2985,7 @@ class Qualle:
         text = response.choices[0].message.content or ""
         # Discussion numbers are part of the question. Keep [2] as [2] even when it is
         # the only citation or appears first. A subsequent edit may renumber normally.
-        text = protect_values(text)
+        text = separate_tables(protect_values(text))
         for ref in refs:
             for field in ("title", "snippet"):
                 value = ref.get(field)
@@ -2982,6 +3008,7 @@ class Qualle:
         context = snapshot["source_context"]
         original = context.get("earlier_claims", context["answer"])
         snapshot["source_context"] = {"question": question[:1000], "answer": bounded_answer(source_prose(text)),
+                                      "original_question": context.get("original_question", context["question"]),
                                       "earlier_claims": retained_claims(original, ids)}
         if snapshot["kind"] == "papers":
             chunks = {n: c for n, c in entries.items() if n in ids}

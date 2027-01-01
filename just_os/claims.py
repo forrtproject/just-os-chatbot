@@ -5,6 +5,7 @@ from typing import Iterator
 
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
+INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|Nos?|pp?)\.$", re.I)
 # Allow "version A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s)[A-Z]\.$")
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
@@ -17,14 +18,16 @@ MARKER_PAIR = re.compile(rf"\s*\[\d+\](?P<gap>\s*(?P<sep>{SEPARATOR})\s*)\[\d+\]
 LIST_PREFIX = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+")
 # Only a closing guillemet conventionally has a space before it. A space
 # before an opening quote belongs to the next sentence.
-CLOSERS = r"""(?:["'”’“‘»›」』》】）)]| [»›])*"""
+CLOSERS = r"""(?:["'”’“‘»›«‹」』》】）)]| [»›])*"""
 CLAIM_END = re.compile(
     rf"(?:[。！？؟।]|[.!?](?={CLOSERS}(?:\s|\[|$))){CLOSERS}(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
 TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+INLINE_CODE = re.compile(r"(`+).*?\1")
 CELL_BREAK = re.compile(r"(?<!\\)\|")
-TRAILING_SOURCES = re.compile(rf"\s\|\s*({REFERENCE_GROUP.pattern})\s*\|?$", re.I)
-EMPHASIS = re.compile(r"(?<![\w\\])(\*{1,3}|_{1,3})(?=\S)(.+?)(?<=\S)\1(?!\w)")
+STRONG = re.compile(r"(?<![\\*\d])(\*{2,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![\d*])")
+EMPHASIS = re.compile(r"(?<![\w\\*])(\*|_{1,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![\w*])")
 WORD = re.compile(r"[^\W\d_]+")
 CONTRAST = re.compile(r"[,，،]?\s*\b(?:whereas|while|but|although|yet|compared (?:with|to)|versus)\b", re.I)
 COORDINATION = re.compile(r"(?:[,，،]|^)\s*(?:and|or)\b", re.I)
@@ -55,46 +58,106 @@ def _table_claims(line: str) -> Iterator[str]:
     yield from reversed(claims) if leading else claims
 
 
+def _table_width(line: str) -> int:
+    """Count unescaped column separators, excluding optional outer pipes."""
+    line = INLINE_CODE.sub("code", line).strip()
+    framed = line.startswith("|") and line.endswith("|")
+    if not framed and re.search(r"(?<!\S)\|(?=[^\s|])[^|]+(?<!\s)\|(?!\w)", line):
+        return 0  # absolute values such as |x - y|, including adjacent operators
+    line = line.removeprefix("|")
+    if not line.endswith(r"\|"):
+        line = line.removesuffix("|")
+    cells = CELL_BREAK.split(line)
+    # A bar inside a parenthesised expression would cut across its delimiters.
+    if not framed and any(cell.count("(") != cell.count(")") for cell in cells):
+        return 0
+    return len(cells)
+
+
+def _table_lines(markdown: str) -> Iterator[tuple[str, bool]]:
+    """An unframed table needs a header rule and a consistent column count."""
+    lines = markdown.splitlines(keepends=True)
+    width = 0
+    fence = None
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        marker = FENCE.match(raw)
+        if fence or marker:
+            if not fence:
+                fence = marker[1]
+            elif marker and line == marker[1] and line.startswith(fence):
+                fence = None
+            width = 0
+            yield raw, False
+            continue
+        if width and _table_width(line) != width:
+            if line:
+                yield "\n", False
+            width = 0
+        if not width and "|" in line and i + 1 < len(lines):
+            rule = lines[i + 1].strip()
+            if TABLE_RULE.fullmatch(rule):
+                columns = _table_width(rule)
+                if columns == _table_width(line):
+                    width = columns
+        # Previously rendered rows also appear on their own, framed by pipes.
+        framed = line.startswith("|") and line.endswith("|") and not line.endswith(r"\|")
+        yield raw, bool(width) or framed
+
+
+def separate_tables(markdown: str) -> str:
+    """Keep a Markdown table from swallowing following prose during rendering."""
+    return "".join(line for line, _ in _table_lines(markdown))
+
+
+def _next_marker(marker: str) -> str:
+    return str(int(marker[:-1]) + 1) + marker[-1] if marker[0].isdigit() else marker
+
+
 def _claim_blocks(answer: str) -> Iterator[str]:
     """Keep prose wraps together, but separate paragraphs, list items and table cells."""
-    lines = answer.splitlines()
     prose = []
-    in_table = False
     next_item = None
-    for i, raw in enumerate(lines):
+    lines = list(_table_lines(answer))
+    for i, (raw, row) in enumerate(lines):
         # Treat inline code as literal content, including pipes inside cells.
-        line = re.sub(r"(`+).*?\1", lambda m: m[0].replace("|", r"\|").replace("[", " "), raw)
+        line = INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), raw)
         line = " ".join(line.split())
-        # Rendered rows are framed with pipes. Unframed Markdown tables need
-        # a header separator. A vertical bar alone can be part of ordinary prose.
-        rule = TABLE_RULE.fullmatch(line)
-        if not CELL_BREAK.search(line):
-            in_table = False
-        elif rule or (i + 1 < len(lines) and TABLE_RULE.fullmatch(lines[i + 1].strip())):
-            in_table = True
-        row = in_table or (line.startswith("|") and line.endswith("|") and not line.endswith(r"\|"))
-        # Within unfinished prose a leading value can finish the preceding
-        # sentence. Keep actual list sequences even if items omit punctuation.
         item = LIST_PREFIX.match(line)
-        if item and prose and not prose[-1].endswith((".", "?", "!", ":", "。", "！", "？", "：", "]")):
-            if not next_item or item[0].strip() not in {next_item, "1.", "1)"}:
+        if item and prose and not prose[-1].endswith((".", "?", "!", "。", "！", "？", "]")):
+            # A bullet can start after an unpunctuated introduction. A wrapped
+            # number or arithmetic operator can also finish the preceding line.
+            marker = item[0].strip()
+            if marker[0].isdigit():
+                following = LIST_PREFIX.match(lines[i + 1][0].strip()) if i + 1 < len(lines) else None
+                sequence = (following and following[0].strip() == _next_marker(marker)
+                            and WORD.search(following.string, following.end()))
+                if not sequence and (not next_item or marker not in {next_item, "1.", "1)"}):
+                    item = None
+            elif marker != next_item and prose[-1][-1].isdigit():
                 item = None
-        if prose and (not line or row or item):
+        # Plain-text lists can lose their bullets when rendered. Separate
+        # independently cited lines, but keep a wrapped marker with its claim.
+        cited_line = (prose and re.search(r"\[\d+\]$", prose[-1]) and WORD.match(line)
+                      and not line[0].islower() and REFERENCE_MARKER.search(line))
+        if prose and (not line or row or item or cited_line):
             yield " ".join(prose)
             prose = []
         if not line or row:
             next_item = None
         if item:
-            marker = item[0].strip()
-            next_item = str(int(marker[:-1]) + 1) + marker[-1] if marker[0].isdigit() else marker
+            next_item = _next_marker(item[0].strip())
             line = line[item.end():]
-        line = EMPHASIS.sub(r"\2", line)
+        line = EMPHASIS.sub(r"\2", STRONG.sub(r"\2", line))
         if row:
-            if not rule:
+            if not TABLE_RULE.fullmatch(line):
                 yield from _table_claims(line)
         elif line:
             # Some bullets end with a dedicated source field ("claim. | [0]").
-            prose.append(TRAILING_SOURCES.sub(r" \1", line).replace(r"\|", "|"))
+            claim, delimiter, field = line.removesuffix("|").rpartition(" |")
+            if delimiter and REFERENCE_GROUP.fullmatch(markers := _table_cell(field)):
+                line = f"{claim} {markers}"
+            prose.append(line.replace(r"\|", "|"))
     if prose:
         yield " ".join(prose)
 
@@ -106,7 +169,7 @@ def _mixed_pair(markers: str, tail: str, *, after_period: bool = False) -> re.Ma
     if not pair or not tail[:1].isalpha() or CONTRAST.match(tail) or COORDINATION.match(tail):
         return None
     # Keep "The students [0], [1] took part" and "Claim. [0], [1] Next claim" joint.
-    if pair["sep"] in ",，،" and (after_period or tail[0].islower()):
+    if pair["sep"] in ",，،" and (after_period or not tail[0].isupper()):
         return None
     return pair
 
@@ -115,6 +178,8 @@ def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
     """Skip abbreviations both when splitting a block and when looking ahead."""
     for end in CLAIM_END.finditer(block, start):
         period = end.start() + 1
+        if not end["after"] and INLINE_ABBREVIATION.search(block, start, period):
+            continue
         if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
             continue
         yield end
