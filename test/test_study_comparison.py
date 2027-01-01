@@ -1160,3 +1160,37 @@ def test_a_second_sentence_cannot_supply_an_unattributed_measurement_in_a_cell(s
 | Allen (2020) [0] | 14% |
 | Baker (2021) [1] | 37.5%{separator}89% in another study |"""
     assert not check_answer(table, studies, {"0", "1"}, initial=True)
+
+
+@pytest.mark.parametrize("statement,value", [
+    ("reported a successful replication in 37% of cases", "37%"),
+    ("estimated a correlation of 0.37", "0.37"),
+    ("collected data from 120 participants", "120"),
+    ("obtained a pooled prevalence estimate of 45%", "45%"),
+    ("described an unexpected disparity (g = 0.45)", "0.45"),
+    ("conducted preregistered interviews with 172 students", "172"),
+    ("described recruitment and retention among 172 women", "172"),
+    ("estimated the effect using 37 trials", "37"),
+    ("reported that the participants' scores increased 37%", "37%"),
+    ("observed treatment success approaching 37%", "37%"),
+    ("reported a response rate exceeding 37%", "37%"),
+    ("beobachtete einen Rückgang um 45%", "45%"),
+    ("analizó información de 172 sujetos", "172"),
+    ("a identifié une amélioration chez 45% des patients", "45%"),
+    ("observou efeitos em 45% dos casos", "45%"),
+])
+@pytest.mark.parametrize("form", ["[1] Baker (2021) {}", "Baker (2021) [1] {}", "Baker (2021) {} [1]"])
+def test_single_cited_result_survives_unfamiliar_wording_and_edits(statement, value, form):
+    prior = "Allen (2020) found 14% [0]. " + form.format(statement) + "."
+    table = f"""| Study | Result |
+|---|---|
+| Baker (2021) [1] | {value} |
+| Allen (2020) [0] | 14% |"""
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, table,
+                     modes=[("transform_only", "table")])
+    saved = q.chat_manager.messages[-1]
+    assert saved["content"] == prior
+    claim, = saved["citations"]["studies"]["Baker (2021)"]["claims"]
+    assert claim["refs"] == ["1"] and claim["facts"][0][0] == value.rstrip("%")
+    assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table

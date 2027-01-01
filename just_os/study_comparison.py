@@ -337,43 +337,39 @@ def _words(text):
     return re.findall(r"[^\W\d_]+", text.casefold())
 
 
-# A citation or table row supplies a subject for a direct predicate,
-# not for an arbitrary clause ending in a number. Accept measurement
-# labels on their own and predicates coordinated without a new subject.
-PREDICATE = re.compile(
-    r"^(?:(?:also|then|initially|subsequently|successfully) )*"
-    r"(?:\w+ed|found|saw|had|shows?|reports?|finds?|estimates?|replicates?)\b"
-)
-RESULT_WORDS = MEASUREMENT_WORDS | set("""
-    an its that no overall total size effect response success rates results
-    number experiment replicate attempted decline increase decrease improvement
-    reduction retention more less than nearly over around roughly approximately
-    änderung von
-""".split())
+# Only use verb forms to spot a possible shift of subject. The cited
+# study's own clause can use unfamiliar scientific terms or languages.
+PREDICATE = re.compile(r"\b(?:\w+ed|found|saw|had|shows?|reports?|finds?|estimates?|replicates?)\b", re.I)
+CLAUSE_VERB = re.compile(rf"{PREDICATE.pattern}|\b\w+ing\b", re.I)
 
 
-def _first_result(text, label, study):
-    # Locate the first number without treating publication years and
-    # numbered project titles as results. Ignore any introduction up to
-    # the study name, but keep the entire predicate that follows it.
+def _new_assertion(text, label, study):
+    """Does a second assertion intervene between the study and its first figure?"""
     text = _strip_names(CITE.sub("", text.replace("\0", "")), {label: study}, replacement="\0")
     first = NUMBER.search(text)
     if not first:
         return False
     prefix = text[:first.start()].rsplit("\0", 1)[-1].strip(" ,:*_")
-    prefix = re.sub(rf"^{CONTRAST}\s*", "", prefix, flags=re.I)
-    prefix = re.sub(r"^(?:['’]s\s+)?(?:study|article|paper)\b", "", prefix, flags=re.I)
-    if YEAR.match(text, first.start()) and re.fullmatch(r"(?:[A-Z][\w-]*\s+|and\s+)+\(", prefix):
-        return True  # named journal scope before a publication period
-    phrase = " ".join(_words(prefix))
-    if PREDICATE.match(phrase):
-        # "analysed the data and reported ..." can share a subject.
-        # "analysed the data and a second team reported ..." cannot.
-        predicates = phrase.split(" and ")
-        if not re.search(r"[;.!?]", prefix) and all(PREDICATE.match(part) for part in predicates):
-            phrase = predicates[-1]
-        phrase = PREDICATE.sub("", phrase)
-    return RESULT_WORDS.issuperset(phrase.split())
+    if SENTENCE_BREAK.search(prefix):
+        return True
+    # A coordinated verb ("and then found") retains the subject. A
+    # separate noun phrase before a verb ("and X found") can change it.
+    parts = re.split(r",|\band\b", prefix, flags=re.I)
+    for part in parts[1:]:
+        verb = CLAUSE_VERB.search(part)
+        if verb and any(not w.endswith("ly") and w != "then" for w in _words(part[:verb.start()])):
+            return True
+    # Without punctuation, look for a completed assertion followed by
+    # a separate subject and predicate, as in "found no change with a
+    # survey showing ...". A complement ("found that ...") or a short
+    # modifier ("estimated the effect using ...") isn't such evidence.
+    verb = PREDICATE.search(parts[0])
+    if not verb:
+        return False
+    tail = _words(parts[0][verb.end():])
+    if len(tail) < 5 or tail[0] == "that" or tail[-2] == "to":
+        return False
+    return bool(CLAUSE_VERB.fullmatch(tail[-1]))
 
 
 def _linked_values(gap, first, second):
@@ -584,7 +580,7 @@ def _check_record(label, refs, fields, studies, chunks, initial):
     for header, cell in fields:
         body = _strip_names(cell, {label: study})
         measures = list(_measurements(body, header))
-        if measures and (not _first_result(cell, label, study) or _extra_result(body, measures)):
+        if measures and (_new_assertion(cell, label, study) or _extra_result(body, measures)):
             return False
         values.extend(measures)
     if study["ambiguous"] or study.get("uncertain") or not allowed:
@@ -641,7 +637,7 @@ def _check_prose(text, studies, chunks, initial, seen):
         # not an unnamed narrative about another project under a heading.
         if values and not named and not MEASUREMENT_WORDS.issuperset(_words(NUMBER.sub("", body))):
             return False
-        if values and (not _first_result(claim, label, study) or _extra_result(body, values)):
+        if values and (_new_assertion(claim, label, study) or _extra_result(body, values)):
             return False
         assigned.update(v.value for v in values)
         if values and (study["ambiguous"] or study.get("uncertain")):
