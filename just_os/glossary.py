@@ -45,7 +45,15 @@ GERMAN_ACTIONS = frozenset("""
 EDITION_NOUN = re.compile(
     r"(?:[- ]language)?(?:\s+(?:version|edition|translation|fassung|ausgabe|übersetzung|sürüm|версия)\b|版本?)", re.I
 )
-ENTRY_NOUN = re.compile(r"(?:[- ]language)?\s+(?:url|link|permalink|entry|page|eintrag|seite)\b", re.I)
+# The same noun can follow a language directly ("German glossary entry")
+# or be the object of "version of ...". Match raw and normalized German.
+ENTRY_REFERENCE = (
+    r"(?:(?:forrt[- ]+)?(?:glossary[- ]+|glossar[- ]?))?"
+    r"(?:url|link|permalink|entry|page|term|eintr[aä]g(?:s|es|e|en)?|seiten?|begriff(?:s|es|e|en)?)"
+)
+ENTRY_NOUN = re.compile(
+    rf"(?:[- ]language)?\s+{ENTRY_REFERENCE}\b|\s*(?:FORRT\s*)?(?:术语表|詞彙表)?(?:条目|词条|詞條)", re.I
+)
 
 # With no edition noun, require a short request referring back to the entry.
 # A separate predicate or object ("teach", "answer", "studies") changes scope.
@@ -161,11 +169,10 @@ def split_questions(query):
 # An adjacent language mention only changes the lookup if it requests an
 # edition of this entry. A paper can have its own translation in the same turn.
 DETERMINER = re.compile(r"^(?:the|this|that|a|an|der|die|das|den|dem|des|diesem|dieses) ")
-ENTRY_REFERENCE = r"(?:(?:forrt )?(?:glossary |glossar ?))?(?:entry|page|term|eintrag(?:s|es)?|seite|begriff(?:s|es)?)"
 REQUEST_CONTEXT = re.compile(
     r"\b(?:please|bitte|i|we|us|me|you|ich|wir|du|mir|mich|entry|page|term|eintrag|link|url)\b|"
     r"^(?:(?:(?:what|which|how|where) )?(?:is|are)|(?:wie|wo|was|welche) (?:ist|sind)|"
-    r"does (?:it|this|that) have|gibt es|am besten|what about|send|show|give|use|would)\b|^请"
+    r"does (?:it|this|that) have|gibt es|am besten|what about|send|show|give|use|would)\b|^(?:请|我需要)"
 )
 
 
@@ -194,7 +201,7 @@ def refers_to_entry(left, right, link, clause, aliases):
         return False
     # Allow courtesies and unfamiliar request verbs but not a third-party
     # subject or a research question that merely mentions an edition.
-    if prefix not in {"", "a", "an", "the", "its", "die", "der", "eine", "ein"}:
+    if prefix not in {"", "a", "an", "the", "its", "die", "der", "den", "eine", "ein", "einen"}:
         if not REQUEST_CONTEXT.search(prefix) or re.search(r"\b(?:research|paper|studies|study|studie|artikel)\b", prefix):
             return False
     elif re.match(r"\s+(?:studies|research|was|were|has|had|is(?! preferred)|ist|war)\b", right, re.I):
@@ -202,7 +209,7 @@ def refers_to_entry(left, right, link, clause, aliases):
 
     qualifier = r"of|von|vom|des|der|eines|einer"
     if link:
-        qualifier += r"|zum|zur|für|to|for"
+        qualifier += r"|zu|zum|zur|für|über|to|for|on|about"
     # A purpose is not generally the object ("version for my seminar").
     if re.match(r"\s+(?:for|für)\s+(?:the|die|den|das)\s+", right, re.I):
         qualifier += r"|for|für"
