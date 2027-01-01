@@ -28,7 +28,7 @@ GLOSSARY_LANGUAGES = {
     "ar": "arabic",
     "bg": "bulgarian",
 }
-COURTESY = r"please|instead|bitte|lütfen|моля|من فضلك|olarak"
+COURTESY = r"please|instead|bitte|lütfen|моля|من فضلك|olarak|请给我|请用|请"
 
 
 @cache
@@ -82,7 +82,7 @@ def split_edition(text):
             right,
             re.I,
         )
-        end = re.fullmatch(rf"[\s,،.)）!?؟。！？]*(?:(?:{COURTESY})[\s.!?]*)?", right, re.I)
+        end = re.fullmatch(rf"[\s,，،.)）!?؟。！？]*(?:(?:{COURTESY})[\s.!?]*)?", right, re.I)
         label = match["label"].lower().replace("\u0307", "")
         if label not in names:
             continue
