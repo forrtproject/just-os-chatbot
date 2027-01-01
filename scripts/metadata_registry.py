@@ -347,7 +347,8 @@ def assess(meta, records, identities):
         return decision, patch
     if ids and decision != "review: conflicting identifiers" and (work := registered(ids[0], records)):
         identity = ids[0] if ids[0] in records else OSF_VERSION.fullmatch(ids[0])[1]
-        work_id = identities.get(identity)
+        # A verified version alias can point to a lone preprint with no journal or sibling in the cache.
+        work_id = identities.get(identity, identity if identity != ids[0] else None)
         same_title = key(patch.get("title", meta.get("title"))) == key(work["title"])
         if work_id and work["title"] and same_title and meta.get("work_doi") != work_id:
             patch["work_doi"] = work_id

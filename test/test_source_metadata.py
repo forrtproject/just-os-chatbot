@@ -363,3 +363,21 @@ def test_mixed_need_pdf_export_preserves_year_on_repair_and_on_verified_rows(tmp
     cli.main(["--csv", str(path), "--out", str(tmp_path / "audit")])
     with (tmp_path / "audit/clean.csv").open() as stream:
         assert list(csv.DictReader(stream)) == [row, row]
+
+
+def test_lone_osf_preprint_and_registry_confirmed_alias_share_one_number():
+    doi = "10.31235/osf.io/abcde"
+    title = "A preprint without a journal version"
+    records = {doi: {"title": title, "authors": ["Ana Smith"], "year": "2020",
+                     "type": "posted-content", "url": "https://osf.io/abcde_v1"}}
+    rows = [{"title": title, "doi": doi + suffix} for suffix in ("", "_v1", "_v2")]
+    cli.prepare(rows, records)
+    assert rows[1]["work_doi"] == doi and rows[1]["doi"] == doi + "_v1"
+    assert rows[2] == {"title": title, "doi": doi + "_v2"}
+    assert reg.assess(rows[1], records, reg.work_ids(records)) == ("verified", {})
+    nodes = [SimpleNamespace(metadata=row, text="") for row in rows]
+    html, used = ReferenceProcessor().process_markdown_with_references("A [0]. B [1]. C [2].", nodes)
+    links = BeautifulSoup(html, "html.parser").select(".reference-link")
+    assert [link.text for link in links] == ["[1]", "[1]", "[2]"]
+    assert used == [0, 2]
+    assert json.loads(links[1]["data-reference"])["url"] == "https://doi.org/" + doi + "_v1"
