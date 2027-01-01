@@ -287,7 +287,9 @@ CITATION_GROUP = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\](?!\()")
 
 def citation_groups(content: str) -> List[str]:
     """Find markers in visible prose, excluding code and Markdown links and their definitions."""
-    soup = BeautifulSoup(render_markdown(content, extensions=MARKDOWN_EXTENSIONS), "html.parser")
+    # Python-Markdown needs fences at column zero, even when the saved example is indented.
+    content = re.sub(r"^ {1,3}(?=`{3,}|~{3,})", "", content, flags=re.M)
+    soup = BeautifulSoup(render_markdown(content, extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"]), "html.parser")
     return [group for text in soup.find_all(string=True) if not text.find_parent(["a", "code", "pre"])
             for group in CITATION_GROUP.findall(text)]
 

@@ -84,6 +84,9 @@ JOIN = {"title": "Join", "url": "https://forrt.org/about/get-involved/"}
     ("See [3, 1] and [3][4]. [2](https://example.org/)",
      {"1": JOIN, "2": {"title": "Other", "url": "https://forrt.org/"}, "3": TEAMS, "4": TEAMS}),
     ("See [1][2] and [1].", {"1": TEAMS, "2": JOIN}),
+    ("~~~python\nitems[3] = 1\n~~~\n\nSee [1][2].",
+     {"1": TEAMS, "2": JOIN, "3": {"title": "Unused", "url": "https://forrt.org/"}}),
+    ("  ```python\nx = data[7]\n\nprint(x)\n  ```\n\nSee [1][2].", {"1": TEAMS, "2": JOIN}),
     ("Use `data[7]` or [help][3]. See [1][2].\n\n[3]: https://example.org/", {"1": TEAMS, "2": JOIN}),
 ])
 def test_forrt_legacy_and_filtered_pages(content, pages):
