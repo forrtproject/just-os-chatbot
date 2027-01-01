@@ -1290,12 +1290,17 @@ def test_background_dates_and_comparison_connectors_preserve_attribution(opener,
     assert not check_answer(table.replace("37%", "14%"), saved, {"0", "1"})
 
 
-@pytest.mark.parametrize("subject", ["Martinez", "Jones et al.", "Chang and colleagues", "the replication consortium",
-                                     "a national audit", "an outside panel", "Delgado and Wu"])
+@pytest.mark.parametrize("subject", ["Martinez", "martinez", "kelly", "Jones et al.", "Chang and colleagues",
+                                     "the replication consortium", "a national audit", "an outside panel",
+                                     "Delgado and Wu", "Replication Project 2"])
 @pytest.mark.parametrize("finding", ["no change", "a 37% improvement"])
-def test_new_reporting_subject_cannot_supply_a_table_value(subject, finding):
+@pytest.mark.parametrize("foreign_first", [False, True])
+def test_new_reporting_subject_cannot_supply_a_table_value(subject, finding, foreign_first):
     first = "Allen (2020) reported 14% [0]."
-    wrong = f"{first} Baker (2021) [1] reported {finding} and {subject} observed 89%."
+    if foreign_first:
+        wrong = f"{first} {subject} reported 89%, but Baker (2021) reported {finding} [1]."
+    else:
+        wrong = f"{first} Baker (2021) [1] reported {finding} and {subject} observed 89%."
     good = f"- {first}\n- Baker (2021) reported {finding} [1]."
     table = f"| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | {finding} |"
     q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], wrong, good,

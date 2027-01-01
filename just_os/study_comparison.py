@@ -348,7 +348,7 @@ REPORT = re.compile(
     r"encontr\w*|fand\w*|vond\w*|obtained|achieved|documented|identified|noted|replicated|"
     r"montré|obtuvo|meldete)\b", re.I,
 )
-SUBJECT_BREAK = re.compile(rf"[,(;—]|\b(?:with|despite|by)\b|{CONTRAST}", re.I)
+SUBJECT_BREAK = re.compile(rf"^|[,(;—]|\b(?:with|despite|by)\b|{CONTRAST}", re.I)
 # An attribution can also follow its measurement, with no reporting
 # verb ("86% in an earlier study"). Require a source cue in that case.
 OUTSIDE = re.compile(
@@ -376,14 +376,8 @@ SAME_SUBJECT = re.compile(
 def _outside_source(text):
     # A compact attribution can have no verb at all. Retain ordinary
     # statistic labels such as "(Mean: 4.2)".
-    # A cell can also begin directly with an attribution, without
-    # an intervening clause ("Many Labs 1 found 86%").
-    for label in re.finditer(r"(?:^|\()\s*([A-Z][\w-]+(?:\s+[A-Z][\w-]+)*(?:\s+\d+)?)(?=\s*:\s*\d|\s+\w+)", text):
-        key = label[1].casefold()
-        tail = text[label.end():].lstrip()
-        if tail.startswith(":") and key.split()[0] not in MEASURE:
-            return True
-        if "@" not in tail and REPORT.match(tail) and not SAME_SUBJECT.fullmatch(key):
+    for label in re.finditer(r"(?:^|\()\s*([A-Z][\w-]+)(?:\s+[A-Z][\w-]+)*(?:\s+\d+)?\s*:\s*\d", text):
+        if label[1].casefold() not in MEASURE:
             return True
     if re.search(r"\b[A-Z][\w-]+['’]s\s+(?:study|trial|project|paper)\b", text):
         return True
@@ -412,12 +406,20 @@ def _outside_source(text):
         verb = REPORT.search(clause)
         if not verb or not NUMBER.search(text, boundary.end() + verb.end()):
             continue
-        subject = clause[:verb.start()].strip(" *_")
+        subject = clause[:verb.start()].strip(" .!*_")
         if not subject or "@" in subject or not re.search(r"[^\W\d_]", subject):
             continue
-        if SAME_SUBJECT.fullmatch(subject) or re.fullmatch(r"[a-z]+ly", subject):
+        if SAME_SUBJECT.fullmatch(subject):
             continue
         if re.match(r"^(?:which|who|that|where|whose)\b", subject, re.I):
+            continue
+        # "As documented in the analysis from @" attributes this clause
+        # to the cited study. A later label cannot claim an earlier result.
+        if subject.lower() == "as" and "@" in NUMBER.split(clause, maxsplit=1)[0]:
+            continue
+        # A cell can start with a method and a participle describing
+        # its outcome, e.g. "performed an analysis showing 37%".
+        if verb[0].lower().endswith("ing") and re.match(r"\w+ed\s+(?:an?|the)\s+", subject, re.I):
             continue
         # "clinical records from 120 patients" and "registered reports
         # in 100 studies" use nouns, not a new reporting predicate.
