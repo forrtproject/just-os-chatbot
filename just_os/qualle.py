@@ -171,13 +171,16 @@ def loggable(text: str, config: Optional[Dict[str, Any]], limit: int = 120) -> s
     return repr(text[:limit])
 
 
-REPHRASE_MODES = ("retrieve", "transform_only")
+REPHRASE_MODES = ("retrieve", "transform_only", "prior_sources")
 REPHRASE_PROMPT = """Conversation so far (oldest first):
 {conversation}
 
 New message from the user: {question}
 
 Decide the mode and rewrite the new message:
+- Set "mode" to "prior_sources" ONLY to list or link the sources cited in the latest assistant answer.
+  Return the new message verbatim in "reformulated_query". Requests for additional or newer evidence,
+  including "Find two more recent studies", require "retrieve".
 - Set "mode" to "transform_only" ONLY when the ENTIRE new message asks to reword, shorten, summarize, simplify,
   reformat (for example bullet points, a table, or simpler language), or translate the latest assistant answer
   WITHOUT needing any new facts, examples, criticisms, explanations of new concepts, or FORRT resources.
@@ -231,6 +234,23 @@ def small_talk(text: str) -> bool:
     return bool(re.search(r"\w", text)) and SMALL_TALK.fullmatch(text.strip()) is not None
 
 
+# Handle direct requests even with history-only context, a failed rewrite or expired chat.
+# Match the whole request so "sources for preregistration" and "more sources" still search.
+PRIOR_SOURCES = re.compile(
+    r"(?:(?:can|could|would) you )?(?:please )?"
+    r"(?:(?:list|show|give|send|provide|share)(?: me)? |what (?:are|were) |which |what )?"
+    r"(?:links? to )?(?:(?:the|your|those|these) )?(?:cited )?(?:sources?|references?|citations?)"
+    r"(?: (?:did you (?:use|cite)|you (?:used|cited)|were (?:used|cited)))?"
+    r"(?: (?:for|in|from|behind) (?:that|this|it|the|your)(?: (?:last|previous|above))?(?: (?:answer|response|reply))?)?"
+    r"(?: (?:please )?(?:list|link|show|include|give)(?: me)? (?:them|links?))?"
+    r"(?: (?:with|including) (?:links?|urls?|dois?))?(?: please)?"
+)
+
+
+def asks_for_prior_sources(query: str) -> bool:
+    return PRIOR_SOURCES.fullmatch(" ".join(re.findall(r"\w+", query.casefold()))) is not None
+
+
 def _normalize_and_filter_citations(text: str, valid_ids: set) -> str:
     """Normalize bracket styles (【n】, [0, 1]) and remove [n] markers not in valid_ids."""
     text = re.sub(r"【(\d+)】", r"[\1]", text)
@@ -253,6 +273,48 @@ def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[st
     """forrt.org pages ({title, url}) as entries of metadata.references, for the Sources box."""
     return [{"number": n, "authors": "", "authors_short": "", "year": "", "title": p["title"], "url": p["url"],
              "unverified": False, "snippet": ""} for n, p in enumerate(pages, start=start)]
+
+
+CITATION_GROUP = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\](?!\()")
+
+
+def prior_sources(answer: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str, str, Dict[str, Any]]:
+    """Return display entries, widget text, history Markdown and citations for a source list.
+    Keep the history markers in sync with the snapshot for subsequent edits and repeat requests.
+    """
+    snapshot = answer["citations"]
+    if snapshot["kind"] == "forrt":
+        # Legacy snapshots include every page read. Newer ones may already be pruned and renumbered.
+        pages = snapshot["pages"]
+        content = answer["content"]
+        cited = {}
+        for group in CITATION_GROUP.findall(content):
+            for marker in group.split(","):
+                page = pages[marker.strip()]
+                cited.setdefault(page["url"], page)
+        refs = page_references(list(cited.values()))
+        sources = page_source_lines(refs)
+        snapshot = {**snapshot, "pages": {str(i): p for i, p in enumerate(cited.values(), 1)}}
+        markers = list(snapshot["pages"])
+    elif snapshot["kind"] == "papers":
+        # docs is ordered by first citation, including cited FORRT nodes on mixed turns.
+        # extra_links were suggestions added after generation, never cited evidence.
+        docs = snapshot["docs"]
+        if not isinstance(docs, dict) or not isinstance(snapshot["chunks"], dict):
+            raise ValueError("Incomplete paper snapshot")
+        markers_by_doc = {}
+        for key, chunk in snapshot["chunks"].items():
+            markers_by_doc.setdefault(chunk["doc_key"], key)
+        if markers_by_doc.keys() != docs.keys():
+            raise ValueError("Incomplete paper snapshot")
+        markers = [markers_by_doc[key] for key in docs]
+        refs = [{**doc["ref"], "number": i} for i, doc in enumerate(docs.values(), 1)]
+        sources = "\n".join(f"[{i}] {doc['source_body']}" for i, doc in enumerate(docs.values(), 1))
+        snapshot = {k: v for k, v in snapshot.items() if k != "extra_links"}
+    else:
+        raise ValueError("Unknown citation snapshot")
+    markdown = "\n".join(f"- {ref['title']} [{key}]" for ref, key in zip(refs, markers))
+    return refs, sources, markdown, snapshot
 
 
 def page_nodes(pages: List[Dict[str, Any]]) -> List[TextNode]:
@@ -596,10 +658,10 @@ Return your answer as a valid JSON object with a single string entry "category"
         self, query: str, chat_id: str, history: Optional[List[Dict[str, Any]]] = None
     ) -> Tuple[str, str]:
         """
-        Rephrase a follow-up and classify whether it only transforms the previous answer.
+        Rephrase a follow-up and classify requests to edit the last answer or list its sources.
 
         Returns:
-            (query_to_use, mode) where mode is "retrieve" or "transform_only".
+            (query_to_use, mode) where mode is one of REPHRASE_MODES.
             Falls back to (query, "retrieve") on error or malformed output.
         """
         conversation_history = self.chat_manager.get_history(chat_id) if history is None else history
@@ -634,8 +696,8 @@ Return your answer as a valid JSON object with a single string entry "category"
             logger.warning("Failed to rephrase query, using original")
             return query, "retrieve"
         mode = (parsed.get("mode") or "retrieve").strip().lower()
-        if mode == "transform_only":
-            return query, "transform_only"
+        if mode != "retrieve":
+            return query, mode
         result = parsed["reformulated_query"].strip()
         typed, rewritten = len(query.split()), len(result.split())
         if rewritten > max(2 * typed, typed + REWRITE_MAX_ADDED_WORDS):
@@ -2199,6 +2261,11 @@ class Qualle:
 
             conversation_history = self.chat_manager.get_history(chat_id)
 
+            if asks_for_prior_sources(user_query):
+                turn["route"] = "prior_sources"
+                yield self._list_prior_sources(conversation_history, user_query, remember)
+                return
+
             # A first question very close to a recent one gets the stored answer
             use_cache = self.answer_cache is not None and not conversation_history
             if use_cache:
@@ -2238,6 +2305,10 @@ class Qualle:
                         query = self.query_processor.rephrase_query(query, chat_id)
                     logger.debug(f"Rephrased query ({rephrase_mode}): {loggable(query, self.config)}")
                     turn["rewrite"] = query
+                    if rephrase_mode == "prior_sources":
+                        turn["route"] = "prior_sources"
+                        yield self._list_prior_sources(conversation_history, user_query, remember)
+                        return
                     if rephrase_mode == "transform_only":
                         turn["route"] = "transform_only"
                         yield from self._handle_transform_followup(
@@ -2626,6 +2697,29 @@ class Qualle:
                 "message": render_markdown(msg.message("unexpected_error", user_query)),
                 "outcome": "error",
             }
+
+    @staticmethod
+    def _list_prior_sources(conversation_history, user_query, remember):
+        previous = next((m for m in reversed(conversation_history) if m.get("role") == "assistant"), {})
+        try:
+            refs, sources, markdown, snapshot = prior_sources(previous)
+        except (KeyError, TypeError, ValueError):
+            # An older chat or cached answer may lack the snapshot or part of a reference.
+            refs = []
+        if refs:
+            outcome = previous.get("outcome") or "answered"
+            remember(markdown, outcome=outcome, citations=snapshot)
+            return {
+                "status": "complete", "outcome": outcome,
+                "message": render_markdown(msg.message("prior_sources", user_query)),
+                "metadata": {"references": refs, "sources": sources},
+            }
+        content = previous.get("content") or ""
+        has_markers = CITATION_GROUP.search(content)
+        notice = "sources_unavailable" if not content or has_markers else "no_prior_citations"
+        text = msg.message(notice, user_query)
+        remember(text, outcome="no_sources")
+        return {"status": "complete", "outcome": "no_sources", "message": render_markdown(text)}
 
     def _handle_transform_followup(
         self,
