@@ -248,6 +248,9 @@ def test_reference_list_snippet_follows_the_cited_chunk_and_the_licence():
     "<sup>1,2</sup>Department of Psychology, University of Example, City, Country.",
     "1. Department of Psychology, University of Example, City, Country.",
     "A Department of Psychology, University of Example, City, Country.",
+    "department of psychology, university of example, city, country.",
+    "Replication and Selective Reporting: Why Do Studies Fail?\nA Meta-Analysis of Empirical Studies\n"
+    "Alice Smith<sup>a</sup> and Bob Jones<sup>b</sup>\n<sup>a</sup> Department of Psychology\nAbstract",
     "Why Do Replication Studies Produce False Positives in Selective Reporting?\n"
     "Alice M. Smith<sup>1</sup> and Bob Jones<sup>2</sup>\nCarol White, David Brown\n"
     "Department of Psychology, University of Example.\nAccepted: 1 May 2020\nAbstract",
@@ -287,6 +290,17 @@ def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
     "**Keywords** Peer review · Research funding · Grant proposal ## **Introduction** ",
     "**Introduction**\n",
     "**1. Introduction**\n",
+    "## 1. Introduction\n",
+    "## **1. Introduction**\n",
+    "## 1. Replication and False Positives in Selective Reporting.\n",
+    "## Why Do Studies Fail? A Meta-Analysis\n",
+    "#### **Schlüsselwörter:** Forschung, Methodik, Evaluation, Daten, Ethik.\n",
+    "#### **Palabras clave**\n\nReplicación; metodología; investigación; datos.\n",
+    "Schlüsselwörter: Forschung, Methodik,\nEvaluation, Daten, Ethik\n",
+    "**Competing interests:** The authors declare that they have no competing interests.\n",
+    "Competing interests. The authors declare no competing interests. ",
+    "Conflict of interest statement: The authors declare no competing interests.\n",
+    "Declaration of competing interests: The authors declare no competing interests.\n",
     "Alice A. Example [ORCID](https://orcid.org/0000-0000-0000-0000)\n",
     "Alice Smith,<sup>1</sup> [ORCID](https://orcid.org/0000-0000-0000-0000)\n",
     "Methods\n",
@@ -297,7 +311,8 @@ def test_paragraph_boundaries_in_sources_and_popovers(prefix):
 
     evidence = "The researchers retained participants with scores > 10 on the first test."
     passage = prefix + evidence
-    assert best_snippet("replication selective reporting scores", passage) == evidence
+    assert best_snippet("replication selective reporting scores", passage) == ""
+    assert best_snippet("The replication retained participants with high scores.", passage) == evidence
     node = chunk("Test scores", "10.1234/s", passage)
     assert qualle.ReferenceProcessor().reference_data(node)["text"] == evidence
 
@@ -346,6 +361,8 @@ def test_snippet_splits_after_sentence_final_citations(numbers, raised):
     "Preregistration, open data, and open materials\nimprove the credibility of empirical findings.",
     "A school of thought in metascience argues for sharing all research materials.",
     "In metascience, there is\na school of thought that argues for sharing all research materials.",
+    "A Department of Health report showed that open data improves independent verification.",
+    "The survey was funded by the\nDepartment of Education and tested open data practices across schools.",
 ])
 @pytest.mark.parametrize("header", ["Keywords: methods; scoring", "**Keywords: methods; scoring.**"])
 def test_wrapped_prose_after_keywords(header, prose):
@@ -411,6 +428,7 @@ def test_abstain_without_evidence_even_for_fluent_text_and_matching_labels(claim
 
 @pytest.mark.parametrize(("claim", "evidence"), [
     ("errors fell", "Results: speed improved, errors fell, and trust grew."),
+    ("usability increased", "Results: trust, satisfaction, and usability increased."),
     ("conflicts of interest", "Reviewers with conflicts of interest were more likely to recommend publication."),
     ("sesgo de publicación", "El sesgo de publicación distorsiona la estimación del efecto."),
     ("开放数据", "开放数据允许其他研究人员独立验证研究结果。"),
@@ -455,9 +473,80 @@ def test_later_citation_can_supply_evidence_when_the_first_passage_is_unrelated(
     "## Materials The authors describe the original experiment. ",
     "## **Methods** ",
     "# Study documentation. ## Abstract ",
+    "## Methods Data from U.S. hospitals were analysed. ",
+    "How does publication bias affect replication?\nAlice Brown and Bob Lee\n# **Abstract** ",
 ])
 def test_flattened_headings_do_not_hide_later_evidence(prefix):
     from just_os.references import best_snippet
 
     evidence = "The researchers published the raw materials for independent replication."
     assert best_snippet("materials for replication", prefix + evidence) == evidence
+
+
+@pytest.mark.parametrize(("claim", "passage"), [
+    ("Sensitive patient data should be anonymised before being shared.",
+     "Patients receiving oxygen were assessed before and after treatment in the hospital."),
+    ("Pre-registration helps constrain researcher flexibility.",
+     "Registration for the conference took place in the main exhibition hall."),
+    ("Blind reviewers should record detailed feedback independently.",
+     "Reviewers received a certificate after attending the workshop."),
+    ("Averaging independent ratings can improve reliability.",
+     "The reliability of the instrument was excellent across the two waves."),
+    ("Open science makes knowledge accessible.",
+     "Alice Jones, Bob Smith, Carol Brown May 1, 2024  Open science makes knowledge accessible."),
+    ("Registered reports", "[Publisher](https://doi.org/10.1234/test) Full Text ABC [Article Collection]: Registered Reports."),
+])
+def test_incidental_overlap_and_flattened_catalogue_entries_are_insufficient(claim, passage):
+    from just_os.references import best_snippet
+
+    assert best_snippet(claim, passage, aliases={"reliability": "reliability"}) == ""
+
+
+@pytest.mark.parametrize(("claim", "evidence"), [
+    ("Larger samples improve statistical precision.",
+     "In our simulations, increasing sample size yielded more precise estimates."),
+    ("Open-access articles reach more readers.", "Open access reduced the cost of reading journal articles."),
+    ("Die Bedeutung der Replikation für wissenschaftliche Erkenntnisse.",
+     "Replication plays a central part in the development of scientific knowledge."),
+    ("Teams stellen ihre Manuskripte auf PsyArXiv zur Verfügung.",
+     "Researchers can post their manuscripts on PsyArXiv prior to peer review."),
+    ("Study protocols should be preregistered before recruitment starts.",
+     "Pre-registered protocols reduce opportunities to change planned outcomes."),
+])
+def test_related_word_forms_and_cross_language_matches(claim, evidence):
+    from just_os.references import best_snippet
+
+    assert best_snippet(claim, evidence) == evidence
+
+
+def test_aliases_do_not_count_as_ordinary_words():
+    from just_os.references import best_snippet
+
+    aliases = {"vorabdruck": "preprint", "preprint": "preprint", "data": "data", "daten": "data"}
+    assert best_snippet("Glossary", "We posted a preprint about wild bumblebees.", aliases=aliases) == ""
+    assert best_snippet("The data showed bias.", "Wild birds collect data in seasonal migration studies.",
+                        aliases=aliases) == ""
+
+
+def test_translated_glossary_labels_in_parentheses():
+    processor = qualle.ReferenceProcessor()
+    term = SimpleNamespace(text="# Ön baskı", metadata={
+        "title": "Ön baskı (Preprint) (FORRT Glossary, Turkish)", "material_type": "FORRT Glossary",
+        "en_title": "Preprint", "language": "turkish",
+    })
+    processor.set_glossary_terms(qualle.glossary_entries({"tr": term}))
+    evidence = "Preprint servers accelerate sharing of research findings."
+    nodes = [chunk("Sharing", "10.1234/s", evidence)]
+    answer = "Ön baskı araştırmaları hızlandırır [0]."
+    assert processor.reference_list(nodes, [0], answer=answer)[0]["snippet"] == evidence
+
+
+@pytest.mark.parametrize(("answer", "evidence"), [
+    ("开放数据提高独立验证[0]。预注册减少选择性报告[1]。", "开放数据允许其他研究人员独立验证研究结果。"),
+    ("- Open materials support independent verification [0]\n- Blinding reduces bias [1]",
+     "Open materials make independent verification possible."),
+])
+def test_each_source_matches_its_own_claim(answer, evidence):
+    nodes = [chunk("First", "10.1234/a", evidence), chunk("Second", "10.1234/b", evidence)]
+    refs = qualle.ReferenceProcessor().reference_list(nodes, [0, 1], answer=answer)
+    assert [entry["snippet"] for entry in refs] == [evidence, ""]

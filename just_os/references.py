@@ -202,22 +202,24 @@ RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻"
 # A citation after the full stop belongs to the sentence that precedes it.
 SENTENCE_END = re.compile(r'[。！？؟।]|[.!?]["”’]?(?:[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
-KEYWORDS = re.compile(r"^key\s*words?\b(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}\s*[;·])", re.I)
-KEYWORD_HEADING = re.compile(r"key\s*words?\s*:?", re.I)
+KEYWORD_LABEL = r"(?:key\s*words?|schlüsselwörter|palabras clave|mots[ -]clés)"
+KEYWORDS = re.compile(rf"^{KEYWORD_LABEL}\b" + r"(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}\s*[;·])", re.I)
+KEYWORD_HEADING = re.compile(KEYWORD_LABEL + r"\s*:?", re.I)
 SECTION_HEADING = re.compile(
     r"(?:\d+(?:\.\d+)*\.?\s+)?(?:introduction|background|methods?|materials and methods|results|discussion|conclusions?)\s*:?", re.I
 )
 FRONT_MATTER = re.compile(
     r"^(?:received|accepted|revised|published online|corresponding author|e-?mail|doi)\s*:"
     r"|^(?:(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]+|[a-z])(?:\s*[,;]\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹a-z]+)*\.?\s*)?"
-    r"(?=(?-i:[A-Z]))(?:department|faculty|school) of\b|^©", re.I
+    r"(?:department|faculty|school) of(?:\s+[\w&-]+){1,4}\s*(?:[,;]|\.?$)|^©", re.I
 )
+INTEREST_LABEL = r"(?:(?:declaration of )?(?:competing|conflicts? of) interests?|declaration of interests?)(?: statement)?"
 DISCLOSURE = re.compile(
-    r"^(?:(?:competing|conflicts? of|declaration of) interests?\s*[:.]?\s*)?"
+    rf"^(?:{INTEREST_LABEL}\s*[:.]?\s*)?"
     r"(?:(?:the )?authors?|we|i)\s+(?:(?:have |has )?(?:declared?|disclosed?|certify)|(?:report|have|has) no)\b[^.!?]{0,100}"
     r"\b(?:competing interests?|conflicts? of interest|financial (?:ties|interests?|relationships?))\b"
     r"|^(?:there (?:are|is)|no)\s+(?:no\s+)?(?:competing interests?|conflicts? of interest)\b"
-    r"|^(?:competing|conflicts? of|declaration of) interests?\s*[:.]?\s*(?:none\b|$)"
+    rf"|^{INTEREST_LABEL}\s*[:.]?\s*(?:none\b|$)"
     r"|^(?:disclaimer\b|(?:the authors|we) (?:thank|are grateful to)\b)", re.I
 )
 
@@ -230,9 +232,16 @@ def _term_list(line: str) -> bool:
     items = re.split(r"[,;·،、，；]", parts[1].split(". ", 1)[0])
     lengths = [len(item.split()) for item in items]
     # A list of short coordinated clauses can still report findings.
-    if min(lengths) > 1 and re.match(r"^\s*(and|or|und|et|y|e)\s", items[-1], re.I):
+    if lengths[-1] >= 3 and re.match(r"^\s*(and|or|und|et|y|e)\s", items[-1], re.I):
         return False
-    return len(items) >= 3 and 0 < min(lengths) and max(lengths) <= 3
+    return len(items) >= 3 and 0 < min(lengths[:-1]) and max(lengths) <= 3
+
+
+def _sentence_ends(text: str) -> Iterator[re.Match]:
+    """Do not strand the rest of a citation or a name as the next candidate."""
+    for end in SENTENCE_END.finditer(text):
+        if end.end() == len(text) or not ABBREVIATION.search(text, 0, end.end()):
+            yield end
 
 
 def _author_line(line: str) -> bool:
@@ -247,16 +256,21 @@ def _without_title_and_byline(header: str) -> str:
     lines = header.splitlines()
     byline = False
     for i in reversed(range(len(lines))):
-        line = lines[i].strip(" \t#*_")
+        # Ignore letter affiliation markers only when recognising metadata. Never
+        # silently remove an exponent from prose that survives the header scan.
+        line = re.sub(r"<sup>[a-z](?:,\s*[a-z])*</sup>", "", lines[i], flags=re.I).strip(" \t#*_")
         if not line or FRONT_MATTER.match(line):
+            lines[i] = ""
             continue
         if _author_line(line) and ":" not in line.split("http")[0]:
             byline = True
             lines[i] = ""
         elif byline:
-            if not line.endswith((".", "!")) and not line.lower().startswith("summary"):
-                lines[i] = ""
-            break
+            if line.endswith((".", "!")) or line.lower().startswith("summary"):
+                break
+            lines[i] = ""
+            if i and not lines[i - 1].strip():
+                break
     return "\n".join(lines)
 
 
@@ -267,7 +281,7 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
     passage = re.sub(r"<br\b(?:\s*/?>)?", " ", passage, flags=re.I)
     passage = re.sub(r"[ \t]+(?=#{1,6} )", "\n", passage)
     passage = re.sub(r"^#{1,6} +Abstract +", "\nAbstract: ", passage, flags=re.I | re.M)
-    passage = re.sub(r"^#{1,6} +\*\*(?!key\s*words?\b)[^*\n]+\*\* +(?=\S)", "\n", passage, flags=re.I | re.M)
+    passage = re.sub(r"^(#{1,6} +\*\*[^*\n]+\*\*) +(?=\S)", r"\1\n", passage, flags=re.M)
     passage = re.sub(r" {2,}Abstract +(?=[A-Z])", "\nAbstract: ", passage)
     parts = re.split(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", passage, flags=re.I | re.M)
     if len(parts) > 1:
@@ -299,16 +313,19 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
                     previous_terms = label
                     continue
             elif line.startswith("#"):
-                # A flattened heading has no reliable boundary until the first full stop.
-                end = SENTENCE_END.search(line)
-                if not end:
+                # Recover a complete sentence after a flattened heading. A section number
+                # or a subtitle on its own must never be joined to the next paragraph.
+                line = re.sub(r"^#+\s*(?:\d+(?:\.\d+)*\.?\s+)?", "", line)
+                ends = _sentence_ends(line)
+                end = next(ends, None)
+                if not end or not next(ends, None):
                     continue
             else:
                 continue
             line = line[end.end():].strip()
         previous_terms = ""
-        if DISCLOSURE.match(line):
-            end = SENTENCE_END.search(line)
+        while DISCLOSURE.match(line.replace("*", "").replace("_", "")):
+            end = next(_sentence_ends(line), None)
             line = line[end.end():].strip() if end else ""
         if line:
             paragraph.append(line)
@@ -325,6 +342,17 @@ def clean_markdown(text: str) -> str:
     return " ".join(re.sub(r"[#*_|`]+", " ", text).split())
 
 
+def _flattened_metadata(sentence: str) -> bool:
+    """A linked catalogue label or a byline followed by a date can run into prose."""
+    if ("orcid.org/" in sentence.lower() or "]:" in sentence) and _author_line(sentence):
+        return True
+    date = re.search(r"\b(?:19|20)\d{2}\b", sentence)
+    if date:
+        prefix = sentence[:date.start()]
+        return prefix.count(",") >= 2 and _author_line(prefix)
+    return False
+
+
 def readable(sentence: str) -> bool:
     """A full sentence of words: starts with a capital letter or a digit (not mid-sentence)
     and at least MIN_LETTER_SHARE of its non-space characters are letters."""
@@ -335,7 +363,7 @@ def readable(sentence: str) -> bool:
     return (
         len(prose) >= (14 if HAN.search(prose) else 40)
         and not re.search(r"</?sup\b", sentence, re.I)
-        and not ("orcid.org/" in sentence.lower() and _author_line(sentence))
+        and not _flattened_metadata(prose)
         and not DISCLOSURE.match(sentence)
         and not _term_list(sentence)
         and (first.isdigit() or (first.isalpha() and not first.islower()))
@@ -343,49 +371,50 @@ def readable(sentence: str) -> bool:
     )
 
 
-def _terms(text: str, aliases: Dict[str, str]) -> set:
-    """Content words, including inflections, and shared concepts across glossary editions."""
-    terms = {w.casefold() for w in WORD.findall(text) if (len(w) >= 4 or len(w) == 3 and w.isupper())
+def _terms(text: str, aliases: Dict[str, str]) -> tuple[set, dict, set]:
+    """Keep translated glossary names and distinctive identifiers separate from ordinary words."""
+    # Keep a short prefix attached (pre-registration), but allow open-access / open access.
+    tokens = WORD.findall(re.sub(r"\b(\w{1,3})[‐‑-](?=\w)", r"\1", text))
+    words = {w.casefold() for w in tokens if (len(w) >= 4 or len(w) == 3 and w.isupper())
              and w.casefold() not in WEAK}
+    identifiers = {w for w in tokens if len(w) >= 4 and re.search(r"[a-z][A-Z]", w)}
     text = text.casefold()
-    # A Chinese clause has no word spaces. Match overlapping character pairs.
     if HAN.search(text):
-        terms.update(re.findall(r"(?=([\u3400-\u9fff]{2}))", text))
+        words.update(re.findall(r"(?=([\u3400-\u9fff]{2}))", text))
+    names = {}
     for name, concept in aliases.items():
         if name in text and (HAN.search(name) or re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text)):
-            terms.add("glossary:" + concept)
-    return terms
+            names[concept] = name
+    return words, names, identifiers
 
 
-def _overlap(claim: set, sentence: set) -> int:
-    """Prefer exact matches, with weaker credit for inflections and close cognates."""
-    shared = claim & sentence
-    score = 2 * len(shared)
-    remaining = sentence - shared
-    for word in claim - shared:
-        if len(word) < 7 or word.startswith("glossary:"):
-            continue
-        for other in remaining:
-            if word[:7] == other[:7] or (len(word) == len(other) >= 9 and word[:3] == other[:3]
-                                         and sum(a != b for a, b in zip(word, other)) == 1):
-                score += 1
-                break
-    return score
+def _overlap(claim: tuple, sentence: tuple) -> int:
+    """One ordinary word is weak evidence for a longer claim, even when it is a glossary term."""
+    words, names, identifiers = claim
+    terms, labels, entities = sentence
+    shared = words & terms
+    translations = sum(names[k] != labels[k] for k in names.keys() & labels.keys())
+    # Count a shared stem once, including for different forms of the same word.
+    stems = {w[:6] for w in words if len(w) >= 6} & {w[:6] for w in terms if len(w) >= 6}
+    stems -= {w[:6] for w in shared}
+    # Long cognates in different languages can differ by one letter (replication / Replikation).
+    cognate = any(len(a) == len(b) >= 9 and a[:3] == b[:3] and a[:6] != b[:6]
+                  and sum(x != y for x, y in zip(a, b)) == 1 for a in words - shared for b in terms - shared)
+    if len(words) > 3 and len(shared) + len(stems) < 2 and not (translations or cognate or identifiers & entities):
+        return 0
+    return 2 * len(shared) + len(stems) + cognate + 3 * translations
 
 
 def best_snippet(claim: str, passage: str, *, aliases: Optional[Dict[str, str]] = None) -> str:
     """Rank readable sentences by evidence shared with the claim. Abstain on no match."""
     words = _terms(claim, aliases or {})
-    if not words:
+    if not any(words):
         return ""
     best, score = "", 0
     for paragraph in passage_paragraphs(passage):
         text = clean_markdown(paragraph)
         start = 0
-        for end in SENTENCE_END.finditer(text):
-            # Do not strand the rest of a citation or a name as the next candidate.
-            if end.end() < len(text) and ABBREVIATION.search(text, start, end.end()):
-                continue
+        for end in _sentence_ends(text):
             sentence = text[start:end.end()].strip()
             if readable(sentence):
                 overlap = _overlap(words, _terms(sentence, aliases or {}))
