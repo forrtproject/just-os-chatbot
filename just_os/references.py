@@ -142,8 +142,8 @@ def title_key(title: str) -> str:
 
 
 def paper_key(metadata: Dict) -> str:
-    """Prefer the audited work identity. Older indexes and DOI-less preprints share a Unicode title key."""
-    if work := normalize_doi(metadata.get("work_doi")):
+    """Prefer the audited version group. Distinct unaudited DOIs always retain distinct keys."""
+    if work := normalize_doi(metadata.get("work_doi")) or _doi(metadata):
         return "work:" + work
     return title_key(metadata.get("title")) or document_key(metadata)
 

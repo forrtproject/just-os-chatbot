@@ -106,18 +106,24 @@ def test_panel_popovers_and_numbers_on_existing_chunks(tmp_path):
 
 def test_registry_without_case_specific_rules_and_conflicts(tmp_path, monkeypatch):
     doi = "10.1234/blue"
-    record = reg.crossref_record({"title": ["New results"], "subtitle": ["Blue skies"],
+    record = reg.crossref_record({"type": "posted-content", "title": ["New results"], "subtitle": ["Blue skies"],
                                   "author": [{"given": "Ada", "family": "Smith"}, {"name": "Research Group"}],
                                   "published": {"date-parts": [[2022]]}, "posted": {"date-parts": [[2021, 1, 2]]},
                                   "resource": {"primary": {"URL": "https://example.org/blue"}}})
     cache = {doi: record}
     row = {"title": "Smith, A. (2021). New results: Blue skies. Journal, 1.", "doi": doi}
-    for change in ({"title": "A real title (2021). New results: Blue skies."}, {"title": row["title"].replace("Smith", "Smithson")},
-                   {"title": row["title"].replace("skies", "skies revisited")}, {"creators": "Other Author"},
-                   {"title": row["title"].replace("Smith, A.", "Smith, B.")},
-                   {"doi": ""}, {"pub_year": "2022"}, {"link_to_resource": "https://doi.org/10.1234/other"}):
-        assert not reg.audit({**row, **change}, cache)[1]
-    assert not reg.audit(row, {doi: {**record, "authors": []}})[1]
+    for change, reason in [
+        ({"title": "A real title (2021). New results: Blue skies."}, "first author mismatch"),
+        ({"title": row["title"].replace("Smith", "Smithson")}, "first author mismatch"),
+        ({"title": row["title"].replace("skies", "skies revisited")}, "title mismatch"),
+        ({"creators": "Other Author"}, "check author order or spelling"),
+        ({"title": row["title"].replace("Smith, A.", "Smith, B.")}, "first author mismatch"),
+        ({"doi": ""}, "citation without DOI"),
+        ({"pub_year": "2022"}, "year conflict"),
+        ({"link_to_resource": "https://doi.org/10.1234/other"}, "conflicting identifiers"),
+    ]:
+        assert reg.audit({**row, **change}, cache) == ("review: " + reason, {})
+    assert reg.audit(row, {doi: {**record, "authors": []}}) == ("review: incomplete registry record", {})
     assert reg.doi_of("https://[bad") is None
     assert reg.doi_of("https://doi.org/10.1234/BLUE?foo=3") == doi
     assert reg.audit({"doi": doi, "pub_year": "2021"}, cache) == ("verified year", {})
@@ -247,3 +253,46 @@ def test_trailing_year_requires_registered_title_and_ordered_authors():
     for bad in (title.replace("Long", "Wrong"), title.replace("2021", "2020"), title.replace("A guide", "About a guide")):
         assert reg.citation_title(bad)
         assert not reg.audit({"title": bad, "doi": doi}, {doi: work})[1]
+
+
+def test_legacy_index_title_collision_keeps_distinct_citations():
+    nodes = [SimpleNamespace(metadata={"title": "Bayes Factors", "doi": d}, text="") for d in
+             ("10.1080/01621459.1995.10476572", "10.1111/j.1740-9713.2006.00204.x", "")]
+    processor = ReferenceProcessor()
+    html, used = processor.process_markdown_with_references("A [0]. B [1]. C [2].", nodes)
+    assert used == [0, 1, 2]
+    assert [a.text for a in BeautifulSoup(html, "html.parser").select(".reference-link")] == ["[1]", "[2]", "[3]"]
+    sources = processor.reference_list(nodes, unverified={1})
+    assert [s["unverified"] for s in sources] == [False, True, False]
+    assert processor.references_from_nodes(nodes).count("Bayes Factors") == 3
+    snapshot = processor.build_paper_snapshot("[0] [1] [2]", nodes, used, {1}, sources)
+    assert len(snapshot["docs"]) == 3
+
+
+def test_sources_fetch_publication_cards_for_own_documents(tmp_path, monkeypatch):
+    from scripts import forrt_article_list as fal
+
+    monkeypatch.setattr(fal, "records", lambda: [("Source", 3, {"title": TRACKING, "type": "FORRT document"})])
+
+    def fetch(needed, cache):
+        assert needed == {reg.PUBLICATIONS}
+        return catalog()
+
+    monkeypatch.setattr(cli, "fetch", fetch)
+    cli.main(["--sources", "--fetch", "--out", str(tmp_path / "source")])
+    with (tmp_path / "source/clean.csv").open() as stream:
+        assert next(csv.DictReader(stream))["url"] == "https://osf.io/ad2w6"
+
+
+def test_datacite_after_failed_batch_and_article_year(tmp_path, monkeypatch):
+    article = {"type": "journal-article", "published": {"date-parts": [[2022]]}, "posted": {"date-parts": [[2021]]}}
+    assert reg.crossref_record(article)["year"] == "2022"
+
+    def request(url):
+        if url.startswith(reg.CROSSREF):
+            raise OSError("offline")
+        return {"data": {"attributes": {"doi": "10.5678/example"}}}
+
+    monkeypatch.setattr(reg, "request", request)
+    monkeypatch.setattr(reg.time, "sleep", lambda _: None)
+    assert reg.fetch(["10.5678/example"], tmp_path / "cache")["10.5678/example"]["registry"] == "DataCite"

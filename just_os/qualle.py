@@ -43,6 +43,7 @@ from just_os.references import (
     is_reference_chunk,
     document_key,
     paper_key,
+    title_key,
     load_publication_years,
     _doi,
     metadata_passage_allowed,
@@ -1447,6 +1448,17 @@ class OpenAIClientManager:
             raise StreamInterrupted(error, retry_after=wait, sent=sent)
 
 
+def citation_keys(nodes):
+    """Join a DOI-less copy by title only when all identified copies agree on the work."""
+    metadata = [plain_metadata(node.metadata) for node in nodes]
+    keys = [paper_key(meta) for meta in metadata]
+    by_title = {}
+    for meta, key in zip(metadata, keys):
+        if key.startswith("work:") and (title := title_key(meta.get("title"))):
+            by_title.setdefault(title, set()).add(key)
+    return [next(iter(by_title[k])) if k in by_title and len(by_title[k]) == 1 else k for k in keys]
+
+
 class ReferenceProcessor:
     """
     Turns [n] citations into clickable references and a source list.
@@ -1497,13 +1509,14 @@ class ReferenceProcessor:
             doc_numbers = {}  # document key -> new number
             ref_mapping = {}  # old node index -> new number
 
+            keys = citation_keys(references_nodes)
             # First pass - number documents in order of appearance
             for text in text_nodes:
                 for match in re.finditer(reference_pattern, text):
                     ref_idx = int(match.group(1))
                     if ref_idx >= len(references_nodes) or ref_idx in ref_mapping:
                         continue
-                    key = paper_key(plain_metadata(references_nodes[ref_idx].metadata))
+                    key = keys[ref_idx]
                     if key not in doc_numbers:
                         doc_numbers[key] = len(doc_numbers) + 1
                         used_refs_ordered.append(ref_idx)
@@ -1562,15 +1575,16 @@ class ReferenceProcessor:
     ) -> List[Dict[str, Any]]:
         """The source list as data, one entry per document, for the page to format.
         With the answer (Markdown with the original [n] numbers) each entry gets a snippet."""
+        keys = citation_keys(nodes)
         snippets = self.snippets(nodes, answer)
         if used_refs_ordered is None:
             seen, used_refs_ordered = set(), []
             for idx, node in enumerate(nodes):
-                key = paper_key(plain_metadata(node.metadata))
+                key = keys[idx]
                 if key not in seen:
                     seen.add(key)
                     used_refs_ordered.append(idx)
-        flagged = {paper_key(plain_metadata(nodes[i].metadata)) for i in unverified if i < len(nodes)}
+        flagged = {keys[i] for i in unverified if i < len(nodes)}
         entries = []
         for number, ref_idx in enumerate((i for i in used_refs_ordered if i < len(nodes)), start=1):
             data = self.reference_data(nodes[ref_idx])
@@ -1581,8 +1595,8 @@ class ReferenceProcessor:
                 "year": data["year"],
                 "title": data["title"],
                 "url": data["url"],
-                "unverified": paper_key(plain_metadata(nodes[ref_idx].metadata)) in flagged,
-                "snippet": snippets.get(paper_key(plain_metadata(nodes[ref_idx].metadata)), ""),
+                "unverified": keys[ref_idx] in flagged,
+                "snippet": snippets.get(keys[ref_idx], ""),
             })
         return entries
 
@@ -1590,13 +1604,14 @@ class ReferenceProcessor:
         """Per document: the sentence of a cited chunk that best matches the first answer
         sentence citing it. Only for licences that allow showing a passage."""
         found: Dict[str, str] = {}
+        keys = citation_keys(nodes)
         for sentence in re.split(r"(?<=[.!?])\s+", answer):
             claim = re.sub(r"\[\d+\]", "", sentence).strip()
             for ref in sorted({int(m) for m in re.findall(r"\[(\d+)\]", sentence)}):
                 if not claim or ref >= len(nodes):
                     continue
                 meta = plain_metadata(nodes[ref].metadata)
-                key = paper_key(meta)
+                key = keys[ref]
                 if key not in found and metadata_passage_allowed(meta):
                     found[key] = best_snippet(claim, nodes[ref].text)
         return found
@@ -1619,16 +1634,17 @@ class ReferenceProcessor:
             Formatted reference list as a string
         """
         try:
+            keys = citation_keys(nodes)
             if used_refs_ordered is None:
                 seen = set()
                 used_refs_ordered = []
                 for idx, node in enumerate(nodes):
-                    key = paper_key(plain_metadata(node.metadata))
+                    key = keys[idx]
                     if key not in seen:
                         seen.add(key)
                         used_refs_ordered.append(idx)
 
-            flagged = {paper_key(plain_metadata(nodes[i].metadata)) for i in unverified if i < len(nodes)}
+            flagged = {keys[i] for i in unverified if i < len(nodes)}
             lines = []
             for number, ref_idx in enumerate(
                 (i for i in used_refs_ordered if i < len(nodes)), start=1
@@ -1637,7 +1653,7 @@ class ReferenceProcessor:
                 lines.append(
                     f"[{number}] {data['authors']} ({data['year']}). {data['title']}."
                     + (f" {data['url']}" if data["url"] else "")
-                    + (" [not verified]" if paper_key(plain_metadata(nodes[ref_idx].metadata)) in flagged else "")
+                    + (" [not verified]" if keys[ref_idx] in flagged else "")
                 )
             return "\n".join(lines)
         except Exception as e:
@@ -1654,12 +1670,13 @@ class ReferenceProcessor:
         extra_links: Optional[List[Dict[str, str]]] = None,
     ) -> Dict[str, Any]:
         """Compact per-chunk + per-document citation snapshot stored with an assistant turn in ChatManager."""
-        flagged = {paper_key(plain_metadata(nodes[i].metadata)) for i in unverified if i < len(nodes)}
+        keys = citation_keys(nodes)
+        flagged = {keys[i] for i in unverified if i < len(nodes)}
         cited_ids = {int(m) for m in re.findall(r"\[(\d+)\](?!\()", markdown_text) if int(m) < len(nodes)}
         cited_ids.update(i for i in used_refs_ordered if i < len(nodes))
         chunks: Dict[str, Dict[str, Any]] = {}
         for idx in sorted(cited_ids):
-            key = paper_key(plain_metadata(nodes[idx].metadata))
+            key = keys[idx]
             chunks[str(idx)] = {
                 "doc_key": key,
                 "tooltip": self.reference_data(nodes[idx], idx in unverified),
@@ -1667,7 +1684,7 @@ class ReferenceProcessor:
         docs: Dict[str, Dict[str, Any]] = {}
         ref_by_pos = {i: e for i, e in enumerate(ref_entries)}
         for pos, ref_idx in enumerate(i for i in used_refs_ordered if i < len(nodes)):
-            key = paper_key(plain_metadata(nodes[ref_idx].metadata))
+            key = keys[ref_idx]
             if key in docs:
                 continue
             data = self.reference_data(nodes[ref_idx])

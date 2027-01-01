@@ -51,7 +51,8 @@ The audit requires matching registry evidence before removing a citation prefix.
 for preprints and published dates for articles. It never assigns a date or author from the prefix.
 An optional `work_doi` groups explicit versions or a matching preprint and journal article with the
 same long title and ordered byline. The group identifier has no bearing on which link opens. Title
-collisions without that evidence get distinct keys. Older records fall back to the Unicode title.
+collisions without that evidence keep distinct DOI keys. A DOI-less copy joins by Unicode title only
+when the identified records agree on the work.
 A FORRT work link alone does not identify the version's date or byline.
 
 ### Check an existing index without changing it

@@ -12,7 +12,7 @@ from scripts.metadata_registry import (
 )
 
 FIELDS = ("title", "creators", "pub_year", "doi", "link_to_resource", "material_type", "work_doi")
-ARTICLE = {"creators": "authors", "pub_year": "year", "link_to_resource": "url"}
+ARTICLE = {"creators": "authors", "pub_year": "year", "link_to_resource": "url", "material_type": "type"}
 
 
 def metadata(row):
@@ -155,7 +155,11 @@ def main(argv=None):
     args.out.mkdir(parents=True, exist_ok=False)
     catalog = load(args.cache)
     if args.fetch:
-        catalog = fetch({d for row, _ in rows for d in lookups(metadata(row))}, args.cache)
+        needed = {d for row, _ in rows for d in lookups(metadata(row))}
+        # Local FORRT Markdown documents are added separately from the five exports.
+        if args.sources:
+            needed.add(PUBLICATIONS)
+        catalog = fetch(needed, args.cache)
     totals = report(rows, catalog, args.out)
     if args.index:
         with (args.out / "docstore.json").open("x", encoding="utf-8") as stream:

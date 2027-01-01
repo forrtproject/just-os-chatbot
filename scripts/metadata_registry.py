@@ -33,7 +33,8 @@ def crossref_record(work):
     if subtitle and not title.casefold().endswith(subtitle.casefold()):
         title = f"{title}: {subtitle}"
     authors = [clean(a.get("name") or f"{a.get('given', '')} {a.get('family', '')}") for a in work.get("author", [])]
-    date = work.get("posted") or work.get("published") or {}
+    posted = work.get("posted") if work.get("type") == "posted-content" else None
+    date = posted or work.get("published") or {}
     year = (date.get("date-parts") or [[]])[0]
     related = [doi for kind, items in (work.get("relation") or {}).items()
                if kind in ("is-preprint-of", "has-preprint", "is-version-of", "has-version", "is-identical-to")
@@ -67,7 +68,6 @@ def fetch(dois, cache: Path):
     publications = PUBLICATIONS in todo
     if publications:
         todo.remove(PUBLICATIONS)
-    failed = set()
 
     def save():
         tmp = cache.with_name(cache.name + ".tmp")
@@ -88,11 +88,10 @@ def fetch(dois, cache: Path):
                     records[doi] = crossref_record(work)
             save()
         except (OSError, ValueError) as err:
-            failed.update(batch)
             print(f"Crossref batch {start}: {err}", flush=True)
         print(f"Crossref {start + len(batch)}/{len(todo)}, {len(records)} cached", flush=True)
         time.sleep(1.1)
-    for doi in sorted(set(todo) - records.keys() - failed):
+    for doi in sorted(set(todo) - records.keys()):
         try:
             work = request(DATACITE + urllib.parse.quote(doi, safe="/"))["data"]["attributes"]
             if normalize_doi(work["doi"]) == doi:
