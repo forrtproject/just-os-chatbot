@@ -374,7 +374,17 @@ def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_wo
     ("Volunteers enrolled.  \n[0] Interviews began.  \n[1]", "Volunteers", "Interviews"),
     ("Students used version A. [0] Teachers used version B. [1]", "Students", "Teachers"),
     ("Students volunteered [0], teachers were recruited [1].", "Students", "teachers"),
-    ("Students volunteered [0], [1] teachers were recruited.", "Students", "teachers"),
+    ("Students volunteered [0], [1] Teachers were recruited.", "Students", "Teachers"),
+    ("Students volunteered. [0]; [1] Teachers were recruited.", "Students", "Teachers"),
+    ("Enrollment was 15. [0] Attendance was 9. [1]", "Enrollment was 15", "Attendance was 9"),
+    ("Data (n = 25) were shared [0]. Notes + slides were private [1].", "n = 25)", "Notes + slides"),
+    ("Smith, A. [0] surveyed pupils. Tan, B. [1] interviewed parents.", "pupils", "parents"),
+    ("« Les élèves ont participé. » [0] « Les écoles ont répondu. » [1]", "élèves", "écoles"),
+    ("「志愿者报名了。」[0]「访谈开始了。」[1]", "志愿者", "访谈"),
+    ("The sample was 3 * 40 [0]. The controls numbered 2 * 20 [1].", "3 * 40", "2 * 20"),
+    ("The threshold was |r| > .4 [0]. The result was |r| < .3 [1].", "|r| > .4", "|r| < .3"),
+    ("The prior was P(A | B) [0], whereas the posterior was P(B | A) [1].", "P(A | B)", "P(B | A)"),
+    ("The median was\n27. [0] The mean was\n22. [1]", "median was 27", "mean was 22"),
     ("Lee et al. wrote “Volunteers enrolled.” [0] Interviews began [1].", "Volunteers", "Interviews"),
     ("志愿者报名了。[0]访谈开始了。[1]", "志愿者", "访谈"),
     ("Volunteers enrolled [0]; interviews began [1].", "Volunteers", "interviews"),
@@ -382,6 +392,7 @@ def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_wo
     ("**Volunteers enrolled [0]**, whereas **staff withdrew [1]**.", "Volunteers", "staff"),
     ("According to Lee [0], volunteers enrolled; Tan [1] reported interviews.", "volunteers", "interviews"),
     ("- Volunteers enrolled [0]\n- Interviews began [1]", "Volunteers", "Interviews"),
+    ("- Sampling [0]\n    - Recruitment [1]", "Sampling", "Recruitment"),
     ("| Who | What |\n|---|---|\n| Volunteers [0] | Interviews [1] |", "Volunteers", "Interviews"),
     ("| What | Source |\n|---|---|\n| Enrollment | [0] |\n| Interviews | [1] |", "Enrollment", "Interviews"),
     ("| Source | What |\n|---|---|\n| [0] | Enrollment |\n| [1] | Interviews |", "Enrollment", "Interviews"),
@@ -417,6 +428,60 @@ def test_context_limit_does_not_cut_a_joint_citation_in_half():
     answer = "Intro [1]. Evidence".ljust(7997) + "[1][2]"
     assert answer[:8000].endswith("[1]")
     assert qualle.bounded_answer(answer) == "Intro [1]. Evidence"
+
+
+@pytest.mark.parametrize("answer", [
+    "The result [1], [2] is significant.",
+    "The students [1], [2] took part.",
+    "Students volunteered [1], [2] teachers were recruited.",
+])
+def test_ambiguous_marker_pairs_do_not_produce_fragments_for_a_single_source(answer):
+    assert qualle.retained_claims(answer, {"1", "2"}) == answer
+    assert qualle.retained_claims(answer, {"1"}) == qualle.retained_claims(answer, {"2"}) == ""
+
+
+@pytest.mark.parametrize("lead", ["95% CI:", "95% CrI", "x =", "Intervalle de confiance", "Werte im Intervall"])
+def test_legacy_interval_with_two_valid_ids_does_not_add_them_to_a_claim(lead):
+    nodes = [node("Plan"), node("Design"), node("Results")]
+    q = make_qualle(True, nodes, nodes, "unused")
+    q.chat_manager = MemoryChatManager()
+    content = f"Plan [0]. Design [1]. {lead} [0, 1] [2]."
+    snapshot = q.reference_processor.build_paper_snapshot(content, nodes, [0, 1, 2], frozenset(), [])
+    q.chat_manager.add_turn("chat", "What did they find?", content, {"outcome": "answered", "citations": snapshot})
+    ask(q, "List your sources.")
+    _, original = discuss(q, "Only the results link.", "Results [3].")
+    assert original["answer"] == f"Plan [1]. Design [2]. {lead} (0, 1) [3]."
+    _, record = discuss(q, "What did it say?", "The interval [3].")
+    assert record["earlier_claims"] == f"{lead} (0, 1) [3]."
+
+
+@pytest.mark.parametrize("group,ids", [
+    ("[0, 1]", ["0", "1"]), ("[0, 1][2]", ["0", "1", "2"]),
+    ("[1, 0] [2]", ["1", "0", "2"]), ("[0, 1, 2]", ["0", "1", "2"]),
+])
+def test_legacy_groups_stay_citations_even_if_the_same_sources_also_appear_alone(group, ids):
+    answer = f"Plan [0]. Design [1]. Shared result {group}."
+    prose, markers = qualle.source_markers(answer, {"0", "1", "2"})
+    assert prose == answer
+    assert markers == ["0", "1"] + ids
+
+
+def test_legacy_group_is_the_only_record_of_two_cited_works():
+    answer = "Shared result [0, 1] [2]."
+    assert qualle.source_markers(answer, {"0", "1", "2"}) == (answer, ["0", "1", "2"])
+
+
+def test_legacy_interval_cannot_add_an_unrelated_paper_to_a_claim():
+    nodes = [node("Method"), node("Unused"), node("Results")]
+    q = make_qualle(True, nodes, nodes, "unused")
+    q.chat_manager = MemoryChatManager()
+    content = "Method [0]. Werte im Intervall [0, 1] [2]."
+    snapshot = q.reference_processor.build_paper_snapshot(content, nodes, [0, 2], frozenset(), [])
+    q.chat_manager.add_turn("chat", "Was kam heraus?", content, {"outcome": "answered", "citations": snapshot})
+    _, original = discuss(q, "Den zweiten Link bitte.", "Ergebnisse [2].")
+    assert original["answer"] == "Method [1]. Werte im Intervall (0, 1) [2]."
+    _, record = discuss(q, "Was ist daraus zitiert?", "Das Intervall [2].")
+    assert record["earlier_claims"] == "Werte im Intervall (0, 1) [2]."
 
 
 @pytest.mark.parametrize("mode,question,prior,notice", [

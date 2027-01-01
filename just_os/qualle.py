@@ -24,7 +24,7 @@ from config.settings import DEFAULT_CONFIG
 from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
-from just_os.claims import REFERENCE_GROUP, cited_clauses
+from just_os.claims import REFERENCE_GROUP, REFERENCE_MARKER, cited_clauses
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
                                evidence_routing, is_unigpt_model, origin, routes_for)
@@ -298,7 +298,8 @@ CITATION_GROUP = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\](?!\()")
 def protect_values(content: str) -> str:
     """Distinguish literal numbers from citations before Markdown removes escapes."""
     content = content.replace(r"\[", "(").replace(r"\]", ")")
-    return re.sub(r"(?i)(\b(?:CI|confidence interval|scale|range)\s*)\[([0-9, ]+,[0-9, ]+)\]", r"\1(\2)", content)
+    return re.sub(r"(?i)((?:\b(?:CI|CrI|HDI|confidence interval|scale|range)\s*[:：]?|=)\s*)"
+                  r"\[([0-9, ]+,[0-9, ]+)\]", r"\1(\2)", content)
 
 
 def source_prose(content: str) -> str:
@@ -317,6 +318,9 @@ def source_prose(content: str) -> str:
     for row in soup.select("tr"):
         cells = [cell.get_text().strip().replace("|", r"\|") for cell in row.select("th, td")]
         row.replace_with("| " + " | ".join(cells) + " |\n\n")
+    # A parent item's own text ends before the first nested item.
+    for nested in soup.select("li > ul, li > ol"):
+        nested.insert_before("\n\n")
     for block in soup.select("p, li, h1, h2, h3, h4, h5, h6"):
         block.append("\n\n")
     return soup.get_text().strip()
@@ -364,6 +368,30 @@ def source_metadata(snapshot):
     return refs, "\n".join(f"[{n}] {doc['source_body']}" for n, doc in docs.items())
 
 
+def source_markers(prose, available):
+    """Identify visible citation markers against the saved page or passage IDs."""
+    singles = set(REFERENCE_MARKER.findall(prose))
+
+    def citation_or_interval(match):
+        if "," not in match[1]:
+            return match[0]
+        ids = [n.strip() for n in match[1].split(",")]
+        if any(n not in available for n in ids):
+            return f"({match[1]})"
+        # An interval's endpoints can coincide with two sources cited elsewhere.
+        # Prefer a value when a separate citation follows, without removing a
+        # work whose only citation is the group itself.
+        if len(ids) == 2 and singles.issuperset(ids) and int(ids[0]) < int(ids[1]):
+            following = re.match(r"[ \t]+\[(\d+)\](?!\()", prose[match.end():])
+            if following and following[1] in available:
+                return f"({match[1]})"
+        return match[0]
+
+    prose = CITATION_GROUP.sub(citation_or_interval, prose)
+    cited_ids = [n.strip() for group in CITATION_GROUP.findall(prose) for n in group.split(",")]
+    return prose, cited_ids
+
+
 def prior_sources(
     answer: Dict[str, Any], question: str = "", discuss: bool = False
 ) -> Tuple[List[Dict[str, Any]], str, str, Dict[str, Any]]:
@@ -371,19 +399,9 @@ def prior_sources(
     snapshot = answer["citations"]
     prose = source_prose(answer["content"])
     if snapshot["kind"] == "forrt":
-        # A legacy comma group can also be an interval in any language. Require
-        # a complete set of page IDs. A missing standalone marker still fails closed.
-        pages = snapshot["pages"]
-
-        def page_group(match):
-            if "," in match[1] and any(n.strip() not in pages for n in match[1].split(",")):
-                return f"({match[1]})"
-            return match[0]
-
-        prose = CITATION_GROUP.sub(page_group, prose)
-    cited_ids = [n.strip() for group in CITATION_GROUP.findall(prose) for n in group.split(",")]
-    if snapshot["kind"] == "forrt":
         # Legacy snapshots include every page read. Newer ones may already be pruned and renumbered.
+        pages = snapshot["pages"]
+        prose, cited_ids = source_markers(prose, pages)
         cited = {}
         display = {}
         for n in cited_ids:
@@ -401,6 +419,7 @@ def prior_sources(
         if not isinstance(docs, dict) or not isinstance(chunks, dict):
             raise ValueError("Incomplete paper snapshot")
         display = paper_numbers(snapshot)
+        prose, cited_ids = source_markers(prose, display)
         representative = {}
         for n in cited_ids:
             if n in display:
