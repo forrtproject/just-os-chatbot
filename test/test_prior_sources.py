@@ -45,7 +45,8 @@ def test_sources_keep_document_order_links_and_verification_once(method):
     refs = result["metadata"]["references"]
     assert refs[0]["unverified"]
     assert [r["url"] for r in refs] == ["https://doi.org/10.1126/science.aac4716", "https://example.org/mullen"]
-    assert ask(q, "Sources?")["metadata"] == original["metadata"]
+    for question in ("Sources?", "Where are your sources?", "Where were the references for that answer?"):
+        assert ask(q, question)["metadata"] == original["metadata"]
 
 
 def test_mixed_sources_keep_cited_pages_but_not_legacy_suggestions(tmp_path):

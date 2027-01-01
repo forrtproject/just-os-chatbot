@@ -200,8 +200,14 @@ flowchart LR
     W[forrt.org widget / built-in page] -->|POST /chat| A[app.py: validate, rate limit]
     A --> H[(Redis: chat history)]
     A --> Q[Qualle.get_response]
-    Q -->|history| RP[1 Rephrase - GENERAL_MODEL, CONTEXT_METHOD=hybrid (default) or rephrase; history skips the rephrase; returns mode=retrieve or transform_only; transform_only skips routing/search and edits prior answer with saved citations]
-    RP --> C{2 Classify - decision model if DECISION_ROUTER and confident, else GENERAL_MODEL}
+    Q -->|direct source request| S[List the last answer's saved citations]
+    Q -->|hybrid or rephrase with history| RP[1 Rephrase - GENERAL_MODEL]
+    RP -->|prior_sources| S
+    RP -->|transform_only| T[Edit the last answer with saved citations]
+    S --> W
+    T --> P
+    Q -->|first question or history mode| C
+    RP -->|retrieve| C{2 Classify - decision model if DECISION_ROUTER and confident, else GENERAL_MODEL}
     C -->|forrt, if FORRT_PAGES| FP[FORRT page router: page index → decision model picks pages → live fetch → answer → checks]
     C -->|forrt, if FORRT_LOOKUP and no FORRT_PAGES| L[FORRT sheet search → list of links]
     C -->|forrt, if neither FORRT_PAGES nor FORRT_LOOKUP| F
@@ -216,7 +222,9 @@ flowchart LR
     P -->|NDJSON stream| W
 ```
 
-Each step yields a status line (`{"status": "in-progress", "message": ...}`). The last line has `status: complete`, the HTML answer and the sources.
+Direct requests for the last answer's sources bypass the cache and search in every context mode. With `CONTEXT_METHOD=hybrid` (default) or `rephrase`, the follow-up classifier can also select `prior_sources` for other phrasings. This route lists the cited works in order or explains why the list is unavailable. Requests for additional evidence use `retrieve`.
+
+Longer steps yield status lines (`{"status": "in-progress", "message": ...}`). The last line has `status: complete`, the HTML answer and the sources.
 
 **LLM routing** (`OpenAIClientManager`): all calls go to `BASE_URL` with `LLM_API_KEY` (OpenRouter by default). If `OPENSCHOLAR_BASE_URL` is set, calls for the model named `OPENSCHOLAR_MODEL` go to that server with `OPENSCHOLAR_API_KEY`. Thus `CITATION_MODEL=openscholar-8b` uses the self-hosted model, and classify/rephrase stay on OpenRouter. If `UNIGPT_API_KEY` is set and `BASE_URL` is another host, calls for uniGPT's own model ids (`decisions.UNIGPT_MODELS`, e.g. `DeepSeek-V4-Flash`) go to `UNIGPT_BASE_URL` with that key; without the key those models are left out of the chat and arena lists (`arena_models`).
 

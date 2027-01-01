@@ -238,7 +238,7 @@ def small_talk(text: str) -> bool:
 # Match the whole request so "sources for preregistration" and "more sources" still search.
 PRIOR_SOURCES = re.compile(
     r"(?:(?:can|could|would) you )?(?:please )?"
-    r"(?:(?:list|show|give|send|provide|share)(?: me)? |what (?:are|were) |which |what )?"
+    r"(?:(?:list|show|give|send|provide|share)(?: me)? |(?:what|where) (?:are|were) |which |what )?"
     r"(?:links? to )?(?:(?:the|your|those|these) )?(?:cited )?(?:sources?|references?|citations?)"
     r"(?: (?:did you (?:use|cite)|you (?:used|cited)|were (?:used|cited)))?"
     r"(?: (?:for|in|from|behind) (?:that|this|it|the|your)(?: (?:last|previous|above))?(?: (?:answer|response|reply))?)?"
