@@ -48,7 +48,7 @@ GERMAN_ACTIONS = frozenset("""
     zeigen geben schicken senden verlinken finden heraussuchen nennen aufrufen bereitstellen teilen
 """.split())
 
-EDITION_NAME = r"(?:version|edition|translation|fassung|ausgabe|übersetzung|sürüm|версия)"
+EDITION_NAME = r"(?:(?:version|edition|translation)s?|(?:fassung|übersetzung)(?:en)?|ausgaben?|sürüm|версия)"
 EDITION_NOUN = re.compile(rf"(?:[- ]language)?(?:\s+{EDITION_NAME}\b|版本?)", re.I)
 # "The German term" requests vocabulary. "The German glossary term" and
 # "the German version of the term" explicitly refer to the glossary edition.
@@ -250,8 +250,8 @@ def entry_object(text):
     return normalize(re.sub(rf"\s+(?:{COURTESY}|thanks|thank you|danke)[.!?]*$", "", obj, flags=re.I))
 
 
-def refers_to_entry(left, right, link, clause, aliases):
-    """Check the request and any explicit object of 'version of ...' or 'link to ...'."""
+def request_context(left, right=""):
+    """Distinguish asking for an edition from reporting who has or studied it."""
     prefix = normalize(left)
     if re.search(r"\b(?:your|deine\w*)\b", prefix):
         return False
@@ -271,7 +271,13 @@ def refers_to_entry(left, right, link, clause, aliases):
             return False
     elif re.match(r"\s+(?:studies|research|was|were|has|had|is(?! preferred)|ist|war)\b", right, re.I):
         return False
+    return True
 
+
+def refers_to_entry(left, right, link, clause, aliases):
+    """Check the request and any explicit object of 'version of ...' or 'link to ...'."""
+    if not request_context(left, right):
+        return False
     qualifier = r"of|von|vom|des|der|eines|einer"
     if link:
         qualifier += r"|zu|zum|zur|für|über|to|for|on|about"
@@ -296,46 +302,77 @@ def refers_to_entry(left, right, link, clause, aliases):
     return False
 
 
-def edition_request(text, clause="", aliases=None):
-    """Only collect coordinated languages attached to the requested edition."""
-    if background(text):
-        return set()
+def language_groups(text):
+    """Keep adjacent alternatives together so they share the same noun and object."""
     pattern, names = edition_pattern()
     group = set()
     start = end = 0
-    explicit = False
     for match in pattern.finditer(text):
         label = (match["cjk"] or match["label"]).lower().replace("\u0307", "")
         if label not in names:
             continue
         between = re.sub(r"\b(?:an?|the|eine?)\s+$", "", text[end:match.start()], flags=re.I)
-        if not group or not EDITION_SEPARATOR.fullmatch(between):
-            if explicit:
-                break
-            group.clear()
+        if group and not EDITION_SEPARATOR.fullmatch(between):
+            yield start, end, group
+            group = set()
+        if not group:
             start = match.start()
         group.add(names[label])
         end = match.end()
-        right = text[end:]
-        link = ENTRY_NOUN.match(right)
-        noun = link or EDITION_NOUN.match(right)
-        # Both "the Chinese entry" and "the entry in Chinese" name the
-        # object explicitly. Apply the same context and complement checks.
-        before = NOUN_BEFORE_LANGUAGE.search(text, 0, start) if start == match.start() else None
+    if group:
+        yield start, end, group
+
+
+# Split separate requests only between language groups. A comma or "and"
+# inside an indexed title alone is not a reason to split the request.
+REQUEST_JOIN = re.compile(
+    rf"\s*(?:[,;]\s*)?(?:{EDITION_JOINER}|[,;]|\bas well as\b)\s*(?:(?:perhaps|maybe|vielleicht)\s+)?", re.I
+)
+
+
+def edition_request(text, clause="", aliases=None):
+    """Collect all requested editions, checking each object's scope independently."""
+    if background(text):
+        return set()
+    editions = set()
+    groups = []
+    left = 0
+    for start, end, languages in language_groups(text):
+        if groups:
+            join = REQUEST_JOIN.search(text, groups[-1][1], start)
+            # A second noun alone inherits the first predicate, including
+            # descriptive subjects like "the paper compared X and Y".
+            if join and (request_context(text[left:groups[0][0]]) or
+                         REQUEST_CONTEXT.search(normalize(text[join.end():start]))):
+                editions.update(phrase_editions(text, left, join.start(), groups, clause, aliases))
+                left = join.end()
+                groups = []
+        groups.append((start, end, languages))
+    if groups:
+        editions.update(phrase_editions(text, left, len(text), groups, clause, aliases))
+    return editions
+
+
+def phrase_editions(text, left, right, groups, clause, aliases):
+    """Check the whole language group against the surrounding noun and object."""
+    if background(text[left:right]):
+        return set()
+    for start, end, languages in groups:
+        # "The Chinese entry" and "the entry in Chinese" share the same checks.
+        link = ENTRY_NOUN.match(text[end:right])
+        noun = link or EDITION_NOUN.match(text[end:right])
+        before = NOUN_BEFORE_LANGUAGE.search(text, left, start)
         if noun or before:
-            prefix = text[:before.start() if before else start]
             if before:
-                link = before["entry"]
+                start, link = before.start(), before["entry"]
             if noun:
                 end += noun.end()
-            if not refers_to_entry(prefix, text[end:], link, clause, aliases):
+            if not refers_to_entry(text[left:start], text[end:right], link, clause, aliases):
                 return set()
-            explicit = True
-    if explicit:
-        return group
+            return languages
 
     # Bare names need a stronger check on the surrounding sentence.
-    rest, editions = split_edition(text, standalone=True)
+    rest, editions = split_edition(text[left:right], standalone=True)
     if not editions:
         return set()
     # Treat the qualified noun as a unit for postnominal requests such as
