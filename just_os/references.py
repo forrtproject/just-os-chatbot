@@ -197,7 +197,7 @@ SECTION_HEADING = re.compile(
 )
 FRONT_MATTER = re.compile(
     r"^(?:received|accepted|revised|published online|corresponding author|e-?mail|doi)\s*:"
-    r"|^(?:(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]+|[a-z])(?:\s*[,;]\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹a-z]+)*\.?\s*)?"
+    r"|^(?:(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]+|(?-i:[a-z]))(?:\s*[,;]\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹a-z]+)*\.?\s*)?"
     r"(?:department|faculty|school) of\b|^©", re.I
 )
 
@@ -205,24 +205,35 @@ FRONT_MATTER = re.compile(
 def _author_line(line: str) -> bool:
     """Names and initials before an identifier, as distinct from prose about ORCID."""
     names = re.split(r"\[|https?://|orcid\.org/", line, maxsplit=1, flags=re.I)[0]
-    words = re.findall(r"[^\W\d_]+", names)
+    words = re.findall(r"[^\W\d_⁰¹²³⁴⁵⁶⁷⁸⁹]+", names)
     return len(words) >= 2 and all(w[0].isupper() or w in {"and", "de", "van", "von", "der"} for w in words)
+
+
+def _without_title_and_byline(header: str) -> str:
+    """Look back from the abstract for a byline. A summary can precede the title."""
+    lines = header.splitlines()
+    content = [i for i, line in enumerate(lines) if line.strip()]
+    for i in range(len(content) - 1, 0, -1):
+        title, author = content[i - 1], content[i]
+        if _author_line(lines[author]):
+            if not lines[title].lstrip().lower().startswith("summary"):
+                lines[title] = ""
+            lines[author] = ""
+            break
+    return "\n".join(lines)
 
 
 def passage_paragraphs(passage: str) -> Iterator[str]:
     """Keep prose separate from PDF headings and metadata before flattening Markdown."""
-    # Remove a leading title/byline pair, preserving summary prose before the Abstract.
+    passage = SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), passage)
     parts = re.split(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", passage, flags=re.I | re.M)
     if len(parts) > 1:
-        header = re.split(r"\s*\n\s*", parts[0].strip(), maxsplit=2)
-        if len(header) >= 2 and _author_line(header[1]):
-            parts[0] = "\n".join(header[2:])
+        parts[0] = _without_title_and_byline(parts[0])
     paragraph = []
     previous_terms = ""
     for line in "\n\n".join(parts).splitlines():
         # Strip blockquote prefixes before joining lines. Keep comparisons such as "scores > 10".
-        line = re.sub(r"^\s*(?:>\s*)+(?=[^\s\d.=>]|$)", "", line)
-        line = SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), line.strip())
+        line = re.sub(r"^\s*(?:>\s*)+(?=[^\s\d.=>]|$)", "", line).strip()
         label = re.sub(r"[*_]", "", line).strip(" \t#")
         byline = "orcid.org/" in line.lower() and ("·" in line or _author_line(line))
         boundary = (not label or line.lstrip().startswith("#") or SECTION_HEADING.fullmatch(label)
@@ -230,7 +241,6 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
         # A list can follow a separate heading or wrap after a separator.
         continuation = previous_terms and not boundary and (
             KEYWORD_HEADING.fullmatch(previous_terms) or previous_terms.endswith((";", ",", "·"))
-            or re.search(r"[;·]|,.*,", label)
         )
         keywords = KEYWORDS.match(label) or continuation
         if boundary or keywords:

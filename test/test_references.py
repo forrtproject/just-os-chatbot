@@ -248,7 +248,7 @@ def test_reference_list_snippet_follows_the_cited_chunk_and_the_licence():
     "<sup>1,2</sup>Department of Psychology, University of Example, City, Country.",
     "1. Department of Psychology, University of Example, City, Country.",
     "Why Do Replication Studies Produce False Positives in Selective Reporting?\n"
-    "Alice M. Smith and Bob Jones\nDepartment of Psychology, University of Example.\nAbstract",
+    "Alice M. Smith<sup>1</sup> and Bob Jones<sup>2</sup>\nDepartment of Psychology, University of Example.\nAbstract",
     "# **Replication and False Positives in Selective Reporting**\n\n"
     "**Alice Smith[a](https://orcid.org/0000)1 · Bob Jones<sup>2</sup>**\n\n"
     "Accepted: 1 May 2020 / Published online: 2 June 2020 © The Authors\n\n# **Abstract**",
@@ -286,6 +286,7 @@ def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
     "**Introduction**\n",
     "**1. Introduction**\n",
     "Alice A. Example [ORCID](https://orcid.org/0000-0000-0000-0000)\n",
+    "Alice Smith,<sup>1</sup> [ORCID](https://orcid.org/0000-0000-0000-0000)\n",
     "Methods\n",
     "> ",
 ])
@@ -337,13 +338,21 @@ def test_snippet_splits_after_sentence_final_citations(numbers, raised):
     assert best_snippet("selective reporting", passage) == f"Preregistration reduces selective reporting in experiments.{raised}"
 
 
+@pytest.mark.parametrize("prose", [
+    "In this study, we tested whether\npreregistration reduces selective reporting.",
+    "Analysis plans limit flexibility; however, researchers must report all analyses.",
+    "Preregistration, open data, and open materials\nimprove the credibility of empirical findings.",
+    "A school of thought in metascience argues for sharing all research materials.",
+])
 @pytest.mark.parametrize("header", ["Keywords: methods; scoring", "**Keywords: methods; scoring.**"])
-def test_wrapped_prose_after_keywords(header):
+def test_wrapped_prose_after_keywords(header, prose):
     from just_os.references import best_snippet
 
-    passage = f"{header}\nIn this study, we tested whether\npreregistration reduces selective reporting."
-    assert best_snippet("selective reporting", passage) == (
-        "In this study, we tested whether preregistration reduces selective reporting.")
+    passage = f"{header}\n{prose}"
+    expected = prose.replace("\n", " ")
+    assert best_snippet(prose, passage) == expected
+    node = chunk("Methods", "10.1234/m", passage)
+    assert qualle.ReferenceProcessor().reference_data(node)["text"] == expected
 
 
 def test_blockquote_paragraph_separator():
@@ -369,3 +378,14 @@ def test_prose_before_an_abstract_survives_in_snippets_and_popovers(prose):
     assert best_snippet("interventions", passage) == abstract
     node = chunk("Article", "10.1234/a", passage)
     assert qualle.ReferenceProcessor().reference_data(node)["text"] == f"{prose}\n\n{abstract}"
+
+
+def test_title_and_byline_after_summary_do_not_displace_it():
+    from just_os.references import best_snippet
+
+    summary = "Summary (FORRT): Sharing data helps independent groups check findings."
+    abstract = "We surveyed researchers across three laboratories."
+    passage = f"{summary}\nOpen Data and Replication\nAlice M. Smith and Bob Jones\nAbstract\n{abstract}"
+    assert best_snippet("sharing data", passage) == summary
+    node = chunk("Open Data and Replication", "10.1234/o", passage)
+    assert qualle.ReferenceProcessor().reference_data(node)["text"] == f"{summary}\n\n{abstract}"
