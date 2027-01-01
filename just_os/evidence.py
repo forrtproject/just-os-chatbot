@@ -1,8 +1,13 @@
 """Evidence selection for chat. Keep source nodes intact for citations."""
 
 import re
+from typing import TYPE_CHECKING, Dict
+from urllib.parse import urlparse
 
 from just_os.references import GLOSSARY_TYPE, plain_metadata
+
+if TYPE_CHECKING:
+    from llama_index.core.schema import TextNode
 
 
 # Exact lookup complements semantic retrieval for short questions and explicit glossary requests.
@@ -13,12 +18,73 @@ DEFINITION = re.compile(
 GLOSSARY = re.compile(r"\b(glossary|glossar|sözlük)\b|术语表|المسرد", re.I)
 
 
+# question language (messages.confident_language) -> language of the FORRT glossary entry to keep
+GLOSSARY_LANGUAGES = {"en": "english", "de": "german", "tr": "turkish", "zh": "chinese", "ar": "arabic", "bg": "bulgarian"}
+
+
+def glossary_term(title: str) -> str:
+    """The English term of a glossary entry's title: "Vorabdruck [Preprint] (FORRT Glossary, German)" -> "preprint"."""
+    term = re.sub(r"\s*\(FORRT Glossary, [^)]*\)$", "", str(title)).strip()
+    bracket = re.search(r"\[([^\]]+)\]$", term)
+    return (bracket.group(1) if bracket else term).strip().lower()
+
+
+def glossary_concept(meta: Dict) -> str:
+    """Prefer the stable English concept name carried by translated editions."""
+    return str(meta.get("en_title") or "").strip().lower() or glossary_term(meta.get("title", ""))
+
+
+def glossary_entries(docs, by_concept=True) -> Dict[str, Dict[str, "TextNode"]]:
+    """{English term: {language: node}} of the FORRT glossary entries in the docstore. A long entry has several
+    chunks: the one that starts with the "# term" heading (the definition)."""
+    table: Dict[str, Dict[str, "TextNode"]] = {}
+    for node in docs.values():
+        meta = plain_metadata(node.metadata)
+        if meta.get("material_type") == GLOSSARY_TYPE:
+            key = glossary_concept(meta) if by_concept else glossary_term(meta.get("title", ""))
+            versions = table.setdefault(key, {})
+            lang = meta.get("language")
+            if lang not in versions or (node.text.startswith("#") and not versions[lang].text.startswith("#")):
+                versions[lang] = node
+    return table
+
+
+def is_glossary_entry(url):
+    """The builder links to /glossary/<language>/ when a term has no individual page."""
+    return bool(re.fullmatch(r"/glossary/[^/]+/[^/]+/?", urlparse(url).path))
+
+
+def glossary_names(concept, versions):
+    names = {concept}
+    for node in versions.values():
+        title = plain_metadata(node.metadata).get("title", "")
+        names.add(re.split(r" \[| \(FORRT Glossary", title)[0])
+    return names
+
+
 def asks_for_definition(query):
     """A question about finding or editing an entry still needs the website."""
     navigation = re.search(
         r"^\s*(?:where\b|wo\b|أين|在哪里)|\b(?:link to|url of|edit the|contribute to|link zur|nerede)\b", query, re.I,
     )
     return bool(DEFINITION.search(query) and not navigation)
+
+
+def glossary_language(query, code):
+    """An explicit edition takes precedence over the language used to ask for it."""
+    from lingua import Language
+
+    # Recognise missing editions too, so they can be labelled as fallbacks. "In German studies"
+    # describes the research population, whereas "the German entry" specifies a language.
+    languages = "|".join(sorted(lang.name for lang in Language.all()))
+    requested = re.search(
+        rf"\bin ({languages})(?=\s*(?:[,.?!]|$)|\s+(?:please|for|on|about)\b)|"
+        rf"\b({languages})(?:[- ]language)? (?:FORRT )?(?:glossary|entry|version|edition|translation)\b",
+        query, re.I,
+    )
+    if requested:
+        return (requested[1] or requested[2]).lower()
+    return GLOSSARY_LANGUAGES.get(code, "english")
 
 
 def requested_definitions(query, terms, language, limit):
@@ -31,11 +97,7 @@ def requested_definitions(query, terms, language, limit):
         # FORRT has its own entry. In "How does FORRT define X?" it names the publisher.
         if concept.casefold() == "forrt" and not re.search(r"\b(?:define|definition of) forrt\b", text):
             continue
-        names = {concept}
-        for node in versions.values():
-            title = plain_metadata(node.metadata).get("title", "")
-            names.add(re.split(r" \[| \(FORRT Glossary", title)[0])
-        for name in names:
+        for name in glossary_names(concept, versions):
             name = name.casefold()
             if not name or name not in text:
                 continue

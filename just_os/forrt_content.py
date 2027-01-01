@@ -8,6 +8,8 @@ or broken content index is skipped with a warning: the papers and the FORRT page
 
 import json
 import logging
+import re
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -15,8 +17,9 @@ import numpy as np
 from llama_index.core import StorageContext
 from llama_index.vector_stores.faiss import FaissVectorStore
 
+from just_os.evidence import glossary_entries, glossary_names, is_glossary_entry, requested_definitions
 from just_os.manifest import check_index_dir, embedder_dimension
-from just_os.references import DOI_PATTERN
+from just_os.references import DOI_PATTERN, plain_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +79,44 @@ class ForrtContent:
             return False
         index.insert_nodes(self.nodes)
         return True
+
+    @cached_property
+    def glossary_pages(self):
+        """Only entries with their own stored page. A language landing page is not a term."""
+        pages = {}
+        for i, node in enumerate(self.nodes):
+            url = plain_metadata(node.metadata).get("link_to_resource")
+            if url in self.pages and is_glossary_entry(url):
+                pages[i] = node
+        terms = glossary_entries(pages)
+        # Drop a trailing qualifier only if the shorter name unambiguously identifies one concept.
+        aliases = {}
+        for concept, versions in terms.items():
+            for name in glossary_names(concept, versions):
+                short = re.split(r"\s+\([^()]+\)$|（", name.lower())[0]
+                if short and short != name.lower() and short not in terms:
+                    aliases.setdefault(short, set()).add(concept)
+        for name, concepts in aliases.items():
+            if len(concepts) == 1:
+                terms[name] = terms[next(iter(concepts))]
+        return terms
+
+    def glossary_entry(self, question, language):
+        """Resolve a named website entry independently of vector rank, using only indexed URLs."""
+        # "Glossary of ... terms" names a collection, not an entry.
+        question = re.sub(r"\bglossary of [^,.?!]+? terms\b", "glossary", question, flags=re.I)
+        # The research clause can name a different concept from the one the visitor wants to visit.
+        target = re.search(r"\bglossary (?:entry |page )?(?:for|on|of|about)\b", question, re.I)
+        if target:
+            question = question[target.start():]
+        matches = requested_definitions(question, self.glossary_pages, language, 1)
+        if not matches:
+            return None
+        meta = plain_metadata(matches[0].metadata)
+        title = meta["title"]
+        if meta["language"] != language:
+            title += f" (fallback, no indexed {language.title()} entry)"
+        return {"url": meta["link_to_resource"], "title": title}
 
     def search(self, vector, limit: int = 2) -> List[Dict[str, str]]:
         """The stored pages closest to the question: [{url, title}], best first, above the similarity floor."""

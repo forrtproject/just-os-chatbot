@@ -34,6 +34,7 @@ from bs4 import BeautifulSoup, NavigableString, Tag
 from just_os import forrt_checks as checks
 from just_os import messages as msg
 from just_os.decisions import DecisionClient
+from just_os.evidence import GLOSSARY, glossary_language, is_glossary_entry
 from just_os.manifest import check_manifest, embedder_dimension, read_manifest
 from just_os import trace
 
@@ -362,8 +363,19 @@ class ForrtPages:
                  "text": trim(page, question, self.config.get("ATLAS_MAX_CHARS", 4000)) or r["summary"]}
                 for r, page in zip(hits, pages)]
 
+    def _prefer_glossary_entry(self, chosen, question, language_text, language_code=None):
+        """Use the requested edition in place of glossary indexes and semantic neighbours on either route."""
+        if self.content is None or not GLOSSARY.search(question):
+            return chosen
+        language = glossary_language(language_text, language_code or checks.question_language(language_text))
+        entry = self.content.glossary_entry(question, language)
+        if entry:
+            return [entry] + [r for r in chosen if not urlparse(r["url"]).path.startswith("/glossary/")]
+        # On a miss leave the index available, but don't substitute a different term.
+        return [r for r in chosen if not is_glossary_entry(r["url"])]
+
     def extra_sources(self, question: str, min_score: Optional[float],
-                      query_vector: Optional[np.ndarray] = None) -> List[Dict[str, Any]]:
+                      query_vector: Optional[np.ndarray] = None, language_text=None) -> List[Dict[str, Any]]:
         """[{title, url, date, text}] for the papers route: pages with a search score >= min_score (None: no
         floor, for the `both` route), then a clear yes from the decision model (strict select), at most
         FORRT_IN_PAPERS_MAX_PAGES, each cut to the FORRT_IN_PAPERS_MAX_CHARS that best match the question.
@@ -371,13 +383,16 @@ class ForrtPages:
         candidates = [c for c in self._candidates(question, query_vector) if (min_score is None or c["score"] >= min_score)
                       and not (self.content and c["rec"]["url"] in self.content.pages)]  # searched with the papers already
         atlas = self.atlas_sources(question, query_vector)
-        if not candidates:
-            return atlas
-        chosen = self.select(question, candidates, strict=True)[: self.config.get("FORRT_IN_PAPERS_MAX_PAGES", 2)]
+        chosen = self.select(question, candidates, strict=True) if candidates else []
+        if min_score is None:
+            chosen = self._prefer_glossary_entry(chosen, question, language_text or question)
         found = []
-        for rec in chosen:
+        for rec in chosen[:self.config.get("FORRT_IN_PAPERS_MAX_PAGES", 2)]:
             markdown = self.fetch(rec["url"])["markdown"]
             if markdown:
+                if is_glossary_entry(rec["url"]):
+                    # Mixed context normally contains just the title and text. Keep the direct URL with the entry.
+                    markdown = f"URL: {rec['url']}\n{markdown}"
                 found.append({"title": rec["title"], "url": rec["url"], "date": rec.get("date"),
                               "text": trim(markdown, question, self.config.get("FORRT_IN_PAPERS_MAX_CHARS", 3000))})
         return found + [a for a in atlas if a["url"] not in {f["url"] for f in found}]
@@ -585,7 +600,9 @@ class ForrtPages:
         if self.content is not None:
             vector = query_vector if query_vector is not None else self.embed_model.get_query_embedding(question)
             urls = {r["url"] for r in chosen}
+            budget = len(chosen) + 2  # two stored pages, including any named glossary entry
             chosen = chosen + [hit for hit in self.content.search(vector) if hit["url"] not in urls]
+            chosen = self._prefer_glossary_entry(chosen, question, language_text or question, language_code)[:budget]
         with ThreadPoolExecutor(max(1, len(chosen))) as pool:
             fetched = list(pool.map(lambda r: {**self.fetch(r["url"]), "rec": r}, chosen))
         pages = []

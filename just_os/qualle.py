@@ -27,7 +27,8 @@ from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
                                evidence_routing, is_unigpt_model, origin, routes_for)
-from just_os.evidence import asks_for_definition, mixed_context, requested_definitions, with_definitions
+from just_os.evidence import (GLOSSARY, GLOSSARY_LANGUAGES, asks_for_definition, glossary_concept, glossary_entries,
+                              glossary_term, is_glossary_entry, mixed_context, requested_definitions, with_definitions)
 from just_os.forrt_lookup import ForrtLookup
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
@@ -68,37 +69,6 @@ def excluded_documents(path: Optional[str]) -> set:
             return {d.lower() for d in json.load(f).get("exclude", {})}
     except (OSError, ValueError):
         return set()
-
-
-# question language (messages.confident_language) -> language of the FORRT glossary entry to keep
-GLOSSARY_LANGUAGES = {"en": "english", "de": "german", "tr": "turkish", "zh": "chinese", "ar": "arabic"}
-
-
-def glossary_term(title: str) -> str:
-    """The English term of a glossary entry's title: "Vorabdruck [Preprint] (FORRT Glossary, German)" -> "preprint"."""
-    term = re.sub(r"\s*\(FORRT Glossary, [^)]*\)$", "", str(title)).strip()
-    bracket = re.search(r"\[([^\]]+)\]$", term)
-    return (bracket.group(1) if bracket else term).strip().lower()
-
-
-def glossary_concept(meta: Dict) -> str:
-    """Prefer the stable English concept name carried by translated editions."""
-    return str(meta.get("en_title") or "").strip().lower() or glossary_term(meta.get("title", ""))
-
-
-def glossary_entries(docs, by_concept=True) -> Dict[str, Dict[str, TextNode]]:
-    """{English term: {language: node}} of the FORRT glossary entries in the docstore. A long entry has several
-    chunks: the one that starts with the "# term" heading (the definition)."""
-    table: Dict[str, Dict[str, TextNode]] = {}
-    for node in docs.values():
-        meta = plain_metadata(node.metadata)
-        if meta.get("material_type") == GLOSSARY_TYPE:
-            key = glossary_concept(meta) if by_concept else glossary_term(meta.get("title", ""))
-            versions = table.setdefault(key, {})
-            lang = meta.get("language")
-            if lang not in versions or (node.text.startswith("#") and not versions[lang].text.startswith("#")):
-                versions[lang] = node
-    return table
 
 
 TITLE_KEY = "title"
@@ -2199,8 +2169,8 @@ class Qualle:
 
             conversation_history = self.chat_manager.get_history(chat_id)
 
-            # A first question very close to a recent one gets the stored answer
-            use_cache = self.answer_cache is not None and not conversation_history
+            # Similar embeddings can name different entries or editions. Resolve glossary requests afresh.
+            use_cache = self.answer_cache is not None and not conversation_history and not GLOSSARY.search(query)
             if use_cache:
                 cached = self.answer_cache.lookup(query, model, router=router, **with_vector(vectors.get_or_none(query)))
                 if cached:
@@ -2388,7 +2358,10 @@ class Qualle:
                 # the first step that needs it: the page job embeds inside the job (a failure drops only the
                 # pages), bm25 search needs none, a retrieval cache hit (eval/run.py) embeds nothing
                 lazy_vector = vectors.lazy(query)
-                pages_job = self.start_forrt_in_papers(query, intent, **with_vector(lazy_vector))
+                page_options = with_vector(lazy_vector)
+                if intent == "both" and query != user_query and GLOSSARY.search(query):
+                    page_options["language_text"] = user_query
+                pages_job = self.start_forrt_in_papers(query, intent, **page_options)
                 ranked_nodes, _ = self.document_retriever.retrieve_and_rerank(query, timings, **with_vector(lazy_vector))
                 if found:
                     # Boost mode: reserve up to REFERENCE_LOOKUP_SLOTS for matched paper(s), fill remaining slots
@@ -2425,7 +2398,10 @@ class Qualle:
                     ranked_nodes = merged
                 page_sources = self.forrt_in_papers_result(pages_job, timings)
             missing = []
-            if separate_evidence and not (found and ref_mode == "exclusive"):
+            if intent == "both" and any(is_glossary_entry(n.metadata["link_to_resource"]) for n in page_sources):
+                # The selected edition already has a website slot. Keep the library slots for research.
+                ranked_nodes = [n for n in ranked_nodes if plain_metadata(n.metadata).get("material_type") != GLOSSARY_TYPE]
+            elif separate_evidence and not (found and ref_mode == "exclusive"):
                 ranked_nodes = with_definitions(ranked_nodes, definitions, max_chunks, self.glossary_limit(), glossary_term)
             if mixed:
                 ranked_nodes, page_sources = mixed_context(
@@ -2728,7 +2704,7 @@ class Qualle:
     ) -> Optional[str]:
         return self.response_generator.transform_answer(prior_markdown, instruction, model=model, deadline=deadline)
 
-    def start_forrt_in_papers(self, query: str, intent: str, query_vector: VectorOrLazy = None):
+    def start_forrt_in_papers(self, query: str, intent: str, query_vector: VectorOrLazy = None, language_text=None):
         """FORRT_IN_PAPERS: look for forrt.org pages that add to a papers answer while the papers are
         searched (a future, or None when off). The `both` route skips the score floor. A lazy query_vector
         (QueryEmbeddings.lazy) is made inside the job: a failed embedding drops the pages, not the answer."""
@@ -2745,6 +2721,8 @@ class Qualle:
             vector = with_vector(resolve_vector(query_vector))
             if atlas_only:
                 return self.forrt_pages.atlas_sources(query, **vector)
+            if language_text:
+                vector["language_text"] = language_text
             return self.forrt_pages.extra_sources(query, min_score, **vector)
 
         if not FORRT_IN_PAPERS_JOBS.acquire(blocking=False):
