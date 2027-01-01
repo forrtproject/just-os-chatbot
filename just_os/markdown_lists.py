@@ -13,6 +13,7 @@ _BINARY = r"\s*[-+*/=−]\s*"
 _TERM = rf"(?:{_SCALAR}|\({_SCALAR}(?:{_BINARY}{_SCALAR})*\))"
 _OPERAND = re.compile(rf"(?<!\w){_TERM}[,.;]?$")
 _CALCULATION = re.compile(rf"{_TERM}(?:{_BINARY}{_TERM})*[,.;]?")
+_VALUE = re.compile(r"[.,]?\d")
 
 
 def _code_lines(block, lines):
@@ -63,7 +64,7 @@ def _list_start(blocks, lines):
         # A sibling or a nested item can confirm that a wrapped number
         # starts a list, even when there is no introductory colon.
         if first is not None:
-            start, previous = first
+            start, previous, _ = first
             if _confirms_list(previous, marker):
                 return start
             if marker.start(1) > previous.start(1):
@@ -72,17 +73,25 @@ def _list_start(blocks, lines):
         # Only 1. can start an ordered list inside a paragraph.
         if marker.start(1) > 3 or marker[1] == "2.":
             continue
-        if intro.endswith((":", "：")) or _HEADING.fullmatch(intro):
+        # After unfinished prose a lone + or - can be the sign of a
+        # measurement, even after a colon. Wait for a sibling or child.
+        item = lines[i][marker.end():].strip()
+        signed = (marker[1] in "+-" and _VALUE.match(item)
+                  and not intro.endswith((".", "?", "!", "。", "？", "！", "]"))
+                  and not re.search(r"\b\d{4}$", intro))
+        if _HEADING.fullmatch(intro.rstrip(":：")) or (not signed and intro.endswith((":", "："))):
             return i
         # A wrapped calculation has operands on both sides of the operator.
-        if marker[1] in "*+-" and _OPERAND.search(intro) and _OPERAND.fullmatch(lines[i][marker.end():].strip()):
+        if marker[1] in "*+-" and _OPERAND.search(intro) and _OPERAND.fullmatch(item):
             continue
-        first = i, marker
+        first = i, marker, signed
     if first is not None:
-        start, marker = first
+        start, marker, signed = first
         # A blank line ends the block, but the list may continue in the next.
-        if marker[1] == "1." and _confirms_list(marker, _following_marker(blocks)):
+        if (signed or marker[1] == "1.") and _confirms_list(marker, _following_marker(blocks)):
             return start
+        if signed:
+            return None
         intro = lines[start - 1].strip()
         item = lines[start][marker.end():].strip()
         # A single bullet is enough after prose. Keep a wrapped operand

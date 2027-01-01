@@ -88,6 +88,12 @@ def test_lookup_and_arena():
     ("Two options", "1. Collect\n2. Analyse"),
     ("Two options", "1. Collect\n1. Analyse"),
     ("One step:", "* Share"),
+    ("**Results**:", "- 0.25 SD units"),
+    ("Estimates:", "- 0.25 SD units\n- 0.50 SD units"),
+    ("Estimates", "+ .25 units\n\n+ .50 units"),
+    ("Estimates", "- .25 units\n  - First trial"),
+    ("A full sentence.", "- 2 examples"),
+    ("Counts:", "* 2 participants"),
 ])
 def test_same_as_a_blank_line_before_the_list(intro, items):
     expected = render_markdown(f"{intro}\n\n{items}")
@@ -145,6 +151,25 @@ def test_multiline_inline_code_is_not_a_list():
 def test_ordinary_line_breaks_preserve_years_and_calculations(text):
     soup = BeautifulSoup(render_markdown(text), "html.parser")
     assert soup.p.text == text.replace("**", "")
+
+
+@pytest.mark.parametrize("intro, value", [
+    ("The coefficient was", "0.25 SD units"),
+    ("The effect was:", ".35 points"),
+    ("The temperature changed by", "2 °C"),
+    ("Die Änderung betrug", "1,50 %"),
+    ("La diferencia fue", "2.5e-3 ms"),
+])
+@pytest.mark.parametrize("sign", ["-", "+", "−"])
+def test_wrapped_measurement_keeps_its_sign_and_citation(intro, value, sign):
+    answer = f"{intro}\n{sign} {value} [0]."
+    papers = [node("Measurement")]
+    q = make_qualle(True, papers, papers, answer)
+    final = list(q.get_response("What did the study find?", "chat"))[-1]
+    soup = BeautifulSoup(final["message"], "html.parser")
+    assert " ".join(soup.p.text.split()) == f"{intro} {sign} {value} [1]."
+    assert soup.p.select_one("a.reference-link").text == "[1]"
+    assert not soup.li
 
 
 def test_wrapped_year_inside_a_list_item():
