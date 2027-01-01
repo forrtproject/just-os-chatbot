@@ -1,9 +1,10 @@
 """Let a list interrupt an introductory paragraph in a chat answer."""
 
 import re
-from collections import Counter
 
 from markdown.blockprocessors import BlockProcessor
+
+from just_os.inline_code import INLINE_CODE
 
 _ITEM = re.compile(r" *([*+-]|[12]\.) +(?=\S)")
 _WRAPPED_YEAR = re.compile(r"^ *\d{4}\.(?= +\S)")
@@ -25,21 +26,13 @@ _SOURCE_MARKER = re.compile(rf"(?<!\\){_SOURCE}(?!\()")
 _VALUE = re.compile(r"[.,]?\d")
 
 
-def _code_lines(block, lines):
-    # Only paired backtick runs open inline code. Backslashes escape an
-    # opening delimiter in prose, but have no special meaning inside code.
-    remaining = Counter(re.findall(r"`+", block))
-    ticks = None
-    for i in range(1, len(lines)):
-        intro = lines[i - 1].strip()
-        for escapes, delimiter in re.findall(r"(?<!\\)(\\*)(`+)", intro):
-            remaining[delimiter] -= 1
-            if ticks == delimiter:
-                ticks = None
-            elif not ticks and len(escapes) % 2 == 0 and remaining[delimiter]:
-                ticks = delimiter
-        if ticks:
-            yield i
+def _prose_lines(block):
+    # Only mask code for classification. Keep one placeholder per line so
+    # list boundaries still refer to the original, unmodified source.
+    def mask(match):
+        return "`code`" + "\n`code`" * match[0].count("\n")
+
+    return INLINE_CODE.sub(mask, block).split("\n")
 
 
 def _confirms_list(previous, marker):
@@ -56,43 +49,32 @@ def _following_marker(blocks, *, skip_code=True):
     # unindented sibling or a child with less than four leading spaces.
     # For a pair of cited values the next nonblank line must be adjacent.
     for i in range(1, len(blocks)):
-        for line in blocks[i].splitlines():
+        for line in _prose_lines(blocks[i]):
             if line.strip() and not (skip_code and line.startswith("    ")):
                 return _ITEM.match(line)
     return None
 
 
-def _has_source(text):
-    # A bracketed number in a code example is literal.
-    return _SOURCE_MARKER.search(re.sub(r"(`+).*?\1", "code", text))
-
-
-def _cited_pair(blocks, lines, i, marker, intro, item) -> bool:
-    """Two independently cited items can distinguish a list from arithmetic."""
-    if not _has_source(item):
-        return False
+def _cited_sibling(blocks, lines, i, marker, item):
+    """Return the next sibling's text only when both items have a source."""
+    if not _SOURCE_MARKER.search(item):
+        return None
     following = _ITEM.match(lines[i + 1]) if i + 1 < len(lines) else _following_marker(blocks, skip_code=False)
     if not following or following[1] != marker[1] or following.start(1) != marker.start(1):
-        return False
+        return None
     sibling = following.string[following.end():].strip()
-    if not _has_source(sibling):
-        return False
-    # Under "Round 2" either item can be an equation. After prose such
-    # as "The product is 2", keep arithmetic operators in the paragraph.
-    if _NUMBERED_HEADING.fullmatch(intro):
-        return True
-    return bool(_CITED_NUMBER.fullmatch(item)
-                and (_CITED_NUMBER.fullmatch(sibling) or not _CALCULATION.fullmatch(sibling)))
+    return sibling if _SOURCE_MARKER.search(sibling) else None
 
 
-def _list_start(blocks, lines):
-    code = set(_code_lines(blocks[0], lines))
+def _list_start(blocks):
+    lines = _prose_lines(blocks[0])
     first = None
+    wrapped_indent = None
     for i in range(1, len(lines)):
         intro = lines[i - 1].strip()
         marker = _ITEM.match(lines[i])
-        if i in code:
-            continue
+        continuing = marker and marker.start(1) == wrapped_indent
+        wrapped_indent = None
         if not marker:
             # A new sentence or heading between two signed measurements
             # ends the first one. Only indented text can continue its item.
@@ -125,9 +107,23 @@ def _list_start(blocks, lines):
         # Exclude wrapped calculations before a later bullet can confirm
         # the operator as a list marker. Allow a prose aside after a comma
         # or semicolon, but keep the comma in a number like 1,000.
-        if marker[1] in "*+-" and not intro.endswith(".") and _OPERAND.search(intro) and _CALCULATION.fullmatch(item):
-            if _cited_pair(blocks, lines, i, marker, intro, item):
-                return i
+        operand = continuing or (not intro.endswith(".") and _OPERAND.search(intro))
+        if marker[1] in "*+-" and operand and _CALCULATION.fullmatch(item):
+            sibling = _cited_sibling(blocks, lines, i, marker, item)
+            if sibling:
+                # Only a standalone "Round 2" can introduce two equations.
+                # A sentence wrapped before "is 2" is still prose.
+                if i == 1 and _NUMBERED_HEADING.fullmatch(intro):
+                    return i
+                if not continuing and _CITED_NUMBER.fullmatch(item) and (
+                    _CITED_NUMBER.fullmatch(sibling) or not _CALCULATION.fullmatch(sibling)
+                ):
+                    return i
+                if "=" in item and i + 1 < len(lines):
+                    return i + 1
+            # A citation can separate factors before the equation is complete.
+            if "=" not in item:
+                wrapped_indent = marker.start(1)
             continue
         first = i, marker, signed
     if first is not None:
@@ -153,11 +149,11 @@ class AnswerListProcessor(BlockProcessor):
         return "\n" in block
 
     def run(self, parent, blocks):
-        lines = blocks[0].split("\n")
-        start = _list_start(blocks, lines)
+        start = _list_start(blocks)
         if start is None:
             return False
-        blocks[:1] = ["\n".join(lines[:start]), "\n".join(lines[start:])]
+        lines = blocks[0].split("\n", start)
+        blocks[:1] = ["\n".join(lines[:-1]), lines[-1]]
 
 
 _MARKER = re.compile(r"^( *)(?:[*+-]|\d+\.) +(?=\S)")
@@ -186,13 +182,13 @@ class NestedListProcessor(BlockProcessor):
 
         # Record every marker in source columns, including the last child
         # before a blank line. Normalize only the input to Python-Markdown.
-        code = set(_code_lines(blocks[0], lines))
+        prose = _prose_lines(blocks[0])
         padding = ""
         loose_child = False
         for i, line in enumerate(lines):
             if i:
                 # Keep literal code markers and wrapped years out of the list parser.
-                literal = _MARKER if i in code else _WRAPPED_YEAR
+                literal = _WRAPPED_YEAR if _MARKER.match(prose[i]) else _MARKER
                 if literal.match(line):
                     lines[i] = literal.sub(lambda m: self.parser.md.htmlStash.store(m[0]), line)
                     continue

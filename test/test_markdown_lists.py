@@ -229,7 +229,6 @@ def test_cited_numeric_siblings_use_the_same_list_as_a_blank_line(items):
     "* 3 [0]\n* 4.",
     "* 3\n* 4 [1].",
     "* 3 [0]\n* 4 = 24 [1].",
-    "* 3 = 6 [0]\n* 4 [1].",
     "* A [0]\n* B [1].",
     "* 3 [0]\n+ 4 [1].",
     "* 3 [0]\n  * 4 [1].",
@@ -237,6 +236,19 @@ def test_cited_numeric_siblings_use_the_same_list_as_a_blank_line(items):
 def test_wrapped_arithmetic_is_not_a_pair_of_cited_list_items(terms):
     source = f"The product is 2\n{terms}"
     assert render_markdown(source) == f"<p>{source}</p>"
+
+
+@pytest.mark.parametrize("equation, item", [
+    ("The product is 2\n* 3 = 6 [0]", "* 4 [1]."),
+    ("The calculated value\nis 2\n* 3 [0]\n* 4 = 24 [1].", "* 5 [2]"),
+    ("The result is 2\n+ 3 [0]\n+ 4 = 9 [1]", "+ 2 + 2 = 4 [2]"),
+    ("The result is 2\n* 3 [0]\n+ 4 = 10. [1]", "+ First [2]"),
+    ("The result is 2\n+ 3 + 1 [0]\n+ 4 = 10 [1]", "+ First [2]"),
+])
+def test_list_starts_after_a_complete_cited_equation(equation, item):
+    soup = BeautifulSoup(render_markdown(f"{equation}\n{item}"), "html.parser")
+    assert soup.p.text == equation
+    assert [li.text for li in soup.select("ul > li")] == [item[2:]]
 
 
 @pytest.mark.parametrize("terms", [
@@ -250,12 +262,30 @@ def test_numbered_heading_alone_does_not_turn_arithmetic_into_a_list(terms):
     assert render_markdown(source) == f"<p>{source}</p>"
 
 
-@pytest.mark.parametrize("literal", ["`[1]`", r"\[1]", "[1](https://forrt.org/)"])
+@pytest.mark.parametrize("literal", [
+    "`[1]`", r"\[1]", "[1](https://forrt.org/)",
+    r"\` then `[1]`", r"\\`[1]`", "`example ``` [1]`", "`example [1]\ncontinued`",
+])
 def test_literal_numbers_are_not_independent_sources(literal):
     source = f"Round 2\n- 12 [0]\n- 2 + 2 = 4 {literal}"
     soup = BeautifulSoup(render_markdown(source), "html.parser")
     assert not soup.li
     assert soup.p.text.startswith("Round 2\n- 12 [0]\n- 2 + 2 = 4 ")
+
+
+@pytest.mark.parametrize("gap", ["\n", "\n\n"])
+def test_escaped_backticks_do_not_hide_a_real_source(gap):
+    source = "Round 2\n- 12 [0]" + gap + r"- 2 + 2 = 4, \` [1] \`"
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert [item.text.strip() for item in soup.select("ul > li")] == ["12 [0]", "2 + 2 = 4, ` [1] `"]
+    assert not soup.code
+
+
+def test_markers_inside_multiline_code_do_not_confirm_a_cited_pair():
+    source = "Round 2\n- 12 [0], `example\n- 2 + 2 = 4 [1]`"
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert not soup.li
+    assert soup.p.code.text == "example\n- 2 + 2 = 4 [1]"
 
 
 @pytest.mark.parametrize("intro, value", [
