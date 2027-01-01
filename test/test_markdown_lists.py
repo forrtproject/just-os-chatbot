@@ -275,3 +275,21 @@ def test_loose_code_continuation_keeps_relative_indent():
     text = "- Parent\n\n  - Use `first\n    second` here\n- Next"
     soup = BeautifulSoup(render_markdown(text), "html.parser")
     assert soup.select_one("ul > li > ul > li code").text == "first\n  second"
+
+
+@pytest.mark.parametrize("separator", ["\n", "\n\n"])
+@pytest.mark.parametrize("indent", [2, 3, 4])
+def test_numbered_section_with_children_after_prose(separator, indent):
+    pad = " " * indent
+    text = f"Two stages.\n1. **Proposal**{separator}{pad}* Design\n{pad}* Review\n\n2. **Results**"
+    soup = BeautifulSoup(render_markdown(text), "html.parser")
+    assert soup.p.text == "Two stages."
+    first, second = soup.ol.find_all("li", recursive=False)
+    assert [first.strong.text, second.strong.text] == ["Proposal", "Results"]
+    assert [li.text.strip() for li in first.ul.find_all("li", recursive=False)] == ["Design", "Review"]
+
+
+def test_loose_ordered_sibling_after_prose():
+    soup = BeautifulSoup(render_markdown("Two stages.\n1. Proposal\n\n2. Results"), "html.parser")
+    assert soup.p.text == "Two stages."
+    assert [li.text.strip() for li in soup.select("ol > li")] == ["Proposal", "Results"]

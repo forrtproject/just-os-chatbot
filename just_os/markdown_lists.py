@@ -5,7 +5,7 @@ from collections import Counter
 
 from markdown.blockprocessors import BlockProcessor
 
-_ITEM = re.compile(r" {0,3}([*+-]|[12]\.) +(?=\S)")
+_ITEM = re.compile(r" *([*+-]|[12]\.) +(?=\S)")
 _WRAPPED_YEAR = re.compile(r"^ *\d{4}\.(?= +\S)")
 _HEADING = re.compile(r"(\*\*|__|\*|_)(?:(?!\1).)+\1")
 _SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+|[a-zA-Z])"
@@ -32,7 +32,16 @@ def _code_lines(block, lines):
             yield i
 
 
-def _list_start(block, lines):
+def _confirms_list(previous, marker):
+    if not marker:
+        return False
+    extra = marker.start(1) - previous.start(1)
+    if extra == 0:
+        return marker[1] == previous[1] or (previous[1] == "1." and marker[1] == "2.")
+    return 2 <= extra <= 4
+
+
+def _list_start(block, lines, next_block):
     code = set(_code_lines(block, lines))
     first = None
     for i in range(1, len(lines)):
@@ -41,17 +50,17 @@ def _list_start(block, lines):
         if i in code or not marker:
             continue
 
-        # Without an explicit introduction, wait for a second top-level
-        # item. The first may include continuation lines or a nested list.
+        # A sibling or a nested item can confirm that a wrapped number
+        # starts a list, even when there is no introductory colon.
         if first is not None:
             start, previous = first
+            if _confirms_list(previous, marker):
+                return start
             if marker.start(1) > previous.start(1):
                 continue
-            if marker[1] == previous[1] or (previous[1] == "1." and marker[1] == "2."):
-                return start
             first = None
         # Only 1. can start an ordered list inside a paragraph.
-        if marker[1] == "2.":
+        if marker.start(1) > 3 or marker[1] == "2.":
             continue
         if intro.endswith((":", "：")) or _HEADING.fullmatch(intro):
             return i
@@ -61,6 +70,9 @@ def _list_start(block, lines):
         first = i, marker
     if first is not None:
         start, marker = first
+        # A blank line ends the block, but the list may continue in the next.
+        if marker[1] == "1." and _confirms_list(marker, _ITEM.match(next_block)):
+            return start
         intro = lines[start - 1].strip()
         item = lines[start][marker.end():].strip()
         # A single bullet is enough after prose. Keep a wrapped operand
@@ -84,7 +96,7 @@ class AnswerListProcessor(BlockProcessor):
 
     def run(self, parent, blocks):
         lines = blocks[0].split("\n")
-        start = _list_start(blocks[0], lines)
+        start = _list_start(blocks[0], lines, blocks[1] if len(blocks) > 1 else "")
         if start is None:
             return False
         blocks[:1] = ["\n".join(lines[:start]), "\n".join(lines[start:])]
