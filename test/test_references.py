@@ -634,6 +634,7 @@ def test_trailing_reference_can_wrap_but_cannot_cross_a_paragraph():
     ("« Les enseignants ont participé. »", "« Les écoles ont été invitées. »", " "),
     ("«Participaron los docentes.»", "«Se invitó a las escuelas.»", " "),
     ("„Lehrkräfte nahmen teil.“", "„Schulen wurden eingeladen.“", " "),
+    ("»Lehrkräfte nahmen teil.«", "»Schulen wurden eingeladen.«", " "),
     ("'Teachers took part.'", "'Schools were invited.'", " "),
     ("「志愿者报名了。」", "「访谈开始了。」", ""),
     ("『参加者を募集した。』", "『学校に連絡した。』", " "),
@@ -647,7 +648,7 @@ def test_closing_quotes_stay_with_the_cited_sentence(first, second, space):
 
 
 @pytest.mark.parametrize("expression", [
-    "2 * 35", "4*16", "a * b * c", "mean_score + std_dev", "|r| > .3", "P(A | B) = .7",
+    "2 * 35", "4*16", "2**3**4", "a * b * c", "mean_score + std_dev", "|r| > .3", "P(A | B) = .7",
 ])
 def test_inline_operators_are_neither_table_cells_nor_emphasis(expression):
     from just_os.claims import cited_clauses
@@ -666,7 +667,13 @@ def test_wrapped_values_and_operators_retain_their_context():
     assert list(cited_clauses("- The mean was\n25. [0]\n- The median was\n22. [1]")) == [
         "The mean was 25. [0]", "The median was 22. [1]"
     ]
-    assert list(cited_clauses("- The mean was 25. | [0] |")) == ["The mean was 25. [0]"]
+
+
+@pytest.mark.parametrize("field", ["[0] |", "([0]).", "[0].", "（[0]）。 |"])
+def test_trailing_source_field_accepts_the_same_punctuation_as_a_table_cell(field):
+    from just_os.claims import cited_clauses
+
+    assert list(cited_clauses(f"- The mean was 25. | {field}")) == ["The mean was 25. [0]"]
 
 
 def test_unframed_table_uses_header_separator_and_keeps_escaped_pipes():
@@ -674,6 +681,59 @@ def test_unframed_table_uses_header_separator_and_keeps_escaped_pipes():
 
     table = "First | Second\n:--- | ---:\n" + r"P(A \| B) [0] | P(B \| A) [1]"
     assert list(cited_clauses(table)) == ["P(A | B) [0]", "P(B | A) [1]"]
+
+
+@pytest.mark.parametrize("value", ["|r| > .3", "P(A | B)", "P(Y | log(X))", "x | y | z"])
+def test_prose_after_a_table_keeps_operators_before_and_after_rendering(value):
+    from just_os.claims import cited_clauses, separate_tables
+
+    table = "Study | Result\n--- | ---\nA | Enrollment [0]"
+    prose = f"The test used {value} [1]."
+    answer = table + "\n" + prose
+    separated = table + "\n\n" + prose
+    assert separate_tables(answer) == separate_tables(separated) == separated
+    assert list(cited_clauses(answer)) == ["A Enrollment [0]", prose]
+    rendered = qualle.render_markdown(separate_tables(answer), extensions=qualle.MARKDOWN_EXTENSIONS)
+    soup = BeautifulSoup(rendered, "html.parser")
+    assert soup.find("table") and soup.find("p").get_text() == prose
+
+
+@pytest.mark.parametrize("value", ["|r|>.3", "|r|, adjusted", "|x - y| > 0", "|x−y|≥.2"])
+def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
+    from just_os.claims import cited_clauses, separate_tables
+
+    table = "Study|Group|Outcome\n---|---|---\nA|B (pilot)|Enrollment [0]"
+    prose = f"The test used {value} [1]."
+    assert separate_tables(table + "\n" + prose) == table + "\n\n" + prose
+    assert list(cited_clauses(table + "\n" + prose)) == ["A B (pilot) Enrollment [0]", prose]
+
+
+@pytest.mark.parametrize("intro", ["**Key findings**", "Key findings (summary)"])
+def test_numbered_sequence_after_a_heading_preserves_leading_markers(intro):
+    from just_os.claims import cited_clauses
+
+    answer = f"{intro}\n1. [0] Sharing materials enables verification\n2. [1] Blinding reduces observer bias"
+    assert list(cited_clauses(answer)) == ["[0] Sharing materials enables verification", "[1] Blinding reduces observer bias"]
+
+
+def test_tight_bold_text_cannot_strand_a_citation():
+    from just_os.claims import cited_clauses
+
+    assert list(cited_clauses("研究表明**开放数据提高独立验证。**[0]预注册减少选择性报告。[1]")) == [
+        "研究表明开放数据提高独立验证。[0]", "预注册减少选择性报告。[1]"
+    ]
+    assert list(cited_clauses("Open data helps**[0]** and blinding helps**[1]**.")) == [
+        "Open data helps[0]", "blinding helps[1]."
+    ]
+
+
+@pytest.mark.parametrize("bullet", ["-", "*", "+"])
+def test_intro_without_punctuation_does_not_belong_to_a_bullet(bullet):
+    from just_os.claims import cited_clauses
+
+    answer = f"Uncited introduction\n{bullet} Recruitment [0]\n{bullet} Results [1]"
+    assert list(cited_clauses(answer)) == ["Recruitment [0]", "Results [1]"]
+    assert list(cited_clauses(f"The total was 2\n{bullet} 16 [0].")) == [f"The total was 2 {bullet} 16 [0]."]
 
 
 @pytest.mark.parametrize("second", [
