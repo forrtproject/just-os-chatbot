@@ -673,6 +673,34 @@ def test_wrapped_values_and_operators_retain_their_context():
     ]
 
 
+@pytest.mark.parametrize("intro,marker,rest", [
+    ("**Reporting bias**:", "-", ""),
+    ("## Reporting bias", "+", ""),
+    ("Reporting bias in 2024", "-", ""),
+    ("Reporting bias:", "-", "\n- 17 studies assessed retention [1]"),
+    ("Reporting bias", "+", "\n\n+ 17 studies assessed retention [1]"),
+    ("Reporting bias", "-", "\n  * Including school studies [1]"),
+    ("Reporting bias:", "*", ""),
+])
+def test_numeric_list_item_uses_its_own_evidence(intro, marker, rest):
+    from just_os.claims import cited_clauses
+
+    answer = f"{intro}\n{marker} 10 studies tracked attendance [0]{rest}"
+    assert next(cited_clauses(answer)) == "10 studies tracked attendance [0]"
+    evidence = "The studies recorded attendance in two classrooms."
+    passage = "Reporting bias limits the interpretation of these results. " + evidence
+    nodes = [chunk("Education", "10.1234/a", passage)]
+    assert qualle.ReferenceProcessor().reference_list(nodes, [0], answer=answer)[0]["snippet"] == evidence
+
+
+@pytest.mark.parametrize("sign", ["+", "-", "−"])
+def test_lone_sign_after_unfinished_prose_stays_with_the_measurement(sign):
+    from just_os.claims import cited_clauses
+
+    text = f"The estimate was:\n{sign} .35 points [0]."
+    assert list(cited_clauses(text)) == [text.replace("\n", " ")]
+
+
 @pytest.mark.parametrize("field", ["[0] |", "([0]).", "[0].", "（[0]）。 |"])
 def test_trailing_source_field_accepts_the_same_punctuation_as_a_table_cell(field):
     from just_os.claims import cited_clauses

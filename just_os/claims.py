@@ -16,6 +16,7 @@ REFERENCE_GROUP = re.compile(
 )
 MARKER_PAIR = re.compile(rf"\s*\[\d+\](?P<gap>\s*(?P<sep>{SEPARATOR})\s*)\[\d+\]")
 LIST_PREFIX = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+")
+HEADING = re.compile(r"#{1,6}\s+.+|(\*\*|__|\*|_)(?:(?!\1).)+\1")
 # Only a closing guillemet conventionally has a space before it. A space
 # before an opening quote belongs to the next sentence.
 CLOSERS = r"""(?:["'”’“‘»›«‹」』》】）)]| [»›])*"""
@@ -114,6 +115,28 @@ def _next_marker(marker: str) -> str:
     return str(int(marker[:-1]) + 1) + marker[-1] if marker[0].isdigit() else marker
 
 
+def _numeric_bullet(lines, i: int, indent: int, marker: str) -> bool:
+    """A heading, sibling or child distinguishes a bullet from a wrapped sign."""
+    intro = lines[i - 1][0].strip()
+    if HEADING.fullmatch(intro.rstrip(":：")) or re.search(r"\b\d{4}$", intro):
+        return True
+    if marker == "*" and intro.endswith((":", "：")):
+        return True
+    for j in range(i + 1, len(lines)):
+        raw, row = lines[j]
+        if row:
+            break
+        if not raw.strip():
+            continue
+        following = LIST_PREFIX.match(raw.lstrip())
+        if following:
+            extra = len(raw) - len(raw.lstrip()) - indent
+            return 2 <= extra <= 4 or (extra == 0 and following[0].strip() == marker)
+        if not lines[j - 1][0].strip() or raw.strip().endswith((".", "?", "!", "。", "！", "？", "]")):
+            break
+    return False
+
+
 def _claim_blocks(answer: str) -> Iterator[str]:
     """Keep prose wraps together, but separate paragraphs, list items and table cells."""
     prose = []
@@ -139,7 +162,8 @@ def _claim_blocks(answer: str) -> Iterator[str]:
                 starts_list = marker in {"1.", "1)"} and WORD.search(line, item.end())
                 if not sequence and not starts_list and marker != expected:
                     item = None
-            elif marker != expected and re.match(r"[.,]?\d", line[item.end():]):
+            elif (marker != expected and re.match(r"[.,]?\d", line[item.end():])
+                  and not _numeric_bullet(lines, i, indent, marker)):
                 item = None
         # Plain-text lists can lose their bullets when rendered. Separate
         # independently cited lines, but keep a wrapped marker with its claim.
