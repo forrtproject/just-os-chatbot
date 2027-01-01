@@ -7,6 +7,11 @@ from typing import Iterator
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
 NUMBER_LABEL = re.compile(r"\bnos?\.$", re.I)
+NUMBER_CODE = re.compile(r"[A-Za-z]+[-/]?\d")
+LETTER_LABEL = re.compile(
+    r"\b(?:stud(?:y|ies)|trials?|protocols?|experiments?|reports?|grants?|projects?|"
+    r"registrations?|cases?|items?|issues?|volumes?|figures?|tables?|samples?|records?)\s+no\.$", re.I
+)
 # Allow "version A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s)[A-Z]\.$")
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
@@ -18,6 +23,13 @@ REFERENCE_GROUP = re.compile(
 MARKER_PAIR = re.compile(rf"\s*\[\d+\](?P<gap>\s*(?P<sep>{SEPARATOR})\s*)\[\d+\]")
 LIST_PREFIX = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+")
 HEADING = re.compile(r"#{1,6}\s+.+|(\*\*|__|\*|_)(?:(?!\1).)+\1")
+# A wrapped calculation can look like the first bullet. Check both operands
+# and allow a citation at the end without removing it from the actual claim.
+SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+|[a-zA-Z])"
+BINARY = r"\s*[-+*/=−]\s*"
+TERM = rf"(?:{SCALAR}|\({SCALAR}(?:{BINARY}{SCALAR})*\))"
+OPERAND = re.compile(rf"(?<!\w){TERM}$")
+CALCULATION = re.compile(rf"{TERM}(?:{BINARY}{TERM})*[,.;]?(?:\s*{REFERENCE_GROUP.pattern}[,.;]?)?", re.I)
 # Only a closing guillemet conventionally has a space before it. A space
 # before an opening quote belongs to the next sentence.
 CLOSERS = r"""(?:["'”’“‘»›«‹」』》】）)]| [»›])*"""
@@ -28,10 +40,13 @@ TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"(`+).*?\1")
 CELL_BREAK = re.compile(r"(?<!\\)\|")
-# In a compact row like 2024|Open data|-0.3 the bars separate columns.
-# Require a comparison for a prefixed absolute value such as 2|r| > .6.
-ABSOLUTE_VALUE = re.compile(r"(?<!\S)\|(?=[^\s|])[^|]+(?<!\s)\|(?!\w)"
-                            r"|(?<!\S)[+−-]?\d*\|[^\s|][^|]*?\|\s*[=<>≤≥≠]")
+# A quote or operator can introduce an absolute value. A leading number
+# can also be the first cell of a compact row (2024|Open data|> 5%).
+PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
+ABSOLUTE_VALUE = re.compile(
+    rf"""(?:^|[\s"'‘“„«‹「『=<>≤≥≠+−:–-]){PAIRED_BARS}(?!\w)"""
+    rf"|(?<=\s)[+−-]?\d+(?:[.,]\d+)?{PAIRED_BARS}\s*[=<>≤≥≠]"
+)
 # Asterisks can touch CJK prose. Underscores inside Unicode identifiers
 # are literal, just as they are in the Markdown renderer.
 EMPHASIS = (
@@ -165,7 +180,7 @@ def _claim_blocks(answer: str) -> Iterator[str]:
         for emphasis in EMPHASIS:
             line = emphasis.sub(r"\2", line)
         indent = len(raw) - len(raw.lstrip())
-        item = LIST_PREFIX.match(line)
+        item = None if row else LIST_PREFIX.match(line)
         if item and prose and not prose[-1].endswith((".", "?", "!", "。", "！", "？", "]")):
             # A bullet can start after an unpunctuated introduction. A wrapped
             # number or arithmetic operator can also finish the preceding line.
@@ -178,9 +193,12 @@ def _claim_blocks(answer: str) -> Iterator[str]:
                 starts_list = marker in {"1.", "1)"} and WORD.search(line, item.end())
                 if not sequence and not starts_list and marker != expected:
                     item = None
-            elif (marker != expected and re.match(r"[.,]?\d", line[item.end():])
-                  and not _numeric_bullet(lines, i, indent, marker)):
-                item = None
+            elif marker != expected:
+                tail = line[item.end():]
+                if OPERAND.search(prose[-1]) and CALCULATION.fullmatch(tail):
+                    item = None
+                elif re.match(r"[.,]?\d", tail) and not _numeric_bullet(lines, i, indent, marker):
+                    item = None
         # Plain-text lists can lose their bullets when rendered. Separate
         # independently cited lines, but keep a wrapped marker with its claim.
         cited_line = (prose and re.search(r"\[\d+\]$", prose[-1]) and WORD.match(line)
@@ -228,8 +246,14 @@ def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
         period = end.start() + 1
         if not end["after"] and INLINE_ABBREVIATION.search(block, start, period):
             continue
-        if NUMBER_LABEL.search(block, start, period) and block[period:].lstrip()[:1].isdigit():
-            continue
+        if label := NUMBER_LABEL.search(block, start, period):
+            # Plural "Nos." cannot be a negative reply. For singular "No.",
+            # require a label noun before a bare letter or Roman numeral.
+            value = block[period:].lstrip()
+            named = label[0].lower() == "nos." or LETTER_LABEL.search(block, start, period)
+            if (value[:1].isdigit() or (named and re.match(r"[A-Z]+\b", value))
+                    or ((named or label[0][0].isupper()) and NUMBER_CODE.match(value))):
+                continue
         if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
             continue
         yield end

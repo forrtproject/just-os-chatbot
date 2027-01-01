@@ -351,7 +351,7 @@ def test_discussion_labels_intervals_and_escaped_numbers_are_not_citations():
     assert [a.text for a in links] == ["[3]", "[1]"]
 
 
-@pytest.mark.parametrize("formula", ["$x[0]$", "$2x + beta [1]$", "$$x[2] = 3$$"])
+@pytest.mark.parametrize("formula", ["$x[0]$", "$2x + beta [1]$", "$$x[2] = 3$$", "$2 [1] Y$"])
 def test_math_indices_stay_literal_when_listing_and_discussing_a_saved_page(formula):
     q = make_qualle(True, [], [], "unused")
     q.chat_manager = MemoryChatManager()
@@ -367,7 +367,7 @@ def test_math_indices_stay_literal_when_listing_and_discussing_a_saved_page(form
     assert [a.text for a in soup.select("a.reference-link")] == ["[1]"]
 
 
-@pytest.mark.parametrize("note", ["(in US$).", "in 2024 US$.", "– US$."])
+@pytest.mark.parametrize("note", ["(in US$).", "in 2024 US$.", "– US$.", "US$.", "CA$."])
 def test_price_note_does_not_hide_the_cited_paper(note):
     nodes = [node("Fees")]
     q = make_qualle(True, nodes, nodes, "unused")
@@ -378,6 +378,30 @@ def test_price_note_does_not_hide_the_cited_paper(note):
     assert ask(q, "Sources?")["metadata"]["references"][0]["title"] == "Fees"
     _, record = discuss(q, "How much was it?", f"The fee was $500 [1] {note}")
     assert record["answer"] == f"The fee was $500 [1] {note}"
+
+
+@pytest.mark.parametrize("content", [
+    "Use `df$a` for A [1] and `df$b` for B [2].",
+    "Use [A](/guide/$a) [1] and [B](/guide/$b) [2].",
+    "```tex\n$$\n```\n\nFinding [1][2].\n\n```tex\n$$\n```",
+    "~~~tex\r\n$$\r\n~~~\r\n\r\nFinding [1][2].\r\n\r\n~~~tex\r\n$$\r\n~~~",
+    "    $$\n\nFinding [1][2].\n\n    $$",
+    "The fee was $500 [1, 2] (in US$).",
+    "The fee was $500 [1][2] – US$.",
+    "| Fee | Currency |\n| --- | --- |\n| $500 [1] | US$ [2] |",
+])
+def test_dollars_in_markdown_do_not_hide_intervening_citations(content):
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "Details?", content,
+                            {"outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
+    listing = ask(q, "Sources?")
+    assert [r["url"] for r in listing["metadata"]["references"]] == [JOIN["url"], TEAMS["url"]]
+    reply = "A [1] and B [2]." if "/guide/" in content else content
+    result, record = discuss(q, "Which source supports each part?", reply)
+    assert qualle.CITATION_GROUP.findall(record["answer"]) == ["1", "2"]
+    soup = qualle.BeautifulSoup(result["message"], "html.parser")
+    assert [a.text for a in soup.select("a.reference-link")] == ["[1]", "[2]"]
 
 
 def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_work():

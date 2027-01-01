@@ -296,6 +296,13 @@ def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[st
 CITATION_GROUP = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\](?!\()")
 INTERVAL_CUE = re.compile(r"\b\w*interval\w*(?:[ \t]+(?:is|was|of|de[ \t]+confiance))?[ \t:：]*$", re.I)
 INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
+# Dollars in separate R examples, code fences or link destinations are
+# independent of the intervening prose, even before Markdown is rendered.
+MATH_BOUNDARY = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n(?s:.*?)^ {0,3}(?P=fence)[ \t]*\r?$|^[ \t]*\r?\n"
+    r"|(?<![\\`])(?P<ticks>`+)(?!`)(?:[^\n]|\n(?!\s*\n))*?(?<!`)(?P=ticks)(?!`)"
+    rf"|{checks.MD_LINK.pattern}|{checks.URL_IN_TEXT.pattern}", re.M
+)
 
 
 def protect_values(content: str) -> str:
@@ -308,7 +315,12 @@ def protect_values(content: str) -> str:
         return literal_numbers(match[0])
 
     if "$" in content:
-        content = INLINE.sub(protect_formula, content)
+        parts, start = [], 0
+        for literal in MATH_BOUNDARY.finditer(content):
+            parts.extend((INLINE.sub(protect_formula, content[start:literal.start()]), literal[0]))
+            start = literal.end()
+        parts.append(INLINE.sub(protect_formula, content[start:]))
+        content = "".join(parts)
     content = content.replace(r"\[", "［").replace(r"\]", "］")
     return re.sub(r"(?i)((?:\b(?:CI|CrI|HDI|confidence interval|scale|range)\s*[:：]?|=)\s*)"
                   r"\[([0-9, ]+,[0-9, ]+)\]", r"\1［\2］", content)
