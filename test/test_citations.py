@@ -6,6 +6,7 @@ from bs4 import BeautifulSoup
 import pytest
 
 from just_os import citations, forrt_checks, qualle
+from just_os.citation_math import cell_breaks
 from test_forrt_pages import make_pages
 from test_qualle import FakeClient, completion
 from test_query_embeddings import CountingEmbed, full_turn_qualle
@@ -301,6 +302,16 @@ def test_table_cells_cannot_share_dollar_delimiters(row, border):
     assert [r["title"] for r in refs] == [PAGES[n]["title"] for n in expected]
     assert len(BeautifulSoup(html, "html.parser").select("td .reference-link")) == len(expected)
     assert processor.render_from_snapshot(citations.for_editor(saved, {1, 2}), snapshot)[0] == html
+
+
+def test_table_boundaries_precede_link_and_code_masking():
+    header = "Plan | Fee | Note\r\n:--- | ---: | ---\r\n"
+    row = r"[Plan](https://forrt.org/1/) and `code` \| option | $500 [3] | Paid in US$"
+    text = header + row + "\r\n\r\nOutside the table, $|x[1]|$."
+    assert list(cell_breaks(text)) == [
+        i for i, char in enumerate(header + row) if char == "|" and text[i - 1] != "\\"
+    ]
+    assert citations.for_editor(text, PAGES) == text.replace("[3]", "[cite:3]")
 
 
 def test_legacy_price_groups_and_table_cells_survive_edits():

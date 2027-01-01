@@ -1,7 +1,7 @@
 """Distinguish math and other inline literals from prose containing cited prices."""
 
 import re
-from typing import Callable
+from typing import Callable, Iterator
 
 
 AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
@@ -42,15 +42,14 @@ TABLE_DIVIDER = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?")
 CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
 
 
-def sub_inline(edit: Callable[[re.Match], str], text: str) -> str:
-    """A currency sign in one Markdown cell cannot close a span in another."""
-    if "|" not in text or "$" not in text:
-        return INLINE.sub(edit, text)
+def cell_breaks(text: str) -> Iterator[int]:
+    """Yield offsets of unescaped cell separators before links split the row."""
+    if "|" not in text:
+        return
     # A follow-up can contain just a bordered row. For tables without
     # borders, use the separator row to distinguish pipes from math bars.
     lines = text.splitlines(keepends=True)
-    parts = []
-    start = offset = 0
+    offset = 0
     in_table = False
     for i, line in enumerate(lines):
         row = line.strip()
@@ -61,11 +60,20 @@ def sub_inline(edit: Callable[[re.Match], str], text: str) -> str:
                 in_table = True
             if in_table or (row.startswith("|") and row.endswith("|")):
                 for boundary in CELL_BREAK.finditer(line):
-                    end = offset + boundary.end() - 1
-                    parts.append(INLINE.sub(edit, text[start:end]))
-                    parts.append("|")
-                    start = end + 1
+                    yield offset + boundary.end() - 1
         offset += len(line)
+
+
+def sub_inline(edit: Callable[[re.Match], str], text: str) -> str:
+    """A currency sign in one Markdown cell cannot close a span in another."""
+    if "$" not in text:
+        return INLINE.sub(edit, text)
+    parts = []
+    start = 0
+    for end in cell_breaks(text):
+        parts.append(INLINE.sub(edit, text[start:end]))
+        parts.append("|")
+        start = end + 1
     parts.append(INLINE.sub(edit, text[start:]))
     return "".join(parts)
 
