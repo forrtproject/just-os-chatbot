@@ -23,6 +23,13 @@ REFERENCE_GROUP = re.compile(
 MARKER_PAIR = re.compile(rf"\s*\[\d+\](?P<gap>\s*(?P<sep>{SEPARATOR})\s*)\[\d+\]")
 LIST_PREFIX = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+")
 HEADING = re.compile(r"#{1,6}\s+.+|(\*\*|__|\*|_)(?:(?!\1).)+\1")
+# A wrapped calculation can look like the first bullet. Check both operands
+# and allow a citation at the end without removing it from the actual claim.
+SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+|[a-zA-Z])"
+BINARY = r"\s*[-+*/=−]\s*"
+TERM = rf"(?:{SCALAR}|\({SCALAR}(?:{BINARY}{SCALAR})*\))"
+OPERAND = re.compile(rf"(?<!\w){TERM}$")
+CALCULATION = re.compile(rf"{TERM}(?:{BINARY}{TERM})*[,.;]?(?:\s*{REFERENCE_GROUP.pattern}[,.;]?)?", re.I)
 # Only a closing guillemet conventionally has a space before it. A space
 # before an opening quote belongs to the next sentence.
 CLOSERS = r"""(?:["'”’“‘»›«‹」』》】）)]| [»›])*"""
@@ -186,9 +193,12 @@ def _claim_blocks(answer: str) -> Iterator[str]:
                 starts_list = marker in {"1.", "1)"} and WORD.search(line, item.end())
                 if not sequence and not starts_list and marker != expected:
                     item = None
-            elif (marker != expected and re.match(r"[.,]?\d", line[item.end():])
-                  and not _numeric_bullet(lines, i, indent, marker)):
-                item = None
+            elif marker != expected:
+                tail = line[item.end():]
+                if OPERAND.search(prose[-1]) and CALCULATION.fullmatch(tail):
+                    item = None
+                elif re.match(r"[.,]?\d", tail) and not _numeric_bullet(lines, i, indent, marker):
+                    item = None
         # Plain-text lists can lose their bullets when rendered. Separate
         # independently cited lines, but keep a wrapped marker with its claim.
         cited_line = (prose and re.search(r"\[\d+\]$", prose[-1]) and WORD.match(line)

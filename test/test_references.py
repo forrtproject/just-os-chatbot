@@ -673,6 +673,27 @@ def test_wrapped_values_and_operators_retain_their_context():
     ]
 
 
+@pytest.mark.parametrize("expression", [
+    "The product is 2\n* 3 = 6", "The difference is A\n- B",
+    "The total is 4\n+ 5 = 9", "The product is 4\n* (2 + 3) = 20",
+])
+@pytest.mark.parametrize("ending", [" [0].", " [0][1].", ". [0]"])
+def test_wrapped_calculation_keeps_its_sources_before_a_list(expression, ending):
+    from just_os.claims import cited_clauses
+
+    marker = expression.splitlines()[1][0]
+    for heading in ("Results:", "**Key takeaways:**", "Findings"):
+        answer = f"{expression}{ending}\n{heading}\n{marker} First [2]\n{marker} Second [3]"
+        assert list(cited_clauses(answer)) == [expression.replace("\n", " ") + ending, "First [2]", "Second [3]"]
+
+
+def test_a_parenthesised_list_item_is_not_necessarily_an_operand():
+    from just_os.claims import cited_clauses
+
+    answer = "In Study 2\n* (a) Reported outcomes [0]\n* (b) Missing outcomes [1]"
+    assert list(cited_clauses(answer)) == ["(a) Reported outcomes [0]", "(b) Missing outcomes [1]"]
+
+
 @pytest.mark.parametrize("intro,marker,rest", [
     ("**Reporting bias**:", "-", ""),
     ("## Reporting bias", "+", ""),
