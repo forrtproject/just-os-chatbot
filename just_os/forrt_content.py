@@ -90,25 +90,23 @@ class ForrtContent:
                 pages[i] = node
         terms = glossary_entries(pages)
         # Drop a trailing qualifier only if the shorter name unambiguously identifies one concept.
-        aliases = {}
+        aliases, exact = {}, set()
         for concept, versions in terms.items():
             for name in glossary_names(concept, versions):
-                short = re.split(r"\s+\([^()]+\)$|（", name.lower())[0]
-                if short and short != name.lower() and short not in terms:
+                name = name.casefold()
+                exact.add(name)
+                short = re.split(r"\s+\([^()]+\)$|（", name)[0].strip()
+                if short and short != name:
                     aliases.setdefault(short, set()).add(concept)
         for name, concepts in aliases.items():
-            if len(concepts) == 1:
+            if len(concepts) == 1 and name not in exact:
                 terms[name] = terms[next(iter(concepts))]
         return terms
 
     def glossary_entry(self, question, language):
         """Resolve a named website entry independently of vector rank, using only indexed URLs."""
-        # "Glossary of ... terms" names a collection, not an entry.
-        question = re.sub(r"\bglossary of [^,.?!]+? terms\b", "glossary", question, flags=re.I)
-        # The research clause can name a different concept from the one the visitor wants to visit.
-        target = re.search(r"\bglossary (?:entry |page )?(?:for|on|of|about)\b", question, re.I)
-        if target:
-            question = question[target.start():]
+        # "Glossary of ..." names the collection, even when its subject also has a definition.
+        question = re.sub(r"\bglossary of\b.*?(?=\b(?:entry|definition|page)\b|$)", "glossary ", question, flags=re.I)
         matches = requested_definitions(question, self.glossary_pages, language, 1)
         if not matches:
             return None

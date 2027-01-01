@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from llama_index.core.schema import TextNode
 
+from just_os import questions
 from just_os.forrt_content import ForrtContent
 from just_os.qualle import glossary_entries
 from scripts.build_glossary import documents, page_urls
@@ -75,9 +76,16 @@ def test_requested_entry_reaches_writer_and_sources(tmp_path, route, question):
 @pytest.mark.parametrize("question,expected", [
     ("Where is the Chinese FORRT Glossary entry for publication bias?", ZH),
     ("Where is the FORRT Glossary entry for publication bias in Chinese?", ZH),
+    ("Where is the FORRT Glossary entry for publication bias (in Chinese)?", ZH),
+    ("What is citation bias, and where is the FORRT glossary entry in Chinese for publication bias?", ZH),
+    ("What is citation bias, and where is the publication bias entry in the FORRT glossary?", EN),
+    ("Where in the glossary of open science terms is the entry for publication bias?", EN),
+    ("What is citation bias? 请问在哪里可以找到FORRT术语表中的发表偏倚条目？", ZH),
     ("请问在哪里可以找到FORRT术语表中的发表偏倚条目？", ZH),
     ("Where is the FORRT glossary entry for citation bias?", OTHER),
     ("What happens in Chinese studies, and where is the FORRT Glossary entry for publication bias?", EN),
+    ("Which papers are written in Chinese, and where is the FORRT Glossary entry for publication bias?", EN),
+    ("Which papers are written in German, and where is the Chinese FORRT Glossary entry for publication bias?", ZH),
     ("What is citation bias, and where is the FORRT Glossary entry for publication bias?", EN),
 ])
 def test_concept_before_language_on_both_paths(tmp_path, question, expected):
@@ -129,3 +137,46 @@ def test_ambiguous_short_title_and_language_index_are_not_entry_hits(tmp_path):
     assert content.glossary_entry("Where is the glossary entry for unlinked?", "english") is None
     match = content.glossary_entry("Where is the glossary entry for Model (statistical)?", "english")
     assert match["url"].endswith("/model_statistical/")
+
+
+def test_missing_term_reserves_index_even_when_live_selection_misses(tmp_path):
+    pages = chat(tmp_path, "both").forrt_pages
+    index = {"url": INDEX, "title": "Glossary"}
+    pages.records.append(index)
+    pages.config["FORRT_IN_PAPERS_MAX_PAGES"] = 1
+    pages.retrieve = lambda *a, **kw: [{"rec": pages.records[0], "score": 1}]
+    question = "Where is the FORRT Glossary entry for quasar sparkle?"
+    assert pages._prepare_pages(question)[2][0]["url"] == INDEX
+    assert [p["url"] for p in pages.extra_sources(question, None)] == [INDEX]
+
+
+@pytest.mark.parametrize("typed,expected", [("And what about publication bias?", ZH), ("In English instead?", EN)])
+def test_followup_prefers_current_edition_then_rephrased_edition(tmp_path, typed, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    query = "Where is the Chinese FORRT Glossary entry for publication bias?"
+    assert pages._prepare_pages(query, language_text=typed)[2][0]["url"] == expected
+    assert pages.extra_sources(query, None, language_text=typed)[0]["url"] == expected
+
+
+def add_entry(content, title, concept, language, slug):
+    url = f"{INDEX}{language}/{slug}/"
+    content.pages[url] = {"title": title, "markdown": title}
+    content.nodes.append(TextNode(text=title, metadata={"title": title, "en_title": concept, "language": language,
+                                                       "material_type": "FORRT Glossary", "link_to_resource": url}))
+    return url
+
+
+def test_collection_does_not_steal_terms_from_other_clauses(tmp_path):
+    pages = chat(tmp_path, "both").forrt_pages
+    for title in ("Open Science", "Preregistration", "Registered Report"):
+        add_entry(pages.content, title, title, "english", title.lower().replace(" ", "_"))
+    for query in (questions.by_id()["new46"]["question"], "Where is the FORRT glossary of open science?",
+                  "Where is the glossary entry for quasar sparkle, and what does research say about citation bias?"):
+        assert [p["url"] for p in pages.extra_sources(query, None)] == [INDEX]
+
+
+def test_exact_translation_beats_another_concepts_short_name(tmp_path):
+    content = chat(tmp_path, "both").forrt_pages.content
+    add_entry(content, "Modell (statistisch)", "Alpha", "german", "alpha")
+    exact = add_entry(content, "Modell", "Zeta", "german", "zeta")
+    assert content.glossary_entry("Wo ist der FORRT-Glossar-Eintrag zu Modell?", "german")["url"] == exact

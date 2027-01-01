@@ -70,21 +70,28 @@ def asks_for_definition(query):
     return bool(DEFINITION.search(query) and not navigation)
 
 
-def glossary_language(query, code):
-    """An explicit edition takes precedence over the language used to ask for it."""
+def glossary_clause(query):
+    """Keep a separate research question's concepts and language out of website navigation."""
+    clauses = re.split(r"[?!;。！？；，]|\.(?:\s|$)|,(?!\s*in\b)|\band\s+(?=where|what|which|how|can|does|is|show|give|find)\b",
+                       query, flags=re.I)
+    return next((part for part in reversed(clauses) if GLOSSARY.search(part)), "")
+
+
+def explicit_edition(query):
+    """The requested edition, independent of the language the question is written in."""
     from lingua import Language
 
     # Recognise missing editions too, so they can be labelled as fallbacks. "In German studies"
     # describes the research population, whereas "the German entry" specifies a language.
     languages = "|".join(sorted(lang.name for lang in Language.all()))
     requested = re.search(
-        rf"\bin ({languages})(?=\s*(?:[,.?!]|$)|\s+(?:please|for|on|about)\b)|"
+        rf"\bin ({languages})(?=\s*(?:[,.?!)）]|$)|\s+(?:please|for|on|about|instead)\b)|"
         rf"\b({languages})(?:[- ]language)? (?:FORRT )?(?:glossary|entry|version|edition|translation)\b",
         query, re.I,
     )
     if requested:
         return (requested[1] or requested[2]).lower()
-    return GLOSSARY_LANGUAGES.get(code, "english")
+    return None
 
 
 def requested_definitions(query, terms, language, limit):

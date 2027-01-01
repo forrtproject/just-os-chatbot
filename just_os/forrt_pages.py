@@ -34,7 +34,7 @@ from bs4 import BeautifulSoup, NavigableString, Tag
 from just_os import forrt_checks as checks
 from just_os import messages as msg
 from just_os.decisions import DecisionClient
-from just_os.evidence import GLOSSARY, glossary_language, is_glossary_entry
+from just_os.evidence import GLOSSARY_LANGUAGES, explicit_edition, glossary_clause, is_glossary_entry
 from just_os.manifest import check_manifest, embedder_dimension, read_manifest
 from just_os import trace
 
@@ -365,14 +365,27 @@ class ForrtPages:
 
     def _prefer_glossary_entry(self, chosen, question, language_text, language_code=None):
         """Use the requested edition in place of glossary indexes and semantic neighbours on either route."""
-        if self.content is None or not GLOSSARY.search(question):
+        clause = glossary_clause(question)
+        if self.content is None or not clause:
             return chosen
-        language = glossary_language(language_text, language_code or checks.question_language(language_text))
-        entry = self.content.glossary_entry(question, language)
+        # In follow-ups, the latest request can override an edition carried over by the rewrite.
+        typed = clause if language_text == question else glossary_clause(language_text) or language_text
+        language = explicit_edition(typed)
+        if not language and typed != clause:
+            language = explicit_edition(clause)
+        if not language:
+            # The two parts of a mixed question can be in different languages.
+            code = checks.question_language(typed) if typed != language_text or not language_code else language_code
+            language = GLOSSARY_LANGUAGES.get(code or language_code, "english")
+        entry = self.content.glossary_entry(clause, language)
         if entry:
             return [entry] + [r for r in chosen if not urlparse(r["url"]).path.startswith("/glossary/")]
-        # On a miss leave the index available, but don't substitute a different term.
-        return [r for r in chosen if not is_glossary_entry(r["url"])]
+        # A miss can still point to the collection, even if the page selector skipped it.
+        kept = [r for r in chosen if not is_glossary_entry(r["url"])]
+        index = next((r for r in self.records if urlparse(r["url"]).path.rstrip("/") == "/glossary"), None)
+        if index:
+            return [index] + [r for r in kept if r["url"] != index["url"]]
+        return kept
 
     def extra_sources(self, question: str, min_score: Optional[float],
                       query_vector: Optional[np.ndarray] = None, language_text=None) -> List[Dict[str, Any]]:
