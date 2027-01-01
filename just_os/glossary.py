@@ -45,14 +45,16 @@ GERMAN_ACTIONS = frozenset("""
 EDITION_NOUN = re.compile(
     r"(?:[- ]language)?(?:\s+(?:version|edition|translation|fassung|ausgabe|übersetzung|sürüm|версия)\b|版本?)", re.I
 )
-# The same noun can follow a language directly ("German glossary entry")
-# or be the object of "version of ...". Match raw and normalized German.
+# "The German term" requests vocabulary. "The German glossary term" and
+# "the German version of the term" explicitly refer to the glossary edition.
+TERM_NOUN = r"(?:term|begriff(?:s|es|e|en)?)"
 ENTRY_REFERENCE = (
     r"(?:(?:forrt[- ]+)?(?:glossary[- ]+|glossar[- ]?))?"
-    r"(?:url|link|permalink|entry|page|term|eintr[aä]g(?:s|es|e|en)?|seiten?|begriff(?:s|es|e|en)?)"
+    rf"(?:url|link|permalink|entry|page|eintr[aä]g(?:s|es|e|en)?|seiten?|{TERM_NOUN})"
 )
 ENTRY_NOUN = re.compile(
-    rf"(?:[- ]language)?\s+{ENTRY_REFERENCE}\b|\s*(?:FORRT\s*)?(?:术语表|詞彙表)?(?:条目|词条|詞條)", re.I
+    rf"(?:[- ]language)?\s+(?!{TERM_NOUN}\b){ENTRY_REFERENCE}\b|"
+    r"\s*(?:FORRT\s*)?(?:术语表|詞彙表)?(?:条目|词条|詞條)", re.I
 )
 
 # With no edition noun, require a short request referring back to the entry.
