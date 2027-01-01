@@ -4,6 +4,7 @@ import re
 from typing import TYPE_CHECKING, Dict
 from urllib.parse import urlparse
 
+from just_os.glossary import GLOSSARY, name_pattern, normalize, split_questions
 from just_os.references import GLOSSARY_TYPE, plain_metadata
 
 if TYPE_CHECKING:
@@ -15,7 +16,6 @@ DEFINITION = re.compile(
     r"\b(define[sd]?|definitions?|meaning|what (?:is|are)|was (?:ist|sind|bedeutet)|definiert|nedir|ما (?:هو|هي))\b|什么是|是什么意思|如何定义",
     re.I,
 )
-GLOSSARY = re.compile(r"\b(glossary|glossar|sözlük)\b|术语表|المسرد", re.I)
 
 
 # question language (messages.confident_language) -> language of the FORRT glossary entry to keep
@@ -70,34 +70,6 @@ def asks_for_definition(query):
     return bool(DEFINITION.search(query) and not navigation)
 
 
-def glossary_clause(query):
-    """Keep a separate research question's concepts and language out of website navigation."""
-    clauses = re.split(
-        r"[?!;。！？；，]|\.(?:\s|$)|,(?!\s*in\b)|(?:\band\s+|\n\s*)(?=where|what|which|how|can|does|is|show|give|find)\b",
-        query, flags=re.I,
-    )
-    # A line wrap can also fall inside a collection name, an edition request or the term itself.
-    clause = next((part for part in reversed(clauses) if GLOSSARY.search(part)), "")
-    return " ".join(clause.split())
-
-
-def explicit_edition(query):
-    """The requested edition, independent of the language the question is written in."""
-    from lingua import Language
-
-    # Recognise missing editions too, so they can be labelled as fallbacks. "In German studies"
-    # describes the research population, whereas "the German entry" specifies a language.
-    languages = "|".join(sorted(lang.name for lang in Language.all()))
-    requested = re.search(
-        rf"\bin ({languages})(?=\s*(?:[,.?!)）]|$)|\s+(?:please|for|on|about|instead)\b)|"
-        rf"\b({languages})(?:[- ]language)? (?:FORRT )?(?:glossary|entry|version|edition|translation)\b",
-        query, re.I,
-    )
-    if requested:
-        return (requested[1] or requested[2]).lower()
-    return None
-
-
 def requested_definitions(query, terms, language, limit):
     """Match full names, including translated titles. Prefer the longest match for overlapping names."""
     if not terms or limit <= 0 or not (DEFINITION.search(query) or GLOSSARY.search(query)):
@@ -145,6 +117,24 @@ def with_definitions(nodes, definitions, limit, concept_limit, term_from_title):
             concepts.add(key)
         result.append(node)
     return result
+
+
+def research_sources(nodes, query, pages):
+    """Keep papers and independently requested terms on a mixed glossary lookup.
+    The website already supplies the entry or a collection link on a miss.
+    """
+    research = ""
+    if not any(is_glossary_entry(n.metadata["link_to_resource"]) for n in pages):
+        research = normalize(" ".join(part for part in split_questions(query) if not GLOSSARY.search(part)))
+    kept = []
+    for node in nodes:
+        meta = plain_metadata(node.metadata)
+        if meta.get("material_type") == GLOSSARY_TYPE:
+            names = glossary_names(glossary_concept(meta), {meta.get("language"): node})
+            if not research or not name_pattern({normalize(n) for n in names if n}).search(research):
+                continue
+        kept.append(node)
+    return kept
 
 
 def mixed_context(library, pages, max_chars, format_node):

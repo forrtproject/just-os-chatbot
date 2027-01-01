@@ -34,7 +34,8 @@ from bs4 import BeautifulSoup, NavigableString, Tag
 from just_os import forrt_checks as checks
 from just_os import messages as msg
 from just_os.decisions import DecisionClient
-from just_os.evidence import GLOSSARY_LANGUAGES, explicit_edition, glossary_clause, is_glossary_entry
+from just_os.evidence import GLOSSARY_LANGUAGES, is_glossary_entry
+from just_os.glossary import GLOSSARY, explicit_edition, glossary_clause
 from just_os.manifest import check_manifest, embedder_dimension, read_manifest
 from just_os import trace
 
@@ -374,14 +375,17 @@ class ForrtPages:
         if not language and typed != clause:
             language = explicit_edition(clause)
         if not language:
-            # The two parts of a mixed question can be in different languages.
-            code = language_code if typed == language_text else None
-            code = code or checks.question_language(typed)
-            if not code and typed != language_text:
-                code = language_code or checks.question_language(language_text)
-            if not code and typed != clause:
-                code = checks.question_language(clause)
-            language = GLOSSARY_LANGUAGES.get(code, "english")
+            # Use the wording around the glossary, so a long foreign title or a
+            # separate research question cannot decide the edition.
+            marker = GLOSSARY.search(typed)
+            if marker:
+                # A translated glossary name gives a stronger signal than an embedded
+                # English title. "FORRT Glossary" itself is also used as a proper name.
+                code = checks.question_language(typed[:marker.start()]) if marker.lastgroup == "english" else None
+                language = GLOSSARY_LANGUAGES.get(code, marker.lastgroup)
+            else:
+                code = language_code or checks.question_language(typed)
+                language = GLOSSARY_LANGUAGES.get(code, GLOSSARY.search(clause).lastgroup)
         entry = self.content.glossary_entry(clause, language)
         if entry:
             return [entry] + [r for r in chosen if not urlparse(r["url"]).path.startswith("/glossary/")]

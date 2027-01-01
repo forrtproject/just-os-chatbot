@@ -211,6 +211,13 @@ def test_very_short_followup_uses_language_of_expanded_request(tmp_path):
     ("Wo finde ich den Eintrag zu Publikationsbias im FORRT-Glossar?", "german"),
     ("请问在哪里可以找到开放科学术语表中的发表偏倚条目？", "chinese"),
     ("Does FORRT have an open science glossary?", "index"),
+    ("Where is the FORRT open science glossary?", "index"),
+    ("Does FORRT have an open science glossary in German?", "index"),
+    ("Wo finde ich das FORRT Open Science Glossar?", "index"),
+    ("请问在哪里可以找到开放科学术语表？", "index"),
+    ("Where in the FORRT glossary of open science terms is publication bias?", "english"),
+    ("Where is the publication bias glossary entry?", "english"),
+    ("Where can I find publication bias in the FORRT glossary?", "english"),
     ("Does FORRT have an entry for publication bias in the glossary?", "english"),
 ])
 def test_glossary_subject_does_not_override_the_requested_term(tmp_path, question, expected):
@@ -221,3 +228,84 @@ def test_glossary_subject_does_not_override_the_requested_term(tmp_path, questio
     url = {"german": german, "chinese": ZH, "english": EN, "index": INDEX}[expected]
     assert pages._prepare_pages(question)[2][0]["url"] == url
     assert pages.extra_sources(question, None)[0]["url"] == url
+
+
+@pytest.mark.parametrize("term", ["canonical correlation", "finding null results"])
+def test_line_wrap_before_partial_question_word_keeps_the_term(tmp_path, term):
+    pages = chat(tmp_path, "both").forrt_pages
+    url = add_entry(pages.content, term, term, "english", term.replace(" ", "_"))
+    question = f"Where is the FORRT glossary entry for\n{term}?"
+    assert pages._prepare_pages(question)[2][0]["url"] == url
+    assert pages.extra_sources(question, None)[0]["url"] == url
+
+
+@pytest.mark.parametrize("question,language", [
+    ("Wo ist der Glossar-Eintrag für Präregistrierung auf Englisch?", "english"),
+    ("FORRT术语表中的预注册英文版在哪里？", "english"),
+    ("请问FORRT术语表里有“预注册”吗？", "chinese"),
+    ("Where is the FORRT glossary definition of preregistration? In French please.", "french"),
+    ("Link to Preregistration in the German glossary, please.", "german"),
+    ("Gibt es zu „Präregistrierung“ einen Eintrag im FORRT-Glossar?", "german"),
+    ("What does research say about open data? أين مدخل التسجيل المسبق في مسرد FORRT؟", "arabic"),
+    ("Where can I find the glossary entry for Ön-kayıt? In Bulgarian, please.", "bulgarian"),
+    ("FORRT sözlüğünde Ön-kayıt maddesi nerede? İngilizce lütfen.", "english"),
+    ("Къде е записът за Preregistration в речника на FORRT? На турски, моля.", "turkish"),
+    ("What does the glossary say about Präregistrierung in Chinese?", "chinese"),
+    ("Can you send the glossary entry on Präregistrierung from the English edition?", "english"),
+])
+def test_foreign_title_and_explicit_edition_are_independent(tmp_path, question, language):
+    pages = chat(tmp_path, "both").forrt_pages
+    titles = {"english": "Preregistration", "german": "Präregistrierung", "chinese": "预注册",
+              "arabic": "التَّسجيل المسبق", "turkish": "Ön-kayıt", "bulgarian": "Предварителна регистрация"}
+    urls = {lang: add_entry(pages.content, title, "Preregistration", lang, "registration")
+            for lang, title in titles.items()}
+    for selected in (pages._prepare_pages(question)[2], pages.extra_sources(question, None)):
+        assert [p["url"] for p in selected] == [urls.get(language, urls["english"])]
+        assert ("fallback" in selected[0]["title"]) == (language not in urls)
+
+
+@pytest.mark.parametrize("target", [
+    "publication bias indicators", "regional citation bias", "theory of citation bias", "citation bias and publication bias",
+    "publication bias in children", "publication bias in German or Chinese", "model", "APC",
+])
+def test_unmatched_longer_names_and_ambiguous_requests_abstain(tmp_path, target):
+    pages = chat(tmp_path, "both").forrt_pages
+    for i, title in enumerate(["Model (computational)", "Model (statistical)", "Article Processing Charge (APC)",
+                               "Another Plausible Concept (APC)"]):
+        add_entry(pages.content, title, title, "english", str(i))
+    question = f"Where is the glossary entry for {target}?"
+    assert [p["url"] for p in pages._prepare_pages(question)[2]] == [INDEX]
+    assert [p["url"] for p in pages.extra_sources(question, None)] == [INDEX]
+
+
+def test_abbreviation_and_full_title_beat_a_shorter_neighbour(tmp_path):
+    pages = chat(tmp_path, "both").forrt_pages
+    for title in ["Open Science", "Open Science Framework (OSF)", "FORRT"]:
+        add_entry(pages.content, title, title, "english", title.split()[-1].strip("()"))
+    for term in ("OSF", "Open Science Framework", "Open Science Framework (OSF)"):
+        assert pages.extra_sources(f"Is {term} in the German glossary?", None)[0]["url"].endswith("/OSF/")
+    assert pages.extra_sources("Where is the FORRT glossary entry?", None)[0]["url"] == INDEX
+    assert pages.extra_sources("Where is the glossary entry for FORRT?", None)[0]["url"].endswith("/FORRT/")
+
+
+@pytest.mark.parametrize("separate", [False, True])
+def test_mixed_miss_does_not_reintroduce_a_partial_match_from_the_library(tmp_path, separate):
+    q = chat(tmp_path, "both")
+    q.config["EVIDENCE_ROUTING"] = separate
+    paper = TextNode(text="Research.", metadata={"title": "Paper", "link_to_resource": "https://x"})
+    neighbour = q.forrt_pages.content.nodes[1]
+    q.document_retriever.retrieve_and_rerank = lambda *a: ([neighbour, paper], [])
+    record = {}
+    query = "What does research say about psychology? Where is the glossary entry for citation bias indicators?"
+    list(q.get_response(query, "chat", evidence=record))
+    assert [n.metadata["link_to_resource"] for n in record["nodes"]] == ["https://x", INDEX]
+
+
+def test_collection_question_keeps_library_evidence_for_other_terms(tmp_path):
+    q = chat(tmp_path, "both")
+    entry = q.forrt_pages.content.nodes[1]
+    q.document_retriever.retrieve_and_rerank = lambda *a: ([entry], [])
+    record = {}
+    query = "Does FORRT have a glossary of open science terms? What is citation bias?"
+    list(q.get_response(query, "chat", evidence=record))
+    assert [n.metadata["link_to_resource"] for n in record["nodes"]] == [OTHER, INDEX]

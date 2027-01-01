@@ -17,7 +17,8 @@ import numpy as np
 from llama_index.core import StorageContext
 from llama_index.vector_stores.faiss import FaissVectorStore
 
-from just_os.evidence import GLOSSARY, glossary_entries, glossary_names, is_glossary_entry, requested_definitions
+from just_os.evidence import glossary_entries, glossary_names, is_glossary_entry
+from just_os.glossary import name_pattern, normalize, requested_name
 from just_os.manifest import check_index_dir, embedder_dimension
 from just_os.references import DOI_PATTERN, plain_metadata
 
@@ -83,49 +84,37 @@ class ForrtContent:
     @cached_property
     def glossary_pages(self):
         """Only entries with their own stored page. A language landing page is not a term."""
-        pages = {}
-        for i, node in enumerate(self.nodes):
-            url = plain_metadata(node.metadata).get("link_to_resource")
-            if url in self.pages and is_glossary_entry(url):
-                pages[i] = node
-        terms = glossary_entries(pages)
-        # Drop a trailing qualifier only if the shorter name unambiguously identifies one concept.
-        aliases, exact = {}, set()
-        for concept, versions in terms.items():
+        entries = glossary_entries(dict(enumerate(self.nodes)))
+        exact, aliases = {}, {}
+        for concept, versions in entries.items():
             for name in glossary_names(concept, versions):
-                name = name.casefold()
-                exact.add(name)
-                short = re.split(r"\s+\([^()]+\)$|（", name)[0].strip()
-                if short and short != name:
-                    aliases.setdefault(short, set()).add(concept)
-        for name, concepts in aliases.items():
-            if len(concepts) == 1 and name not in exact:
-                terms[name] = terms[next(iter(concepts))]
-        return terms
+                exact.setdefault(normalize(name), set()).add(concept)
+                qualifier = re.fullmatch(r"(.+?)(?:\s+\(|（)([^()（）]+)[)）]?", name)
+                if qualifier:
+                    aliases.setdefault(normalize(qualifier[1]), set()).add(concept)
+                    if re.fullmatch(r"[A-Z][A-Z-]+s?", qualifier[2]):
+                        aliases.setdefault(normalize(qualifier[2]), set()).add(concept)
+        # Keep names from editions without a direct page to find a labelled fallback.
+        # Full names take precedence. Ambiguous shortened names never select a concept.
+        available = {}
+        for concept, versions in entries.items():
+            available[concept] = {}
+            for lang, node in versions.items():
+                url = plain_metadata(node.metadata).get("link_to_resource")
+                if url in self.pages and is_glossary_entry(url):
+                    available[concept][lang] = node
+        names = {name: available[next(iter(keys))] if len(keys) == 1 else None
+                 for name, keys in (aliases | exact).items() if name}
+        return names, name_pattern(names)
 
     def glossary_entry(self, question, language):
         """Resolve a named website entry independently of vector rank, using only indexed URLs."""
-        # "Glossary of ..." names the collection, even when its subject also has a definition.
-        question = re.sub(r"\bglossary of\b.*?(?=\b(?:entry|definition|page)\b|$)", "glossary ", question, flags=re.I)
-        marker = GLOSSARY.search(question)
-        if not marker:
+        names, pattern = self.glossary_pages
+        versions = names.get(requested_name(question, pattern))
+        if not versions:
             return None
-        # Prefer the term after the glossary name in every supported language. The words
-        # before it may name the collection, even if they are themselves an indexed concept.
-        matches = requested_definitions(question[marker.start():], self.glossary_pages, language, 1)
-        if not matches:
-            # Allow "the X entry in the glossary", but never turn a miss for "glossary
-            # entry for Y" or a question about having a glossary into a hit for its subject.
-            suffix = question[marker.end():]
-            if re.search(r"\b(?:for|on|about|zu|zum|zur|für|über|için|عن)\b|中的|条目", suffix, re.I):
-                return None
-            if (not suffix.strip() and re.search(r"\b(?:have|is there) an?\b", question, re.I)
-                    and not re.search(r"\b(?:entry|definition|in)\b", question, re.I)):
-                return None
-            matches = requested_definitions(question[:marker.end()], self.glossary_pages, language, 1)
-        if not matches:
-            return None
-        meta = plain_metadata(matches[0].metadata)
+        node = versions.get(language) or versions.get("english") or next(iter(versions.values()))
+        meta = plain_metadata(node.metadata)
         title = meta["title"]
         if meta["language"] != language:
             title += f" (fallback, no indexed {language.title()} entry)"

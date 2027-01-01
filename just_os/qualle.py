@@ -27,11 +27,12 @@ from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
                                evidence_routing, is_unigpt_model, origin, routes_for)
-from just_os.evidence import (GLOSSARY, GLOSSARY_LANGUAGES, asks_for_definition, glossary_concept, glossary_entries,
-                              glossary_term, is_glossary_entry, mixed_context, requested_definitions, with_definitions)
+from just_os.evidence import (GLOSSARY_LANGUAGES, asks_for_definition, glossary_concept, glossary_entries,
+                              glossary_term, mixed_context, requested_definitions, research_sources, with_definitions)
 from just_os.forrt_lookup import ForrtLookup
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
+from just_os.glossary import GLOSSARY
 from just_os.hybrid import retrieve_with_vector, vector_cosine
 from just_os import messages as msg
 from just_os.sanitize import render_markdown, sanitize_html
@@ -2398,9 +2399,9 @@ class Qualle:
                     ranked_nodes = merged
                 page_sources = self.forrt_in_papers_result(pages_job, timings)
             missing = []
-            if intent == "both" and any(is_glossary_entry(n.metadata["link_to_resource"]) for n in page_sources):
-                # The selected edition already has a website slot. Keep the library slots for research.
-                ranked_nodes = [n for n in ranked_nodes if plain_metadata(n.metadata).get("material_type") != GLOSSARY_TYPE]
+            if intent == "both" and GLOSSARY.search(query) and any(
+                    "/glossary/" in n.metadata["link_to_resource"] for n in page_sources):
+                ranked_nodes = research_sources(ranked_nodes, query, page_sources)
             elif separate_evidence and not (found and ref_mode == "exclusive"):
                 ranked_nodes = with_definitions(ranked_nodes, definitions, max_chunks, self.glossary_limit(), glossary_term)
             if mixed:
