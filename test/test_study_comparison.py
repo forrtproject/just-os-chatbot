@@ -49,7 +49,7 @@ def test_numbered_title_distinguishes_projects_even_without_creator_metadata():
 PRIOR = ("Open Science Collaboration (2015) found 36% across 100 studies [0].\n"
          "Camerer et al. (2018) found 62% across 21 studies [1].\n"
          "Klein et al. (2018) is ambiguous. The guide reports no rate [2]. "
-         "An earlier project reported over 86% [3].")
+         "An earlier project had different results [3].")
 GOOD = """| Project | Studies | Replication rate | Source |
 |---|---|---|---|
 | Open Science Collaboration (2015) | 100 | 36% | [0] |
@@ -235,7 +235,13 @@ def test_year_is_not_a_valid_study_count_in_an_ambiguous_row():
 
 
 def test_uncited_result_after_guide_does_not_supply_its_rate():
-    q = comparison(prior=PRIOR.replace(" [3]", ""))
+    from just_os.study_comparison import check_answer
+
+    q = comparison()
+    snapshot = q.chat_manager.messages[-1]["citations"]
+    for citation in ("", " [3]"):
+        wrong = PRIOR.split("An earlier")[0] + f"An earlier project reported over 86%{citation}."
+        assert not check_answer(wrong, snapshot["studies"], snapshot["chunks"], initial=True)
     client = q.response_generator.client_manager = FakeClient(
         completion(GOOD.replace("Ambiguous, no rate in the guide", "86%")), completion(GOOD))
     result = list(q.get_response(TABLE, "chat"))[-1]
@@ -444,3 +450,145 @@ def test_editor_retains_label_and_date_in_a_separate_citation_column():
     q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, table,
                      modes=[("transform_only", "reformat")])
     assert list(q.get_response("Change the layout", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("table", [
+    """| Studie | Ergebnis |
+| :--- | :--- |
+| Park (2019) | Änderung von -8,5% bei 142 Teilnehmern [0] |
+| Silva (2022) | Änderung von 11% bei 310 Teilnehmern [1] |""",
+    """| Studie | Jahr | Ergebnis | Teilnehmer |
+| :--- | :--- | :--- | :--- |
+| Park | 2019 | -8,5% Änderung [0] | 142 [0] |
+| Silva | 2022 | 11% Änderung [1] | 310 [1] |""",
+    """| Year | Author | Change | Participants |
+|---|---|---|---|
+| 2022 | Silva [1] | 11% | 310 |
+| 2019 | Park [0] | -8.5% | 142 |""",
+])
+def test_translated_decimal_and_separate_year_columns(table):
+    catalog = [paper("park", "Reporting standards", year="2019", creators="Park"),
+               paper("silva", "Workshop participation", year="2022", creators="Silva")]
+    prior = ("Park (2019) reported a change of -8.5% in 142 participants [0].\n"
+             "Silva (2022) reported a change of 11% in 310 participants [1].")
+    wrong = table.replace("2019", "2022")
+    request_text = "Fasse das tabellarisch auf Deutsch zusammen."
+    q = conversation("Compare Park 2019 and Silva 2022", catalog, prior, wrong, table,
+                     modes=[("transform_only", request_text)])
+    result = list(q.get_response(request_text, "chat"))[-1]
+    assert result["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"].splitlines()[2:] == table.splitlines()[2:]
+    assert len(q.response_generator.client_manager.calls) == 3
+    # The editor's system prompt owns citation syntax, including when it uses explicit tokens.
+    instruction = q.response_generator.client_manager.calls[-1]["messages"][-1]["content"].split("User request:")[-1]
+    assert "[n]" not in instruction and "[0]" not in instruction
+
+
+@pytest.mark.parametrize("source,edit", [("1,234", "1.234"), ("1.234", "1,234"), ("1,234", "1234"),
+                                          ("-12.5%", "12,5%"), ("-12.5%", "-12,5")])
+def test_decimal_localization_does_not_infer_thousands_or_drop_units(source, edit):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    prior = CHANGE.replace("-12.5%", source)
+    saved = check_answer(prior, studies, {"0", "1"}, initial=True)
+    assert saved and not check_answer(prior.replace(source, edit), saved, {"0", "1"})
+
+
+def test_one_sentence_can_keep_two_studies_and_their_measurements():
+    sentence = "Allen (2020) reported -12.5% [0], while Baker (2021) reported 35% [1]."
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], CHANGE, sentence,
+                     modes=[("transform_only", "Shorten this to a sentence.")])
+    result = list(q.get_response("Shorten this to a sentence.", "chat"))[-1]
+    assert result["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == sentence
+    calls = q.response_generator.client_manager.calls
+    assert "its own line" in calls[0]["messages"][-1]["content"]
+    assert "its own line" not in calls[-1]["messages"][-1]["content"]
+
+
+def test_generic_catalog_prefixes_do_not_replace_a_group_author_or_name_studies():
+    papers = [paper("os", "Open Science: A primer"), paper("rate", "Replication rates: A note"),
+              paper("rr", "Registered report: Survey on attitudes and experiences"),
+              paper("sharing", "Data sharing: A review")]
+    assert match(QUESTION, CATALOG + papers)[0] == [OSC, CAM, GUIDE]
+    assert not match("What is the difference between open science and data sharing?", papers)[0]
+    assert not comparison_groups("In Table 1, summarize Allen 2020", [ALLEN])
+    assert not comparison_groups("Summarize Study 1 from Allen 2020", [ALLEN])
+
+
+def test_wrapped_node_without_metadata_keeps_source_document_identity():
+    from llama_index.core.schema import NodeRelationship, NodeWithScore, RelatedNodeInfo, TextNode
+    from just_os.study_comparison import study_sources
+
+    catalog = [paper("a", "", year="2020", creators="Allen"), paper("b", "", year="2021", creators="Baker")]
+    nodes = [NodeWithScore(node=TextNode(relationships={NodeRelationship.SOURCE: RelatedNodeInfo(node_id=x)}))
+             for x in ("b", "a")]
+    studies = study_sources("Compare Allen 2020 and Baker 2021", "", catalog, nodes)
+    assert [s["ids"] for s in studies.values()] == [["1"], ["0"]]
+
+
+def test_ambiguous_candidate_does_not_capture_a_new_methods_question():
+    previous = {"Baker (2021)": {"ambiguous": True, "ids": ["1"], "keys": ["b"]},
+                "Allen (2020)": {"ambiguous": False, "ids": ["0"], "keys": ["a"]}}
+    lookup = ReferenceLookup([ALLEN, BAKER], {}, {}, None, None, None)
+    assert not lookup.clarify("What methods did Forest Canopy use?", previous)
+    assert lookup.clarify("Forest Canopy", previous)["Allen (2020)"] == [ALLEN]
+
+
+def test_standard_headers_and_caveats_keep_signed_values_and_roles():
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    prior = ("**Allen (2020) [0]**\n- Mean 8 ms (SD 3 ms), d = 0.45, range 20-30%.\n"
+             "Subgroup results were not reported [0].\nBaker (2021) found 35% [1].")
+    saved = check_answer(prior, studies, {"0", "1"}, initial=True)
+    assert saved and not saved["Allen (2020)"]["uncertain"]
+    table = """| Study | M (ms) | SD (ms) | Cohen's d | Rate |
+|---|---|---|---|---|
+| Allen (2020) [0] | 8 | 3 | 0.45 | 20–30% |
+| Baker (2021) [1] | — | — | — | 35% |"""
+    assert check_answer(table, saved, {"0", "1"})
+    assert not check_answer(table.replace("20–30%", "-30%"), saved, {"0", "1"})
+    assert not check_answer(table.replace("35%", "86% (Baker 2014)"), studies, {"0", "1"}, initial=True)
+
+
+def test_cannot_borrow_another_studys_caveat_or_citation():
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    chunks = {"0", "1", "9"}
+    saved = check_answer(CHANGE, studies, chunks, initial=True)
+    assert not check_answer("Baker (2021) is unavailable [1]. Allen (2020) found 99%.", studies, chunks, initial=True)
+    assert not check_answer(CHANGE.replace("[0]", "[0][9]"), saved, chunks)
+    assert not check_answer(CHANGE.replace("Baker (2021)", "Allen (2020) and Baker (2021)"), saved, chunks)
+
+
+def test_distinct_titles_by_same_author_in_same_year_survive_as_two_rows():
+    second = paper("second", "Forest Canopy: An experiment", year="2020", creators="Allen")
+    question = "Compare River Delta (Allen 2020) with Forest Canopy (Allen 2020)"
+    prior = "River Delta (2020) found 35% [0]. Forest Canopy (2020) found 62% [1]."
+    table = """| Study | Percentage |
+|---|---|
+| River Delta (2020) [0] | 35 |
+| Forest Canopy (2020) [1] | 62 |"""
+    q = conversation(question, [ALLEN, second], prior, table.replace("[1]", "[0]"), table,
+                     modes=[("transform_only", "table")])
+    result = list(q.get_response("Make a table", "chat"))[-1]
+    assert result["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+def test_uncertainty_and_invalid_citations_in_prose():
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": True}}
+    prior = "Allen (2020) found 35% [0]. Baker (2021) is ambiguous [1]."
+    assert check_answer(prior, studies, {"0", "1"}, initial=True)
+    assert not check_answer(prior.replace("is ambiguous", "found an increase"), studies, {"0", "1"}, initial=True)
+    assert not check_answer(prior.replace("[0]", "[0][9]"), studies, {"0", "1"}, initial=True)

@@ -173,7 +173,7 @@ def _group_author(before: str, orgs: List[str]) -> str:
     parts = before.split()
     if parts and ORG_SUFFIX.fullmatch(parts[-1]):
         start = len(parts) - 1
-        while start and parts[start - 1].istitle() and parts[start - 1].lower() not in {"compare", "the", "did"}:
+        while start and parts[start - 1].istitle() and parts[start - 1].lower() not in {"compare", "contrast", "the", "did"}:
             start -= 1
         if len(parts) - start >= 3:
             return " ".join(parts[start:])
@@ -195,16 +195,17 @@ def _named_works(question, papers):
     works = {}
     for doi in map(normalize_doi, DOI_PATTERN.findall(question)):
         if doi:
-            works[doi] = [p for p in papers if p.doi == doi]
+            works[doi] = [p for p in papers if p.doi == doi] or [p for p in papers if p.work_doi == doi]
     phrase = _title_phrase(question)
     folded = question.casefold()
     for p in papers:
         if not p.title:
             continue
         prefix = p.title.partition(":")[0].partition("?")[0].strip()
-        if ((p.short_title and f" {p.short_title} " in phrase)
-                or (len(prefix.split()) >= 2 and prefix.casefold() in folded)):
+        if p.short_title and f" {p.short_title} " in phrase:
             works.setdefault(prefix, []).append(p)
+        elif len(p.title_words) >= MIN_TITLE_WORDS and p.title.casefold() in folded:
+            works.setdefault(p.title, []).append(p)
     # A subtitle can itself resemble a different paper's short title.
     for label in list(works):
         if any(label != other and p.title.casefold() in folded and label.casefold() in p.title.casefold()
@@ -216,8 +217,8 @@ def _named_works(question, papers):
             works[title] = [p for p in papers if p.title.casefold() == title.casefold()]
     # Retain a named but unindexed series as a gap, even without a DOI.
     for series in re.finditer(r"\b(?:[A-Z][\w-]+\s+){2,5}\d{1,3}\b", question):
-        title = series.group().removeprefix("Compare ")
-        if len(title.split()) >= 3 and not any(label.casefold() in title.casefold() for label in works):
+        title = re.sub(r"^(Compare|Contrast|In|Include|Summarize) ", "", series.group())
+        if short_title(title) and not any(label.casefold() in title.casefold() for label in works):
             works[title] = []
     return works
 
@@ -269,11 +270,17 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
         seen.add((name, year))
         # An explicit title can disambiguate. Mere topical overlap cannot.
         named = [p for p in group if p.key in explicit]
+        named_keys = {p.key for p in _distinct(named)}
+        if len(named_keys) > 1 and sum(any(p.key in named_keys for p in candidates)
+                                       for candidates in works.values()) > 1:
+            # The titles below are the identities. The common surname/year
+            # cannot distinguish the rows, including when repeated verbatim.
+            continue
         for title, candidates in works.items():
             # A title next to a citation can supply missing creator metadata.
             actor = rf"\b{re.escape(name)}(?:\s+et al\.?)?"
             if re.search(
-                rf"{actor}\s+(?:(?:\(?{year}\)?\s*,?\s*)?I\s+mean|\(?{year}\)?\s*[:—(-])\s*{re.escape(title)}\b"
+                rf'{actor},?\s+(?:(?:\(?{year}\)?\s*,?\s*)?I\s+mean(?:t)?|\(?{year}\)?\s*[:—–(-])\s*["“]?{re.escape(title)}\b'
                 rf"|\b{re.escape(title)}\s*\({actor},?\s+{year}\)", question, re.I,
             ):
                 group = [p for p in candidates if not p.year or p.year == year]
@@ -312,11 +319,13 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
     papers = list(papers)
     dois = {normalize_doi(d) for d in DOI_PATTERN.findall(question or "")} - {None}
     if combined := _comparison_papers(question, papers):
-        if dois and all(p.doi in dois for p in combined):
+        if dois and all(p.doi in dois or p.work_doi in dois for p in combined):
             return combined, "DOI"
         return combined, "authors" if YEAR.search(DOI_PATTERN.sub("", question)) else "title"
     if dois:
         hit = _distinct(p for p in papers if p.doi in dois)
+        if not hit:
+            hit = _distinct(p for p in papers if p.work_doi in dois)
         if hit:
             return hit[:MAX_MATCHES], "DOI"
     asked = words(question)
@@ -421,6 +430,10 @@ class ReferenceLookup:
         if not previous or comparison_groups(question, self.papers):
             return {}
         works = _named_works(question, self.papers)
+        # A new question about one of the candidates need not discuss the other studies.
+        if not any(question.strip(" .!?\"“”").casefold() == title.casefold() for title in works) and not re.search(
+                r"\b(?:mean|meant|referring to|instead|clarify)\b", question, re.I):
+            return {}
         named = _distinct(p for group in works.values() for p in group)
         if len(named) > 1 or not works:
             return {}

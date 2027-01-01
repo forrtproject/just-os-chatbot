@@ -2541,7 +2541,7 @@ class Qualle:
             valid_ids = set(range(len(ranked_nodes)))
             retry_note = ""
             visible = self.response_generator.post_process_response(response_text) if response_text else ""
-            if checked:
+            if checked or studies:
                 visible = _normalize_and_filter_citations(visible, valid_ids)
             study_chunks = {str(i) for i in valid_ids}
             if studies and not study_comparison.check_answer(visible, studies, study_chunks, initial=True):
@@ -2730,7 +2730,7 @@ class Qualle:
                 if studies:
                     instruction += ("\nCheck each label, year, citation and measurement against its study. "
                                     "Replace uncertain figures with —.")
-                instruction += ("\n(Important: preserve the original [n] citation numbers from the previous answer "
+                instruction += ("\n(Important: preserve the original citation tokens from the previous answer "
                                 "on every retained claim.)")
         timings["answer_s"] = time.time() - start
         if not edited:

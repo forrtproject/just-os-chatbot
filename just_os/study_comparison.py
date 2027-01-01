@@ -35,10 +35,11 @@ def study_sources(question, rewrite, papers, nodes, clarified=None, years=None):
             doi = normalize_doi(meta.get("work_doi")) or _doi(meta)
             title = paper_key({"title": meta.get("title")})
             fallback = title in titles and len(title_ids.get(title, ())) <= 1
+            node = getattr(nodes[i], "node", nodes[i])
             if (doi in dois or (not doi or not dois) and fallback
-                    or getattr(nodes[i], "ref_doc_id", None) in keys):
+                    or getattr(node, "ref_doc_id", None) in keys):
                 ids.append(str(i))
-        projects = [p.title.partition(":")[0].strip() for p in candidates if p.title]
+        projects = [p.title.partition(":")[0].strip() if p.short_title else p.title for p in candidates if p.title]
         studies[label] = dict(ids=ids, keys=keys, projects=projects, ambiguous=len(candidates) > 1)
     return studies
 
@@ -47,14 +48,20 @@ def study_instructions(studies, chunks=None):
     lines = [
         "Keep each requested study with its label, year and own cited passages. "
         "Check the title and passage. If ambiguous or unsupported, ask for the title or mark the "
-        "result unavailable. Never substitute another project or year. Give each study its own line."
+        "result unavailable. Never substitute another project or year."
     ]
-    if chunks is not None:
-        lines.append("Preserve uncertainty and the original [n] citations. Copy measurements with their "
-                     "signs, units and meanings. In a table use one row per study, with the exact label "
-                     "in its own cell. For missing evidence write Unavailable or —.")
+    if chunks is None:
+        lines.append("Give each study its own line.")
+    else:
+        lines.append("Preserve uncertainty and copy the original citation tokens exactly. Copy measurements "
+                     "with their signs, units and meanings. In tables use one row per study, with name and "
+                     "year together or in separate columns. For missing evidence write Unavailable or —.")
     for label, study in studies.items():
-        cites = " ".join(f"[{i}]" for i in study["ids"] if chunks is None or i in chunks)
+        if chunks is None:
+            cites = " ".join(f"[{i}]" for i in study["ids"])
+        else:
+            ids = [i for i in study["ids"] if i in chunks]
+            cites = "source IDs " + ", ".join(ids) if ids else ""
         status = " (ambiguous)" if study["ambiguous"] else " (unavailable)" if study.get("uncertain") else ""
         lines.append(f"{label}{status}: {cites or 'no matching passage'}")
     return "\n".join(lines)
@@ -62,7 +69,7 @@ def study_instructions(studies, chunks=None):
 
 CITE = re.compile(r"\[(\d+)\](?!\()")
 NUMBER = re.compile(r"[+−-]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?")
-MISSING = re.compile(r"—|\b(?:unavailable|unknown|unclear|ambiguous|missing|uncertain|n/?a|not (?:reported|available)|no (?:data|rate|result))\b", re.I)
+MISSING = re.compile(r"^\s*[-—–]\s*$|\b(?:unavailable|unknown|unclear|ambiguous|missing|uncertain|n/?a|not (?:reported|available)|no (?:data|rate|result)|nicht verfügbar|unklar)\b", re.I)
 
 
 class Measurement(NamedTuple):
@@ -78,7 +85,7 @@ MEASURES = {
     "sample": "participants people subjects respondents patients sample n",
     "change": "change difference delta",
     "rate": "rate replicated",
-    "mean": "mean average",
+    "mean": "mean average m",
     "sd": "sd",
     "baseline": "baseline pre",
     "followup": "followup post",
@@ -88,6 +95,12 @@ MEASURES = {
 }
 MEASURE = {word: name for name, words in MEASURES.items() for word in words.split()}
 UNITS = set("ms s sec min h hr days months years hours minutes seconds kg g mg μg µg km m cm mm ml l hz bpm points pp".split())
+UNIT_ALIASES = {"seconds": "s", "sec": "s", "minutes": "min", "hours": "h", "hr": "h", "percent": "%"}
+
+
+def _unit(word):
+    word = UNIT_ALIASES.get(word, word)
+    return word if word == "%" or all(part in UNITS for part in word.split("/")) else ""
 
 
 def _measure(text):
@@ -96,7 +109,13 @@ def _measure(text):
 
 def _measurements(text, header=""):
     text = CITE.sub("", text).casefold().replace("−", "-")
-    header = header.casefold()
+    text = re.sub(r"(?<=\d)[-–](?=\d)", " to ", text)
+    header = re.sub(r"\bpercent(?:age)?\b(?!\s+points)", "%", header, flags=re.I)
+    # Only an explicit unit annotation or a standalone unit is a scale. A letter
+    # in "Cohen's d", "M (ms)" or "Mean/SD" is not a physical unit.
+    units = re.findall(r"[\[(]([^)\]]+)[)\]]", header.casefold())
+    header_unit = _unit(units[-1] if units else header.strip()) or ("%" if "%" in header else "")
+    measures = [MEASURE[w] for w in re.findall(r"\w+", header.casefold()) if w in MEASURE]
     text = re.sub(r"\bpercent(?:age)?\b(?!\s+points)", "%", text)
     matches = list(NUMBER.finditer(text))
     for i, match in enumerate(matches):
@@ -104,20 +123,24 @@ def _measurements(text, header=""):
         after = text[match.end():matches[i + 1].start() if i + 1 < len(matches) else None]
         suffix = re.match(r"\s*(%|[a-zµμ]+(?:/[a-zµμ]+)?)", after)
         word = suffix[1] if suffix else ""
-        unit = word if word == "%" or word in UNITS or "/" in word else ""
-        header_unit = next((w for w in re.findall(r"%|[\wµμ]+(?:/[\wµμ]+)?", header)
-                            if w == "%" or w in UNITS or "/" in w), "")
+        unit = _unit(word)
         if header_unit and unit and header_unit != unit:
             unit = "conflict"
         context = re.split(r"[,;.(]|\band\b", before)[-1]
-        measure = MEASURE.get(word) or _measure(header) or _measure(context)
+        role = measures[i] if len(measures) == len(matches) else measures[0] if len(measures) == 1 else ""
+        measure = (MEASURE.get(word) if not unit else "") or role or _measure(context)
         if (unit or header_unit) == "%" and measure in {"studies", "sample"}:
             measure = ""
-        yield Measurement(match.group(), unit or header_unit, measure)
+        value = match.group()
+        # A lone comma followed by three digits could be a thousands separator.
+        # Never infer a locale for grouped numbers or rewrite the displayed text.
+        if re.fullmatch(r"[+-]?\d*,(?!\d{3}$)\d+", value):
+            value = value.replace(",", ".")
+        yield Measurement(value, unit or header_unit, measure)
 
 
 def normalized_label(text):
-    text = re.sub(r"\(ambiguous\)|\bet al\.?|[(),]", " ", CITE.sub("", text), flags=re.I)
+    text = re.sub(r"\((?:ambiguous|unavailable)\)|\bet al\.?|[(),]", " ", CITE.sub("", text), flags=re.I)
     return " ".join(text.casefold().split())
 
 
@@ -167,7 +190,7 @@ def _claims(prior, studies):
             continue
         markers = list(re.finditer(r"(?:\[\d+\][ \t]*)+", line))
         if not markers:
-            if heading and not YEAR.search(line):
+            if heading and not any(_identity(k, v).search(line) for k, v in studies.items()):
                 yield heading, line
             else:
                 heading = set()
@@ -180,15 +203,18 @@ def _claims(prior, studies):
         if len(markers) > 1 and not NUMBER.search(_strip_names(CITE.sub("", suffix), studies)):
             leading = False
         heading = set()
-        if introductory and not suffix.strip(": ") and YEAR.search(prefix):
+        if introductory and not suffix.strip(": *_") and YEAR.search(prefix):
             heading = set(CITE.findall(markers[0].group()))
+        introduction = prefix
         for i, marker in enumerate(markers):
             if leading:
                 end = markers[i + 1].start() if i + 1 < len(markers) else len(line)
                 text = line[marker.end():end]
                 text = re.split(r"[.!?;]\s+(?=[^.!?;]*" + YEAR.pattern + ")", text, 1)[0]
-                if not i:
-                    text = prefix + text
+                # A second leading citation can have its own study label before it.
+                following = min((m.start() for k, v in studies.items()
+                                 if i + 1 < len(markers) and (m := _identity(k, v).search(text))), default=len(text))
+                text, introduction = introduction + text[:following], text[following:]
             else:
                 text = line[markers[i - 1].end() if i else 0:marker.start()]
             yield set(CITE.findall(marker.group())), " ".join(pending + [text])
@@ -205,11 +231,21 @@ def _records(table, studies):
         grid = list(zip(*grid))
     for row in grid[1:]:
         fields = list(zip(grid[0], row))
-        identities = [(i, labels[normalized_label(cell)]) for i, cell in enumerate(row) if normalized_label(cell) in labels]
+        cells = [normalized_label(cell) for cell in row]
+        identities = [(i, labels[cell]) for i, cell in enumerate(cells) if cell in labels]
+        if not identities:
+            # Pair two whole cells, never a year embedded in a result or in a different row.
+            pairs = [(i, j, labels[f"{name} {date}"]) for j, date in enumerate(cells) if YEAR.fullmatch(date)
+                     for i, name in enumerate(cells) if i != j and f"{name} {date}" in labels]
+            if len(pairs) == 1:
+                i, j, label = pairs[0]
+                identities = [(i, label), (j, label)]
         if len({label for _, label in identities}) != 1:
             raise ValueError("No unique study for this row")
-        for i, label in reversed(identities):
+        for i, label in sorted(identities, reverse=True):
             fields.pop(i)
+        fields = [(key, cell) for key, cell in fields
+                  if not (key.casefold() in {"year", "jahr"} and label.endswith(f"({normalized_label(cell)})"))]
         yield label, set(CITE.findall(" ".join(row))), fields
 
 
@@ -236,12 +272,16 @@ def _check_record(label, refs, fields, studies, chunks, initial):
     if not refs <= allowed or (allowed and not refs):
         return False
     text = " ".join(cell for _, cell in fields)
+    # Reject a second author/year attribution, without treating a large sample size as a date.
+    dates = re.findall(r"(?:\(|\b[A-Z][\w-]+(?: et al\.?)?,?\s+)" + YEAR.pattern, text)
+    if any(not label.endswith(f"({year})") for year in dates):
+        return False
     if any(_identity(other, item).search(text) and not _identity(label, study).search(text)
            for other, item in studies.items() if other != label):
         return False
     values = [v for header, cell in fields for v in _measurements(_strip_names(cell, {label: study}), header)]
     if study["ambiguous"] or study.get("uncertain") or not allowed:
-        return not values and bool(MISSING.search(text))
+        return not values and any(MISSING.search(CITE.sub("", cell)) for _, cell in fields)
     if initial:
         study["claims"].append(dict(refs=sorted(refs), facts=values))
         study["uncertain"] = not values and bool(MISSING.search(text))
@@ -256,39 +296,45 @@ def _check_record(label, refs, fields, studies, chunks, initial):
 def _check_prose(text, studies, chunks, initial, seen):
     assigned = Counter()
     for refs, claim in _claims(text, studies):
+        if not refs.issubset(chunks):
+            return False
         owners = {label for label, study in studies.items() if refs.intersection(study["ids"])}
         named = {label for label, study in studies.items() if _identity(label, study).search(claim)}
-        if named and not named.intersection(owners):
+        if not named <= owners:
+            return False
+        if owners and not refs <= {i for label in owners for i in studies[label]["ids"] if i in chunks}:
             return False
         body = _strip_names(claim, studies)
         if re.search(r"\(\d{4}\)", body):
             return False  # an unknown author or the wrong year
         values = list(_measurements(body))
         assigned.update(v.value for v in values)
-        seen.update(owners)
         if len(owners) != 1:
-            if values and (owners or not initial):
+            if values:
                 return False
+            seen.update(owners)
             continue
         label = next(iter(owners))
         study = studies[label]
-        if values and (study["ambiguous"] or study.get("uncertain")):
+        if values and (study["ambiguous"] or (not initial and study.get("uncertain"))):
             return False
-        if values and not initial and not named and not claim.lstrip().startswith(("-", "*", "+")):
+        if values and not initial and not named and label not in seen:
             return False  # a bare or renamed numeric assertion has no verifiable identity
-        if not initial and named and (study["ambiguous"] or study.get("uncertain")) and not MISSING.search(claim):
+        seen.add(label)
+        if named and (study["ambiguous"] or not initial and study.get("uncertain")) and not MISSING.search(claim):
             return False
         if initial:
             study["claims"].append(dict(refs=sorted(refs), facts=values))
-            if MISSING.search(claim) and not values:
+            if values:
+                study["uncertain"] = False
+            elif MISSING.search(claim) and not any(_facts(study, set(chunks))):
                 study["uncertain"] = True
         elif not _supported(values, study, refs):
             return False
-    if not initial:
-        plain = _strip_names(" ".join(_claim_lines(text)), studies)
-        expected = Counter(v.value for v in _measurements(plain))
-        if expected - assigned:
-            return False  # uncited figures, including a postscript to a table
+    plain = _strip_names(" ".join(_claim_lines(text)), studies)
+    expected = Counter(v.value for v in _measurements(plain))
+    if expected - assigned:
+        return False  # uncited figures, including a postscript to a table
     return True
 
 
@@ -318,7 +364,9 @@ def check_answer(markdown, studies, chunks, *, initial=False):
         return False
     for label in studies.keys() - seen:
         study = studies[label]
-        if _identity(label, study).search(prose) and MISSING.search(prose):
+        if any(_identity(label, study).search(part) and MISSING.search(part)
+               and not NUMBER.search(_strip_names(CITE.sub("", part), studies))
+               for part in re.split(r"(?<!\bal)[.!?;]\s+|\n", prose)):
             if initial:
                 study["uncertain"] = True
             continue
