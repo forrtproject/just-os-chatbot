@@ -399,9 +399,11 @@
                 the re-ranker; below <code>VERIFY_MIN_SCORE</code> the source is marked "not verified".</li>
             <li>The Markdown becomes HTML. Citations get <b>one number per work</b> in order of first appearance.
                 Audited versions share a <code>work_doi</code>. Otherwise each DOI keeps its own number.
-                Copies without DOIs use their Unicode titles and join an identified work only for an unambiguous match.</li>
-            <li>Each citation opens the cited version’s title, authors, year and link. The year comes from
-                <code>pub_year</code>, then <code>PUB_YEARS_FILE</code>, with “n.d.” for an unknown date.
+                A paper without a DOI joins an identified work only when its title matches unambiguously.
+                FORRT pages, glossary entries and documents keep separate citations.</li>
+            <li>Each citation opens the cited version’s title, authors, year and link. If <code>pub_year</code>
+                is missing, the bot looks up the cited version’s DOI in <code>PUB_YEARS_FILE</code>.
+                It shows “n.d.” when the version has no DOI or the lookup finds no year.
                 The passage appears only when its licence permits quotation.</li>
             <li>The <b>Sources box</b> lists the cited documents in that order, each with the sentence of its passage that best
                 matches the first sentence citing it (licence permitting). <code>metadata.sources</code> is the same list as text

@@ -143,6 +143,14 @@ def title_key(title: str) -> str:
 
 def paper_key(metadata: Dict) -> str:
     """Prefer the audited version group. Distinct unaudited DOIs always retain distinct keys."""
+    kind = metadata.get("material_type")
+    if kind in FORRT_CONTENT_TYPES:
+        # Several glossary terms may share a language's landing page.
+        title = title_key(metadata.get("title"))
+        link = normalize_url(metadata.get("link_to_resource"))
+        if kind == GLOSSARY_TYPE:
+            return f"{kind}:{link}:{title}"
+        return f"{kind}:{link or _doi(metadata) or title}"
     if work := normalize_doi(metadata.get("work_doi")) or _doi(metadata):
         return "work:" + work
     return title_key(metadata.get("title")) or document_key(metadata)
@@ -161,6 +169,7 @@ def licence_vetoes(text: Optional[str]) -> bool:
 
 # material types of the FORRT content index that are FORRT's own text (scripts/build_forrt_content.py)
 FORRT_TEXTS = ("FORRT page", GLOSSARY_TYPE)
+FORRT_CONTENT_TYPES = (*FORRT_TEXTS, "FORRT document")
 
 
 def passage_allowed(conditions_of_use: Union[str, Dict, None]) -> bool:

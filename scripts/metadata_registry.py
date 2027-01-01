@@ -9,7 +9,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from just_os.references import normalize_doi, title_key
+from just_os.references import FORRT_CONTENT_TYPES, normalize_doi, title_key
 
 CROSSREF = "https://api.crossref.org/works"
 DATACITE = "https://api.datacite.org/dois/"
@@ -343,7 +343,7 @@ def assess(meta, records, identities):
     """Check work identity separately from spelling and year disputes. Never change the cited version's URL."""
     decision, patch = audit(meta, records)
     ids = identifiers(meta)
-    if meta.get("material_type") in ("FORRT page", "FORRT document", "FORRT Glossary"):
+    if meta.get("material_type") in FORRT_CONTENT_TYPES:
         return decision, patch
     if ids and decision != "review: conflicting identifiers" and (work := registered(ids[0], records)):
         identity = ids[0] if ids[0] in records else OSF_VERSION.fullmatch(ids[0])[1]

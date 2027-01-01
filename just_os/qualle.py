@@ -38,6 +38,7 @@ from just_os.openscholar import generation_instance_prompts_w_references, system
 from llama_index.core.schema import NodeWithScore, TextNode
 
 from just_os.references import (
+    FORRT_CONTENT_TYPES,
     GLOSSARY_TYPE,
     best_snippet,
     is_reference_chunk,
@@ -1451,12 +1452,13 @@ class OpenAIClientManager:
 def citation_metadata(nodes):
     """Join a DOI-less copy by title only when all identified copies agree on the work."""
     metadata = [plain_metadata(node.metadata) for node in nodes]
+    papers = [meta for meta in metadata if meta.get("material_type") not in FORRT_CONTENT_TYPES]
     by_title = {}
-    for meta in metadata:
+    for meta in papers:
         work = normalize_doi(meta.get("work_doi")) or _doi(meta)
         if work and (title := title_key(meta.get("title"))):
             by_title.setdefault(title, set()).add(work)
-    for meta in metadata:
+    for meta in papers:
         matches = by_title.get(title_key(meta.get("title")), ())
         if len(matches) == 1 and not _doi(meta) and not meta.get("work_doi"):
             meta["work_doi"] = next(iter(matches))

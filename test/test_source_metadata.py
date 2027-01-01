@@ -381,3 +381,38 @@ def test_lone_osf_preprint_and_registry_confirmed_alias_share_one_number():
     assert [link.text for link in links] == ["[1]", "[1]", "[2]"]
     assert used == [0, 2]
     assert json.loads(links[1]["data-reference"])["url"] == "https://doi.org/" + doi + "_v1"
+
+
+@pytest.mark.parametrize("kind", ["FORRT page", "FORRT Glossary", "FORRT document"])
+@pytest.mark.parametrize("paper_doi", ["", "10.1234/example"])
+def test_forrt_sources_do_not_inherit_paper_identity_or_excerpts(kind, paper_doi):
+    from just_os.qualle import citation_metadata
+
+    paper = {"title": "Publication bias", "doi": paper_doi, "conditions_of_use": "CC BY"}
+    source = {"title": paper["title"], "material_type": kind, "link_to_resource": "https://forrt.org/entry/",
+              "conditions_of_use": "CC BY"}
+    rows = [paper, source, {**source, "link_to_resource": "https://forrt.org/entry"},
+            {**source, "link_to_resource": "https://forrt.org/course/"}]
+    passages = ["The paper describes how publication bias affects estimates in psychology.",
+                "The glossary explains why publication bias can distort published findings.",
+                "The glossary also describes selective reporting in systematic reviews.",
+                "The course offers exercises on detecting publication bias in small studies."]
+    nodes = [SimpleNamespace(metadata=m, text=t) for m, t in zip(rows, passages)]
+    answer = " ".join(f"{text[:-1]} [{i}]." for i, text in enumerate(passages))
+    processor = ReferenceProcessor()
+    html, used = processor.process_markdown_with_references(answer, nodes)
+    assert used == [0, 1, 3]
+    links = BeautifulSoup(html, "html.parser").select(".reference-link")
+    assert [a.text for a in links] == ["[1]", "[2]", "[2]", "[3]"]
+    assert json.loads(links[1]["data-reference"])["url"] == source["link_to_resource"]
+    entries = processor.reference_list(nodes, used, {2}, answer)
+    assert [entry["unverified"] for entry in entries] == [False, True, False]
+    assert [entry["snippet"] for entry in entries] == [passages[i] for i in used]
+    snapshot = processor.build_paper_snapshot(answer, nodes, used, {2}, entries)
+    assert len(snapshot["docs"]) == 3
+    assert snapshot["chunks"]["1"]["doc_key"] == snapshot["chunks"]["2"]["doc_key"]
+    assert all("work_doi" not in meta for meta in citation_metadata(nodes))
+    # A FORRT record with an identifier must not become a candidate for a DOI-less paper either.
+    nodes[0].metadata = {**paper, "doi": ""}
+    nodes[1].metadata = {**source, "doi": "10.1234/doc"}
+    assert "work_doi" not in citation_metadata(nodes)[0]
