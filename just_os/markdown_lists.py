@@ -20,7 +20,9 @@ _OPERAND = re.compile(rf"(?<!\w){_TERM}[,.;]?$")
 _SOURCE = r"(?:\[(?:cite: *)?\d+(?:[,;] *(?:cite: *)?\d+)*\]|\ue002\d+\ue003)"
 _PUNCTUATION = r"[,.;:!?。！？：]?"
 _CITATION = rf"(?:\s*{_SOURCE}{_PUNCTUATION})"
-_CALCULATION = re.compile(rf"{_TERM}(?:{_BINARY}{_TERM})*{_PUNCTUATION}{_CITATION}*(?:[,;]\s.*)?")
+_EXPRESSION = rf"{_TERM}(?:{_BINARY}{_TERM})*"
+_CALCULATION = re.compile(rf"{_EXPRESSION}{_PUNCTUATION}{_CITATION}*(?:[,;]\s.*)?")
+_OPEN_EXPRESSION = re.compile(rf"{_EXPRESSION}[,;]?(?:\s*{_SOURCE}[,;]?)*")
 _CITED_NUMBER = re.compile(rf"{_NUMBER}{_PUNCTUATION}{_CITATION}+")
 _SOURCE_MARKER = re.compile(rf"(?<!\\){_SOURCE}(?!\()")
 _VALUE = re.compile(r"[.,]?\d")
@@ -49,8 +51,9 @@ def _following_marker(blocks, *, skip_code=True):
     # unindented sibling or a child with less than four leading spaces.
     # For a pair of cited values the next nonblank line must be adjacent.
     for i in range(1, len(blocks)):
-        for line in _prose_lines(blocks[i]):
-            if line.strip() and not (skip_code and line.startswith("    ")):
+        # Masking a multiline code span can hide the indentation of later lines.
+        for raw, line in zip(blocks[i].split("\n"), _prose_lines(blocks[i])):
+            if raw.strip() and not (skip_code and raw.startswith("    ")):
                 return _ITEM.match(line)
     return None
 
@@ -121,8 +124,9 @@ def _list_start(blocks):
                     return i
                 if "=" in item and i + 1 < len(lines):
                     return i + 1
-            # A citation can separate factors before the equation is complete.
-            if "=" not in item:
+            # Citations can separate factors, but a sentence ending or a
+            # prose aside closes the calculation before the next bullet.
+            if "=" not in item and _OPEN_EXPRESSION.fullmatch(item):
                 wrapped_indent = marker.start(1)
             continue
         first = i, marker, signed

@@ -251,6 +251,21 @@ def test_list_starts_after_a_complete_cited_equation(equation, item):
     assert [li.text for li in soup.select("ul > li")] == [item[2:]]
 
 
+@pytest.mark.parametrize("intro, items", [
+    ("The difference is A\n- B, as shown below:", "- 0.25\n- 0.50"),
+    ("The difference is A\n- B, as reported in the study.", "- 1\n- 2"),
+    ("The difference is A\n- B.", "* a\n* b"),
+    ("The difference is A\n- B [0].", "- 1 [1]\n- 2 [2]"),
+    ("The product is 2\n* 3. [0]", "- 4 [1]\n- 5 [2]"),
+    ("The product is 2\n* 3?", "* 4\n* 5"),
+    ("The product is 2\n* 3!", "* 4\n* 5"),
+])
+def test_finished_calculations_do_not_absorb_short_bullets(intro, items):
+    soup = BeautifulSoup(render_markdown(f"{intro}\n{items}"), "html.parser")
+    assert soup.p.text == intro
+    assert [li.text for li in soup.select("ul > li")] == [line[2:] for line in items.splitlines()]
+
+
 @pytest.mark.parametrize("terms", [
     "- 12\n- 2 + 2 = 4 [1].",
     "- 12 [0]\n- 2 + 2 = 4.",
@@ -471,6 +486,16 @@ def test_loose_ordered_sibling_after_prose():
     soup = BeautifulSoup(render_markdown("Two stages.\n1. Proposal\n\n2. Results"), "html.parser")
     assert soup.p.text == "Two stages."
     assert [li.text.strip() for li in soup.select("ol > li")] == ["Proposal", "Results"]
+
+
+def test_ordered_siblings_across_indented_multiline_code():
+    source = "Two stages.\n1. Proposal\n\n    `first\n    second`\n\n2. Results"
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert soup.p.text == "Two stages."
+    first, second = soup.select("ol > li")
+    assert first.p.text == "Proposal"
+    assert first.code.text == "first\nsecond"
+    assert second.text.strip() == "Results"
 
 
 @pytest.mark.parametrize("literal", ["2. This is code", "* A literal marker", "1. Another example"])
