@@ -344,12 +344,21 @@ def test_literal_bars_are_not_cell_boundaries(literal):
 @pytest.mark.parametrize("gap", ["", "The results follow.\n", "~~~\nexample\n~~~\n", "\n"])
 def test_formula_bars_after_a_table_do_not_reopen_it(gap):
     table = "A | B | C\n--- | --- | ---\nStudy | A | Data [2]\n"
-    for expression in ("|x[1]|", "2|r[1]|", "P(A | B)[1]", "P(A|B)[1]"):
+    for expression in ("|x[1]|", "2|r[1]|", "P(A | B)[1]", "P(A|B)[1]",
+                       "|x[1]| = 1", "2|r[1]| > .6", "|x[1]|^2", "|x[1]| + 1",
+                       "x[1] = |y|", "x + |y[1]| + 2", r"|x[1]| \leq 1"):
         text = table + gap + f"See ${expression}$ [3]."
         assert list(cell_breaks(text)) == list(cell_breaks(table))
         assert citations.citation_ids(text, PAGES) == [2, 3]
     if gap:
         assert list(cell_breaks(table + gap + "One | two")) == list(cell_breaks(table))
+
+
+@pytest.mark.parametrize("row", ["US$|A|$500", "$20|A|$30", "$20|A|$.50", "$500|[1]|Paid in US$"])
+def test_compact_price_columns_are_not_absolute_values(row):
+    table = "Price|Plan|Note\n---|---|---\n" + row
+    assert list(cell_breaks(table)) == [i for i, char in enumerate(table) if char == "|"]
+    assert citations.citation_ids(table, PAGES) == ([1] if "[1]" in row else [])
 
 
 def test_quoted_price_table_preserves_the_source():

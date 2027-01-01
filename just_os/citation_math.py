@@ -46,8 +46,11 @@ TABLE_DIVIDER = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?")
 CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
 # Inside a display, HTML literal, absolute value or conditional probability
 # the bars are content. A second price in "$20|A|$30" starts another cell.
+OPERATOR = r"[=<>≤≥≠≈±+−×÷*/^_\\-]"
 BAR_LITERAL = re.compile(
-    LITERAL + r"|(?<![\\$])\$(?:[\d.]*\|[^$\n]+\||\w*\([^$\n()|]*\|[^$\n()]*\)[^$\n]*)\$(?!\d)",
+    LITERAL + r"|(?<![\\$])\$(?:"
+    rf"(?:[^$\n|]*{OPERATOR}[ \t]*)?[\d.]*\|[^$\n]+\|(?:[ \t]*{OPERATOR}[^$\n|]*)?"
+    r"|\w*\([^$\n()|]*\|[^$\n()]*\)[^$\n]*)\$(?!\d|[.,]\d)",
     re.I | re.S,
 )
 
