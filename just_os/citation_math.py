@@ -3,16 +3,26 @@
 import re
 
 
-# A closing dollar cannot start another operand or TeX command. Test what
-# follows the delimiter so a prime or punctuation inside a formula is safe.
+AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
+# Require a complete amount, optionally a range, a rate or a prose description.
+# Attached variables and operators (2xy, 2(x+y), 2 * beta) indicate a formula.
+PRICE = (
+    rf"{AMOUNT.pattern}(?:[-–]{AMOUNT.pattern})?"
+    r"(?:[\u3400-\u9fff]+|(?:[;,]?[ \t]+|/)[^\W\d_]{2}[^$\n\[\ue002=+*\\]*)?"
+    r"[+*_)]*[ \t]*"
+)
+# Only a plausible price can make the second dollar the start of a new
+# expression. A formula can be followed directly by text, digits or a note.
 INLINE = re.compile(
     r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
-    r"|(?<![\\$])\$(?!\s)(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
-    r"""(?<![\\\s(\[{（“‘"])\$(?![a-z0-9$\\({])""", re.I | re.S
+    r"|(?<![\\$])\$(?!\s)"
+    rf"(?!{PRICE}(?:[\[\ue002][^$\n]*|[-–—，、「]*)"
+    r"(?<!\w)\$(?!\s)[^$\n]+(?<!\s)\$)"
+    r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
+    r"""(?<![\\\s(\[{（“‘"])\$(?!\$)""", re.I | re.S
 )
 SOURCE = r"\[ *\d{1,3}(?:[ \t]*[,;][ \t]*\d{1,3})* *\]"
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
-AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?(?=$|\W|_|[^\W\d_]{2})")
 # Without prose, arbitrary upper-case words can be mathematical factors.
 DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex", "BR", "USD", "CAD", "AUD", "NZD"}
 
@@ -25,10 +35,7 @@ def price_with_source(value: str) -> bool:
     before, note = value[:marker.start()], value[marker.end():]
     # The first dollar can introduce a fee or end a currency label, as in
     # "US$. Waivers ... [1] in US$". Don't match a numeric term in an equation.
-    amount = AMOUNT.match(before)
-    if not amount and not re.search(r"[.,;:!?)]\s|\|", before):
-        return False
-    if re.search(r"\s[+*/=−-]\s", before):
+    if not re.fullmatch(PRICE, before) and not re.match(r"[.,;:!?)]\s|\|", before):
         return False
     label = re.search(r"(?<!\w)[A-Za-z]{1,3}$", note)
     if not label:

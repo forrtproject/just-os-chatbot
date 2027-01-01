@@ -94,6 +94,9 @@ def test_formula_indices_are_literal_across_operators_and_edits(gap):
 
 
 @pytest.mark.parametrize("formula", [
+    "$x[1]$foo", r"$\beta[1]$(estimate)", "$2x + coef[1]$2", "$f(x[1])$th term",
+    "$0.5*x[1] + beta y$", "$1-x[1] + alpha y$", "$2(x[1]) + beta y$", "$(x, y)[1] + alpha z$",
+    "$2xy[1] US$", "$2.5ab[1] USD$", "$3beta[1] CA$", "$2(x+y)[1] NZ$",
     "$2x + beta [1]$", r"$2x[1] \approx CI$", r"$2x[1] \leq SD$", "$2x[1] ≈ CI$",
     "$2x + x[1] y$", "$2x[1] Y$", r"$2x[1] \cdot \beta$", "$2x[1] (y + z)$",
     "$2 [1] Y$", "$2x[1]'$", r"$2x[1] \approx 2 CI$", "$2x[1] + beta CI$",
@@ -117,6 +120,9 @@ def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
 
 
 @pytest.mark.parametrize("text", [
+    "费用为$500[cite:3]，$α[2]=0$。", "Fee $500 [cite:3]—$-x[2]$.", "Fee $500 [cite:3]—$|x[2]|$.",
+    "Fee $500 [cite:3]—$α[2]$.", "Fee $500 [cite:3]-$[2]+x$.",
+    "$500 per article [cite:3] US$.", "$10/month [cite:3] (in USD$).", "$2k [cite:3] — NZ$.",
     "$500 [cite:3] - in US$.", "$500 [cite:3] *in US$*.", "$500 [cite:3] _in US$_.",
     "**$500**[cite:3] (in US$).", "($500)[cite:3] (in US$).", "费用为$500美元[cite:3]（US$）。",
     "$500 [cite:3]/year (in US$).", "$500 [cite:3]/year in US$.", "$500 [cite:3]/article in US$.",
@@ -155,6 +161,29 @@ def test_price_keeps_both_adjacent_sources(text):
     saved = forrt_checks.clean_citations(text, len(PAGES))
     assert citations.citation_ids(saved, PAGES) == [3, 2]
     assert citations.for_editor(saved, PAGES) == text
+
+
+@pytest.mark.parametrize("example", [
+    "In R use `df$x` [cite:3] (the `$` operator extracts columns).",
+    "Anchors like `foo$` [cite:3] match `bar$`.",
+    "Use `export VAR=$1` [cite:3] and `$` in bash.",
+    "Access `df$score` [cite:3] (APC in US$).",
+    "See [R](https://forrt.org/x$y) [cite:3] (APC in US$).",
+    "See <https://forrt.org/x$y> [cite:3] (APC in US$).",
+])
+def test_dollars_in_code_and_links_stay_literal_during_citation_cleanup(example):
+    processor = qualle.ReferenceProcessor()
+    clean = forrt_checks.clean_citations(example, len(PAGES))
+    assert clean == example.replace("[cite:3]", "[3]")
+    result = processor.render_forrt_answer(clean, PAGES)
+    for _ in range(3):
+        html, _, refs, saved, snapshot = result
+        assert [r["title"] for r in refs] == ["Page 3"]
+        assert "&#36;" not in BeautifulSoup(html, "html.parser").get_text()
+        assert saved == example.replace("[cite:3]", "[1]")
+        edited = citations.for_editor(saved, {1})
+        assert edited == example.replace("[cite:3]", "[cite:1]")
+        result = processor.render_from_snapshot(edited, snapshot)
 
 
 def test_explicit_marker_survives_ambiguous_dollars_in_saved_markdown():
@@ -535,6 +564,7 @@ def test_real_routing_validation_cache_and_two_edits(tmp_path, route, draft):
         assert [json.loads(a["data-reference"])["url"] for a in soup.select("a.reference-link")] == [url]
         snapshot = q.chat_manager.messages[-1]["citations"]
         assert list(snapshot.get("pages") or snapshot["chunks"]) == [str(source)]
+
 
 def test_same_paper_cited_twice_retains_both_chunks(tmp_path):
     draft = "Waivers exist [cite:0]. The APC is $500 [cite:1]/year in US$."

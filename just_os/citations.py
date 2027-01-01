@@ -139,7 +139,7 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
             return m[0]
         return hide(m[0])
 
-    prose = INLINE.sub(inline, "".join(parts))
+    prose = "".join(parts)
     if links:
         def inline_link(m: re.Match) -> str:
             if valid_ids is None:
@@ -155,7 +155,7 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
 
             prose = protect_references(prose, definitions, hide, valid_ids)
         prose = AUTOLINK.sub(lambda m: hide(m[0]), prose)
-    prose = edit(prose)
+    prose = edit(INLINE.sub(inline, prose))
     # A link label can itself contain protected inline code.
     for i in reversed(range(len(saved))):
         prose = prose.replace(f"{prefix}{i}\ue001", saved[i])
@@ -199,6 +199,14 @@ def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> boo
 
 def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
     """Resolve explicit citations and conservatively read older writer output."""
+    # Explicit markers disambiguate a pair of dollar signs in the draft.
+    # If writing [n] would hide a known source inside math on the next read,
+    # save the literal dollars as Markdown entities. Leave real formulas alone.
+    def dollars(m: re.Match) -> str:
+        if m["math"] and TAG.search(m["math"]) and not price_with_source(TAG.sub(r"[\1]", m["math"])):
+            return f"&#36;{m['math']}&#36;"
+        return m[0]
+
     def resolve(prose: str) -> str:
         prose = re.sub(r" *\[(?:no|without|not)\b[^\]\n]{0,40}\b(?:page|citation|source|number)s?\b[^\]\n]{0,20}\]", "", prose, flags=re.I)
         explicit = any(m["cite"] for m in MARKER.finditer(prose))
@@ -212,23 +220,15 @@ def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
                     return r"\[" + m[0][1:-1] + r"\]"
             return "".join(f"\ue002{i}\ue003" for i in ids if i in valid_ids)
 
-        return MARKER.sub(marker, prose)
+        tagged = MARKER.sub(marker, prose)
+        # Resolve dollars while code, links and actual formulas are still hidden.
+        return INLINE.sub(dollars, tagged) if "$" in tagged else tagged
 
     return edit_prose(text.replace("\ue002", "").replace("\ue003", ""), resolve, links=True, valid_ids=valid_ids)
 
 
 def markdown(tagged: str, remap: Optional[dict] = None) -> str:
     """Write stable source numbers, collapsing adjacent repeated page markers."""
-    # Explicit markers disambiguate a pair of dollar signs in the draft.
-    # If writing [n] would hide a known source inside math on the next read,
-    # save the literal dollars as Markdown entities. Leave real formulas alone.
-    def dollars(m: re.Match) -> str:
-        if m["math"] and TAG.search(m["math"]) and not price_with_source(TAG.sub(r"[\1]", m["math"])):
-            return f"&#36;{m['math']}&#36;"
-        return m[0]
-
-    if "$" in tagged:
-        tagged = INLINE.sub(dollars, tagged)
     if remap is None:
         return TAG.sub(r"[\1]", tagged)
     return re.sub(r"(\ue002([0-9]+)\ue003)(?:\1)*",
