@@ -699,6 +699,26 @@ def test_lone_sign_after_unfinished_prose_stays_with_the_measurement(sign):
 
     text = f"The estimate was:\n{sign} .35 points [0]."
     assert list(cited_clauses(text)) == [text.replace("\n", " ")]
+    second = f"The second estimate was\n{sign} 0.50 points [1]."
+    assert list(cited_clauses(text + "\n" + second)) == [s.replace("\n", " ") for s in (text, second)]
+
+
+def test_wrapped_numeric_item_before_a_sibling_starts_a_list():
+    from just_os.claims import cited_clauses
+
+    answer = "Results:\n- 10 studies tracked attendance across two\n  classrooms [0].\n- 17 assessed retention [1]."
+    assert list(cited_clauses(answer)) == [
+        "10 studies tracked attendance across two classrooms [0].", "17 assessed retention [1]."
+    ]
+
+
+@pytest.mark.parametrize("marker,value", [("-", "- 0.35 points"), ("+", "+ .15"), ("*", "* 15"), ("2.", "3.")])
+def test_a_previous_list_does_not_consume_wrapped_values_in_a_new_paragraph(marker, value):
+    from just_os.claims import cited_clauses
+
+    intro = "The total was 3" if marker == "*" else "The estimate was:"
+    answer = f"{marker} First point [0]\n\n{intro}\n{value} [1]"
+    assert list(cited_clauses(answer)) == ["First point [0]", f"{intro} {value} [1]"]
 
 
 @pytest.mark.parametrize("field", ["[0] |", "([0]).", "[0].", "（[0]）。 |"])
@@ -743,8 +763,11 @@ def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
 @pytest.mark.parametrize("table", [
     "| Study | Result | Notes |\n| --- | --- | --- |\n| A | Enrollment [0] |\n| B | Retention [1] | Good |",
     "Study | Note\n--- | ---\nA | 1) Enrollment [0]\nB | 2) Retention [1].",
+    "Year|Topic|Effect\n---|---|---\n2024|Open data|-0.3 [0]\n2025|Blinding|+0.2 [1]",
+    "Study|Group|Source\n---|---|---\nStudy 1|Pilot|[0]\nStudy 2|Control|[1]",
+    "Rate|Pass|Source\n---|---|---\n10%|Yes|[0]\n20%|No|[1]",
 ])
-def test_framed_rows_with_omissions_and_numbered_cells_remain_in_the_table(table):
+def test_framed_and_compact_rows_remain_in_the_table(table):
     from just_os.claims import cited_claims, separate_tables
 
     assert separate_tables(table) == table
@@ -760,6 +783,8 @@ def test_table_separation_leaves_fenced_examples_unchanged(fence):
     table_and_text = "Study | Result\n--- | ---\nA | B\nP(A | B)"
     example = f"{fence}text\n{table_and_text}\n{fence}\n"
     assert separate_tables(example + table_and_text) == example + table_and_text.replace("\nP(", "\n\nP(")
+    table = "Study | Result\n--- | ---\nA | B\n"
+    assert separate_tables(table + example) == table + "\n" + example
 
 
 @pytest.mark.parametrize("intro", ["**Key findings**", "Key findings (summary)"])
@@ -798,6 +823,13 @@ def test_cited_lines_without_bullets_keep_their_own_sources_and_titles():
 
     lines = ["Prof. Green, education lead [0]", "Dr. Blue, outreach lead [1]", "Training team [0]"]
     assert list(cited_clauses("\n".join(lines))) == lines
+
+
+def test_no_at_the_end_of_a_sentence_is_not_a_number_label():
+    from just_os.claims import cited_clauses
+
+    answer = "We found [0] that the answer is no. Study No. 2 found the opposite [1]."
+    assert list(cited_clauses(answer)) == ["We found [0] that the answer is no.", "Study No. 2 found the opposite [1]."]
 
 
 @pytest.mark.parametrize("bullet", ["-", "*", "+"])
