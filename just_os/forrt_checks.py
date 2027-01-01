@@ -15,7 +15,8 @@ from urllib.parse import urlparse
 
 from just_os import messages as msg
 
-URL_IN_TEXT = re.compile(r"https?://(?:\([^\s()\]>\"'`]*\)|[^\s)\]>\"'`])+")
+URL_BODY = r"(?:\([^\s()\]<>\"'`]*\)|[^\s)\]<>\"'`])+"
+URL_IN_TEXT = re.compile(rf"https?://{URL_BODY}")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # [label](url), [label](<url>), each optionally with a title: "t", 't' or (t), after a space or a line
 # break. The URL may hold one level of brackets: [x](https://en.wikipedia.org/wiki/A_(b)), [x](javascript:f(1))
@@ -25,11 +26,17 @@ MD_LINK = re.compile(
     r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
 )
 AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^>\s]+)>")
-BARE_URL = re.compile(r"(?<![(<\w/])https?://(?:\([^\s()\]>\"'`]*\)|[^\s)\]>\"'`])+")
+# Match whole links before looking for bare URLs. A URL can be the label of a Markdown link.
+# Keep ]( protected even when the label has nested brackets that MD_LINK cannot parse.
+LINK_OR_BARE = re.compile(
+    rf"{MD_LINK.pattern}|{AUTOLINK.pattern}|<a\b[^>]*>[^<]*</a>|"
+    rf"(?P<bare>(?<!\]\()(?<![<\w/]){URL_IN_TEXT.pattern})",
+    re.I,
+)
 # Every URL left after the link passes, whatever precedes it: a Markdown link the patterns above do not
 # parse ([a [b]](url), a quote inside the title...) must not keep a URL outside the allowlist, while
 # preserving balanced parentheses and unmatched '(' in valid URLs.
-ANY_URL = re.compile(r"(?:https?://|mailto:)(?:\([^\s()\]>\"'`]*\)|[^\s)\]>\"'`])+", re.I)
+ANY_URL = re.compile(rf"(?:https?://|mailto:){URL_BODY}", re.I)
 UPCOMING = re.compile(r"upcoming|coming up|will (take place|be held|happen)|register now|save the date|"
                       r"is open for registration|bevorstehend|kommende|próxim|aankomend|em breve|即将", re.I)
 MONTHS = {m: i for i, m in enumerate(["january", "february", "march", "april", "may", "june", "july", "august",
@@ -98,7 +105,14 @@ def autolink(text: str) -> str:
     """Bare URLs as Markdown autolinks (<url>), so the page shows them as links: the answer models write
     "join here: https://join.slack.com/..." and Markdown leaves a bare URL as plain text. Links already
     in [label](url) or <url> are left as they are; a trailing full stop or bracket stays outside."""
-    return BARE_URL.sub(lambda m: f"<{clean_url(m.group(0))}>" + m.group(0)[len(clean_url(m.group(0))):], text)
+    def wrap(match: re.Match) -> str:
+        raw = match.group("bare")
+        if not raw:
+            return match.group(0)
+        url = clean_url(raw)
+        return f"<{url}>" + raw[len(url):]
+
+    return LINK_OR_BARE.sub(wrap, text)
 
 
 def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: bool = False) -> Tuple[str, List[str]]:
@@ -111,7 +125,8 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
         return k in keys or (not strict and k.split("?")[0] in keys)
 
     def md(m: re.Match) -> str:
-        label = m.group(1)
+        # An autolink inside a link label would render a nested anchor, leaving an empty one in browsers.
+        label = AUTOLINK.sub(r"\1", m.group(1))
         url = (m.group(2) if m.group(2) is not None else m.group(3)).strip()
         if not url.lower().startswith(("http://", "https://", "mailto:")):
             # javascript:, data:, relative links...: the page would not show them, keep the label
@@ -134,9 +149,7 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
         if not ok(m.group(0)):
             removed.append(clean_url(m.group(0)))
             return ""
-        # an allowed bare URL becomes an autolink; one inside other link syntax stays as written
-        out = autolink(m.group(0)) if BARE_URL.match(m.string, m.start()) else m.group(0)
-        kept.append(out)
+        kept.append(m.group(0))
         return f"\x00{len(kept) - 1}\x00"
 
     text = MD_LINK.sub(md, text)
@@ -144,7 +157,7 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
     text = ANY_URL.sub(remaining, text)
     text = re.sub(r"\(\s*\)|\[\s*\]", "", text)
     text = re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
-    return text, removed
+    return autolink(text), removed
 
 
 # ---------- citations ----------

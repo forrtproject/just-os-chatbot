@@ -88,8 +88,8 @@ NAMESPACE_KEYS = (
 
 
 # Raised when a rule that changes stored answers changes outside the settings above (2: quotes only from a licence
-# in conditions_of_use, 3: clickable FORRT citations with only cited pages in Sources and history).
-CACHE_VERSION = 3
+# in conditions_of_use, so answers cached with cluster PDF quotes are not sent again)
+CACHE_VERSION = 2
 
 
 def file_hash(path: Optional[str]) -> Optional[str]:
@@ -131,7 +131,9 @@ class AnswerCache:
             values[NAMESPACE_KEYS.index("CITATION_MODEL")] = model
         if router:
             values[NAMESPACE_KEYS.index("ROUTER")] = router
-        raw = json.dumps([CACHE_VERSION, *values, self.fingerprint], default=str)
+        # Ignore cached answers with unlinked page citations or nested URL anchors.
+        link_format = 1
+        raw = json.dumps([CACHE_VERSION, link_format, *values, self.fingerprint], default=str)
         return f"answer_cache:{hashlib.md5(raw.encode()).hexdigest()[:12]}"
 
     def _vector(self, query: str, query_vector: Optional[np.ndarray] = None) -> np.ndarray:

@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from types import SimpleNamespace
 
 import numpy as np
+from bs4 import BeautifulSoup
 
 from just_os import decisions, forrt_checks, forrt_pages, qualle
 from just_os.forrt_pages import ForrtPages, extract, trim
@@ -293,6 +294,43 @@ def test_bare_urls_become_links():
     assert out.count("<https://forrt.org/>") == 1  # an existing autolink is not wrapped twice
     html = qualle.render_markdown(out)  # what the page gets: sanitized, the link kept
     assert 'href="https://join.slack.com/t/forrt/x"' in html
+
+
+def test_parenthesized_addresses_and_link_labels_stay_single_links():
+    nexus = "https://forrt.org/nexus/"
+    wiki = "https://en.wikipedia.org/wiki/Replication_(statistics)"
+    text = (f"See ({nexus}), ({wiki}). [Nexus]({nexus}), [{nexus}]({nexus}), "
+            f'<{wiki}>, [<{nexus}>]({nexus}) and <a href="{wiki}">{wiki}</a>.')
+    pages = [{"url": nexus, "excerpt": wiki}]
+    for source in (text, forrt_checks.autolink(text)):
+        checked, removed = forrt_checks.strip_unsupported_links(source, pages, strict=True)
+        assert not removed
+        soup = BeautifulSoup(qualle.render_markdown(checked), "html.parser")
+        assert soup.get_text() == f"See ({nexus}), ({wiki}). Nexus, {nexus}, {wiki}, {nexus} and {wiki}."
+        assert [link["href"] for link in soup.select("a")] == [nexus, wiki, nexus, nexus, wiki, nexus, wiki]
+        assert not soup.select("a a") and all(link.get_text(strip=True) for link in soup.select("a"))
+
+
+def test_forrt_and_mixed_render_allowed_addresses_once(tmp_path):
+    from test_evidence_routing import default_chat, respond
+
+    nexus = "https://forrt.org/nexus/"
+    osf = "https://osf.io/th254/"
+    answer = (f"See ({nexus}) and ({osf}), or [{nexus}]({nexus}). "
+              f"Try [plans]({osf}) or <{nexus}>. Exclude (https://example.org/bogus). [1]")
+    for route in ("forrt", "both"):
+        q = default_chat(tmp_path, route, answer)
+        q.forrt_pages, _ = make_pages(tmp_path, [answer], [0.95, 0.1])
+        q.forrt_pages.http.pages["https://forrt.org/about/teams/"] = (
+            f"<html><body><main><p>Join a team. Visit {nexus} or {osf} for teaching material.</p></main></body></html>")
+        final, _ = respond(q, "Which teams can I join?")
+        assert final["outcome"] == route
+        soup = BeautifulSoup(final["message"], "html.parser")
+        links = soup.select("a:not(.reference-link)")
+        assert [(a["href"], a.text) for a in links] == [
+            (nexus, nexus), (osf, osf), (nexus, nexus), (osf, "plans"), (nexus, nexus)]
+        assert len(soup.select("a.reference-link")) == 1
+        assert "bogus" not in final["message"]
 
 
 def test_book_chapter_urls_keep_their_html_ending():
