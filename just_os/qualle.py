@@ -298,10 +298,10 @@ INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
 
 
 def protect_values(content: str) -> str:
-    """Distinguish literal numbers from citations before Markdown removes escapes."""
-    content = content.replace(r"\[", "(").replace(r"\]", ")")
+    """Fullwidth square brackets preserve closed endpoints without creating citation markers."""
+    content = content.replace(r"\[", "［").replace(r"\]", "］")
     return re.sub(r"(?i)((?:\b(?:CI|CrI|HDI|confidence interval|scale|range)\s*[:：]?|=)\s*)"
-                  r"\[([0-9, ]+,[0-9, ]+)\]", r"\1(\2)", content)
+                  r"\[([0-9, ]+,[0-9, ]+)\]", r"\1［\2］", content)
 
 
 def source_prose(content: str) -> str:
@@ -372,7 +372,7 @@ def paper_numbers(snapshot):
 
 def classifier_text(message):
     """Show both follow-up classifiers the same citation numbers as the reader."""
-    text = " ".join(str(message["content"]).split())
+    text = " ".join(protect_values(str(message["content"])).split())
     snapshot = message.get("citations") or {}
     if snapshot.get("kind") == "papers" and snapshot.get("docs") and snapshot.get("chunks"):
         numbers = paper_numbers(snapshot)
@@ -400,11 +400,11 @@ def source_markers(prose, available):
     def citation_or_interval(match):
         if "," not in match[1]:
             if match[1] not in available and re.fullmatch(r"(?:1[5-9]|20)\d\d", match[1]):
-                return f"({match[1]})"
+                return f"［{match[1]}］"
             return match[0]
         ids = [n.strip() for n in match[1].split(",")]
         if any(n not in available for n in ids):
-            return f"({match[1]})"
+            return f"［{match[1]}］"
         # An interval's endpoints can coincide with two sources cited elsewhere.
         # Prefer a value when a separate citation follows, without removing a
         # work whose only citation is the group itself.
@@ -418,7 +418,7 @@ def source_markers(prose, available):
             if gap[0].strip(" \t") and not INTERVAL_CUE.search(prose, 0, match.start()):
                 return match[0]
             if all(n.strip() in available for n in following[1].split(",")):
-                return f"({match[1]})"
+                return f"［{match[1]}］"
         return match[0]
 
     prose = CITATION_GROUP.sub(citation_or_interval, prose)
@@ -511,7 +511,8 @@ The flag applies to the whole work. It means at least one citation failed a chec
 not say which claim failed, so do not single one out. A missing flag does not prove the claim. Never infer results from
 titles, fill in missing findings, invent sources, or quote material absent from the record.
 Be concise. Cite only relevant works, keeping their supplied [n] markers exactly. For a targeted
-link or metadata request, identify and cite only the requested work. The Sources panel automatically
+link or metadata request, identify and cite only the requested work. Preserve literal values in
+fullwidth brackets such as ［0, 1］ exactly. They are not citations. The Sources panel automatically
 includes its saved link when has_link is true. Do not write URLs, email addresses, HTML or new identifiers yourself.
 If the requested number or claim is absent, explain the gap without putting an absent number in
 brackets. Cite what is available so the user can see what was actually used."""
@@ -519,7 +520,7 @@ brackets. Cite what is available so the user can see what was actually used."""
 
 def literal_numbers(text):
     """Numeric brackets in bibliographic data belong to the work, not this chat."""
-    return CITATION_GROUP.sub(r"(\1)", text)
+    return CITATION_GROUP.sub(r"［\1］", text)
 
 
 def discussion_record(refs, snapshot):

@@ -250,7 +250,7 @@ def test_prior_page_number_matches_legacy_display_or_renumbered_list(listing, nu
         ask(q, "Show references")
     result, record = discuss(q, f"À quoi renvoie [{number}] ?", f"Les équipes [{number}].")
     assert "Uncited" not in str(record)
-    assert "95% CI (0, 1)" in record["answer"]
+    assert "95% CI ［0, 1］" in record["answer"]
     assert f"Teams [{number}]" in record["answer"]
     assert result["metadata"]["references"] == [{**qualle.page_references([TEAMS])[0], "number": number}]
     assert f">[{number}]</a>" in result["message"]
@@ -346,7 +346,7 @@ def test_discussion_labels_intervals_and_escaped_numbers_are_not_citations():
     result, record = discuss(q, "What is the interval?", r"95% CI [0, 1] [3]. Report [2024] [1]. No \[5\].")
     assert [r["number"] for r in result["metadata"]["references"]] == [1, 3]
     assert "Private" not in str(record) + result["message"]
-    assert "Report (2024)" in str(record)
+    assert "Report ［2024］" in str(record)
     links = qualle.BeautifulSoup(result["message"], "html.parser").select("a.reference-link")
     assert [a.text for a in links] == ["[3]", "[1]"]
 
@@ -362,7 +362,7 @@ def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_wo
     assert "[12]" not in str(record)
     assert selected["metadata"]["references"][0]["number"] == 2
     result, record = discuss(q, "What did this source support?", "The observation of teachers [2]. See [12] for details.")
-    assert "See (12)" in result["message"]
+    assert "See ［12］" in result["message"]
     assert "Observed teachers [2]" in str(record)
     assert "Surveyed" not in str(record)
     assert result["metadata"] == selected["metadata"]
@@ -561,9 +561,9 @@ def test_legacy_interval_with_two_valid_ids_does_not_add_them_to_a_claim(lead, g
     q.chat_manager.add_turn("chat", "What did they find?", content, {"outcome": "answered", "citations": snapshot})
     ask(q, "List your sources.")
     _, original = discuss(q, "Only the results link.", "Results [3].")
-    assert original["answer"] == f"Plan [1]. Design [2]. {lead} (0, 1){gap}[3]."
+    assert original["answer"] == f"Plan [1]. Design [2]. {lead} ［0, 1］{gap}[3]."
     _, record = discuss(q, "What did it say?", "The interval [3].")
-    assert record["earlier_claims"] == " ".join(f"{lead} (0, 1){gap}[3].".split())
+    assert record["earlier_claims"] == " ".join(f"{lead} ［0, 1］{gap}[3].".split())
 
 
 @pytest.mark.parametrize("group,ids", [
@@ -594,10 +594,34 @@ def test_legacy_group_is_the_only_record_of_two_cited_works():
     assert qualle.source_markers(answer, {"0", "1", "2"}) == (answer, ["0", "1", "2"])
 
 
+@pytest.mark.parametrize("value", [r"\[0, 1\]", "range [0, 1]", "95% CI: [0, 1]", "x = [0, 1]"])
+def test_closed_interval_keeps_both_endpoints_through_discussion(value):
+    nodes = [node("Method"), node("Design"), node("Bounds")]
+    q = make_qualle(True, nodes, nodes, "unused")
+    q.chat_manager = MemoryChatManager()
+    content = f"Method [0]. Design [1]. Both 0 and 1 belong to the closed set {value} [2]."
+    snapshot = q.reference_processor.build_paper_snapshot(content, nodes, [0, 1, 2], frozenset(), [])
+    snapshot["docs"][snapshot["chunks"]["2"]["doc_key"]]["ref"]["snippet"] = "The range is [0, 1]."
+    q.chat_manager.add_turn("chat", "Which endpoints are included?", content,
+                            {"outcome": "answered", "citations": snapshot})
+    assert len(ask(q, "Sources?")["metadata"]["references"]) == 3
+    result, original = discuss(q, "Which paper includes both endpoints?", f"Both endpoints are included in {value} [3].")
+    assert "［0, 1］ [3]." in original["answer"]
+    assert original["sources"][2]["snippet"] == "The range is ［0, 1］."
+    soup = qualle.BeautifulSoup(result["message"], "html.parser")
+    assert "［0, 1］" in soup.get_text()
+    assert [a.text for a in soup.select("a.reference-link")] == ["[3]"]
+    _, record = discuss(q, "Does that include zero?", "Yes [3].")
+    assert "［0, 1］ [3]." in record["answer"]
+    assert "Both 0 and 1 belong" in record["earlier_claims"]
+    assert "［0, 1］ [3]." in record["earlier_claims"]
+    assert [source["number"] for source in record["sources"]] == [3]
+
+
 def test_legacy_interval_before_a_group_keeps_both_actual_citations():
     text = "Plan [0]. Design [1]. Intervall [0, 1] [2, 3]."
     prose, markers = qualle.source_markers(text, {"0", "1", "2", "3"})
-    assert prose.endswith("Intervall (0, 1) [2, 3].")
+    assert prose.endswith("Intervall ［0, 1］ [2, 3].")
     assert markers == ["0", "1", "2", "3"]
 
 
@@ -619,9 +643,9 @@ def test_legacy_interval_cannot_add_an_unrelated_paper_to_a_claim():
     snapshot = q.reference_processor.build_paper_snapshot(content, nodes, [0, 2], frozenset(), [])
     q.chat_manager.add_turn("chat", "Was kam heraus?", content, {"outcome": "answered", "citations": snapshot})
     _, original = discuss(q, "Den zweiten Link bitte.", "Ergebnisse [2].")
-    assert original["answer"] == "Method [1]. Werte im Intervall (0, 1) [2]."
+    assert original["answer"] == "Method [1]. Werte im Intervall ［0, 1］ [2]."
     _, record = discuss(q, "Was ist daraus zitiert?", "Das Intervall [2].")
-    assert record["earlier_claims"] == "Werte im Intervall (0, 1) [2]."
+    assert record["earlier_claims"] == "Werte im Intervall ［0, 1］ [2]."
 
 
 @pytest.mark.parametrize("mode,question,prior,notice", [

@@ -5,7 +5,8 @@ from typing import Iterator
 
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
-INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|Nos?|pp?)\.$", re.I)
+INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
+NUMBER_LABEL = re.compile(r"\bnos?\.$", re.I)
 # Allow "version A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s)[A-Z]\.$")
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
@@ -27,6 +28,10 @@ TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"(`+).*?\1")
 CELL_BREAK = re.compile(r"(?<!\\)\|")
+# In a compact row like 2024|Open data|-0.3 the bars separate columns.
+# Require a comparison for a prefixed absolute value such as 2|r| > .6.
+ABSOLUTE_VALUE = re.compile(r"(?<!\S)\|(?=[^\s|])[^|]+(?<!\s)\|(?!\w)"
+                            r"|(?<!\S)[+−-]?\d*\|[^\s|][^|]*?\|\s*[=<>≤≥≠]")
 STRONG = re.compile(r"(?<![\\*\d])(\*{2,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![\d*])")
 EMPHASIS = re.compile(r"(?<![a-zA-Z0-9_\\*])(\*|_{1,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![a-zA-Z0-9_*])")
 WORD = re.compile(r"[^\W\d_]+")
@@ -63,7 +68,7 @@ def _table_width(line: str) -> int:
     """Count unescaped column separators, excluding optional outer pipes."""
     line = INLINE_CODE.sub("code", line).strip()
     framed = line.startswith("|") and line.endswith("|")
-    if not framed and not TABLE_RULE.fullmatch(line) and re.search(r"(?<![^\W\d_])\|(?=[^\s|])[^|]+(?<!\s)\|(?!\w)", line):
+    if not framed and not TABLE_RULE.fullmatch(line) and ABSOLUTE_VALUE.search(line):
         return 0  # absolute values such as |x - y|, including adjacent operators
     line = line.removeprefix("|")
     if not line.endswith(r"\|"):
@@ -85,6 +90,8 @@ def _table_lines(markdown: str) -> Iterator[tuple[str, bool]]:
         marker = FENCE.match(raw)
         if fence or marker:
             if not fence:
+                if width:
+                    yield "\n", False
                 fence = marker[1]
             elif marker and line == marker[1] and line.startswith(fence):
                 fence = None
@@ -128,11 +135,13 @@ def _numeric_bullet(lines, i: int, indent: int, marker: str) -> bool:
             break
         if not raw.strip():
             continue
+        extra = len(raw) - len(raw.lstrip()) - indent
         following = LIST_PREFIX.match(raw.lstrip())
         if following:
-            extra = len(raw) - len(raw.lstrip()) - indent
             return 2 <= extra <= 4 or (extra == 0 and following[0].strip() == marker)
-        if not lines[j - 1][0].strip() or raw.strip().endswith((".", "?", "!", "。", "！", "？", "]")):
+        # Only indented text can continue the candidate item. A new
+        # sentence can introduce another independently signed measurement.
+        if extra <= 0 or not lines[j - 1][0].strip():
             break
     return False
 
@@ -174,6 +183,10 @@ def _claim_blocks(answer: str) -> Iterator[str]:
             prose = []
         if row:
             next_items.clear()
+        elif item or (line and not prose):
+            # A fresh paragraph ends the list at this level. A sibling can
+            # still follow a blank line, and a child keeps its parent counter.
+            next_items = {level: value for level, value in next_items.items() if level < indent}
         if item:
             next_items[indent] = _next_marker(item[0].strip())
             line = line[item.end():]
@@ -208,6 +221,8 @@ def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
     for end in CLAIM_END.finditer(block, start):
         period = end.start() + 1
         if not end["after"] and INLINE_ABBREVIATION.search(block, start, period):
+            continue
+        if NUMBER_LABEL.search(block, start, period) and block[period:].lstrip()[:1].isdigit():
             continue
         if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
             continue
