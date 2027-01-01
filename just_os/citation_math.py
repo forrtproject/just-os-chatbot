@@ -24,8 +24,10 @@ INLINE = re.compile(
     # themselves be separated by only a dash or other punctuation.
     rf"(?!(?:{PRICE}[\[\ue002][^$\n]*[\]\ue003]|[^$\n]*[^\w\s\])}}′])"
     r"\$(?!\s)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$)"
-    # Two prices in separate table cells cannot delimit one formula.
-    rf"(?!{PRICE}\|[^$\n]*\|[ \t]*[*_]*\$\d)"
+    # Another amount can start right after a separator or a currency
+    # prefix, including across table cells. Leave both amounts in prose.
+    rf"(?!{PRICE}[\[\ue002|][^$\n]*[^\w$\n\]\ue003)]"
+    r"[A-Za-z]?\$(?:\d|[.,]\d))"
     r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"""(?<![\\\s(\[{（“‘"])\$(?!\$)""", re.I | re.S
 )

@@ -96,6 +96,7 @@ def test_formula_indices_are_literal_across_operators_and_edits(gap):
 @pytest.mark.parametrize("formula", [
     "$x[1]$foo", r"$\beta[1]$(estimate)", "$2x + coef[1]$2", "$f(x[1])$th term",
     "$0.5*x[1] + beta y$", "$1-x[1] + alpha y$", "$2(x[1]) + beta y$", "$(x, y)[1] + alpha z$",
+    "$2 [1]$2", "$2 [1] - 3$2", "$2 [1] CI$2",
     "$2 [1] + | X$", "$2 [1] + | US$", "$2 | x [1] US$", "$x[1]'$—$x[1]$",
     "$2xy[1] US$", "$2.5ab[1] USD$", "$3beta[1] CA$", "$2(x+y)[1] NZ$",
     "$2x + beta [1]$", r"$2x[1] \approx CI$", r"$2x[1] \leq SD$", "$2x[1] ≈ CI$",
@@ -226,6 +227,18 @@ def test_saved_price_range_retains_its_source_but_subtraction_keeps_literal_indi
     text = f"Fee $500{separator}600 [1] - US$. Formula $2 - 3x[2] - CI$."
     assert citations.citation_ids(text, PAGES) == [1]
     assert citations.for_editor(text, PAGES) == text.replace("[1]", "[cite:1]")
+
+
+@pytest.mark.parametrize("text", [
+    "$500 [1]–$600 [2]", "$500 [1]-$600 [2]", "$500 [1]/$600 [2]",
+    "|$500 [1]|$600 [2]|", "A$500 [1], A$600 [2].", "C$500 [1], C$600 [2].",
+    "R$500 [1], R$600 [2].", "$500 (2024) [1]—$.50 [2].",
+])
+def test_successive_prices_keep_each_source_during_edits(text):
+    explicit = text.replace("[1]", "[cite:1]").replace("[2]", "[cite:2]")
+    assert citations.citation_ids(text, PAGES) == [1, 2]
+    assert forrt_checks.clean_citations(explicit, len(PAGES)) == text
+    assert citations.for_editor(text, PAGES) == explicit
 
 
 def test_price_displays_and_adjacent_formula_citations():
