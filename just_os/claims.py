@@ -6,12 +6,13 @@ from typing import Iterator
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
-# Consecutive markers share a claim. A semicolon can also introduce a new
-# leading citation ("A [0]; [1] B"), so group it only in a trailing list.
-GROUP_SEPARATOR = r"(?:[,、，–-]|[;；؛](?=\s*\[\d+\]\s*(?:[.!?。！？;；؛]|$)))"
+# Keep a complete marker list together, including within parentheses and quotes.
+SEPARATOR = r"[,，،;；؛]"
 REFERENCE_GROUP = re.compile(
-    rf"{REFERENCE_MARKER.pattern}(?:\s*(?:{GROUP_SEPARATOR}\s*)?(?:(?:and|or)\s+)?{REFERENCE_MARKER.pattern})*", re.I
+    rf"{REFERENCE_MARKER.pattern}(?:\s*(?:(?:{SEPARATOR}|[、–-])\s*)?(?:(?:and|or)\s+)?{REFERENCE_MARKER.pattern})*", re.I
 )
+MARKER_PAIR = re.compile(rf"\[\d+\]\s*{SEPARATOR}\s*\[\d+\]")
+LIST_PREFIX = re.compile(r"(?:[-*+]|\d+[.)])\s+")
 CLAIM_END = re.compile(
     r'(?:[。！？؟।]|[.!?](?=["”’]*(?:\s|\[|$)))["”’]*' + rf"(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
@@ -22,7 +23,7 @@ COORDINATION = re.compile(r"(?:[,，،]|^)\s*(?:and|or)\b", re.I)
 
 def _table_cell(cell: str) -> str:
     """Allow punctuation around a source column without stripping it from prose."""
-    markers = cell.strip(" \t().,;:!?（）。，；：！？")
+    markers = cell.strip(" \t().,;:!?（）。，；：！？؛،؟")
     return markers if REFERENCE_GROUP.fullmatch(markers) else cell.strip()
 
 
@@ -33,9 +34,10 @@ def _claim_blocks(answer: str) -> Iterator[str]:
         # Escaped pipes and inline code are content, not cell or citation boundaries.
         line = re.sub(r"(`+).*?\1|\\\|", lambda m: m[0].replace("|", " ").replace("[", " "), line)
         line = " ".join(line.split())
-        if prose and (not line or "|" in line or re.match(r"(?:[-*+]|\d+\.)\s", line)):
+        if prose and (not line or "|" in line or LIST_PREFIX.match(line)):
             yield " ".join(prose)
             prose = []
+        line = LIST_PREFIX.sub("", line, count=1)
         # Emphasis can wrap the claim, its markers or both.
         line = re.sub(r"\*+|(?<!\w)_+|_+(?!\w)", "", line)
         if "|" in line:
@@ -66,8 +68,13 @@ def _answer_sentences(answer: str) -> Iterator[str]:
     for block in _claim_blocks(answer):
         start = 0
         for end in CLAIM_END.finditer(block):
-            if ABBREVIATION.search(block, start, end.start() + 1):
-                continue
+            abbreviation = ABBREVIATION.search(block, start, end.start() + 1)
+            if abbreviation:
+                # A cited label can finish a sentence ("version A. [0]").
+                # Keep initials inside names and dotted abbreviations like U.S.
+                if not (end["after"] and len(abbreviation[0]) == 2
+                        and abbreviation.start() > start and block[abbreviation.start() - 1].isspace()):
+                    continue
             stop = end.end()
             # If the first sentence is already cited, a group introducing more
             # prose belongs to the next sentence ("[0] A. [1] B.").
@@ -79,22 +86,36 @@ def _answer_sentences(answer: str) -> Iterator[str]:
             yield block[start:]
 
 
+def _local_groups(sentence: str) -> Iterator[re.Match]:
+    """Distinguish 'A [0], [1] B' from a leading, trailing or parenthesised list."""
+    for group in REFERENCE_GROUP.finditer(sentence):
+        if (MARKER_PAIR.fullmatch(group[0]) and WORD.search(sentence, 0, group.start())
+                and re.match(r"\s*[^\W\d_]", sentence[group.end():])):
+            yield from REFERENCE_MARKER.finditer(sentence, group.start(), group.end())
+        else:
+            yield group
+
+
 def _clause_break(gap: str, prefix: str):
     """Prefer explicit separators over a comma following a source attribution."""
     boundary = (re.search(r"[;；؛]", gap) or CONTRAST.search(gap)
                 or COORDINATION.search(gap) or re.search(r"\s[—–]\s", gap))
     if boundary:
         return boundary
-    # A bare comma after a short label could just introduce the finding.
-    if len(WORD.findall(prefix)) > 4:
-        return re.match(r"\s*[,，،]", gap)
-    return None
+    # A comma after an author name or introductory attribution can introduce
+    # the finding. Word counts cannot distinguish names from short or CJK prose.
+    if gap.strip() in {",", "，", "،"}:
+        return re.search(SEPARATOR, gap)
+    if (not prefix.strip() or prefix.istitle() or prefix.rstrip().endswith("et al.")
+            or re.match(r"\s*(?:according to|as cited in|in|by|from|per)\b", prefix, re.I)):
+        return None
+    return re.match(r"\s*[,，،]", gap)
 
 
 def _cited_clauses(sentence: str) -> Iterator[str]:
     """Either side of a boundary can have a leading or a trailing reference."""
     start = 0
-    groups = list(REFERENCE_GROUP.finditer(sentence))
+    groups = list(_local_groups(sentence))
     for previous, group in zip(groups, groups[1:]):
         gap = sentence[previous.end():group.start()]
         boundary = _clause_break(gap, sentence[start:previous.start()])

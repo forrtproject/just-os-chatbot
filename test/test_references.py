@@ -679,9 +679,11 @@ def test_prose_after_bold_heading_survives_in_sources_and_popovers(evidence):
     "{a} [0] while {b} [1].",
     "[0] {a}; [1] {b}.",
     "[0] {a}. [1] {b}.",
+    "1. [0] {a}.\n2. [1] {b}.",
     "{a} [0]. [1] {b}.",
     "{a} [0]؛ {b} [1].",
     "{a} [0]; [1] {b}.",
+    "{a} [0], [1] {b}.",
     "[0] {a}； {b} [1].",
     "According to Allen [0], {a}; according to Baker [1], {b}.",
     "Allen [0] reported {a}, whereas Baker [1] reported {b}.",
@@ -715,7 +717,11 @@ def test_independent_claims_do_not_borrow_each_others_evidence(template):
     "Sharing materials, independent verification [0] and [1].",
     "Sharing materials, independent verification.\n[0], [1]",
     "Sharing materials and independent verification. [0], and [1]",
+    "[0], [1] Sharing materials and independent verification go together.",
+    "Sharing materials and independent verification ([0], [1]) are linked.",
     "Sharing materials and independent verification [0]; [1].",
+    "Sharing materials and independent verification ([0]; [1]).",
+    "“Sharing materials and independent verification [0]; [1]”.",
     "Sharing materials and independent verification [0]–[1].",
     "[0] and [1] Sharing materials and independent verification go together.",
     "| Sharing materials and independent verification | **[0], [1]** |",
@@ -744,6 +750,34 @@ def test_cited_clauses_retain_markers_for_their_local_claims():
     repeated = "Reference [0] describes how sharing materials enables independent verification [0]."
     assert list(cited_clauses(repeated)) == [repeated]
     assert not list(cited_clauses("Allen [0], sharing materials helps independent verification [1]."))
+    assert not list(cited_clauses("According to Allen [0], sharing materials helps independent verification [1]."))
+
+
+def test_short_claims_separated_by_a_comma_keep_their_own_evidence():
+    a = "Preregistration reduces selective reporting in published research."
+    b = "Open data supports independent verification of scientific results."
+    answer = "Preregistration reduces selective reporting [0], open data supports independent verification [1]."
+    for passages, expected in [([b, a], ["", ""]), ([b + " " + a, a + " " + b], [a, b])]:
+        nodes = [chunk(str(i), f"10.1234/{i}", text) for i, text in enumerate(passages)]
+        refs = qualle.ReferenceProcessor().reference_list(nodes, [0, 1], answer=answer)
+        assert [entry["snippet"] for entry in refs] == expected
+
+
+def test_comma_separates_unspaced_claims_and_keeps_joint_sources_together():
+    from just_os.claims import cited_claims
+
+    a = "开放数据允许其他研究人员独立验证研究结果"
+    b = "预注册研究设计有助于减少选择性报告的风险"
+    assert list(cited_claims(f"{a}[0]，{b}[1]。")) == [(a, [0]), (b + "。", [1])]
+    answer = "Sharing enables verification [0]; [1], and blinding reduces bias [2]."
+    assert [refs for _, refs in cited_claims(answer)] == [[0, 1], [2]]
+
+
+def test_sentence_final_labels_are_distinct_from_initials():
+    from just_os.claims import cited_claims
+
+    answer = "A. Smith used version A. [0] Teachers used version B. [1]"
+    assert list(cited_claims(answer)) == [("A. Smith used version A.", [0]), ("Teachers used version B.", [1])]
 
 
 @pytest.mark.parametrize("gap", ["\u202f", "\u00a0", "\t"])
