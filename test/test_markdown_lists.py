@@ -234,7 +234,7 @@ def test_code_in_a_loose_nested_item(indent):
     pad = " " * indent
     text = f"- Parent\n\n{pad}- Use `first\n{pad}- literal` here\n- Next"
     soup = BeautifulSoup(render_markdown(text), "html.parser")
-    assert soup.code.text == f"first\n{pad}- literal"
+    assert soup.select_one("ul > li > ul > li code").text == f"first\n{pad}- literal"
 
 
 @pytest.mark.parametrize("lead", ["Reports:\n\n", "Reports:\n- Parent\n  "])
@@ -263,4 +263,4 @@ def test_loose_items_follow_relative_indentation():
 def test_loose_code_continuation_keeps_relative_indent():
     text = "- Parent\n\n  - Use `first\n    second` here\n- Next"
     soup = BeautifulSoup(render_markdown(text), "html.parser")
-    assert soup.code.text == "first\n  second"
+    assert soup.select_one("ul > li > ul > li code").text == "first\n  second"
