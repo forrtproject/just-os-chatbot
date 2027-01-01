@@ -1098,3 +1098,51 @@ def test_sample_counts_and_continuations_are_owned_by_their_study(noun):
                      table.replace("145", "2020"), table, modes=[("transform_only", "table")])
     assert list(q.get_response("Tabulate those findings", "chat"))[-1]["outcome"] == "answered"
     assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("statement", [
+    "Baker (2021) [1] reported no change and other researchers reported 89%.",
+    "Baker (2021) reported no change [1], yet independent investigators reported 89%.",
+    "Baker (2021) reported no change and earlier studies reported 89% [1].",
+    "[1] Baker (2021) found a decline, a separate study estimated 89%.",
+    "Baker (2021) saw no improvement, with a registry showing 89% [1].",
+])
+def test_qualitative_result_cannot_acquire_another_studys_only_number(statement):
+    first = "Allen (2020) reported 14% [0]. "
+    good = first + "Baker (2021) [1] reported no change."
+    table = """| Study | Outcome |
+|---|---|
+| Baker (2021) [1] | No change |
+| Allen (2020) [0] | 14% |"""
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], first + statement, good,
+                     table.replace("No change", "89%"), table, modes=[("transform_only", "table")])
+    saved = q.chat_manager.messages[-1]
+    assert saved["content"] == good
+    assert not any(c["facts"] for c in saved["citations"]["studies"]["Baker (2021)"]["claims"])
+    assert list(q.get_response("Put those results in a table", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("result", [
+    "reported 37%", "reported a replication rate of 37%", "reported that 37% improved",
+    "recruited participants and found 37%", "found no change and reported 37% retention",
+    "observed no benefit and recorded a rate of 37%", "analyzed the data and then observed 37%",
+    "tested 120 participants and observed 37% improvement",
+])
+def test_first_measurement_has_a_local_predicate_in_prose_and_table_cells(result):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    chunks = {"0", "1"}
+    table = """| Study | Outcome |
+|---|---|
+| Baker (2021) [1] | %s |
+| Allen (2020) [0] | 14%% |"""
+    prior = f"Allen (2020) reported 14% [0]. Baker (2021) {result} [1]."
+    saved = check_answer(prior, studies, chunks, initial=True)
+    assert saved and check_answer(table % result, saved, chunks)
+    assert check_answer(table % result, studies, chunks, initial=True)
+    foreign = "reported no change and a different team " + result
+    assert not check_answer(table % foreign, studies, chunks, initial=True)
+    assert not check_answer(table % foreign, saved, chunks)

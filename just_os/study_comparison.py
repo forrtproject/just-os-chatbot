@@ -175,9 +175,9 @@ def _identity(label, study, *, any_year=False):
     return re.compile(rf"(?<!\w)(?:{aliases}){guard}{qualifier}{suffix}(?!\w)", re.I)
 
 
-def _strip_names(text, studies):
+def _strip_names(text, studies, replacement=""):
     for label, study in studies.items():
-        text = _identity(label, study).sub("", text)
+        text = _identity(label, study).sub(replacement, text)
         for project in study.get("caveat_projects", ()):
             text = re.sub(rf"\b{re.escape(project)}\b(?!\s*%|[.,]\d)", "", text, flags=re.I)
     return text
@@ -337,6 +337,45 @@ def _words(text):
     return re.findall(r"[^\W\d_]+", text.casefold())
 
 
+# A citation or table row supplies a subject for a direct predicate,
+# not for an arbitrary clause ending in a number. Accept measurement
+# labels on their own and predicates coordinated without a new subject.
+PREDICATE = re.compile(
+    r"^(?:(?:also|then|initially|subsequently|successfully) )*"
+    r"(?:\w+ed|found|saw|had|shows?|reports?|finds?|estimates?|replicates?)\b"
+)
+RESULT_WORDS = MEASUREMENT_WORDS | set("""
+    an its that no overall total size effect response success rates results
+    number experiment replicate attempted decline increase decrease improvement
+    reduction retention more less than nearly over around roughly approximately
+    änderung von
+""".split())
+
+
+def _first_result(text, label, study):
+    # Locate the first number without treating publication years and
+    # numbered project titles as results. Ignore any introduction up to
+    # the study name, but keep the entire predicate that follows it.
+    text = _strip_names(CITE.sub("", text.replace("\0", "")), {label: study}, replacement="\0")
+    first = NUMBER.search(text)
+    if not first:
+        return False
+    prefix = text[:first.start()].rsplit("\0", 1)[-1].strip(" ,:*_")
+    prefix = re.sub(rf"^{CONTRAST}\s*", "", prefix, flags=re.I)
+    prefix = re.sub(r"^(?:['’]s\s+)?(?:study|article|paper)\b", "", prefix, flags=re.I)
+    if YEAR.match(text, first.start()) and re.fullmatch(r"(?:[A-Z][\w-]*\s+|and\s+)+\(", prefix):
+        return True  # named journal scope before a publication period
+    phrase = " ".join(_words(prefix))
+    if PREDICATE.match(phrase):
+        # "analysed the data and reported ..." can share a subject.
+        # "analysed the data and a second team reported ..." cannot.
+        predicates = phrase.split(" and ")
+        if not re.search(r"[;.!?]", prefix) and all(PREDICATE.match(part) for part in predicates):
+            phrase = predicates[-1]
+        phrase = PREDICATE.sub("", phrase)
+    return RESULT_WORDS.issuperset(phrase.split())
+
+
 def _linked_values(gap, first, second):
     # A sample can be described before reporting its outcome. Keep the
     # noun phrase separate from an arbitrary assertion by a new subject.
@@ -349,7 +388,7 @@ def _linked_values(gap, first, second):
             gap = re.sub(r"\bin\s+(?:[A-Z][\w-]*\s+|and\s+)+\($", "(", gap)
     words = _words(gap)
     if first.measure in {"sample", "studies"} or YEAR.fullmatch(first.value):
-        if words and words[-1] in {"reported", "found"} and "and" not in words[:-2]:
+        if words and PREDICATE.fullmatch(words[-1]) and "and" not in words[:-2]:
             words.pop()
     if second.measure in {"sample", "studies"} and len(words) == 2:
         if words[0].endswith("ed") and words[1] in {"among", "in", "across"}:
@@ -540,7 +579,7 @@ def _check_record(label, refs, fields, studies, chunks, initial):
     for header, cell in fields:
         body = _strip_names(cell, {label: study})
         measures = list(_measurements(body, header))
-        if measures and _extra_result(body, measures):
+        if measures and (not _first_result(cell, label, study) or _extra_result(body, measures)):
             return False
         values.extend(measures)
     if study["ambiguous"] or study.get("uncertain") or not allowed:
@@ -597,7 +636,7 @@ def _check_prose(text, studies, chunks, initial, seen):
         # not an unnamed narrative about another project under a heading.
         if values and not named and not MEASUREMENT_WORDS.issuperset(_words(NUMBER.sub("", body))):
             return False
-        if values and _extra_result(body, values):
+        if values and (not _first_result(claim, label, study) or _extra_result(body, values)):
             return False
         assigned.update(v.value for v in values)
         if values and (study["ambiguous"] or study.get("uncertain")):
