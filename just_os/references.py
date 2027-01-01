@@ -247,7 +247,7 @@ def _term_list(line: str, *, continuation: bool = False) -> bool:
         return False
     lengths = [len(item.split()) for item in items]
     # A list of short coordinated clauses can still report findings.
-    if lengths[-1] >= 3 and re.match(r"^\s*(and|or|und|et|y|e)\s", items[-1], re.I):
+    if max(lengths[0], lengths[-1]) >= 3 and re.match(r"^\s*(and|or|und|et|y|e)\s", items[-1], re.I):
         return False
     return 0 < min(lengths) and max(lengths) <= 3
 
@@ -263,7 +263,7 @@ def _front_matter(line: str) -> bool:
 def _sentence_ends(text: str) -> Iterator[re.Match]:
     """Do not strand the rest of a citation or a name as the next candidate."""
     for end in SENTENCE_END.finditer(text):
-        if end.end() == len(text) or not ABBREVIATION.search(text, 0, end.end()):
+        if end.end() == len(text) or not ABBREVIATION.search(text, 0, end.start() + 1):
             yield end
 
 
@@ -330,7 +330,7 @@ def _split_bold_heading(match: re.Match) -> str:
         return heading + "\n" + tail
     # Otherwise require prose after the bold span before treating it as a heading.
     end = next(_sentence_ends(tail), None)
-    if end and label[0].isalpha() and readable(clean_markdown(tail[:end.end()])):
+    if end and any(c.isalpha() for c in label) and readable(clean_markdown(tail[:end.end()])):
         return heading + "\n" + tail
     return match[0]
 
@@ -377,7 +377,7 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
             elif line.startswith("#"):
                 # Recover a complete sentence after a flattened heading. A section number
                 # or a subtitle on its own must never be joined to the next paragraph.
-                line = re.sub(r"^#+\s*(?:\d+(?:\.\d+)*\.?\s+)?", "", line)
+                line = re.sub(r"^#+\s*[*_]*(?:\d+(?:\.\d+)*\.?\s+)?", "", line)
                 ends = _sentence_ends(line)
                 end = next(ends, None)
                 if not end or not next(ends, None):
@@ -387,8 +387,8 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
             line = line[end.end():].lstrip("*_").strip()
         previous_terms = ""
         while DISCLOSURE.match(line.replace("*", "").replace("_", "")):
-            end = next(_sentence_ends(line), None)
-            line = line[end.end():].strip() if end else ""
+            end = next(_sentence_ends(re.sub(r"[*_]", " ", line)), None)
+            line = line[end.end():].lstrip("*_").strip() if end else ""
         if line:
             paragraph.append(line)
     if paragraph:

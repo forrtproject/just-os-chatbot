@@ -294,6 +294,9 @@ def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
     "**1. Introduction**\n",
     "## 1. Introduction\n",
     "## **1. Introduction**\n",
+    "## **1. Overview** ",
+    "## **1.1 Overview** ",
+    "### **2. Findings from our survey**.\n",
     "## **1.** **Replication and False Positives in Selective Reporting**\n",
     "## **Study 1:** Replication and Selective Reporting\n",
     "## 1. Replication and False Positives in Selective Reporting.\n",
@@ -306,6 +309,7 @@ def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
     "Conflict of interest statement: The authors declare no competing interests.\n",
     "Declaration of competing interests: The authors declare no competing interests.\n",
     "Competing interests: The authors declare none.\n",
+    "**The authors declare no competing interests.** ",
     "Disclosure statement: No potential conflict of interest was reported by the authors.\n",
     "Keywords: Open science; J. Cohen; power analysis; selective reporting.\n",
     "Topics: open data, preregistration, replication,\nselective reporting, statistics.\n",
@@ -441,6 +445,8 @@ def test_abstain_without_evidence_even_for_fluent_text_and_matching_labels(claim
 @pytest.mark.parametrize(("claim", "evidence"), [
     ("errors fell", "Results: speed improved, errors fell, and trust grew."),
     ("usability increased", "Results: trust, satisfaction, and usability increased."),
+    ("sharing materials", "Results: Participants shared data, code, and materials."),
+    ("preregistration reduces bias", "Summary (FORRT): Preregistration reduces bias, noise, and error."),
     ("conflicts of interest", "Reviewers with conflicts of interest were more likely to recommend publication."),
     ("sesgo de publicación", "El sesgo de publicación distorsiona la estimación del efecto."),
     ("开放数据", "开放数据允许其他研究人员独立验证研究结果。"),
@@ -598,6 +604,14 @@ def test_trailing_reference_can_wrap_but_cannot_cross_a_paragraph():
     claim = "Open data supports independent verification."
     assert list(cited_claims(claim + "\n[0]")) == [(claim, [0])]
     assert list(cited_claims(claim + "\r\n \r\n[0]")) == []
+
+
+@pytest.mark.parametrize("prefix", ["Nosek et al.<sup>1</sup> showed that", "In the U.S.<sup>1</sup>"])
+def test_superscript_after_abbreviation_does_not_end_the_quote(prefix):
+    from just_os.references import best_snippet
+
+    passage = prefix + " preregistration reduces selective reporting in empirical studies."
+    assert best_snippet("preregistration reduces selective reporting", passage) == passage.replace("<sup>1</sup>", "¹")
 
 
 def test_ambiguous_shortened_glossary_name_is_not_evidence():
