@@ -28,10 +28,13 @@ TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"(`+).*?\1")
 CELL_BREAK = re.compile(r"(?<!\\)\|")
-# In a compact row like 2024|Open data|-0.3 the bars separate columns.
-# Require a comparison for a prefixed absolute value such as 2|r| > .6.
-ABSOLUTE_VALUE = re.compile(r"(?<!\S)\|(?=[^\s|])[^|]+(?<!\s)\|(?!\w)"
-                            r"|(?<!\S)[+−-]?\d*\|[^\s|][^|]*?\|\s*[=<>≤≥≠]")
+# A quote or operator can introduce an absolute value. A leading number
+# can also be the first cell of a compact row (2024|Open data|> 5%).
+PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
+ABSOLUTE_VALUE = re.compile(
+    rf"""(?:^|[\s"'‘“„«‹「『=<>≤≥≠+−:–-]){PAIRED_BARS}(?!\w)"""
+    rf"|(?<=\s)[+−-]?\d+(?:[.,]\d+)?{PAIRED_BARS}\s*[=<>≤≥≠]"
+)
 # Asterisks can touch CJK prose. Underscores inside Unicode identifiers
 # are literal, just as they are in the Markdown renderer.
 EMPHASIS = (
@@ -165,7 +168,7 @@ def _claim_blocks(answer: str) -> Iterator[str]:
         for emphasis in EMPHASIS:
             line = emphasis.sub(r"\2", line)
         indent = len(raw) - len(raw.lstrip())
-        item = LIST_PREFIX.match(line)
+        item = None if row else LIST_PREFIX.match(line)
         if item and prose and not prose[-1].endswith((".", "?", "!", "。", "！", "？", "]")):
             # A bullet can start after an unpunctuated introduction. A wrapped
             # number or arithmetic operator can also finish the preceding line.

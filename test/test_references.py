@@ -750,7 +750,10 @@ def test_prose_after_a_table_keeps_operators_before_and_after_rendering(value):
     assert soup.find("table") and soup.find("p").get_text() == prose
 
 
-@pytest.mark.parametrize("value", ["|r|>.3", "|r|, adjusted", "|x - y| > 0", "|x−y|≥.2", "-|r| > -.3", "2|r| > .6"])
+@pytest.mark.parametrize("value", [
+    "|r|>.3", "|r|, adjusted", "|x - y| > 0", "|x−y|≥.2", "-|r| > -.3", "2|r| > .6",
+    '"|r|"', "“|r|”", "«|x - y|»", "‘|r|’", "z=|r|",
+])
 def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
     from just_os.claims import cited_clauses, separate_tables
 
@@ -766,6 +769,9 @@ def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
     "Year|Topic|Effect\n---|---|---\n2024|Open data|-0.3 [0]\n2025|Blinding|+0.2 [1]",
     "Study|Group|Source\n---|---|---\nStudy 1|Pilot|[0]\nStudy 2|Control|[1]",
     "Rate|Pass|Source\n---|---|---\n10%|Yes|[0]\n20%|No|[1]",
+    "Year|Group|Outcome\n---|---|---\n2024|A| Retained [0]\n2025|B| Enrolled [1]",
+    "Year|Topic|Change\n---|---|---\n2024|Open data|<= 5% [0]\n2025|Blinding|> 10% [1]",
+    "N|Metric|Threshold\n---|---|---\n100|p | < 0.05 [0]\n200|p | < 0.01 [1]",
 ])
 def test_framed_and_compact_rows_remain_in_the_table(table):
     from just_os.claims import cited_claims, separate_tables
@@ -774,6 +780,15 @@ def test_framed_and_compact_rows_remain_in_the_table(table):
     assert [refs for _, refs in cited_claims(table)] == [[0], [1]]
     rendered = qualle.render_markdown(separate_tables(table), extensions=qualle.MARKDOWN_EXTENSIONS)
     assert len(BeautifulSoup(rendered, "html.parser").select("tbody tr")) == 2
+
+
+def test_first_table_cell_does_not_start_a_markdown_list():
+    from just_os.claims import cited_clauses
+
+    table = "Effect | Outcome\n--- | ---\n- 0.3 | Lower bias [0]\n+ 0.2 | Higher bias [1]"
+    assert list(cited_clauses(table)) == ["- 0.3 Lower bias [0]", "+ 0.2 Higher bias [1]"]
+    step = "Step | Outcome\n--- | ---\n**1) Open data** | Verification [0]"
+    assert list(cited_clauses(step)) == ["1) Open data Verification [0]"]
 
 
 @pytest.mark.parametrize("fence", ["~~~", "````"])
