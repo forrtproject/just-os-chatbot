@@ -444,7 +444,8 @@ def phrase_editions(text, left, right, groups, clause, aliases):
     obj = re.search(r"\b(?:the|an?|this|that|die|der|das|den|eine?)\s+"
                     r"(?:(?P<name>\w+(?:\s+\w+)*)\s+(?:in|auf|на)\s+)?$", prefix, re.I)
     if obj:
-        lead = normalize(prefix[:obj.start()]).split()
+        # “I also need” introduces the same object as “I need”.
+        lead = set(normalize(prefix[:obj.start()]).split()) - {"also", "auch"}
         name = normalize(obj["name"] or text[end:right])
         # With an omitted predicate, only accept a bare noun. A subject
         # followed by a predicate ("the French study was ...") is context.
