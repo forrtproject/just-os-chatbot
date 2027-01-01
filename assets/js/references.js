@@ -14,6 +14,22 @@ export function referenceData(link) {
 // Tooltip fields as text: strings and numbers as they are, anything else empty
 const field = (value) => (typeof value === "string" || typeof value === "number" ? String(value) : "");
 
+let closeReference;
+
+function positionReference(link, tooltip) {
+  const margin = 8; // Half the viewport space reserved in .reference-tooltip
+  const gap = 5;
+  const { clientWidth, clientHeight } = document.documentElement;
+  const rect = link.getBoundingClientRect();
+  const { width, height } = tooltip.getBoundingClientRect();
+  const clamp = (value, limit) => Math.max(margin, Math.min(value, limit - margin));
+  const below = rect.bottom + gap;
+  const top = below + height <= clientHeight - margin ? below : rect.top - gap - height;
+
+  tooltip.style.left = `${window.scrollX + clamp(rect.left, clientWidth - width)}px`;
+  tooltip.style.top = `${window.scrollY + clamp(top, clientHeight - height)}px`;
+}
+
 export function setupReferenceHandlers() {
   document.querySelectorAll(".reference-link").forEach((link) => {
     link.addEventListener("click", function (e) {
@@ -23,10 +39,7 @@ export function setupReferenceHandlers() {
       const data = referenceData(this);
       if (!data) return;
 
-      // Remove any existing tooltips
-      document
-        .querySelectorAll(".reference-tooltip")
-        .forEach((t) => t.remove());
+      closeReference?.();
 
       // Create tooltip
       const tooltip = document.createElement("div");
@@ -57,42 +70,22 @@ export function setupReferenceHandlers() {
         a.rel = "noopener noreferrer";
       }
 
-      // Position tooltip near the click
-      const rect = this.getBoundingClientRect();
-      const tooltipX = Math.min(
-        rect.left,
-        window.innerWidth - 520 // account for tooltip width + margin
-      );
-
-      tooltip.style.left = `${tooltipX}px`;
-      tooltip.style.top = `${rect.bottom + window.scrollY + 5}px`;
-
-      // Add tooltip to document
       document.body.appendChild(tooltip);
+      const position = () => positionReference(link, tooltip);
+      position();
+      window.addEventListener("resize", position);
 
-      // Adjust position if tooltip goes off-screen
-      const tooltipRect = tooltip.getBoundingClientRect();
-      if (tooltipRect.right > window.innerWidth) {
-        tooltip.style.left = `${window.innerWidth - tooltipRect.width - 20}px`;
+      // The opening click stops at the marker.
+      function onOutsideClick(event) {
+        if (!tooltip.contains(event.target)) closeReference();
       }
-      if (tooltipRect.bottom > window.innerHeight) {
-        tooltip.style.top = `${
-          rect.top + window.scrollY - tooltipRect.height - 5
-        }px`;
-      }
-
-      // Close tooltip when clicking outside
-      function closeTooltip(e) {
-        if (!tooltip.contains(e.target) && e.target !== link) {
-          tooltip.remove();
-          document.removeEventListener("click", closeTooltip);
-        }
-      }
-
-      // Add delay before adding click listener to prevent immediate closing
-      setTimeout(() => {
-        document.addEventListener("click", closeTooltip);
-      }, 0);
+      closeReference = () => {
+        tooltip.remove();
+        window.removeEventListener("resize", position);
+        document.removeEventListener("click", onOutsideClick);
+        closeReference = null;
+      };
+      document.addEventListener("click", onOutsideClick);
     });
   });
 }
