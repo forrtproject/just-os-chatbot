@@ -122,7 +122,7 @@
             no topic check, search or model call. One cache per setup: the entry is only reused when these settings are the same:
             {{ c.cache_keys | join(", ") }} (and the chosen answer model). The cache lives in Redis, shared by all users, at most
             <code>ANSWER_CACHE_MAX_ITEMS</code> entries. On this server it is {{ "on" if s.value('ANSWER_CACHE_TTL') not in ("0", "(empty)") else "off" }}.</p>
-        <p>Questions naming multiple years and explicit comparisons with one year skip this cache.
+        <p>Explicit comparisons, multiple years, quoted titles and DOI queries skip this cache.
             A small change to a year or project number can identify a different paper.</p>
         {{ cfg(["ANSWER_CACHE_TTL", "ANSWER_CACHE_MIN_SIMILARITY", "ANSWER_CACHE_MAX_ITEMS"]) }}
         {% endcall %}
@@ -149,10 +149,11 @@
             the request's answer model (defaulting to <code>CITATION_MODEL</code>), and rebuilds tooltips and Sources from the saved
             citation snapshot stored in Redis. If the latest assistant turn has no eligible citation snapshot (for example a refusal,
             small talk, or a legacy turn), the bot returns the localized <code>no_transform_target</code> notice instead.</p>
-        <p>For comparisons matched by author and year, the bot saves study labels, candidate passage numbers and any ambiguity.
-            When it recognizes a request to turn the comparison into a table, it checks each row against the saved study,
-            year, citations and figures. Uncertain results stay unavailable. If the table fails these checks twice,
-            the bot reports an error and keeps the previous answer.</p>
+        <p>For named comparisons, the bot checks which passages each study cites before showing the first answer.
+            It saves the studies, uncertainty and cited measurements. When editing prose or tables, it checks the
+            names, citations, signed values and recognized units against that answer. These checks cannot establish
+            whether the first answer interpreted the papers correctly. If the edit fails twice, the bot reports an
+            error and keeps the earlier answer.</p>
         <p>The exact prompt for the example chat ("{{ history[0].content }}" → answer → "{{ follow_up }}"), model <b>{{ prompts.rephrase.model }}</b>:</p>
         {{ prompt("Rewrite prompt", prompts.rephrase.prompt, True) }}
         {{ cfg(["CONTEXT_METHOD", "GENERAL_MODEL", "TEMPERATURE_GENERAL", "MESSAGE_TTL", "MAX_HISTORY_MESSAGES"]) }}
@@ -167,9 +168,10 @@
             <b>authors</b> (two surnames of one paper,
             or one surname or corporate author phrase plus its year). More than {{ c.max_matches }} matching papers is too vague:
             the normal search runs.</p>
-        <p>In a comparison, copies with the same DOI or title share a place in the lookup. A numbered project title
-            such as “Many Labs 2” can identify a particular paper. If several papers still match a name and year,
-            the answer model is asked to flag the ambiguity or ask for the title.</p>
+        <p>Comparisons can combine titles, DOIs and author names with years. Copies can share a catalog identifier,
+            DOI or unambiguous title. When a name and year match several papers, the bot asks for clarification
+            or marks the finding unavailable. A title or DOI can then identify one candidate while keeping the
+            other studies in the comparison.</p>
         <ul>
         {% if separate_evidence %}
             <li>Classify even when a DOI or title matches. Keep the named paper for library and mixed answers.

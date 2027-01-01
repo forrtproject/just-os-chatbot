@@ -25,7 +25,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
-from just_os.references import DOI_PATTERN, GLOSSARY_TYPE, is_reference_chunk, normalize_doi, paper_key, plain_metadata
+from just_os.references import DOI_PATTERN, GLOSSARY_TYPE, is_reference_chunk, normalize_doi, paper_key, plain_metadata, publication_year
 
 TITLE_COVERAGE = 0.8
 MIN_TITLE_WORDS = 4
@@ -119,23 +119,42 @@ class Paper:
     title_words: set = field(default_factory=set)
     short_title: str = ""  # the words before the colon, as a phrase ("false positive psychology")
     orgs: List[str] = field(default_factory=list)
+    work_doi: str = ""  # optional catalog identity across versions, never a replacement citation link
+
+
+def paper_from_metadata(key, meta, years):
+    doi = normalize_doi(meta.get("doi")) or normalize_doi(meta.get("link_to_resource")) or ""
+    title = str(meta.get("title") or "")
+    creators = str(meta.get("creators") or "")
+    year = publication_year(meta, years)
+    return Paper(key, title, doi, "" if year == "n.d." else year, names=name_words(creators),
+                 authors=authors(creators), title_words=words(title) - STOP,
+                 short_title=short_title(title), orgs=org_phrases(creators), work_doi=normalize_doi(meta.get("work_doi")) or "")
 
 
 def _identifiers(p: Paper) -> set:
     keys = {("key", p.key)}
-    if p.doi:
-        keys.add(("doi", p.doi))
-    if title := paper_key({"title": p.title}):
+    if p.work_doi or p.doi:
+        keys.add(("doi", p.work_doi or p.doi))
+    if not p.work_doi and (title := paper_key({"title": p.title})):
         keys.add(("title", title))
     return keys
 
 
 def _distinct(papers: Iterable[Paper]) -> List[Paper]:
     """Different document IDs can be copies of one DOI or versions sharing a title."""
+    papers = list(papers)
+    titles = {}
+    for p in papers:
+        if p.doi or p.work_doi:
+            titles.setdefault(paper_key({"title": p.title}), set()).add(p.work_doi or p.doi)
     seen = set()
     out = []
     for p in papers:
         keys = _identifiers(p)
+        title = paper_key({"title": p.title})
+        if len(titles.get(title, ())) > 1:
+            keys.discard(("title", title))
         if not seen.intersection(keys):
             out.append(p)
         seen.update(keys)
@@ -161,27 +180,69 @@ def _group_author(before: str, orgs: List[str]) -> str:
     return ""
 
 
+QUOTED_TITLE = re.compile(r'''["“]([^"”]+)["”]|(?<!\w)'([^']+)'(?!\w)''')
+
+
 def may_compare_studies(question: str) -> bool:
-    """Include comparisons of one author/year citation with a numbered project."""
-    dates = YEAR.findall(question or "")
-    return len(dates) >= 2 or bool(dates and re.search(r"\b(compare|versus|vs)\b", question, re.I))
+    """Avoid a semantic cache hit on a different pair of named works."""
+    return (len(YEAR.findall(question)) >= 2 or bool(DOI_PATTERN.search(question))
+            or bool(QUOTED_TITLE.search(question))
+            or bool(re.search(r"\b(compar\w*|contrast\w*|versus|vs|differ\w*)\b", question, re.I)))
+
+
+def _named_works(question, papers):
+    """Explicit identifiers, including missing ones. A shared short title may be ambiguous."""
+    works = {}
+    for doi in map(normalize_doi, DOI_PATTERN.findall(question)):
+        if doi:
+            works[doi] = [p for p in papers if p.doi == doi]
+    phrase = _title_phrase(question)
+    folded = question.casefold()
+    for p in papers:
+        if not p.title:
+            continue
+        prefix = p.title.partition(":")[0].partition("?")[0].strip()
+        if ((p.short_title and f" {p.short_title} " in phrase)
+                or (len(prefix.split()) >= 2 and prefix.casefold() in folded)):
+            works.setdefault(prefix, []).append(p)
+    # A subtitle can itself resemble a different paper's short title.
+    for label in list(works):
+        if any(label != other and p.title.casefold() in folded and label.casefold() in p.title.casefold()
+               for other, group in works.items() for p in group):
+            del works[label]
+    for quoted in QUOTED_TITLE.finditer(question):
+        title = quoted[1] or quoted[2]
+        if not any(label.casefold() in title.casefold() for label in works):
+            works[title] = [p for p in papers if p.title.casefold() == title.casefold()]
+    # Retain a named but unindexed series as a gap, even without a DOI.
+    for series in re.finditer(r"\b(?:[A-Z][\w-]+\s+){2,5}\d{1,3}\b", question):
+        title = series.group().removeprefix("Compare ")
+        if len(title.split()) >= 3 and not any(label.casefold() in title.casefold() for label in works):
+            works[title] = []
+    return works
 
 
 def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Paper]]:
     """Candidates per cited work, including explicit references with no matching evidence."""
-    if not may_compare_studies(question):
+    if not question:
         return {}
-    phrase = _title_phrase(question)
-    # A numbered project can be a separate study, or clarify an author citation even
-    # when the index contains its title but no authors.
-    projects = [p for p in papers if p.short_title and p.short_title[-1].isdigit()
-                and f" {p.short_title} " in phrase]
+    works = _named_works(question, papers)
+    if len(works) < 2 and not may_compare_studies(question):
+        return {}
+    # A year inside a title or DOI is not an author/year citation.
+    citations = DOI_PATTERN.sub(" ", question)
+    for title in sorted(works, key=len, reverse=True):
+        citations = re.sub(re.escape(title), " ", citations, flags=re.I)
+    if not YEAR.search(citations) and len(works) < 2:
+        return {}
     orgs = sorted({org for p in papers for org in p.orgs}, key=len, reverse=True)
     groups = {}
+    clarified = set()
     seen = set()
-    for ym in YEAR.finditer(question):
+    explicit = {p.key for candidates in works.values() for p in candidates}
+    for ym in YEAR.finditer(citations):
         year = ym.group()
-        before = question[:ym.start()].rstrip(" (,")
+        before = citations[:ym.start()].rstrip(" (,")
         org = _group_author(before, orgs)
         if org:
             label = org
@@ -199,7 +260,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
             # An unmatched word before a year can just be prose ("through 2020").
             if not group and not author[2]:
                 cue = re.search(r"(?:\bcompare|\bwith|\band|\bvs\.?|\bversus|[,&])\s*$", before[:author.start()], re.I)
-                if not author[1][0].isupper() or not (cue or question[:ym.start()].rstrip().endswith("(")):
+                if not author[1][0].isupper() or not (cue or citations[:ym.start()].rstrip().endswith("(")):
                     continue
             lead = [p for p in group if p.authors[0] == name]
             group = lead or group
@@ -207,27 +268,32 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
             continue
         seen.add((name, year))
         # An explicit title can disambiguate. Mere topical overlap cannot.
-        named = [p for p in group if (p.short_title and f" {p.short_title} " in phrase)
-                 or (len(p.title_words) >= MIN_TITLE_WORDS and _title_phrase(p.title) in phrase)]
-        for project in projects:
+        named = [p for p in group if p.key in explicit]
+        for title, candidates in works.items():
             # A title next to a citation can supply missing creator metadata.
-            title = re.escape(project.short_title)
             actor = rf"\b{re.escape(name)}(?:\s+et al\.?)?"
-            if project.year == year and re.search(
-                rf"{actor}\s+(?:(?:\(?{year}\)?\s*,?\s*)?I\s+mean|\(?{year}\)?\s*[:—(-])\s*{title}\b"
-                rf"|\b{title}\s*\({actor},?\s+{year}\)", question, re.I,
+            if re.search(
+                rf"{actor}\s+(?:(?:\(?{year}\)?\s*,?\s*)?I\s+mean|\(?{year}\)?\s*[:—(-])\s*{re.escape(title)}\b"
+                rf"|\b{re.escape(title)}\s*\({actor},?\s+{year}\)", question, re.I,
             ):
-                named = [project]
+                group = [p for p in candidates if not p.year or p.year == year]
+                named = []
+                clarified.add(title)
+                break
         groups[f"{label} ({year})"] = _distinct(named or group)
 
     grouped = {key for group in groups.values() for p in group for key in _identifiers(p)}
-    for project in _distinct(projects):
-        if grouped.intersection(_identifiers(project)):
+    for label, candidates in works.items():
+        candidates = _distinct(p for p in candidates if not grouped.intersection(_identifiers(p)))
+        if label in clarified or (not candidates and works[label]):
             continue
-        label = re.split(r"[:?]", project.title, maxsplit=1)[0].strip()
-        date = re.search(rf" {re.escape(project.short_title)} {YEAR.pattern} ", phrase)
-        year = date[1] if date else project.year
-        groups[label + (f" ({year})" if year else "")] = [project] if year == project.year else []
+        date = re.search(re.escape(label) + r'["”\']?\s*\(?' + YEAR.pattern, question, re.I)
+        if date:
+            candidates = [p for p in candidates if p.year == date[1]]
+        years = {p.year for p in candidates}
+        year = date[1] if date else next(iter(years)) if len(years) == 1 else ""
+        groups[label + (f" ({year})" if year else "")] = candidates
+        grouped.update(key for p in candidates for key in _identifiers(p))
     return groups if len(groups) >= 2 and any(groups.values()) else {}
 
 
@@ -245,18 +311,22 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
     """(the papers the question names, why), or ([], "") when it names none or too many."""
     papers = list(papers)
     dois = {normalize_doi(d) for d in DOI_PATTERN.findall(question or "")} - {None}
+    if combined := _comparison_papers(question, papers):
+        if dois and all(p.doi in dois for p in combined):
+            return combined, "DOI"
+        return combined, "authors" if YEAR.search(DOI_PATTERN.sub("", question)) else "title"
     if dois:
-        hit = [p for p in papers if p.doi in dois]
+        hit = _distinct(p for p in papers if p.doi in dois)
         if hit:
             return hit[:MAX_MATCHES], "DOI"
     asked = words(question)
     years = set(YEAR.findall(question or ""))
     cue = bool(WORK.search(question or "")) or bool(years)
 
-    # Comparative multi-paper citations run before the title fast path so a fully quoted title cannot shadow
-    # the other paper(s) in "Compare 'Title' (Nosek 2018) with Lakens 2019".
-    if combined := _comparison_papers(question, papers):
-        return combined, "authors"
+    if QUOTED_TITLE.search(question):
+        named = _distinct(p for group in _named_works(question, papers).values() for p in group)
+        if 0 < len(named) <= MAX_MATCHES:
+            return named, "title"
 
     scored = [(len(p.title_words & asked) / len(p.title_words), p) for p in papers
               if len(p.title_words) >= MIN_TITLE_WORDS]
@@ -324,12 +394,7 @@ class ReferenceLookup:
                 continue  # text of another work (config/index_corrections.json)
             key = node.ref_doc_id or node_id
             if key not in papers:
-                doi = normalize_doi(meta.get("doi")) or normalize_doi(meta.get("link_to_resource")) or ""
-                title = str(meta.get("title") or "")
-                creators = str(meta.get("creators") or "")
-                papers[key] = Paper(key, title, doi, str(years.get(doi, "")), names=name_words(creators),
-                                    authors=authors(creators), title_words=words(title) - STOP,
-                                    short_title=short_title(title), orgs=org_phrases(creators))
+                papers[key] = paper_from_metadata(key, meta, years)
             chunks.setdefault(key, []).append(node_id)
         rows = {key: [row_of[node_id] for node_id in ids] for key, ids in chunks.items()}
         return cls(list(papers.values()), chunks, rows, faiss_index, embed_model, index.docstore)
@@ -339,7 +404,7 @@ class ReferenceLookup:
         for question in questions:
             if question:
                 found, why = match(question, self.papers)
-                if (why in ("title", "authors") and questions[-1] != question
+                if (found and questions[-1] != question
                         and not comparison_groups(question, self.papers)):
                     comparison = _comparison_papers(questions[-1], self.papers)
                     if any(_identifiers(p) & _identifiers(hit) for p in comparison for hit in found):
@@ -347,6 +412,30 @@ class ReferenceLookup:
                 if found:
                     return found, why
         return [], ""
+
+    def is_comparison(self, question):
+        return bool(comparison_groups(question, self.papers))
+
+    def clarify(self, question, previous):
+        """Resolve a title or DOI against one prior candidate set, even if the rewrite lost the others."""
+        if not previous or comparison_groups(question, self.papers):
+            return {}
+        works = _named_works(question, self.papers)
+        named = _distinct(p for group in works.values() for p in group)
+        if len(named) > 1 or not works:
+            return {}
+        chosen = named[0] if named else None
+        labels = [label for label, study in previous.items()
+                  if (study.get("ambiguous") or study.get("uncertain") or not study["ids"])
+                  and ((chosen and chosen.key in study.get("keys", [])) or
+                       (label.split()[0].casefold() in question.casefold()
+                        and (not chosen or not chosen.year or label.endswith(f"({chosen.year})"))))]
+        if len(labels) != 1:
+            return {}
+        catalog = {p.key: p for p in self.papers}
+        return {label: named if label == labels[0] else
+                [catalog[k] for k in study.get("keys", []) if k in catalog]
+                for label, study in previous.items()}
 
     def chunks(self, question: str, found: List[Paper], n: int, skip_reference_chunks: bool = False,
                dropped: Optional[List] = None, query_vector: Optional[np.ndarray] = None) -> List:

@@ -618,9 +618,9 @@ Return your answer as a valid JSON object with a single string entry "category"
         snapshot = (conversation_history[-1].get("citations") or {}) if conversation_history else {}
         studies = snapshot.get("studies") or {}
         if studies:
-            prompt += ("\nA request to put the previous comparison in a table with one row per study and "
-                       "citations is transform_only. Keep missing values unavailable. Use retrieve if "
-                       "the user asks to look up new evidence.")
+            prompt += ("\nReformatting the comparison (e.g. one row per study) is transform_only. "
+                       "Clarifying a study's identity needs retrieval. Keep the other requested studies: "
+                       + ", ".join(studies))
 
         def _valid_rephrase(obj: Dict[str, Any]) -> bool:
             q = obj.get("reformulated_query")
@@ -647,7 +647,8 @@ Return your answer as a valid JSON object with a single string entry "category"
         result = parsed["reformulated_query"].strip()
         # Restoring the requested labels in a short clarification can exceed the
         # normal rewrite allowance even without adding any facts from the answer.
-        restored = sum(len(label.split()) for label in studies if label.casefold() in result.casefold())
+        normalized = study_comparison.normalized_label(result)
+        restored = sum(len(label.split()) for label in studies if study_comparison.normalized_label(label) in normalized)
         typed, rewritten = len(query.split()), len(result.split())
         if rewritten - restored > max(2 * typed, typed + REWRITE_MAX_ADDED_WORDS):
             logger.warning(f"Rewrite of {typed} words grew to {rewritten}, using the question as typed: "
@@ -2211,7 +2212,9 @@ class Qualle:
             conversation_history = self.chat_manager.get_history(chat_id)
 
             # Similar wording can refer to different studies even when reference lookup is off.
-            use_cache = self.answer_cache is not None and not conversation_history and not may_compare_studies(query)
+            use_cache = (self.answer_cache is not None and not conversation_history
+                         and not may_compare_studies(query)
+                         and not (hasattr(self.references, "is_comparison") and self.references.is_comparison(query)))
             if use_cache:
                 cached = self.answer_cache.lookup(query, model, router=router, **with_vector(vectors.get_or_none(query)))
                 if cached:
@@ -2264,7 +2267,15 @@ class Qualle:
 
             # Legacy policy only: an explicit DOI skips the topic check. Title and author matches
             # still run the router so FORRT-org questions cannot be hijacked by short paper titles.
-            found, matched_by = self.references.match(user_query, query) if self.references else ([], "")
+            previous = (conversation_history[-1].get("citations") or {}) if conversation_history else {}
+            clarified = {}
+            if previous.get("studies") and hasattr(self.references, "clarify"):
+                clarified = self.references.clarify(user_query, previous["studies"])
+            if clarified:
+                found = [p for group in clarified.values() for p in group]
+                matched_by = "authors"
+            else:
+                found, matched_by = self.references.match(user_query, query) if self.references else ([], "")
             if found:
                 titles = (f"{len(found)} paper(s)" if self.config.get("PROD_MODE")
                           else [p.title[:60] for p in found])  # the titles would tell what was asked
@@ -2464,8 +2475,11 @@ class Qualle:
                 return
             context = self.document_retriever.context_from_nodes(ranked_nodes)
             studies = {}
-            if matched_by == "authors" and found:
-                studies = study_comparison.study_sources(user_query, query, getattr(self.references, "papers", found), ranked_nodes)
+            if found or (not self.references and may_compare_studies(query)):
+                studies = study_comparison.study_sources(
+                    user_query, query, getattr(self.references, "papers", None), ranked_nodes,
+                    clarified, self.reference_processor.pub_years,
+                )
             if studies:
                 context += "\n" + study_comparison.study_instructions(studies)
             if mixed:
@@ -2486,7 +2500,7 @@ class Qualle:
             answer_model = model or self.response_generator.citation_model
             seconds = budget(answer_model)[1] if callable(budget) else float(self.config.get("LLM_DEADLINE", 120))
             deadline = time.monotonic() + seconds
-            if stream and not mixed:  # check mixed drafts before displaying any links
+            if stream and not mixed and not studies:  # check source assignments before displaying a draft
                 # #41: send what can be shown while the model writes; the complete
                 # answer below still gets the citations, sources, cache and history
                 raw, shown, first_wait = "", 0, None
@@ -2529,6 +2543,9 @@ class Qualle:
             visible = self.response_generator.post_process_response(response_text) if response_text else ""
             if checked:
                 visible = _normalize_and_filter_citations(visible, valid_ids)
+            study_chunks = {str(i) for i in valid_ids}
+            if studies and not study_comparison.check_answer(visible, studies, study_chunks, initial=True):
+                retry_note += " Check each study's label, year and citation. Mark uncertain findings unavailable."
             if mixed and visible:
                 lang = checks.question_language(user_query)
                 if checks.wrong_language(visible, lang):
@@ -2571,6 +2588,13 @@ class Qualle:
             html_message, used_refs = self.response_generator.process_with_references(
                 processed_message, ranked_nodes, unverified
             )
+            if studies:
+                studies = study_comparison.check_answer(processed_message, studies, study_chunks, initial=True)
+                if not studies:
+                    error = msg.message("generation_error", user_query)
+                    turn.update(raw="", answer=error)
+                    yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
+                    return
             if checked and not used_refs:
                 # Never cache or remember an uncited draft, even if the citation retry failed.
                 error = msg.message("generation_error", user_query)
@@ -2681,10 +2705,9 @@ class Qualle:
         inherited = len((snapshot.get("pages") if kind == "forrt" else snapshot.get("docs")) or {})
 
         prior = str(last_assistant["content"])
-        studies = snapshot.get("studies")
+        studies = study_comparison.selected_studies(user_query, snapshot.get("studies"))
         instruction = user_query
-        check_table = studies and study_comparison.TABLE_REQUEST.search(user_query)
-        if check_table:
+        if studies:
             instruction += "\n" + study_comparison.study_instructions(studies, snapshot["chunks"])
 
         budget = getattr(self.response_generator.client_manager, "budget", None)
@@ -2699,13 +2722,13 @@ class Qualle:
                 processed, snapshot
             )
             retained = next_snapshot.get("pages") if kind == "forrt" else next_snapshot.get("chunks")
-            if retained and (not check_table or study_comparison.faithful_table(clean_md, prior, studies, snapshot["chunks"])):
+            if retained and (not studies or study_comparison.check_answer(clean_md, studies, snapshot["chunks"])):
                 break
             edited = None
             if attempt == 0:
                 logger.info("Transform failed citation or study checks, retrying once")
-                if check_table:
-                    instruction += ("\nCheck every requested row label, year and citation. "
+                if studies:
+                    instruction += ("\nCheck each label, year, citation and measurement against its study. "
                                     "Replace uncertain figures with —.")
                 instruction += ("\n(Important: preserve the original [n] citation numbers from the previous answer "
                                 "on every retained claim.)")

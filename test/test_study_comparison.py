@@ -273,8 +273,9 @@ def test_clarification_by_year_or_author_keeps_rewritten_comparison():
         assert len(q.chat_manager.messages[-1]["citations"]["studies"]) == 3
 
 
-def test_one_year_and_numbered_project_comparison_skips_cache():
-    question = "Compare Camerer (2018) and Many Labs 2."
+@pytest.mark.parametrize("question", ["Compare Camerer (2018) and Many Labs 2.",
+                                      "A comparison between Camerer 2018 and Many Labs 2"])
+def test_one_year_and_numbered_project_comparison_skips_cache(question):
     q = comparison([*CATALOG, LABS], (CAM, LABS), "Camerer [0] and Many Labs 2 [1].", question=question)
     q.chat_manager = MemoryChatManager()
     q.answer_cache = object()
@@ -283,12 +284,163 @@ def test_one_year_and_numbered_project_comparison_skips_cache():
     assert len(q.chat_manager.messages[-1]["citations"]["studies"]) == 2
 
 
-def test_rewrite_length_allows_restoring_study_names_but_not_pasting_results():
+@pytest.mark.parametrize("rewrite", [
+    QUESTION + " By Klein et al. (2018) I mean Many Labs 2.",
+    "Compare what the Open Science Collaboration 2015, Camerer et al 2018, and Many Labs 2 "
+    "(Klein et al., 2018) found about replication rates.",
+])
+def test_rewrite_length_allows_restoring_study_names_but_not_pasting_results(rewrite):
     q = comparison([*CATALOG, LABS], (OSC, CAM, GUIDE, LABS), PRIOR.split("An earlier")[0])
-    rewrite = QUESTION + " By Klein et al. (2018) I mean Many Labs 2."
     query = "Many Labs 2"
     router = FakeClient(*(completion(tool_arguments=json.dumps({"mode": "retrieve", "reformulated_query": text}))
                           for text in (rewrite, rewrite + " " + PRIOR)))
     processor = QueryProcessor(router, q.config, q.chat_manager)
     assert processor.rephrase_with_mode(query, "chat") == (rewrite, "retrieve")
     assert processor.rephrase_with_mode(query, "chat") == (query, "retrieve")
+
+
+# Synthetic works and measurements, separate from the original replication-rate fixture.
+ALLEN = paper("a", "River Delta: A survey", "10.1234/delta", "2020", "Jane Allen")
+BAKER = paper("b", "Forest Canopy: A field experiment", "10.1234/canopy", "2021", "Jean Baker")
+CHANGE = ("Allen (2020) reported a change of -12.5% in 120 people [0]. "
+          "Baker (2021) reported 35% in 81 people [1].")
+SIDE = """| Change (%) | Study | Participants |
+|---|---|---|
+| 35 | Baker (2021) [1] | 81 |
+| −12.5 | Allen (2020) [0] | 120 |"""
+
+
+def conversation(question, catalog, *answers, modes=()):
+    """Use real matching, routing, rewriting, snapshot and rendering. Supply only model outputs and search hits."""
+    q = make_qualle(True, [], [], "")
+    q.config = {**q.config, "CONTEXT_METHOD": "hybrid", "ROUTER": "llm", "EVIDENCE_ROUTING": False}
+    q.chat_manager = MemoryChatManager()
+    q.references = ReferenceLookup(catalog, {}, {}, None, None, None)
+
+    def chunks(query, found, *args, **kwargs):
+        result = []
+        for p in found:
+            chunk = node(p.title, text=p.key)
+            chunk.metadata.update(doi=p.doi, creators=", ".join(p.authors), pub_year=p.year)
+            result.append(chunk)
+        return result
+
+    q.references.chunks = chunks
+    classify = completion(tool_arguments='{"concerns_open_science":true}')
+    responses = [] if q.references.match(question)[1] == "DOI" else [classify]
+    for mode, rewrite in modes:
+        responses.append(completion(tool_arguments=json.dumps({"mode": mode, "reformulated_query": rewrite})))
+        if mode == "retrieve":
+            responses.append(classify)
+    q.query_processor = QueryProcessor(FakeClient(*responses), q.config, q.chat_manager)
+    q.response_generator.client_manager = FakeClient(*map(completion, answers))
+    first = list(q.get_response(question, "chat", stream=True))
+    assert not any(part["status"] == "partial" for part in first)
+    assert first[-1]["outcome"] == "answered"
+    # Round trip the saved claims through JSON as Redis does.
+    q.chat_manager.messages = json.loads(json.dumps(q.chat_manager.messages))
+    return q
+
+
+@pytest.mark.parametrize("request_text,bad", [
+    ("Please use a two-column table.", SIDE.replace("−12.5", "+12.5")),
+    ("Could you show those findings side by side?", SIDE.replace("Change (%)", "Change")),
+    ("Compare the two in tabular form", SIDE.replace("Participants", "Studies")),
+    ("Zeig die Ergebnisse nebeneinander", SIDE.replace("81", "120")),
+    ("Put it in a grid", SIDE.replace("[1]", "[0]")),
+    ("Restate this.", CHANGE.replace("Baker", "Smith")),
+    ("Give me the highlights", CHANGE.split(" Baker")[0]),
+    ("Turn this into bullets", CHANGE.replace("35%", "35 ms")),
+    ("Shorten that", CHANGE + "\n\nThe sample size was 1300 participants."),
+])
+def test_real_followup_path_blocks_changes_to_identity_and_measurements(request_text, bad):
+    good = SIDE if bad.startswith("|") else CHANGE.replace("reported a change of", "observed")
+    q = conversation("Contrast Allen 2020 and Baker 2021", [ALLEN, BAKER], CHANGE, bad, good,
+                     modes=[("transform_only", request_text)])
+    evidence = {}
+    final = list(q.get_response(request_text, "chat", evidence=evidence))[-1]
+    assert final["outcome"] == "answered" and evidence["route"] == "transform_only"
+    assert len(q.response_generator.client_manager.calls) == 3
+    assert q.chat_manager.messages[-1]["content"].strip() == good
+
+
+def test_non_numeric_summary_and_explicit_subset():
+    q = conversation("Contrast Allen 2020 and Baker 2021", [ALLEN, BAKER], CHANGE, "Results differed [0][1].",
+                     "Allen (2020) found a decline [0].", modes=[("transform_only", "summary")] * 2)
+    assert list(q.get_response("Summarize in prose", "chat"))[-1]["outcome"] == "answered"
+    assert list(q.get_response("Give me only Allen (2020)", "chat"))[-1]["outcome"] == "answered"
+    assert list(q.chat_manager.messages[-1]["citations"]["studies"]) == ["Allen (2020)"]
+
+
+@pytest.mark.parametrize("question,labels", [
+    ("Discuss River Delta alongside Forest Canopy", ["River Delta (2020)", "Forest Canopy (2021)"]),
+    ("Compare 10.1234/delta and 10.1234/canopy", ["10.1234/delta (2020)", "10.1234/canopy (2021)"]),
+    ("Compare Allen 2020 with “Forest Canopy”", ["Allen (2020)", "Forest Canopy (2021)"]),
+])
+def test_title_doi_and_mixed_references_transposed_table(question, labels):
+    prior = f"{labels[0]} [0], mean 8 ms, SD 3 ms. {labels[1]} [1], mean 9 ms, SD 4 ms."
+    grid = f"""| Metric | {labels[1]} [1] | {labels[0]} [0] |
+|---|---|---|
+| SD (ms) | 4 | 3 |
+| Mean (ms) | 9 | 8 |"""
+    wrong = grid.replace("4 | 3", "4 | 8").replace("9 | 8", "9 | 3")
+    q = conversation(question, [ALLEN, BAKER], prior, wrong, grid, modes=[("transform_only", "grid")])
+    assert list(q.chat_manager.messages[-1]["citations"]["studies"]) == labels
+    assert list(q.get_response("Transpose it.", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"].strip() == grid
+
+
+def test_swapped_initial_sources_are_retried_before_stream_or_history():
+    wrong = CHANGE.replace("[0]", "[1]")
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], wrong, CHANGE)
+    assert q.chat_manager.messages[-1]["content"] == CHANGE
+
+
+def test_clarification_restores_studies_even_when_rewrite_omits_them():
+    other = paper("other", "Hidden Valley", year="2021", creators="Alex Baker")
+    prior = "Allen (2020) found a decline [0]. Baker (2021) is ambiguous [1][2]."
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER, other], prior, CHANGE,
+                     modes=[("retrieve", "What did Forest Canopy find?")])
+    assert list(q.get_response("I meant Forest Canopy.", "chat"))[-1]["outcome"] == "answered"
+    studies = q.chat_manager.messages[-1]["citations"]["studies"]
+    assert list(studies) == ["Allen (2020)", "Baker (2021)"]
+    assert not studies["Baker (2021)"]["ambiguous"] and studies["Baker (2021)"]["keys"] == ["b"]
+
+
+def test_absent_named_works_are_gaps():
+    for title in ('"Hidden Valley"', "10.1234/absent", "New Survey 3"):
+        groups = comparison_groups(f"Compare Allen 2020 with {title}", [ALLEN, BAKER])
+        assert list(groups.values()) == [[ALLEN], []]
+    assert comparison_groups(QUESTION + " By Klein I mean Many Labs 2.", CATALOG)["Klein et al. (2018)"] == []
+
+
+def test_audited_identity_beats_colliding_titles_and_preserves_original_doi():
+    from just_os.reference_lookup import paper_from_metadata
+    from just_os.study_comparison import study_sources
+
+    records = [
+        dict(title="Bayes Factors", creators="Allen", pub_year="2020", doi="10.1234/one", work_doi="10.1234/one"),
+        dict(title="An earlier title", creators="Allen", pub_year="2020", doi="10.1234/pre", work_doi="10.1234/one"),
+        dict(title="Bayes Factors", creators="Baker", pub_year="2021", doi="10.1234/two", work_doi="10.1234/two"),
+    ]
+    catalog = [paper_from_metadata(str(i), meta, {}) for i, meta in enumerate(records)]
+    assert catalog[1].doi == "10.1234/pre"
+    nodes = [node(meta["title"]) for meta in records]
+    for n, meta in zip(nodes, records):
+        n.metadata = meta
+    nodes.append(node("Bayes Factors"))
+    question = "Compare Allen 2020 and Baker 2021"
+    assert match(question, catalog)[0] == [catalog[0], catalog[2]]
+    studies = study_sources(question, question, catalog, nodes)
+    assert [s["ids"] for s in studies.values()] == [["0", "1"], ["2"]]
+
+
+def test_editor_retains_label_and_date_in_a_separate_citation_column():
+    prior = "According to Allen (2020) [0], 3 ms. Baker (2021) [1], 4 ms."
+    table = """| Value | Study | Citation |
+|---|---|---|
+| 3 ms | Allen (2020) | Allen (2020) [0] |
+| 4 ms | Baker (2021) | Baker (2021) [1] |"""
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, table,
+                     modes=[("transform_only", "reformat")])
+    assert list(q.get_response("Change the layout", "chat"))[-1]["outcome"] == "answered"
