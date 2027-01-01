@@ -8,7 +8,7 @@ from functools import cache
 # Name the glossary in each language. The marker also helps on short queries
 # where a foreign title accounts for most of the text.
 GLOSSARY = re.compile(
-    r"(?P<english>\bglossary\b)|(?P<german>\bglossar(?:eintrag)?\b)|(?P<chinese>术语表|詞彙表)|"
+    r"(?P<english>(?<![^\W\u4e00-\u9fff])glossary(?![^\W\u4e00-\u9fff]))|(?P<german>\bglossar(?:eintrag)?\b)|(?P<chinese>术语表|詞彙表)|"
     r"(?P<turkish>\bsözlü[kğ]\w*\b)|(?P<arabic>\b(?:ال)?مسرد\b)|(?P<bulgarian>\bречник(?:а|ът)?\b)",
     re.I,
 )
@@ -20,30 +20,44 @@ def normalize(text):
     return " ".join(re.findall(r"\w+", text))
 
 
-# Language names, not term translations. Include common adjectival and script
-# variants for the six editions. Lingua also supplies unsupported names in English.
-LANGUAGES = {
-    "english": "Englisch 英语 英文 英語 İngilizce الإنجليزية английски",
-    "german": "Deutsch 德语 德文 德語 Almanca الألمانية немски",
-    "chinese": "Chinesisch 中文 汉语 漢語 华语 Çince الصينية китайски",
-    "turkish": "Türkisch 土耳其语 土耳其文 土耳其語 Türkçe التركية турски",
-    "arabic": "Arabisch 阿拉伯语 阿拉伯文 阿拉伯語 Arapça العربية арабски",
-    "bulgarian": "Bulgarisch 保加利亚语 保加利亚文 保加利亞語 Bulgarca البلغارية български",
+GLOSSARY_LANGUAGES = {
+    "en": "english",
+    "de": "german",
+    "tr": "turkish",
+    "zh": "chinese",
+    "ar": "arabic",
+    "bg": "bulgarian",
 }
-COURTESY = r"please|instead|bitte|lütfen|моля|من فضلك|请给我|请用|请"
+COURTESY = r"please|instead|bitte|lütfen|моля|من فضلك|olarak"
 
 
 @cache
 def edition_pattern():
+    """Localised names for available and missing editions, plus adjectival forms."""
+    from babel import Locale
     from lingua import Language
 
-    names = {lang.name.lower(): lang.name.lower() for lang in Language.all()}
-    for edition, labels in LANGUAGES.items():
-        for label in labels.split():
-            names[label.lower().replace("\u0307", "")] = edition
-            if label.endswith("isch") or label == "Deutsch":
-                for ending in ("e", "en", "er", "es", "em"):
-                    names[label.lower() + ending] = edition
+    names = {"汉语": "chinese", "漢語": "chinese", "华语": "chinese"}
+    languages = {code: Locale.parse(code).languages for code in GLOSSARY_LANGUAGES}
+    for lang in Language.all():
+        edition = lang.name.lower()
+        names[edition] = edition
+        for code, labels in languages.items():
+            label = labels.get(lang.iso_code_639_1.name.lower())
+            if not label:
+                continue
+            label = label.lower().replace("\u0307", "")
+            names[label] = edition
+            if code == "de" and label.endswith("sch"):
+                for suffix in ("e", "en", "er", "es", "em"):
+                    names[label + suffix] = edition
+            if code == "bg" and label.endswith("ски"):
+                for suffix in ("ия", "ият", "а", "ата", "о", "ото"):
+                    names[label[:-1] + suffix] = edition
+            if code == "ar" and label.endswith("ية"):
+                names[label[:-1]] = edition
+            if code == "zh" and label.endswith("语"):
+                names[label[:-1] + "文"] = names[label[:-1] + "語"] = edition
     # Keep word boundaries on alphabetic scripts, but allow unspaced Chinese.
     boundary = r"[^\W\u4e00-\u9fff]"
     labels = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
@@ -58,7 +72,8 @@ def split_edition(text):
     previous = None
     for match in pattern.finditer(text):
         left, right = text[: match.start()], text[match.end() :]
-        prep = re.search(r"(?:\b(?:in|from|auf|на|باللغة)\s+(?:the\s+)?|的|请用|请给我)$", left, re.I)
+        prep = re.search(r"(?:\b(?:in|from|auf|на|باللغة)\s+(?:the\s+)?|的|请?用|请给我|请提供)$", left, re.I)
+        postpositive = re.search(r"(?:النسخة|المسرد)\s+$", left)
         version = re.match(
             r"(?:[- ]language)?(?:\s+(?:version|edition|translation|fassung|sürüm|версия)\b|版)", right, re.I
         )
@@ -72,21 +87,24 @@ def split_edition(text):
         if label not in names:
             continue
         if previous and re.fullmatch(
-            r"\s*(?:or|and|oder|und|或|和|ve|или|أو)\s*", text[previous[0] : match.start()], re.I
+            r"\s*(?:or|and|oder|und|或|和|ve|или|أو)\s*(?:(?:in|auf|на)\s*)?", text[previous[0] : match.start()], re.I
         ):
             editions.add(previous[1])
             editions.add(names[label])
         previous = match.end(), names[label]
         if not (
             version
+            or postpositive
             or modifier
-            or (prep and re.match(r"\s+(?:for|on|about|für|zu)\b", right, re.I))
+            or (prep and re.match(r"\s+(?:for|on|about|für|zu|from|in|den|der|das)\b", right, re.I))
             or (end and (prep or not left.strip() or match[0].startswith("ب") or right.strip()))
         ):
             continue
         editions.add(names[label])
         # In "X in the German glossary", the preposition belongs to X.
         start = prep.start() if prep and not modifier else match.start()
+        if postpositive and "النسخة" in postpositive[0]:
+            start = postpositive.start()
         stop = len(text) if end else match.end() + (version.end() if version else 0)
         spans.append((start, stop))
     for start, stop in reversed(spans):
@@ -97,7 +115,8 @@ def split_edition(text):
 def split_questions(query):
     """Separate research and navigation, keeping commas and semicolons inside titles."""
     return re.split(
-        r"[?!؟。！？]|(?<!\b\w\w)\.(?:\s|$)|(?:\band\s+|[,;，；\n]\s*)(?=(?:where|what|which|how|can|does|is|show|give|find)\b)",
+        r"[?!؟。！？]|(?<!\b\w\w)\.(?:\s|$)|(?:\b(?:and|und|и|ve)\s+|[,;，；\n]\s*)"
+        r"(?=(?:where|what|which|how|can|does|is|show|give|find|tell|also|wo|was|wie|къде|nerede)\b)",
         query,
         flags=re.I,
     )
@@ -114,8 +133,12 @@ def glossary_clause(query):
     for j in (i - 1, i + 1):
         if 0 <= j < len(parts):
             rest, editions = split_edition(parts[j])
-            if len(editions) == 1 and not normalize(rest):
-                clause += " in " + next(iter(editions))
+            if len(editions) > 1:
+                # A separate research question may itself mention several languages.
+                rest = edition_pattern()[0].sub("", rest)
+                rest = re.sub(r"\b(?:in|auf|на|or|and|oder|und|ve|или|أو)\b|或|和", "", rest, flags=re.I)
+            if editions and not normalize(rest):
+                clause += " in " + " or ".join(sorted(editions))
     return " ".join(clause.split())
 
 
@@ -127,13 +150,16 @@ def explicit_edition(query):
 # Check only the boundaries of an indexed span, not a whitelist of whole
 # questions. A neighbouring content word may be part of an unknown longer name.
 LEFT = re.compile(
-    r"\b(?:for|on|about|of|to|the|is|are|does|find|defines?|includes?|cover(?:s|ing)?|"
+    r"\b(?:for|on|about|(?:entry|definition|page|url|meaning) of|to|the|is|are|does|find|defines?|includes?|cover(?:s|ing)?|"
     r"entry|page|term|link|zu|zum|zur|fur|uber|ist|finde|ich|eintrag|مدخل|تعريف|عن|за|запис|icin)$|[的中里于有]",
 )
 RIGHT = re.compile(
-    r"^(?:\b(?:please|bitte|lutfen|моля|من فضلك|maddesi|nerede)\b|的?(?:条目|词条|在哪里|在哪|是什么|吗))",
+    r"^(?:\b(?:please|bitte|lutfen|моля|من فضلك|maddesi|nerede)\b|的?\s*(?:条目|词条|在哪里|在哪|是什么|吗))",
 )
-MEMBERSHIP = re.compile(r"^(?:in|im|entry|definition|mean|eintrag|einen|في|в)\b|^在")
+MEMBERSHIP = re.compile(
+    r"(?:(?:entry|definition|mean according|(?:einen )?eintrag) )?"
+    r"(?:in|im|from|to|في|в|在)(?: the| der| من)?(?: forrt)?"
+)
 
 
 def name_pattern(names):
@@ -169,7 +195,7 @@ def requested_name(clause, pattern):
                 # membership and never use a prefix to fill a missing named target.
                 if re.search(r"\b(?:for|on|about|zu|zum|zur|fur|uber|عن|за)\b|中的|关于", after):
                     continue
-                if not (MEMBERSHIP.search(right) or (not right and re.match(r"(?:entry|definition)\b", after))):
+                if not (MEMBERSHIP.fullmatch(right) or (not right and re.match(r"(?:entry|definition)\b", after))):
                     continue
             elif right and not RIGHT.search(right):
                 continue

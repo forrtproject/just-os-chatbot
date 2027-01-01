@@ -8,6 +8,7 @@ import pytest
 from llama_index.core.schema import TextNode
 
 from just_os import questions
+from just_os.evidence import asks_for_definition
 from just_os.forrt_content import ForrtContent
 from just_os.qualle import glossary_entries
 from scripts.build_glossary import documents, page_urls
@@ -241,6 +242,15 @@ def test_line_wrap_before_partial_question_word_keeps_the_term(tmp_path, term):
 
 @pytest.mark.parametrize("question,language", [
     ("Wo ist der Glossar-Eintrag für Präregistrierung auf Englisch?", "english"),
+    ("Wo ist der FORRT Glossary Eintrag für Präregistrierung?", "german"),
+    ("Wo finde ich auf Englisch den FORRT-Glossareintrag für Präregistrierung?", "english"),
+    ("Wo ist der spanische FORRT-Glossareintrag für Präregistrierung?", "spanish"),
+    ("أين مدخل التسجيل المسبق في النسخة الإنجليزية من مسرد FORRT؟", "english"),
+    ("أين مدخل التسجيل المسبق في المسرد الألماني لـ FORRT؟", "german"),
+    ("Къде е записът за Предварителна регистрация в английския речник на FORRT?", "english"),
+    ("FORRT术语表中的“预注册”条目在哪里？请提供德语版。", "german"),
+    ("Where is the entry for preregistration in German from the FORRT glossary?", "german"),
+    ("Where is the German glossary entry for preregistration? What do studies in Arabic or Chinese say?", "german"),
     ("FORRT术语表中的预注册英文版在哪里？", "english"),
     ("请问FORRT术语表里有“预注册”吗？", "chinese"),
     ("Where is the FORRT glossary definition of preregistration? In French please.", "french"),
@@ -309,3 +319,72 @@ def test_collection_question_keeps_library_evidence_for_other_terms(tmp_path):
     query = "Does FORRT have a glossary of open science terms? What is citation bias?"
     list(q.get_response(query, "chat", evidence=record))
     assert [n.metadata["link_to_resource"] for n in record["nodes"]] == [OTHER, INDEX]
+
+
+@pytest.mark.parametrize("separate", [False, True])
+def test_direct_entry_keeps_independently_requested_definition(tmp_path, separate):
+    q = chat(tmp_path, "both")
+    q.config["EVIDENCE_ROUTING"] = separate
+    _, citation, publication = q.forrt_pages.content.nodes
+    paper = TextNode(text="Research.", metadata={"title": "Paper", "link_to_resource": "https://x"})
+    # With evidence routing, the exact definition is available even if vector search missed it.
+    hits = [publication, paper] if separate else [citation, publication, paper]
+    q.document_retriever.retrieve_and_rerank = lambda *a: (hits, [])
+    record = {}
+    query = f"What is citation bias? What does research say about {TERM}? Where is the Chinese glossary entry for publication bias?"
+    list(q.get_response(query, "chat", evidence=record))
+    assert [n.metadata["link_to_resource"] for n in record["nodes"]] == [OTHER, "https://x", ZH]
+
+
+@pytest.mark.parametrize("question", ["Glossary 中的发表偏倚条目在哪里？", "FORRT Glossary 中的发表偏倚条目在哪里？"])
+def test_english_marker_at_start_of_chinese_question(tmp_path, question):
+    pages = chat(tmp_path, "both").forrt_pages
+    assert pages._prepare_pages(question)[2][0]["url"] == ZH
+    assert pages.extra_sources(question, None)[0]["url"] == ZH
+
+
+def test_audit_samples_only_available_titles():
+    from eval.glossary_lookup import cases
+
+    editions = {"english": EN, "german": INDEX + "german/bias/", "turkish": INDEX + "turkish/bias/"}
+    titles = {(TERM, lang): TERM for lang in editions}
+    checks = list(cases(titles, {TERM: editions}))
+    assert checks and all("术语表" not in q for _, q, _, _ in checks)
+
+
+@pytest.mark.parametrize("query", [
+    "Is publication bias in children in the FORRT glossary?",
+    "Where is the theory of citation bias entry in the FORRT glossary?",
+    "Does the FORRT glossary include cultural patterns of publication bias?",
+    "Where is the glossary entry in German or in Chinese for publication bias?",
+    "Where is the glossary entry for publication bias? In German or Chinese.",
+    "Does FORRT have a glossary; also tell me about publication bias.",
+])
+def test_unsupported_modifiers_and_multiple_editions_do_not_select_a_page(tmp_path, query):
+    pages = chat(tmp_path, "both").forrt_pages
+    assert pages._prepare_pages(query)[2][0]["url"] == INDEX
+    assert pages.extra_sources(query, None)[0]["url"] == INDEX
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("I need a permalink to the FORRT Glossary definition of Preregistration. In Chinese, please.", "chinese"),
+    ("How can I access the Preregistration definition in the FORRT glossary?", "english"),
+    ("Can you give me the FORRT glossary definition of Preregistration in German?", "german"),
+    ("What is the URL for the Preregistration definition in the FORRT glossary?", "english"),
+])
+def test_explicit_navigation_keeps_the_website_route_with_evidence_routing(tmp_path, query, expected):
+    q = chat(tmp_path, "forrt")
+    q.config["EVIDENCE_ROUTING"] = True
+    q.forrt_pages.client_manager.create_chat_completion = lambda **kw: completion(content="See the entry [1].")
+    content = q.forrt_pages.content
+    urls = {lang: add_entry(content, title, "Preregistration", lang, "registration")
+            for lang, title in [("english", "Preregistration"), ("german", "Präregistrierung"), ("chinese", "预注册")]}
+    q.document_retriever.glossary_terms = glossary_entries(dict(enumerate(content.nodes)))
+    record = {}
+    list(q.get_response(query, "chat", evidence=record))
+    assert record["route"] == "forrt"
+    assert record["forrt"]["trace"]["selected"] == [urls[expected]]
+
+
+def test_access_in_a_concept_is_not_a_navigation_verb():
+    assert asks_for_definition("What is open access in the FORRT glossary?")

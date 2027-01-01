@@ -70,7 +70,8 @@ def cases(titles, urls):
         yield "local override", direct + " " + instruction, concept, requested
         yield "longer", template.format(title + " xyzzy"), None, None
     # Additional question frames evaluated separately from the original templates.
-    sample = random.Random(1350).sample([c for c in urls if "german" in urls[c] and "chinese" in urls[c]], 24)
+    eligible = [c for c in urls if {"english", "german", "chinese"} <= urls[c].keys()]
+    sample = random.Random(1350).sample(eligible, min(24, len(eligible)))
     for template, source, target in [
         ("Could you tell me whether the glossary includes “{}”?", "english", "english"),
         ("Link to {} in the FORRT Glossary, please.", "english", "english"),
@@ -92,7 +93,8 @@ def cases(titles, urls):
                 concept if target else None,
                 target,
             )
-    sample = random.Random(472).sample([c for c in urls if "turkish" in urls[c] and "german" in urls[c]], 20)
+    eligible = [c for c in eligible if "turkish" in urls[c]]
+    sample = random.Random(472).sample(eligible, min(20, len(eligible)))
     for template, source, target in [
         ("Does FORRT have a glossary page about {}?", "english", "english"),
         ("How can I access the {} definition in the FORRT glossary?", "english", "english"),

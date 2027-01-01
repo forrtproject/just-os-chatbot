@@ -27,12 +27,12 @@ from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
                                evidence_routing, is_unigpt_model, origin, routes_for)
-from just_os.evidence import (GLOSSARY_LANGUAGES, asks_for_definition, glossary_concept, glossary_entries,
+from just_os.evidence import (asks_for_definition, glossary_concept, glossary_entries,
                               glossary_term, mixed_context, requested_definitions, research_sources, with_definitions)
 from just_os.forrt_lookup import ForrtLookup
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
-from just_os.glossary import GLOSSARY
+from just_os.glossary import GLOSSARY, GLOSSARY_LANGUAGES
 from just_os.hybrid import retrieve_with_vector, vector_cosine
 from just_os import messages as msg
 from just_os.sanitize import render_markdown, sanitize_html
@@ -230,7 +230,8 @@ def page_nodes(pages: List[Dict[str, Any]]) -> List[TextNode]:
     """forrt.org pages read next to the papers (FORRT_IN_PAPERS) as source nodes after the paper chunks,
     so they get [n] citations and a Sources entry like a paper. No licence: no quote under the source."""
     return [TextNode(text=p["text"], metadata={TITLE_KEY: p["title"], CREATOR_KEY: "FORRT", "link_to_resource": p["url"],
-                                               "pub_year": (p.get("date") or "")[:4] or None}) for p in pages]
+                                               "pub_year": (p.get("date") or "")[:4] or None,
+                                               **({"en_title": p["en_title"]} if "en_title" in p else {})}) for p in pages]
 
 
 def page_source_lines(refs: List[Dict[str, Any]]) -> str:
@@ -2402,7 +2403,9 @@ class Qualle:
             if intent == "both" and GLOSSARY.search(query) and any(
                     "/glossary/" in n.metadata["link_to_resource"] for n in page_sources):
                 ranked_nodes = research_sources(ranked_nodes, query, page_sources)
-            elif separate_evidence and not (found and ref_mode == "exclusive"):
+                if separate_evidence:
+                    definitions = research_sources(definitions, query, page_sources)
+            if separate_evidence and not (found and ref_mode == "exclusive"):
                 ranked_nodes = with_definitions(ranked_nodes, definitions, max_chunks, self.glossary_limit(), glossary_term)
             if mixed:
                 ranked_nodes, page_sources = mixed_context(

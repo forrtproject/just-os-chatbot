@@ -17,7 +17,7 @@ import numpy as np
 from llama_index.core import StorageContext
 from llama_index.vector_stores.faiss import FaissVectorStore
 
-from just_os.evidence import glossary_entries, glossary_names, is_glossary_entry
+from just_os.evidence import glossary_concept, glossary_entries, glossary_names, is_glossary_entry
 from just_os.glossary import name_pattern, normalize, requested_name
 from just_os.manifest import check_index_dir, embedder_dimension
 from just_os.references import DOI_PATTERN, plain_metadata
@@ -118,7 +118,7 @@ class ForrtContent:
         title = meta["title"]
         if meta["language"] != language:
             title += f" (fallback, no indexed {language.title()} entry)"
-        return {"url": meta["link_to_resource"], "title": title}
+        return {"url": meta["link_to_resource"], "title": title, "en_title": glossary_concept(meta)}
 
     def search(self, vector, limit: int = 2) -> List[Dict[str, str]]:
         """The stored pages closest to the question: [{url, title}], best first, above the similarity floor."""

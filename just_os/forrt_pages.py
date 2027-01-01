@@ -34,8 +34,8 @@ from bs4 import BeautifulSoup, NavigableString, Tag
 from just_os import forrt_checks as checks
 from just_os import messages as msg
 from just_os.decisions import DecisionClient
-from just_os.evidence import GLOSSARY_LANGUAGES, is_glossary_entry
-from just_os.glossary import GLOSSARY, explicit_edition, glossary_clause
+from just_os.evidence import is_glossary_entry
+from just_os.glossary import GLOSSARY, GLOSSARY_LANGUAGES, explicit_edition, glossary_clause
 from just_os.manifest import check_manifest, embedder_dimension, read_manifest
 from just_os import trace
 
@@ -381,8 +381,10 @@ class ForrtPages:
             if marker:
                 # A translated glossary name gives a stronger signal than an embedded
                 # English title. "FORRT Glossary" itself is also used as a proper name.
-                code = checks.question_language(typed[:marker.start()]) if marker.lastgroup == "english" else None
-                language = GLOSSARY_LANGUAGES.get(code, marker.lastgroup)
+                language = marker.lastgroup
+                if language == "english":
+                    code = checks.question_language(typed[:marker.start()]) or checks.question_language(typed)
+                    language = GLOSSARY_LANGUAGES.get(code, language)
             else:
                 code = language_code or checks.question_language(typed)
                 language = GLOSSARY_LANGUAGES.get(code, GLOSSARY.search(clause).lastgroup)
@@ -415,8 +417,11 @@ class ForrtPages:
                 if is_glossary_entry(rec["url"]):
                     # Mixed context normally contains just the title and text. Keep the direct URL with the entry.
                     markdown = f"URL: {rec['url']}\n{markdown}"
-                found.append({"title": rec["title"], "url": rec["url"], "date": rec.get("date"),
-                              "text": trim(markdown, question, self.config.get("FORRT_IN_PAPERS_MAX_CHARS", 3000))})
+                page = {"title": rec["title"], "url": rec["url"], "date": rec.get("date"),
+                        "text": trim(markdown, question, self.config.get("FORRT_IN_PAPERS_MAX_CHARS", 3000))}
+                if rec.get("en_title"):
+                    page["en_title"] = rec["en_title"]
+                found.append(page)
         return found + [a for a in atlas if a["url"] not in {f["url"] for f in found}]
 
     # 3. fetch: live from forrt.org through get() (allowed hosts on every redirect hop, one deadline, a size cap);

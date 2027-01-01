@@ -4,7 +4,7 @@ import re
 from typing import TYPE_CHECKING, Dict
 from urllib.parse import urlparse
 
-from just_os.glossary import GLOSSARY, name_pattern, normalize, split_questions
+from just_os.glossary import GLOSSARY, glossary_clause, name_pattern, normalize, split_edition, split_questions
 from just_os.references import GLOSSARY_TYPE, plain_metadata
 
 if TYPE_CHECKING:
@@ -16,10 +16,6 @@ DEFINITION = re.compile(
     r"\b(define[sd]?|definitions?|meaning|what (?:is|are)|was (?:ist|sind|bedeutet)|definiert|nedir|ما (?:هو|هي))\b|什么是|是什么意思|如何定义",
     re.I,
 )
-
-
-# question language (messages.confident_language) -> language of the FORRT glossary entry to keep
-GLOSSARY_LANGUAGES = {"en": "english", "de": "german", "tr": "turkish", "zh": "chinese", "ar": "arabic", "bg": "bulgarian"}
 
 
 def glossary_term(title: str) -> str:
@@ -64,6 +60,9 @@ def glossary_names(concept, versions):
 
 def asks_for_definition(query):
     """A question about finding or editing an entry still needs the website."""
+    if GLOSSARY.search(query) and (re.search(r"\b(?:permalink|link|url|access (?:the|a|an)|where)\b", query, re.I)
+                                  or split_edition(glossary_clause(query))[1]):
+        return False
     navigation = re.search(
         r"^\s*(?:where\b|wo\b|أين|在哪里)|\b(?:link to|url of|edit the|contribute to|link zur|nerede)\b", query, re.I,
     )
@@ -123,15 +122,18 @@ def research_sources(nodes, query, pages):
     """Keep papers and independently requested terms on a mixed glossary lookup.
     The website already supplies the entry or a collection link on a miss.
     """
-    research = ""
-    if not any(is_glossary_entry(n.metadata["link_to_resource"]) for n in pages):
-        research = normalize(" ".join(part for part in split_questions(query) if not GLOSSARY.search(part)))
+    research = normalize(" ".join(part for part in split_questions(query) if not GLOSSARY.search(part)))
+    selected = {glossary_concept(n.metadata) for n in pages
+                if is_glossary_entry(n.metadata["link_to_resource"])}
     kept = []
     for node in nodes:
         meta = plain_metadata(node.metadata)
         if meta.get("material_type") == GLOSSARY_TYPE:
-            names = glossary_names(glossary_concept(meta), {meta.get("language"): node})
-            if not research or not name_pattern({normalize(n) for n in names if n}).search(research):
+            concept = glossary_concept(meta)
+            if not research or concept in selected:
+                continue
+            names = glossary_names(concept, {meta.get("language"): node})
+            if not name_pattern({normalize(n) for n in names if n}).search(research):
                 continue
         kept.append(node)
     return kept
