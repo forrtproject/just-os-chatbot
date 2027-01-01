@@ -15,8 +15,8 @@ from typing import List, Optional
 
 import markdown
 
-from just_os.inline_statistics import format_statistics
-from just_os.markdown_lists import AnswerListProcessor
+from just_os.inline_statistics import render_statistics
+from just_os.markdown_lists import AnswerListProcessor, NestedListProcessor
 
 ALLOWED_TAGS = frozenset({
     "p", "br", "strong", "em", "b", "i", "code", "pre", "ul", "ol", "li", "blockquote",
@@ -178,7 +178,8 @@ class _Sanitizer(HTMLParser):
         if not self.drop_depth:
             # Work on decoded prose only, before escaping the result (including "<").
             if self.render_statistics and "$" in data and "code" not in self.stack and "pre" not in self.stack:
-                data = format_statistics(data)
+                self.out.append(render_statistics(data))
+                return
             self.out.append(html.escape(data, quote=False))
 
     # Comments, <!DOCTYPE>, <?pi?> and CDATA are dropped
@@ -213,6 +214,7 @@ def sanitize_html(text: str, allow_references: bool = False, *, render_statistic
 def render_markdown(text: str, extensions: Optional[list] = None) -> str:
     """Markdown -> sanitized HTML (no citation links: those are added by the reference processor)."""
     md = markdown.Markdown(extensions=["fenced_code", *(extensions or [])])
+    md.parser.blockprocessors.register(NestedListProcessor(md.parser), "nested_list", 91)
     # After structured blocks (tables, code, existing lists), just before paragraphs (10).
     md.parser.blockprocessors.register(AnswerListProcessor(md.parser), "answer_list", 11)
     return sanitize_html(md.convert(text or ""), render_statistics=True)

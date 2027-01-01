@@ -42,7 +42,7 @@ def test_keep_direction_sign_and_precision(source, expected):
 
 def test_only_supported_expressions_in_prose_change():
     text = r"""Pay $5 or $10.50. A $ sign, $HOME, \$p=.05$ and $$p=.05$$ stay literal.
-Unsupported $\frac{1}{2}$ and $p < \alpha$ stay readable.
+Unsupported $\frac{1}{2}$ and $p < \unknown$ stay readable.
 
 `$p=.05$` and <code>$p=.05$</code> beside *$p=.05$*.
 
@@ -57,3 +57,56 @@ $P <.05$
     assert soup.em.text == "p = .05"
     assert soup.a["href"] == "https://example.org/$p=.05$"
     assert not soup.find("script")
+
+
+@pytest.mark.parametrize("source, expected", [
+    (r"$p$ and $r$ with $\alpha$ and $1 - \beta$", "p and r with α and 1 - β"),
+    (r"$p < \alpha$, $N=6,344$, $t(59) = -2.70$", "p &lt; α, N = 6,344, t(59) = -2.70"),
+    (r"$\chi^2(1)=7.1$", "χ<sup>2</sup>(1) = 7.1"),
+    (r"$\eta_p^2 \approx .010$", "η<sub>p</sub><sup>2</sup> ≈ .010"),
+    (r"$95\%\ CI=[-.20,+.30]$", "95% CI = [-.20,+.30]"),
+    (r"$M_{post} - M_{pre} = +2.10 \pm .03$", "M<sub>post</sub> - M<sub>pre</sub> = +2.10 ± .03"),
+    (r"$p=2.10 \times 10^{-4}$", "p = 2.10 × 10<sup>-4</sup>"),
+    (r"$F(1, 10)=2.0$, $z=-1.20e-03$, $2.50E+04$", "F(1, 10) = 2.0, z = -1.20e-03, 2.50E+04"),
+    (r"$0.053$ and $P(H|x)$", "0.053 and P(H|x)"),
+    (r"N $ 4,670, and $\Delta R^2 < .001$", "N $ 4,670, and Δ R<sup>2</sup> &lt; .001"),
+    (r"$ x+1 $ and $d \ne 0$", "x+1 and d ≠ 0"),
+])
+def test_inline_math(source, expected):
+    assert render_markdown(source) == f"<p>{expected}</p>"
+
+
+@pytest.mark.parametrize("source", [
+    r"$5-$10, $5 and $10 or US$99.99. $HOME_DIR$",
+    r"\$p=.05\$ and $$p=.05$$ and $\frac{a}{b}$",
+    r"$p = \unknown{1}$ and $x^{1+{2}}$",
+    r"$\text{hello world}$ and $plain text$",
+])
+def test_unsupported_and_non_math_dollars(source):
+    assert render_markdown(source) == f"<p>{source}</p>"
+
+
+def test_rendering_after_retrieval_and_on_cache_hit(tmp_path):
+    from test_query_embeddings import CountingEmbed, full_turn_qualle
+
+    answer = r"""Effects:
+* **Original:** $\eta_p^2 = .010$ [0].
+* **Repeat:** $p=2.10 \times 10^{-4}$ [1]."""
+    q = full_turn_qualle(tmp_path, CountingEmbed(), answer)
+    q.config["EVIDENCE_ROUTING"] = True
+    for turn in range(2):
+        evidence = {}
+        final = list(q.get_response("What did the replication report?", f"chat-{turn}", evidence=evidence))[-1]
+        assert final["outcome"] == "answered"
+        assert bool(evidence.get("cached")) == bool(turn)
+        soup = BeautifulSoup(final["message"], "html.parser")
+        assert [tag.text for tag in soup.select("li sup")] == ["2", "-4"]
+        assert soup.select_one("li sub").text == "p"
+        assert [json.loads(a["data-reference"])["url"] for a in soup.select("li a")] == ["https://p/0", "https://p/1"]
+
+
+def test_currency_next_to_math_and_markup():
+    source = "Pay $10 (20% off) and $5-$7. Fees **$0** or <$1,000. For $p=.010$."
+    assert BeautifulSoup(render_markdown(source), "html.parser").text == (
+        "Pay $10 (20% off) and $5-$7. Fees $0 or <$1,000. For p = .010."
+    )

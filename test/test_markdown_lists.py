@@ -168,3 +168,52 @@ def test_nested_list_in_a_second_paragraph():
     html = render_markdown("* First topic\n\n    Sub-examples include:\n    * Sub 1\n    * Sub 2")
     soup = BeautifulSoup(html, "html.parser")
     assert [item.text for item in soup.select("li ul > li")] == ["Sub 1", "Sub 2"]
+
+
+@pytest.mark.parametrize("intro, item", [
+    ("*Community teams*", "- A single contact"),
+    ("A full sentence.", "- A resource"),
+    ("Next steps", "* Try sharing an example"),
+    ("Next steps", "- **Share** a link"),
+    ("These are available  ", "- Follow the guide"),
+])
+def test_single_bullet(intro, item):
+    assert render_markdown(f"{intro}\n{item}") == render_markdown(f"{intro}\n\n{item}")
+
+
+@pytest.mark.parametrize("indent", [2, 3, 4])
+@pytest.mark.parametrize("parent, child", [("-", "-"), ("1.", "-"), ("*", "1."), ("1.", "1.")])
+@pytest.mark.parametrize("separator", ["\n", "\n\n"])
+def test_nested_items_keep_their_parent(indent, parent, child, separator):
+    last = "2." if parent == "1." else parent
+    text = f"Steps:\n{parent} Test{separator}{' ' * indent}{child} subtask\n{last} Repeat"
+    soup = BeautifulSoup(render_markdown(text), "html.parser")
+    outer = soup.find(["ul", "ol"])
+    assert [" ".join(li.stripped_strings) for li in outer.find_all("li", recursive=False)] == ["Test subtask", "Repeat"]
+    assert outer.li.find("ol" if child == "1." else "ul").li.text == "subtask"
+
+
+def test_nested_continuations_and_code():
+    text = """Steps
+- Test
+  a continuation
+  - First
+    - Deep
+  - Second
+- Repeat
+
+        - code
+
+    More prose."""
+    soup = BeautifulSoup(render_markdown(text), "html.parser")
+    assert "a continuation" in soup.ul.li.text
+    assert soup.select_one("li li li").text == "Deep"
+    assert len(soup.select("ul > li")) == 5
+    assert soup.code.text.strip() == "- code"
+
+
+def test_indented_marker_in_multiline_code_inside_list():
+    text = "Steps:\n- Use `first\n  - literal` here\n- Last"
+    soup = BeautifulSoup(render_markdown(text), "html.parser")
+    assert len(soup.select("li")) == 2
+    assert soup.code.text == "first\n  - literal"

@@ -7,16 +7,15 @@ from markdown.blockprocessors import BlockProcessor
 
 _ITEM = re.compile(r" {0,3}([*+-]|[12]\.) +(?=\S)")
 _WRAPPED_YEAR = re.compile(r"^( {0,3}\d{4})\.(?= +\S)", re.MULTILINE)
-_BOLD = re.compile(r"(\*\*|__)(?:(?!\1).)+\1")
+_HEADING = re.compile(r"(\*\*|__|\*|_)(?:(?!\1).)+\1")
 _OPERAND = re.compile(r"(?:\b(?:\d+(?:\.\d+)?|[a-zA-Z])|\([^()]+\))[,.;]?$")
 
 
-def _list_start(block, lines):
+def _code_lines(block, lines):
     # Only paired backtick runs open inline code. Backslashes escape an
     # opening delimiter in prose, but have no special meaning inside code.
     remaining = Counter(re.findall(r"`+", block))
     ticks = None
-    first = None
     for i in range(1, len(lines)):
         intro = lines[i - 1].strip()
         for escapes, delimiter in re.findall(r"(?<!\\)(\\*)(`+)", intro):
@@ -25,8 +24,17 @@ def _list_start(block, lines):
                 ticks = None
             elif not ticks and len(escapes) % 2 == 0 and remaining[delimiter]:
                 ticks = delimiter
+        if ticks:
+            yield i
+
+
+def _list_start(block, lines):
+    code = set(_code_lines(block, lines))
+    first = None
+    for i in range(1, len(lines)):
+        intro = lines[i - 1].strip()
         marker = _ITEM.match(lines[i])
-        if ticks or not marker:
+        if i in code or not marker:
             continue
 
         # Without an explicit introduction, wait for a second top-level
@@ -41,12 +49,21 @@ def _list_start(block, lines):
         # Only 1. can start an ordered list inside a paragraph.
         if marker[1] == "2.":
             continue
-        if intro.endswith((":", "：")) or _BOLD.fullmatch(intro):
+        if intro.endswith((":", "：")) or _HEADING.fullmatch(intro):
             return i
         # A wrapped calculation has operands on both sides of the operator.
         if marker[1] in "*+-" and _OPERAND.search(intro) and _OPERAND.fullmatch(lines[i][marker.end():].strip()):
             continue
         first = i, marker
+    if first is not None:
+        start, marker = first
+        intro = lines[start - 1]
+        # A single bullet is enough after prose. Keep a wrapped operand
+        # or a change of marker in an ambiguous paragraph as written.
+        if (marker[1] in "*+-" and not _ITEM.match(intro)
+                and not _OPERAND.search(intro.strip())
+                and not _OPERAND.fullmatch(lines[start][marker.end():].strip())):
+            return start
     return None
 
 
@@ -65,3 +82,51 @@ class AnswerListProcessor(BlockProcessor):
         # a backslash escape, this also restores the exact text in code spans.
         items = _WRAPPED_YEAR.sub(lambda m: self.parser.md.htmlStash.store(m[0]), "\n".join(lines[start:]))
         blocks[:1] = ["\n".join(lines[:start]), items]
+
+
+_MARKER = re.compile(r"^( *)(?:[*+-]|\d+\.) +(?=\S)")
+
+
+class NestedListProcessor(BlockProcessor):
+    """Adapt short child indents to Python-Markdown's four-space list levels."""
+
+    def test(self, parent, block):
+        return bool(_MARKER.match(block)) and ("\n  " in block or block.startswith("  ") or "`" in block)
+
+    def run(self, parent, blocks):
+        lines = blocks[0].split("\n")
+        base = len(_MARKER.match(lines[0])[1])
+        previous_list = len(parent) and parent[-1].tag in ("ol", "ul")
+        if base >= 4 and not (base == 4 and previous_list):
+            return False
+        # Prevent the built-in list parser from treating markers inside
+        # multiline code spans as either siblings or children.
+        for i in _code_lines(blocks[0], lines):
+            lines[i] = _MARKER.sub(lambda m: self.parser.md.htmlStash.store(m[0]), lines[i])
+        # After a blank line the parent list is already in the document.
+        if base >= 2 and previous_list:
+            for i, line in enumerate(lines[1:], 1):
+                marker = _MARKER.match(line)
+                if marker and len(marker[1]) < base:
+                    blocks.insert(1, "\n".join(lines[i:]))
+                    lines = lines[:i]
+                    break
+            blocks[0] = "\n".join(" " * (4 - base) + line for line in lines)
+            return base < 4
+
+        # Adjust only marker lines. The normal list processors handle the
+        # resulting block, recursing for deeper children and continuations.
+        child = None
+        for i, line in enumerate(lines):
+            marker = _MARKER.match(line)
+            if not marker:
+                continue
+            indent = len(marker[1]) - base
+            if indent < 2:
+                child = None
+            elif indent in (2, 3):
+                child = indent
+            if child:
+                lines[i] = " " * (4 - child) + line
+        blocks[0] = "\n".join(lines)
+        return False
