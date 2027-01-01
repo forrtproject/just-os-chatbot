@@ -53,8 +53,24 @@ def test_explicit_markers_keep_other_brackets_literal():
     assert qualle.ReferenceProcessor().render_from_snapshot(saved, snap)[0] == html
 
 
+def test_legacy_groups_after_claims_and_links_keep_only_supported_ids():
+    text = "Exploration is hypothesis-generating and curiosity-driven [2, 3]. See [Teams](https://forrt.org/) [1, 2]."
+    assert citations.citation_ids(text, PAGES) == [2, 3, 1, 2]
+    assert citations.citation_ids("Result [3]. The confidence interval was [1, 4].", PAGES) == [3]
+    assert citations.citation_ids("The value was 2 [1, 4].", PAGES) == []
+    assert citations.citation_ids("An unsupported group [1, 9].", PAGES) == []
+
+
+def test_validated_source_discussion_numbers_keep_their_display_order():
+    soup = BeautifulSoup("<p>Second [2] and first [1].</p>", "html.parser")
+    qualle.ReferenceProcessor._link_citations(soup, soup.find_all(string=True), {1: 1, 2: 2}, PAGES.get)
+    assert [a.text for a in soup.select("a.reference-link")] == ["[2]", "[1]"]
+
+
 def test_inline_code_does_not_split_reference_labels_or_create_new_line_starts():
     url = PAGES[1]["url"]
+    assert citations.citation_ids("Pay $5 [cite:1] or $10 [cite:2].", PAGES) == [1, 2]
+    assert citations.citation_ids(f"See [1] [Guide][2].\n\n[2]: {url}", PAGES) == [1]
     for target in (url, "https://example.org/rejected"):
         text = f"See [the `teams` page][1] and details [2].\n\n[1]: {target}"
         safe, _ = forrt_checks.strip_unsupported_links(text, list(PAGES.values()))

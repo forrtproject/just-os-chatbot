@@ -9,6 +9,7 @@ from typing import Callable, Collection, Iterable, List, Optional
 
 from markdown import Markdown
 from markdown.blockprocessors import ReferenceProcessor
+from markdown.inlinepatterns import ReferenceInlineProcessor
 
 
 def with_parentheses(atom: str) -> str:
@@ -66,8 +67,32 @@ def reference_id(key: str) -> str:
 
 # Protect complete constructs before scanning for numbers or URLs. Keeping an inline
 # code span in place lets Markdown labels and line anchors work across the span.
-INLINE = re.compile(r"<(a|code|pre)\b[^>]*>.*?</\1>|(?<!\\)\$[^$\n]+\$", re.I | re.S)
-REFERENCE = re.compile(rf"{MD_LABEL}(?:\s?\[([^\]]*)\])?")
+INLINE = re.compile(
+    r"<(a|code|pre)\b[^>]*>.*?</\1>|(?<![\\$])\$(?!\s)[^$\n]+(?<![\\\s])\$(?![\d$])", re.I | re.S
+)
+
+
+def protect_references(prose, definitions, hide, valid_ids):
+    """Consume a second bracket only if it names a definition. In [1] [guide][2],
+    [guide] can still start a link even though it follows another bracket."""
+    parts, start = [], 0
+    for label in re.finditer(MD_LABEL, prose):
+        if label.start() < start:
+            continue
+        suffix = ReferenceInlineProcessor.RE_LINK.match(prose, label.end())
+        key = reference_id((suffix and suffix[1]) or label[1])
+        if key not in definitions:
+            continue
+        end = suffix.end() if suffix else label.end()
+        link = prose[label.start():end]
+        # A standalone valid [n] wins over a same-number shortcut definition.
+        if not suffix and key.isdigit() and valid_ids is not None:
+            if int(key) in valid_ids:
+                continue
+            link = f"[{key}][{key}]"
+        parts.extend((prose[start:label.start()], hide(AUTOLINK.sub(r"\1", link))))
+        start = end
+    return "".join(parts) + prose[start:]
 
 
 def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
@@ -100,18 +125,7 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
         if definitions:
             prose = ReferenceProcessor.RE.sub(lambda m: hide(m[0]), prose)
 
-            def reference(m: re.Match) -> str:
-                key = reference_id(m[2] or m[1])
-                # A standalone valid [n] wins over a same-number shortcut definition.
-                if key not in definitions:
-                    return m[0]
-                if m[2] is None and key.isdigit() and valid_ids is not None:
-                    if int(key) in valid_ids:
-                        return m[0]
-                    return hide(f"[{key}][{key}]")
-                return hide(AUTOLINK.sub(r"\1", m[0]))
-
-            prose = REFERENCE.sub(reference, prose)
+            prose = protect_references(prose, definitions, hide, valid_ids)
         prose = AUTOLINK.sub(lambda m: hide(m[0]), prose)
     prose = edit(prose)
     # A link label can itself contain protected inline code.
@@ -128,8 +142,25 @@ MARKER = re.compile(
     rf"(?<!\\)(?:\[ *(?P<cite>cite: *)?(?P<plain>{NUMBERS}) *\](?!\()|"
     rf"【 *(?P<wide>{NUMBERS}) *(?:†[^】]*)?】)", re.I
 )
-INTERVAL = re.compile(r"\b(?:C[RI]?I|HDI|interval|range|bounds|limits)\b[\s*:=]*(?:of\s+)?$", re.I)
+INTERVAL = re.compile(r"\b(?:CI|CrI|HDI|intervals?|ranges?|bounds?|limits?|scale|vector|array)\b", re.I)
 SOURCE_CUE = re.compile(r"\b(?:see|cf\.?|sources?|references?|pages?)\s*:?\s*$", re.I)
+
+
+def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> bool:
+    """Accept complete groups only. Older writers put ascending pairs after
+    claims or links, while the same digits in a formula or interval are data.
+    """
+    # One interval label can govern multiple pairs in the same sentence.
+    before = re.split(r"(?<=[.!?])\s+|\n", m.string[:m.start()])[-1]
+    after = m.string[m.end():].lstrip()
+    if not all(i in valid_ids for i in ids) or INTERVAL.search(before):
+        return False
+    if len(ids) != 2 or ids[0] > ids[1] or ";" in m[0] or SOURCE_CUE.search(before):
+        return True
+    # A protected link ends in the placeholder delimiter. A pair on its own
+    # or following a value/operator has no evidence of being a citation.
+    claim = re.search(r"(?:[^\W\d_]|\ue001|\*\*|\))\s+$", before)
+    return bool(claim and (not after or after[0] in ".,;:!?*।。！？"))
 
 
 def tag(text: str, valid_ids: Collection[int]) -> str:
@@ -142,12 +173,7 @@ def tag(text: str, valid_ids: Collection[int]) -> str:
             key = m["plain"] or m["wide"]
             ids = [int(n) for n in re.split("[,;]", key)]
             if m["plain"] and not m["cite"]:
-                # A bare ascending pair can be an interval even if both endpoints
-                # happen to be source IDs. Never partially consume a numeric range.
-                pair = len(ids) == 2 and ids[0] <= ids[1] and "," in key
-                before = prose[max(0, m.start() - 40):m.start()]
-                if explicit or (pair and not SOURCE_CUE.search(before)) or (
-                        len(ids) > 1 and (INTERVAL.search(before) or not all(i in valid_ids for i in ids))):
+                if explicit or (len(ids) > 1 and not legacy_group(m, ids, valid_ids)):
                     return r"\[" + m[0][1:-1] + r"\]"
             return "".join(f"\ue002{i}\ue003" for i in ids if i in valid_ids)
 

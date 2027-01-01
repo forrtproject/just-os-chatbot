@@ -1499,7 +1499,7 @@ class ReferenceProcessor:
             logger.debug(f"Used refs: {used_refs_ordered}, mapping: {ref_mapping}")
 
             self._link_citations(soup, text_nodes, ref_mapping,
-                                 lambda i: self.reference_data(references_nodes[i], i in unverified))
+                                 lambda i: self.reference_data(references_nodes[i], i in unverified), pattern=citations.TAG)
             return sanitize_html(str(soup), allow_references=True), used_refs_ordered
         except Exception as e:
             logger.error(f"Error processing references: {str(e)}")
@@ -1512,11 +1512,12 @@ class ReferenceProcessor:
         return soup, [t for t in soup.find_all(string=citations.TAG) if not t.find_parent(["a", "code", "pre"])]
 
     @staticmethod
-    def _link_citations(soup, text_nodes, ref_mapping, tooltip):
+    def _link_citations(soup, text_nodes, ref_mapping, tooltip, *, pattern=re.compile(r"\[(\d+)\]")):
+        """Link validated numbers. Writer answers pass the pre-render citation token pattern."""
         # Second pass - replace references with new numbers. The text around a citation stays a
         # text node and the link is built as a tag, so "A<B" or "&lt;img&gt;" stay plain text.
         for text in text_nodes:
-            matches = list(citations.TAG.finditer(text))
+            matches = list(pattern.finditer(text))
             if not matches or not any(int(m.group(1)) in ref_mapping for m in matches):
                 continue
             parts: List[Any] = []
@@ -1722,7 +1723,7 @@ class ReferenceProcessor:
             return {"title": page["title"], "url": page["url"], "authors": "FORRT", "year": "n.d.",
                     "text": "", "unverified": False}
 
-        self._link_citations(soup, text_nodes, remap, tooltip)
+        self._link_citations(soup, text_nodes, remap, tooltip, pattern=citations.TAG)
         saved_md = citations.markdown(tagged, remap)
         retained = [{**pages[old], "n": number} for old, number in remap.items()]
         refs = page_references(retained)
@@ -1781,7 +1782,7 @@ class ReferenceProcessor:
                 ref_mapping[ref_idx] = doc_numbers[dk]
                 used_chunk_ids.add(str(ref_idx))
 
-        self._link_citations(soup, text_nodes, ref_mapping, lambda i: chunks[str(i)]["tooltip"])
+        self._link_citations(soup, text_nodes, ref_mapping, lambda i: chunks[str(i)]["tooltip"], pattern=citations.TAG)
 
         refs = [
             {"number": num, **docs[dk]["ref"]}
