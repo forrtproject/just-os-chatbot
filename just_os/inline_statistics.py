@@ -32,6 +32,9 @@ def _formula(source: str) -> str | None:
     value = _COMMAND.sub(lambda m: _SYMBOLS.get(m[1], m[0]), value)
     value = value.replace("<=", "≤").replace(">=", "≥").replace("!=", "≠")
     plain = _SCRIPT.sub("", value)
+    # An operator may stand alone between two terms in prose.
+    if _OPERATOR.fullmatch(value):
+        return html.escape(value, quote=False)
     if not value or _OPERATOR.fullmatch(value[-1]) or value[-1] in "+-−/±∓":
         return None
     # Asterisks after a number can denote significance.

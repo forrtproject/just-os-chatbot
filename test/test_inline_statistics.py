@@ -81,6 +81,7 @@ $P <.05$
     (r"$F(1, 20) = 4.5; p = .04$", "F(1, 20) = 4.5; p = .04"),
     (r"$\text{p-value} < .05$", "p-value &lt; .05"),
     (r"$CI_{95\%} = [.1, .5]$", "CI<sub>95%</sub> = [.1, .5]"),
+    (r"Estimate $\times$ weight, threshold $\le$ target", "Estimate × weight, threshold ≤ target"),
     (r"$ x+1 $ and $d \ne 0$", "x+1 and d ≠ 0"),
 ])
 def test_inline_math(source, expected):
