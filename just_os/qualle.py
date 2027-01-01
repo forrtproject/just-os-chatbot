@@ -25,7 +25,7 @@ from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
 from just_os.citation_code import code_spans, render_answer
-from just_os.citation_math import INLINE, price_with_source
+from just_os.citation_math import INLINE, cell_breaks, price_with_source
 from just_os.claims import REFERENCE_GROUP, REFERENCE_MARKER, cited_clauses, separate_tables
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
@@ -324,13 +324,17 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None) ->
         return edit(text) if edit else text
 
     parts, start = [], 0
-    # A URL or inline example may itself be inside a larger code block.
-    boundaries = [*code_spans(content), *PROSE_BOUNDARY.finditer(content)]
-    for literal in sorted(boundaries, key=lambda m: (m.start(), -m.end())):
-        if literal.start() < start:
+    # Find cells while the whole table is intact. A link or code span
+    # earlier in a row can otherwise separate a fee from the header rule.
+    boundaries = [m.span() for m in code_spans(content)]
+    boundaries.extend(m.span() for m in PROSE_BOUNDARY.finditer(content))
+    if "$" in content:
+        boundaries.extend((i, i + 1) for i in cell_breaks(content))
+    for left, right in sorted(boundaries, key=lambda span: (span[0], -span[1])):
+        if left < start:  # already inside a larger literal
             continue
-        parts.extend((prose(content[start:literal.start()]), literal[0]))
-        start = literal.end()
+        parts.extend((prose(content[start:left]), content[left:right]))
+        start = right
     parts.append(prose(content[start:]))
     return "".join(parts)
 

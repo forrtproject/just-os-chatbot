@@ -351,7 +351,7 @@ def test_discussion_labels_intervals_and_escaped_numbers_are_not_citations():
     assert [a.text for a in links] == ["[3]", "[1]"]
 
 
-@pytest.mark.parametrize("formula", ["$x[0]$", "$2x + beta [1]$", "$$x[2] = 3$$", "$2 [1] Y$"])
+@pytest.mark.parametrize("formula", ["$x[0]$", "$2x + beta [1]$", "$$x[2] = 3$$", "$2 [1] Y$", "$2 [2] + x$2"])
 def test_math_indices_stay_literal_when_listing_and_discussing_a_saved_page(formula):
     q = make_qualle(True, [], [], "unused")
     q.chat_manager = MemoryChatManager()
@@ -395,9 +395,13 @@ def test_price_note_does_not_hide_the_cited_paper(note):
     "A$500 [1], A$600 [2].",
     "|First|Second|\n|---|---|\n|$500 [1]|$600 [2]|",
     "| Fee | Year | Currency |\n| --- | --- | --- |\n| $500 [1] | 2024 | US$ [2] |",
+    "| Fee | Note |\n| --- | --- |\n| $500 [1]. | Paid in US$ [2] |",
+    "Study | Fee | Note\n--- | --- | ---\n`Trial` | $500 [1] | Paid in US$ [2]",
     "| Fee | Sources | Note | Currency |\n| --- | --- | --- | --- |\n| $500 | [1][2] | APC | US$ |",
     "Fee $500 [1][2]. Fees are listed in €/$ for authors.",
     "The result was $x[1]$[1] and the comparison used $x[2]$[2].",
+    "For ($x[3]!$) [1] and ($y[4]=0$) [2].",
+    "Fee $500 [1]-$[2]+x$. The waiver is separate [2].",
     "| Fee | Currency |\n| --- | --- |\n| $500 [1] | US$ [2] |",
 ])
 def test_dollars_in_markdown_do_not_hide_intervening_citations(content):
@@ -580,6 +584,8 @@ def test_abbreviation_in_next_claim_does_not_break_a_joint_citation(subject):
      2, "The grant was No. ERC-42 [2]."),
     ("The study was registered [0]. The answer is no. OSF [1] hosts the data.",
      2, "OSF [2] hosts the data."),
+    ("The study [0] reported: no. OSF [1] hosts the data.", 1, "The study [1] reported: no."),
+    ("The study [0] found the answer remains no. OSF [1] hosts the data.", 2, "OSF [2] hosts the data."),
     ("Study | Result\n--- | ---\nA | Enrollment [0]\nThe model used P(A | B) [1].",
      2, "The model used P(A | B) [2]."),
     ("Study | Result\n--- | ---\nA | Enrollment [0]\nThe model used P((A) | B) [1].",
