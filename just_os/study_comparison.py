@@ -135,6 +135,7 @@ PRECISION = re.compile(r"\b(?:(?P<interval>(?:confidence|credible|prediction) in
 SUMMARY_LABEL = re.compile(
     r"\b(?:total|overall|results?|counts?|replication|success|significant|percentage|findings?|following)\b", re.I,
 )
+GENERIC_COLUMN = re.compile(r"(?:results?|findings?|outcomes?|values?|measures?|metrics?|notes?|details?|summary|scope)")
 APPROX = re.compile(r"(?:[~≈]|(?:about|roughly|approx(?:\.|imately)?)\s*)$", re.I)
 UNITS = set("ms s sec min h hr days months years hours minutes seconds kg g mg μg µg km m cm mm ml l hz bpm points pp".split())
 UNIT_ALIASES = {"seconds": "s", "sec": "s", "minutes": "min", "hours": "h", "hr": "h", "percent": "%"}
@@ -170,7 +171,7 @@ def _statistic(text):
             bool(re.search(r"(?:ity|ion|ance|ence|ness|acy|estimate|power|size|ratio|score|value)$", text, re.I)))
 
 
-def _measurements(text, header="", saved_labels=()):
+def _measurements(text, header="", saved_labels=None):
     text = _number_text(text).casefold()
     header = re.sub(r"\bpercent(?:age)?\b(?!\s+points)", "%", header, flags=re.I)
     # Only an explicit unit annotation or a standalone unit is a scale. A letter
@@ -183,9 +184,16 @@ def _measurements(text, header="", saved_labels=()):
     key = _metric(header)
     # A colon attribution has to survive an edit. Descriptive words in
     # prose or a column header can identify it without copying the colon.
-    label = key if not measures and not SUMMARY_LABEL.search(key) and _statistic(header.split("(")[0].strip()) else ""
-    if "label:" + key in saved_labels:
+    label = ""
+    if saved_labels is None:
+        # Capture even an unseen heading. A layout heading or a unit
+        # alone does not give the value a new measurement identity.
+        if key and not (measures or _unit(key) or GENERIC_COLUMN.fullmatch(key) or SUMMARY_LABEL.fullmatch(key)):
+            label = "label:" + key
+    elif "label:" + key in saved_labels:
         label = "label:" + key
+    elif key in saved_labels:
+        label = key
     for i, match in enumerate(matches):
         before = text[matches[i - 1].end() if i else 0:match.start()]
         after = text[match.end():matches[i + 1].start() if i + 1 < len(matches) else None]
@@ -784,7 +792,7 @@ def _check_record(label, refs, fields, studies, chunks, initial):
     if initial and MISSING.search(text):
         for _, cell in fields:
             _remember_caveat_titles(study, _strip_names(cell, {label: study}))
-    labels = {fact.measure for fact in _facts(study, refs)} if not initial else set()
+    labels = {fact.measure for fact in _facts(study, refs)} if not initial else None
     values = []
     caveats = []
     for header, cell in fields:

@@ -1489,7 +1489,9 @@ def test_prose_introductions_do_not_replace_measurement_roles(lead):
     assert q.chat_manager.messages[-1]["content"] == table
 
 
-@pytest.mark.parametrize("metric,unit,a,b", [("RMSE", "ms", "2.1", "1.8"), ("Sensitivity", "%", "32", "76")])
+@pytest.mark.parametrize("metric,unit,a,b", [
+    ("RMSE", "ms", "2.1", "1.8"), ("Sensitivity", "%", "32", "76"), ("Signal delay", "ms", "17", "12"),
+])
 def test_inline_measurement_can_move_to_a_unit_annotated_column_and_back(metric, unit, a, b):
     from just_os.study_comparison import check_answer
 
@@ -1501,6 +1503,8 @@ def test_inline_measurement_can_move_to_a_unit_annotated_column_and_back(metric,
         saved = check_answer(prior, studies, {"0", "1"}, initial=True)
         assert saved and check_answer(edit, saved, {"0", "1"})
         assert not check_answer(edit.replace(b, a), saved, {"0", "1"})
+        assert not check_answer(table.replace(metric, "Another endpoint"), saved, {"0", "1"})
+        assert not check_answer(table.replace(metric, "Result"), saved, {"0", "1"})
 
 
 @pytest.mark.parametrize("metric,value", [
