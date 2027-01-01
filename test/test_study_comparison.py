@@ -1,0 +1,138 @@
+"""Regression for #102. The projects, cited passages and caveats must travel together."""
+
+import json
+from types import SimpleNamespace
+
+from bs4 import BeautifulSoup
+import pytest
+
+from just_os.qualle import QueryProcessor
+from just_os.reference_lookup import match
+from test_qualle import FakeClient, completion, make_qualle, node
+from test_reference_lookup import paper
+from test_transform_followup import MemoryChatManager
+
+QUESTION = ("Compare what the Open Science Collaboration (2015), Camerer et al. (2018) and Klein et al. (2018) "
+            "found about replication rates.")
+TABLE = "Put that into a table with one row per project: number of studies, replication rate, and a citation in each row."
+OSC = paper("osc", "Estimating the reproducibility of psychological science", "10.1126/science.aac4716", "2015",
+            "Open Science Collaboration")
+CAM = paper("cam", "Evaluating the replicability of social science experiments in Nature and Science between 2010 and 2015",
+            "10.1038/s41562-018-0399-z", "2018", "Colin Camerer et al.")
+GUIDE = paper("guide", "A practical guide to transparency", year="2018", creators="Olivier Klein et al.")
+LABS = paper("labs", "Many Labs 2: Investigating Variation in Replicability Across Samples and Settings",
+             "10.1177/2515245918810225", "2018", "Richard A. Klein et al.")
+EARLIER = paper("old", "Investigating Variation in Replicability: A Many Labs Replication Project",
+                year="2014", creators="Richard Klein et al.")
+CATALOG = [CAM, paper("copy", CAM.title + ".", CAM.doi, "2018", "Camerer"), GUIDE, EARLIER, OSC]
+
+
+def test_mixed_comparison_retains_group_author_and_distinct_works():
+    assert match(QUESTION, CATALOG) == ([OSC, CAM, GUIDE], "authors")
+    assert match(QUESTION, CATALOG + [LABS]) == ([OSC, CAM, GUIDE, LABS], "authors")
+    # The second group has a different year. Don't attach either year to both authors.
+    other = paper("other", "Another report", year="2018", creators="Open Science Collaboration")
+    duplicate = paper("preprint", CAM.title.lower(), year="2018", creators="Camerer")
+    assert match("Compare Camerer 2018 with open science collaboration (2015)", [*CATALOG, other, duplicate]) == (
+        [CAM, OSC], "authors")
+
+
+def test_numbered_title_distinguishes_projects_even_without_creator_metadata():
+    indexed = paper("indexed", LABS.title, LABS.doi, "2018")
+    third = paper("third", "Many Labs 3: Another study")
+    assert match("Many Labs 2", [third, indexed]) == ([indexed], "title")
+    for title in (LABS.title, "Many Labs 2"):
+        question = f"What did Klein et al. (2018) find in {title}?"
+        assert match(question, CATALOG + [indexed]) == ([indexed], "title")
+        assert match(f"{QUESTION} By Klein I mean {title}.", CATALOG + [LABS]) == ([OSC, CAM, LABS], "authors")
+
+
+PRIOR = ("Open Science Collaboration (2015) found 36% across 100 studies [0].\n"
+         "Camerer et al. (2018) found 62% across 21 studies [1].\n"
+         "Klein et al. (2018) is ambiguous. The guide reports no rate [2]. "
+         "An earlier project reported over 86% [3].")
+GOOD = """| Project | Studies | Replication rate | Source |
+|---|---|---|---|
+| Open Science Collaboration (2015) | 100 | 36% | [0] |
+| Camerer et al. (2018) | 21 | 62% | [1] |
+| Klein et al. (2018) | Unavailable | Ambiguous, no rate in the guide | [2] |"""
+
+
+def comparison(catalog=CATALOG, passages=(OSC, CAM, GUIDE), prior=PRIOR):
+    def passage(p):
+        chunk = node(p.title, text=p.key)
+        chunk.metadata = dict(title=p.title, creators=", ".join(p.authors + p.orgs), doi=p.doi, pub_year=p.year)
+        return chunk
+
+    q = make_qualle(True, [passage(EARLIER)], [], prior)
+    q.config = {**q.config, "CONTEXT_METHOD": "hybrid"}
+    q.chat_manager = MemoryChatManager()
+    q.references = SimpleNamespace(match=lambda question, rewrite: match(question, catalog),
+                                   chunks=lambda *args, **kw: list(map(passage, passages)))
+    first = list(q.get_response(QUESTION, "chat"))[-1]
+    assert first["outcome"] == "answered"
+    q.query_processor.rephrase_with_mode = lambda query, *a, **kw: (query, "transform_only")
+    return q
+
+
+@pytest.mark.parametrize("bad", [
+    GOOD.replace("Klein et al. (2018) | Unavailable | Ambiguous, no rate in the guide | [2]",
+                 "Klein (2014) / Schweinsberg (2016) | 13 | >86% | [3]"),
+    GOOD.replace("[0]", "[1]"),
+    GOOD.replace("Ambiguous, no rate in the guide", "86%"),
+    GOOD.replace("[2]", ""),
+    GOOD.rsplit("\n", 1)[0],
+])
+def test_table_retries_substitution_wrong_citations_or_invented_numbers(bad):
+    q = comparison()
+    client = q.response_generator.client_manager = FakeClient(completion(bad), completion(GOOD))
+    result = list(q.get_response(TABLE, "chat"))[-1]
+    assert len(client.calls) == 2
+    assert result["outcome"] == "answered"
+    rows = BeautifulSoup(result["message"], "html.parser").select("tbody tr")
+    assert [json.loads(row.select_one("a.reference-link")["data-reference"])["title"] for row in rows] == [
+        OSC.title, CAM.title, GUIDE.title]
+    assert "Ambiguous" in rows[-1].text and "86%" not in result["message"]
+
+
+def test_persistent_substitution_is_never_shown_or_remembered():
+    q = comparison()
+    wrong = GOOD.replace("Klein et al. (2018)", "Klein (2014)")
+    q.response_generator.client_manager = FakeClient(completion(wrong), completion(wrong))
+    result = list(q.get_response(TABLE, "chat"))[-1]
+    assert result["outcome"] == "error" and "2014" not in result["message"]
+    assert len(q.chat_manager.messages) == 2
+
+
+def test_both_kleins_are_candidates_and_ambiguity_survives_table_edit():
+    q = comparison([*CATALOG, LABS], (OSC, CAM, GUIDE, LABS), PRIOR.split("An earlier")[0] + "Another candidate [3].")
+    prompt = q.response_generator.client_manager.calls[0]["messages"][-1]["content"]
+    assert "Klein et al. (2018) (ambiguous): [2] [3]" in prompt
+    assert "Open Science Collaboration (2015): [0]" in prompt
+    assert "Camerer et al. (2018): [1]" in prompt
+    client = q.response_generator.client_manager = FakeClient(
+        completion(GOOD.replace("Unavailable", "13")), completion(GOOD))
+    result = list(q.get_response(TABLE, "chat"))[-1]
+    assert result["outcome"] == "answered" and len(client.calls) == 2
+    assert "Unavailable" in result["message"]
+
+
+def test_unmatched_study_keeps_an_unavailable_row_without_borrowing_a_citation():
+    q = comparison([OSC, CAM], (OSC, CAM), PRIOR.split("Klein")[0] + "Klein et al. (2018) is unclear.")
+    unavailable = GOOD.replace("Ambiguous, no rate in the guide | [2]", "Unavailable | —")
+    client = q.response_generator.client_manager = FakeClient(completion(GOOD.replace("[2]", "[1]")), completion(unavailable))
+    result = list(q.get_response(TABLE, "chat"))[-1]
+    assert result["outcome"] == "answered" and len(client.calls) == 2
+    last = BeautifulSoup(result["message"], "html.parser").select("tbody tr")[-1]
+    assert "Klein et al. (2018)" in last.text and "Unavailable" in last.text and not last.find("a")
+
+def test_summary_of_a_table_can_still_be_prose():
+    q = comparison()
+    transform = completion(tool_arguments=json.dumps({"mode": "transform_only", "reformulated_query": TABLE}))
+    router = FakeClient(transform, transform)
+    q.query_processor = QueryProcessor(router, q.config, q.chat_manager)
+    q.response_generator.client_manager = FakeClient(completion(GOOD), completion("Results differed [0][1]."))
+    assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+    assert "one row per study" in router.calls[0]["messages"][0]["content"]
+    result = list(q.get_response("Summarize the table in a sentence.", "chat"))[-1]
+    assert result["outcome"] == "answered" and "Results differed" in result["message"]

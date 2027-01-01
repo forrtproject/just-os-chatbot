@@ -22,7 +22,7 @@ from sentence_transformers import CrossEncoder
 
 from config.settings import DEFAULT_CONFIG
 from just_os.answer_cache import AnswerCache
-from just_os import trace
+from just_os import trace, study_comparison
 from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
@@ -613,6 +613,11 @@ Return your answer as a valid JSON object with a single string entry "category"
                 text = text[:REPHRASE_ANSWER_CHARS] + " ..."
             lines.append(f"{'User' if message['role'] == 'user' else 'Assistant'}: {text}")
         prompt = REPHRASE_PROMPT.format(conversation="\n".join(lines), question=query)
+
+        if conversation_history and (conversation_history[-1].get("citations") or {}).get("studies"):
+            prompt += ("\nA request to put the previous comparison in a table with one row per study and "
+                       "citations is transform_only. Keep missing values unavailable. Use retrieve if "
+                       "the user asks to look up new evidence.")
 
         def _valid_rephrase(obj: Dict[str, Any]) -> bool:
             q = obj.get("reformulated_query")
@@ -2452,6 +2457,9 @@ class Qualle:
                 yield from self.no_relevant_nodes_handler(user_query, chat_id)
                 return
             context = self.document_retriever.context_from_nodes(ranked_nodes)
+            studies = study_comparison.study_sources(user_query, found, ranked_nodes) if matched_by == "authors" and found else {}
+            if studies:
+                context += "\n" + study_comparison.study_instructions(studies)
             if mixed:
                 if page_sources:
                     first_page = len(ranked_nodes) - len(page_sources)
@@ -2613,6 +2621,8 @@ class Qualle:
             paper_snapshot = self.reference_processor.build_paper_snapshot(
                 processed_message, ranked_nodes, used_refs, unverified, ref_entries, extra_links=extra_links
             )
+            if studies:
+                paper_snapshot["studies"] = studies
             # only now, with the final message built (references, FORRT links): a failure above keeps nothing
             remember(processed_message, outcome=final["outcome"], citations=paper_snapshot)
             if use_cache and not missing:
@@ -2662,43 +2672,43 @@ class Qualle:
         start = time.time()
         inherited = len((snapshot.get("pages") if kind == "forrt" else snapshot.get("docs")) or {})
 
-        def _retained(next_snap: Dict[str, Any]) -> bool:
-            return bool(next_snap.get("pages") if kind == "forrt" else next_snap.get("chunks"))
+        prior = str(last_assistant["content"])
+        studies = snapshot.get("studies")
+        instruction = user_query
+        check_table = studies and re.search(
+            r"(?:^|\b(?:a|as|in|into|make|create)\s+)(?:markdown\s+)?table\b|\brow per (?:study|project|paper)\b",
+            user_query, re.I,
+        )
+        if check_table:
+            instruction += "\n" + study_comparison.study_instructions(studies, snapshot["chunks"])
 
         budget = getattr(self.response_generator.client_manager, "budget", None)
         seconds = budget(model or self.response_generator.citation_model)[1] if budget else float(self.config.get("LLM_DEADLINE", 120))
         deadline = time.monotonic() + seconds
-        edited = self._run_transform_step(
-            str(last_assistant["content"]), user_query, model, prior_outcome, kind, inherited, deadline
-        )
-        html_message = sources_text = clean_md = ""
-        refs: List[Dict[str, Any]] = []
-        next_snapshot: Dict[str, Any] = {}
-        if edited:
+        for attempt in range(2):
+            edited = self._run_transform_step(prior, instruction, model, prior_outcome, kind, inherited, deadline)
+            if not edited:
+                break
             processed = self.response_generator.post_process_response(edited)
             html_message, sources_text, refs, clean_md, next_snapshot = self.reference_processor.render_from_snapshot(
                 processed, snapshot
             )
-            if not _retained(next_snapshot):
-                logger.info("Transform dropped all citations, retrying once with explicit reminder")
-                retry_instruction = (
-                    f"{user_query}\n"
-                    "(Important: preserve the original [n] citation numbers from the previous answer on every retained claim.)"
-                )
-                edited_retry = self._run_transform_step(
-                    str(last_assistant["content"]), retry_instruction, model, prior_outcome, kind, inherited, deadline
-                )
-                if edited_retry:
-                    processed = self.response_generator.post_process_response(edited_retry)
-                    html_message, sources_text, refs, clean_md, next_snapshot = self.reference_processor.render_from_snapshot(
-                        processed, snapshot
-                    )
+            retained = next_snapshot.get("pages") if kind == "forrt" else next_snapshot.get("chunks")
+            if retained and (not check_table or study_comparison.faithful_table(clean_md, prior, studies, snapshot["chunks"])):
+                break
+            edited = None
+            if attempt == 0:
+                logger.info("Transform failed citation or study checks, retrying once")
+                instruction += ("\n(Important: preserve the original [n] citation numbers from the previous answer "
+                                "on every retained claim.)")
         timings["answer_s"] = time.time() - start
-        if not edited or not _retained(next_snapshot):
+        if not edited:
             error = msg.message("generation_error", user_query)  # not remembered (#71): Try again asks anew
             yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
             return
 
+        if studies:
+            next_snapshot["studies"] = studies
         remember(clean_md, outcome=prior_outcome, citations=next_snapshot)
         yield {
             "status": "complete",

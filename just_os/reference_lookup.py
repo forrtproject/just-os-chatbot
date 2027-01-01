@@ -25,7 +25,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
-from just_os.references import DOI_PATTERN, GLOSSARY_TYPE, is_reference_chunk, normalize_doi, plain_metadata
+from just_os.references import DOI_PATTERN, GLOSSARY_TYPE, is_reference_chunk, normalize_doi, paper_key, plain_metadata
 
 TITLE_COVERAGE = 0.8
 MIN_TITLE_WORDS = 4
@@ -99,7 +99,11 @@ def name_words(creators: str) -> set:
 def short_title(title: str) -> str:
     """The title before its colon as lower-case words, when that has two uncommon or three content words ("" otherwise:
     "Open Science: a primer" names no paper)."""
-    head = WORD.findall(re.split(r"[:?]", title or "", maxsplit=1)[0].lower())
+    prefix = re.split(r"[:?]", title or "", maxsplit=1)[0].lower()
+    head = WORD.findall(prefix)
+    # A series number distinguishes e.g. Many Labs 2 from Many Labs 3.
+    if 2 <= len(head) <= 8 and re.search(r"\b\d{1,3}\s*$", prefix):
+        return " ".join(re.findall(r"[^\W\d_]{3,}|\d+", prefix))
     distinct = len([w for w in head if w not in COMMON]) >= 2 or len([w for w in head if w not in STOP]) >= 3
     return " ".join(head) if distinct and len(head) <= 8 else ""
 
@@ -117,23 +121,60 @@ class Paper:
     orgs: List[str] = field(default_factory=list)
 
 
-def _author_year_pairs(question: str) -> List[Tuple[str, str]]:
-    """Find (surname, year) citation pairs appearing close together (e.g. 'Nosek 2018', 'Ioannidis (2005)')."""
-    pairs: List[Tuple[str, str]] = []
+def _distinct(papers: Iterable[Paper]) -> List[Paper]:
+    """Different document IDs can be copies of one DOI or versions sharing a title."""
     seen = set()
-    for ym in YEAR.finditer(question or ""):
-        yr = ym.group(1)
-        window = (question or "")[max(0, ym.start() - 35): ym.start()]
-        wds = [w.lower() for w in WORD.findall(window) if w.lower() not in COMMON]
-        if wds:
-            # Prefer the last non-common word before the year (skipping 'et', 'al')
-            cands = [w for w in wds if w not in ("et", "al")]
-            if cands:
-                key = (cands[-1], yr)
-                if key not in seen:
-                    seen.add(key)
-                    pairs.append(key)
-    return pairs
+    out = []
+    for p in papers:
+        keys = {("key", p.key)}
+        if p.doi:
+            keys.add(("doi", p.doi))
+        if title := paper_key({"title": p.title}):
+            keys.add(("title", title))
+        if not seen.intersection(keys):
+            out.append(p)
+        seen.update(keys)
+    return out
+
+
+def _title_phrase(text: str) -> str:
+    return " " + " ".join(re.findall(r"[^\W\d_]{3,}|\d+", text.lower())) + " "
+
+
+def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Paper]]:
+    """Candidates per cited work, in question order. Bind each year to its own author."""
+    dates = list(YEAR.finditer(question or ""))
+    if len(dates) < 2:
+        return {}
+    orgs = sorted({org for p in papers for org in p.orgs}, key=len, reverse=True)
+    phrase = _title_phrase(question)
+    groups = {}
+    for ym in dates:
+        year = ym.group()
+        before = question[:ym.start()].rstrip(" (,")
+        org = next((o for o in orgs if re.search(r"\b" + re.escape(o) + r"$", before, re.I)), None)
+        explicit = bool(org)
+        if org:
+            label = org
+            group = [p for p in papers if p.year == year and org in p.orgs]
+        else:
+            author = re.search(r"\b([^\W\d_]{3,})(\s+et al\.?)?$", before, re.I)
+            if not author or author[1].lower() in COMMON:
+                continue
+            explicit = bool(author[2])
+            label = author.group()
+            name = author[1].lower()
+            group = [p for p in papers if p.year == year and name in p.authors]
+            # A cited lead author beats a passing match among hundreds of coauthors.
+            lead = [p for p in group if p.authors[0] == name]
+            group = lead or group
+        if group or explicit:
+            # Keep an explicit missing citation as an empty group for the answer and later edits.
+            # A named title can disambiguate. Mere topical overlap cannot.
+            named = [p for p in group if (p.short_title and f" {p.short_title} " in phrase)
+                     or (len(p.title_words) >= MIN_TITLE_WORDS and _title_phrase(p.title) in phrase)]
+            groups[f"{label} ({year})"] = _distinct(named or group)
+    return groups if sum(bool(group) for group in groups.values()) >= 2 else {}
 
 
 def _org_matches(question: str, p: Paper) -> bool:
@@ -154,21 +195,10 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
 
     # Comparative multi-paper citations run before the title fast path so a fully quoted title cannot shadow
     # the other paper(s) in "Compare 'Title' (Nosek 2018) with Lakens 2019".
-    ay_pairs = _author_year_pairs(question)
-    if len(ay_pairs) >= 2:
-        combined: List[Paper] = []
-        seen_keys = set()
-        matched_groups = 0
-        for surname, yr in ay_pairs:
-            group = [((len(p.title_words & asked),), p) for p in papers if surname in set(p.authors) and p.year == yr]
-            if group:
-                matched_groups += 1
-                best_g = max(s for s, _ in group)
-                for _, p in group:
-                    if (len(p.title_words & asked),) == best_g and p.key not in seen_keys:
-                        seen_keys.add(p.key)
-                        combined.append(p)
-        if matched_groups >= 2 and len(combined) <= MAX_MATCHES:
+    groups = comparison_groups(question, papers)
+    if groups:
+        combined = _distinct(p for group in groups.values() for p in group)
+        if len(combined) <= MAX_MATCHES:
             return combined, "authors"
 
     scored = [(len(p.title_words & asked) / len(p.title_words), p) for p in papers
@@ -183,8 +213,8 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
         hit = [p for s, p in eligible if s == best]
         if len(hit) <= MAX_MATCHES:
             return hit, "title"
-    phrase = " " + " ".join(WORD.findall((question or "").lower())) + " "
-    hit = [p for p in papers if p.short_title and f" {p.short_title} " in phrase and (cue or p.names & asked)]
+    phrase = _title_phrase(question or "")
+    hit = [p for p in papers if p.short_title and f" {p.short_title} " in phrase and (cue or p.names & asked or p.short_title[-1].isdigit())]
     if hit and len(hit) <= MAX_MATCHES:
         return hit, "title"
 
