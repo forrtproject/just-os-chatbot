@@ -14,7 +14,7 @@ LABEL_CONNECTOR = re.compile(r"(?:in|on|at|of|for|to|by|from|with|as|under|durin
 IDENTIFIER = re.compile(r"(?P<code>[A-Za-z]+[-/]?\d\w*)|[A-Z]+\b")
 # Allow "version A. [0]" and "No. A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s|\b(?i:nos?)\.\s+)[A-Z]\.$")
-REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
+REFERENCE_MARKER = re.compile(r"(?<!\\)\[(\d+)\](?!\()")
 # Keep a complete marker list together, including within parentheses and quotes.
 SEPARATOR = r"[,，،;；؛]"
 REFERENCE_GROUP = re.compile(
@@ -23,6 +23,7 @@ REFERENCE_GROUP = re.compile(
 MARKER_PAIR = re.compile(rf"\s*\[\d+\](?P<gap>\s*(?P<sep>{SEPARATOR})\s*)\[\d+\]")
 LIST_PREFIX = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+")
 HEADING = re.compile(r"#{1,6}\s+.+|(\*\*|__|\*|_)(?:(?!\1).)+\1")
+NUMBERED_HEADING = re.compile(r"[^\W\d_]+\s+\d+")
 # A wrapped calculation can look like the first bullet. Check both operands
 # and allow a citation at the end without removing it from the actual claim.
 SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+|[a-zA-Z])"
@@ -31,8 +32,14 @@ TERM = rf"(?:{SCALAR}|\({SCALAR}(?:{BINARY}{SCALAR})*\))"
 OPERAND = re.compile(rf"(?<!\w){TERM}$")
 PUNCTUATION = r"[,.;:!?。！？：]?"
 CALCULATION = re.compile(rf"{TERM}(?:{BINARY}{TERM})*{PUNCTUATION}(?:\s*{REFERENCE_GROUP.pattern}{PUNCTUATION})?", re.I)
+EXPRESSION_END = re.compile(rf"(?<!\w){TERM}{BINARY}{TERM}\s*$")
+CONTINUATION = re.compile(rf"(?:{BINARY}{TERM})+\s*")
 COEFFICIENT = r"[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
-CITED_NUMBER = re.compile(rf"{COEFFICIENT}\s*%?{PUNCTUATION}\s*{REFERENCE_GROUP.pattern}{PUNCTUATION}", re.I)
+COEFFICIENT_START = re.compile(rf"\s*{COEFFICIENT}")
+VALUE = rf"{COEFFICIENT}\s*%?{PUNCTUATION}"
+CITED_NUMBER = re.compile(
+    rf"{VALUE}\s*{REFERENCE_GROUP.pattern}{PUNCTUATION}|{REFERENCE_GROUP.pattern}\s*{VALUE}", re.I
+)
 # Only a closing guillemet conventionally has a space before it. A space
 # before an opening quote belongs to the next sentence.
 CLOSERS = rf"(?:{CLOSING_MARK}| [»›])*"
@@ -147,8 +154,10 @@ def _next_marker(marker: str) -> str:
     return str(int(marker[:-1]) + 1) + marker[-1] if marker[0].isdigit() else marker
 
 
-def _cited_sibling(lines, i: int, indent: int, marker: str) -> bool:
+def _cited_sibling(lines, i: int, indent: int, marker: str, first: str) -> bool:
     """A second cited bullet confirms a list after an intro such as 'Round 2'."""
+    if not REFERENCE_MARKER.search(first):
+        return False
     for j in range(i + 1, len(lines)):
         raw, row = lines[j]
         if not raw.strip():
@@ -158,9 +167,13 @@ def _cited_sibling(lines, i: int, indent: int, marker: str) -> bool:
         if row or len(raw) - len(line) != indent or not item or item[0].strip() != marker:
             return False
         tail = INLINE_CODE.sub("code", line[item.end():].strip())
-        # Another operand or equation can continue a wrapped calculation.
-        return bool(CITED_NUMBER.fullmatch(tail) or
-                    (REFERENCE_MARKER.search(tail) and not CALCULATION.fullmatch(tail)))
+        if not REFERENCE_MARKER.search(tail):
+            return False
+        # A numbered heading can introduce equations in either order. After
+        # prose such as "The product is 2", a further factor can extend it.
+        return bool(NUMBERED_HEADING.fullmatch(lines[i - 1][0].strip()) or
+                    (CITED_NUMBER.fullmatch(first) and
+                     (CITED_NUMBER.fullmatch(tail) or not CALCULATION.fullmatch(tail))))
     return False
 
 
@@ -194,6 +207,7 @@ def _claim_blocks(answer: str) -> Iterator[str]:
     # Nested lists have independent counters. Returning to the parent must
     # not attach its marker to the final child.
     next_items = {}
+    wrapped = None
     lines = list(_table_lines(answer))
     for i, (raw, row) in enumerate(lines):
         # Treat inline code as literal content, including pipes inside cells.
@@ -203,6 +217,12 @@ def _claim_blocks(answer: str) -> Iterator[str]:
             line = emphasis.sub(r"\2", line)
         indent = len(raw) - len(raw.lstrip())
         item = None if row else LIST_PREFIX.match(line)
+        # Keep "2 * 3 [0] * 4 = 24 [1]" together. The second operator
+        # belongs to the calculation even after an inline citation.
+        if item and wrapped == (indent, item[0].strip()) and CALCULATION.fullmatch(line[item.end():]):
+            item = None
+        else:
+            wrapped = None
         # Rendered list text can consist solely of a value and its source.
         expected = next_items.get(indent)
         if item and item[0].strip() != expected and CITED_NUMBER.fullmatch(line):
@@ -222,7 +242,9 @@ def _claim_blocks(answer: str) -> Iterator[str]:
                 tail = line[item.end():]
                 if (OPERAND.search(prose[-1]) and CALCULATION.fullmatch(tail)
                         and not HEADING.fullmatch(lines[i - 1][0].strip().rstrip(":："))
-                        and not (CITED_NUMBER.fullmatch(tail) and _cited_sibling(lines, i, indent, marker))):
+                        and not _cited_sibling(lines, i, indent, marker, tail)):
+                    if CITED_NUMBER.fullmatch(tail) and tail.endswith("]"):
+                        wrapped = (indent, marker)
                     item = None
                 elif re.match(r"[.,]?\d", tail) and not _numeric_bullet(lines, i, indent, marker):
                     item = None
@@ -230,7 +252,8 @@ def _claim_blocks(answer: str) -> Iterator[str]:
         # independently cited lines, but keep a wrapped marker with its claim.
         cited_line = (prose and re.search(r"\[\d+\]$", prose[-1]) and WORD.match(line)
                       and not line[0].islower() and REFERENCE_MARKER.search(line))
-        if prose and (not line or row or item or cited_line):
+        numeric_pair = prose and CITED_NUMBER.fullmatch(prose[-1]) and CITED_NUMBER.fullmatch(line)
+        if prose and (not line or row or item or cited_line or numeric_pair):
             yield " ".join(prose)
             prose = []
         if row:
@@ -282,6 +305,12 @@ def _continues_label(label: re.Match, value: str) -> bool:
     # the quote introduces the next word rather than closing a label.
     tail = value[identifier.end():]
     name = label["name"]
+    # "OSF [1] hosts ..." is a cited subject. Preserve standalone letters
+    # and Roman numerals as identifiers even when prose follows a citation.
+    if len(identifier[0]) > 1 and not identifier["code"] and not re.fullmatch(r"[IVXLCDM]+", identifier[0]):
+        cited = REFERENCE_GROUP.match(tail.lstrip())
+        if cited and WORD.match(cited.string[cited.end():].lstrip()):
+            return False
     boundary = bool(LABEL_BOUNDARY.match(tail))
     if name and REPLY_PREFIX.fullmatch(name):
         # "The answer is no. OSF [1] ..." starts a separately cited sentence.
@@ -316,7 +345,8 @@ def _answer_sentences(answer: str) -> Iterator[str]:
             # If the first sentence is already cited, a group introducing more
             # prose belongs to the next sentence ("[0] A. [1] B.").
             if end["after"]:
-                if REFERENCE_MARKER.search(block, start, end.start()) and WORD.search(block, stop):
+                if REFERENCE_MARKER.search(block, start, end.start()) and (
+                        WORD.search(block, stop) or COEFFICIENT_START.match(block, stop)):
                     stop = end.start("after")
                 elif pair := _mixed_pair(end["after"], block[stop:], after_period=True):
                     # Keep the pair joint if the next sentence has its own source.
@@ -375,10 +405,18 @@ def cited_clauses(answer: str) -> Iterator[str]:
     for sentence in _answer_sentences(answer):
         for clause in _cited_clauses(sentence):
             # Repeating one source before and after its claim is unambiguous.
-            if len(REFERENCE_GROUP.findall(clause)) > 1 and len(set(REFERENCE_MARKER.findall(clause))) > 1:
-                continue
+            groups = list(REFERENCE_GROUP.finditer(clause))
+            if len(groups) > 1 and len(set(REFERENCE_MARKER.findall(clause))) > 1:
+                # An operator and its operands between markers can belong to
+                # one calculation. Never present the final factor on its own.
+                if not EXPRESSION_END.search(clause, 0, groups[0].start()) or not all(
+                    CONTINUATION.fullmatch(clause, a.end(), b.start()) for a, b in zip(groups, groups[1:])
+                ):
+                    continue
             clause = clause.strip()
-            if WORD.search(REFERENCE_GROUP.sub("", clause)) or CITED_NUMBER.fullmatch(clause):
+            # Numeric evidence can precede or follow the citations. Digits
+            # belonging only to the markers do not constitute a claim.
+            if re.search(r"[^\W_]", REFERENCE_GROUP.sub("", clause)):
                 yield clause
 
 

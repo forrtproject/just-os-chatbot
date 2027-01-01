@@ -774,12 +774,61 @@ def test_numbers_in_reference_groups_are_not_claims():
     ]
 
 
-def test_another_factor_is_not_a_list_sibling():
+@pytest.mark.parametrize("value", ["12", "-.25", "13%", "2 + 2 = 4"])
+def test_numeric_claims_allow_both_citation_positions(value):
+    from just_os.claims import cited_claims, cited_clauses
+
+    for claim in (f"[0] {value}", f"{value} [0]"):
+        assert list(cited_clauses(claim)) == [claim]
+        assert list(cited_claims(claim)) == [(value, [0])]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("[0] 12. [1] 13.", ["[0] 12.", "[1] 13."]),
+    ("[0] 12\n[1] 13%", ["[0] 12", "[1] 13%"]),
+    ("12 [0]\n13% [1]", ["12 [0]", "13% [1]"]),
+])
+def test_adjacent_cited_values_remain_separate(text, expected):
     from just_os.claims import cited_clauses
 
-    text = "The product is 2\n* 3 [0]\n* 4 = 24 [1]."
-    assert next(cited_clauses(text)) == "The product is 2 * 3 [0]"
-    assert list(cited_clauses("The sum is 2\n- 3 [0]\n- `arr[1]`")) == ["The sum is 2 - 3 [0]"]
+    assert list(cited_clauses(text)) == expected
+
+
+@pytest.mark.parametrize("marker", ["-", "+", "*"])
+@pytest.mark.parametrize("gap", ["\n", "\n\n"])
+def test_numbered_heading_can_introduce_cited_equations(marker, gap):
+    from just_os.claims import cited_clauses
+
+    for values in (("12", "2 + 2 = 4"), ("3 = 3", "12"), ("2 + 3 = 5", "3 + 4 = 7")):
+        items = [f"{value} [{i}]" for i, value in enumerate(values)]
+        raw = "Round 2\n" + gap.join(f"{marker} {item}" for item in items)
+        assert list(cited_clauses(raw)) == items
+        assert list(cited_clauses("\n\n".join(items))) == items
+
+
+@pytest.mark.parametrize("text", [
+    "The product is 2\n* 3 [0]\n* 4 = 24 [1].",
+    "The result is 2\n+ 3 [0]\n+ 4 = 9 [1]",
+])
+def test_another_factor_is_not_a_list_sibling(text):
+    from just_os.claims import cited_claims, cited_clauses
+
+    assert list(cited_clauses(text)) == [text.replace("\n", " ")]
+    assert [refs for _, refs in cited_claims(text)] == [[0, 1]]
+
+
+@pytest.mark.parametrize("literal", ["`arr[1]`", r"\[1]", "[1](https://example.org)"])
+def test_literal_indices_cannot_confirm_a_cited_list(literal):
+    from just_os.claims import cited_clauses
+
+    assert list(cited_clauses(f"The sum is 2\n- 3 [0]\n- {literal}")) == ["The sum is 2 - 3 [0]"]
+    assert list(cited_clauses(f"Round 2\n- 12 [0]\n- 2 + 2 = 4 {literal}")) == ["Round 2 - 12 [0]"]
+
+
+def test_a_dash_between_cited_labels_is_not_joint_arithmetic():
+    from just_os.claims import cited_clauses
+
+    assert list(cited_clauses("Group A [0] - B [1].")) == []
 
 
 @pytest.mark.parametrize("marker,value", [("-", "- 0.35 points"), ("+", "+ .15"), ("*", "* 15"), ("2.", "3.")])
@@ -1072,6 +1121,18 @@ def test_a_citation_or_comma_after_the_next_subject_cannot_extend_a_negative_rep
     assert list(cited_clauses(f"Data were shared. [1]; [2] The answer is no. {following}")) == [
         "Data were shared. [1]", "[2] The answer is no.", following,
     ]
+
+
+@pytest.mark.parametrize("reply", [
+    "The answer remains no.", "Short answer: no.",
+    "The study [0] found the answer remains no.", "The study [0] reported: no.",
+])
+def test_a_cited_acronym_can_start_a_sentence_after_a_negative_reply(reply):
+    from just_os.claims import cited_clauses
+
+    following = "OSF [1] hosts the data."
+    expected = [reply, following] if "[0]" in reply else [following]
+    assert list(cited_clauses(f"{reply} {following}")) == expected
 
 
 @pytest.mark.parametrize("bullet", ["-", "*", "+"])
