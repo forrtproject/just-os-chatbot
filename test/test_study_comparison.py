@@ -1407,6 +1407,7 @@ def test_unreported_or_foreign_measurement_never_seeds_a_followup(finding, initi
     "Data not available", "Practical guide; unavailable", "The authors did not report results",
     "The paper did not provide data", "Source is ambiguous", "Status: Unavailable", "However, not reported",
     "Figures not reported", "Currently unavailable", "Information not provided", "DATA unavailable",
+    "Data or results unavailable", "No data or results were provided",
     "Baker (2021) tested 100 studies [1]. Baker (2021) reported no rate [1]. Baker (2021) found 86% [1].",
 ])
 def test_a_caveat_in_another_clause_or_column_cannot_be_lost_in_an_edit(draft):
@@ -1634,6 +1635,54 @@ def test_caveat_applies_to_its_own_column(metric):
         assert check_answer(notes_only, studies, {"0", "1"}, initial=True)
         assert not check_answer(table.replace("Not reported | —", f"0.37 | {note}"), studies, {"0", "1"}, initial=True)
         assert check_answer(table.replace("Not reported | —", f"N/A | {note}"), studies, {"0", "1"}, initial=True)
+
+
+@pytest.mark.parametrize("metric, note", [
+    ("Adjusted effect size", "The adjusted effect size was not reported"),
+    ("Pooled odds ratio", "The authors did not provide the pooled odds ratio"),
+    ("Site-specific correlation", "Not reported: site specific correlation"),
+    ("Standardized effect size", "The standardised effect-size wasn’t available"),
+    ("Covariate-adjusted variance", "Variance (covariate adjusted) unavailable"),
+    ("Baseline RMSE", "The baseline RMSE wasn't disclosed"),
+    ("Regional signal delay", "No data for regional signal delay"),
+    ("Follow-up sensitivity", "Sensitivity at follow-up was not provided"),
+    ("Combined effect size", "No combined effect size was reported"),
+    ("Weighted OR", "Weighted odds ratios were not reported"),
+])
+def test_missing_qualified_metric_is_separate_from_rate_but_conflicts_with_its_value(metric, note):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    chunks = {"0", "1"}
+    table = (f"| Study | Rate | {metric} | Notes |\n|---|---|---|---|\n"
+             f"| Allen (2020) [0] | 14% | 0.2 | — |\n| Baker (2021) [1] | 63% | 0.37 | {note} |")
+    rate = ("| Study | Rate | Notes |\n|---|---|---|\n"
+            f"| Allen (2020) [0] | 14% | — |\n| Baker (2021) [1] | 63% | {note} |")
+    saved_rate = check_answer(rate, studies, chunks, initial=True)
+    assert saved_rate and check_answer(rate, saved_rate, chunks)
+    saved = check_answer(table.replace(note, "Reported"), studies, chunks, initial=True)
+    assert saved and not check_answer(rate, saved, chunks)
+    assert not check_answer(table, studies, chunks, initial=True)
+    assert not check_answer(table, saved, chunks)
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_qualified_caveat_in_prose_is_checked_in_either_order_and_on_edits(first):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    chunks = {"0", "1"}
+    start = "Allen (2020) [0] found 14%.\n"
+    note = "Baker (2021) [1] did not report the adjusted effect size.\n"
+    for finding, valid in [("found 63%", True), ("reported an adjusted effect size of 0.37", False)]:
+        claim = f"Baker (2021) [1] {finding}.\n"
+        draft = start + (note + claim if first else claim + note)
+        saved = check_answer(start + claim, studies, chunks, initial=True)
+        assert saved
+        assert bool(check_answer(draft, studies, chunks, initial=True)) == valid
+        assert bool(check_answer(draft, saved, chunks)) == valid
 
 
 @pytest.mark.parametrize("initial_table", [False, True])

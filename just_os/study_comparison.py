@@ -90,10 +90,18 @@ CAPTION_LABEL = re.compile(
     re.I,
 )
 NUMBER = re.compile(r"[+−-]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?")
+# In a note without a corresponding column, only unambiguous measurement
+# names narrow a caveat. Capitalization and noun endings alone are unsafe
+# here ("DATA unavailable", "Information not provided").
+METRIC_NOUN = re.compile(
+    r"\b(?:(effect size|correlation|variance|(?:odds|risk|hazard) ratio|delay)s?|"
+    r"power|sensitivity|specificity|latency|RMSE|MAE|AUC|(?-i:OR)|NNT|BF|R²|p(?: value)?)\b", re.I,
+)
 MISSING = re.compile(
     r"(?<!\S)[-—–](?=\s*(?:$|[.,;!?]))|\b(?:unavailable|unknown|unclear|ambiguous|missing|uncertain|n/?a|"
     r"(?:not|never|\w+n['’]t)\s+(?:available|report(?:ed)?|provided?|disclosed?|stated?|"
     r"specif(?:y|ied)|given?|present(?:ed)?|suppl(?:y|ied))|no (?:data|rates?|results?|estimates?)|"
+    rf"no (?:[\w‐‑–-]+\s+){{0,5}}{METRIC_NOUN.pattern}\s+(?:(?:was|is) )?(?:reported|provided|disclosed|available)|"
     r"nicht verfügbar|unklar)\b", re.I,
 )
 
@@ -145,13 +153,6 @@ SIGNIFICANCE_OUTCOME = re.compile(
     r"\s*%\s*\)?\s*(?:of (?:the )?(?:replications|studies|experiments|trials|results)\s+)?"
     rf"(?:(?:were|was|had|showed|yielded|reached|achieved|attained)\s+)?{SIGNIFICANCE.pattern}", re.I,
 )
-# In a note without a corresponding column, only unambiguous measurement
-# names narrow a caveat. Capitalization and noun endings alone are unsafe
-# here ("DATA unavailable", "Information not provided").
-NOTE_METRIC = re.compile(
-    r"(?:effect size|correlation|variance|(?:odds|risk|hazard) ratio|power|sensitivity|specificity|"
-    r"(?:signal |response )?(?:delay|latency)|RMSE|MAE|AUC|OR|NNT|BF|R²|p(?:[- ]value)?)", re.I,
-)
 APPROX = re.compile(r"(?:[~≈]|(?:about|roughly|approx(?:\.|imately)?)\s*)$", re.I)
 UNITS = set("ms s sec min h hr days months years hours minutes seconds kg g mg μg µg km m cm mm ml l hz bpm points pp".split())
 UNIT_ALIASES = {"seconds": "s", "sec": "s", "minutes": "min", "hours": "h", "hr": "h", "percent": "%"}
@@ -180,10 +181,21 @@ def _metric(text):
     return " ".join(key.strip(" -–—\n").casefold().split())
 
 
+def _metric_nouns(text):
+    """Identify the measure regardless of qualifiers or which side of 'unavailable' it occupies."""
+    # Stored labels are case-folded. In free text distinguish the
+    # abbreviation OR from the conjunction in "data or results".
+    if text.startswith("label:"):
+        text = re.sub(r"\bor\b", "OR", text)
+    text = re.sub(r"[-‐‑–—\s]+", " ", text)
+    return {"odds ratio" if m[0] == "OR" else (m[1] or m[0]).casefold().removesuffix(" value")
+            for m in METRIC_NOUN.finditer(text)}
+
+
 def _statistic(text):
     # Acronyms, derived nouns and explicit statistical descriptors can
     # name a statistic in a header, a compact label or ordinary prose.
-    return (text.isupper() or bool(PRECISION.fullmatch(text)) or
+    return (text.isupper() or bool(PRECISION.fullmatch(text)) or bool(_metric_nouns(text)) or
             bool(re.search(r"(?:ity|ion|ance|ence|ness|acy|estimate|power|size|ratio|score|value)$", text, re.I)))
 
 
@@ -198,6 +210,9 @@ def _specific_label(text):
             return "label:statistical significance"
     if not key or _unit(key) or GENERIC_COLUMN.fullmatch(key) or SUMMARY_LABEL.fullmatch(key):
         return ""
+    # A modifier such as baseline must not swallow the actual statistic.
+    if _metric_nouns(text):
+        return "label:" + key
     if _measure(key) or (REPORT.search(key) and not _statistic(text)):
         return ""
     return "label:" + key
@@ -581,8 +596,6 @@ def _outside_source(text):
 
 def _contradicts(values, caveat, header="", columns=()):
     """A missing rate rules out a rate, but not a separately reported count."""
-    if SECONDARY.search(caveat):
-        return False
     # The paper referred to as "this study" is not a study count.
     # Likewise the first letter of N/A is not a sample-size label.
     terms = re.sub(r"\b(?:study|n/a)\b", "", caveat.casefold())
@@ -591,7 +604,17 @@ def _contradicts(values, caveat, header="", columns=()):
         # An unavailable interval conflicts with a labeled interval, not
         # the point estimate or a separately supplied standard error.
         return any((kind := PRECISION.search(v.measure)) and kind.lastgroup == precision.lastgroup for v in values)
-    role = role or _measure(header.lower())
+    # Keep qualifiers in the stored measurements. For a missing result,
+    # retry conservatively on a conflicting value of the same kind even
+    # if a qualifier was moved, spelled differently or omitted.
+    nouns = _metric_nouns(caveat)
+    if nouns and role != "rate":
+        return any(nouns & _metric_nouns(v.measure) for v in values)
+    if SECONDARY.search(caveat):
+        return False
+    # Use the full column name for an empty cell under a named metric.
+    if not role and not _metric_nouns(header):
+        role = _measure(header.lower())
     if not role:
         # Missing values for a specific additional metric say nothing
         # about the other columns in this row.
@@ -603,7 +626,7 @@ def _contradicts(values, caveat, header="", columns=()):
             subject = re.sub(r"^(?:the|an?)\s+", "", subject.strip(" :.,-*"), flags=re.I).strip()
             # A free-text note is not a column heading. Only narrow it
             # to a named statistic or one of the table's actual columns.
-            if NOTE_METRIC.fullmatch(subject) or _metric(subject) in columns:
+            if _metric(subject) in columns:
                 key = _specific_label(subject).removeprefix("label:") or key
         if key:
             return any(v.measure.removeprefix("label:") == key for v in values)
@@ -849,7 +872,8 @@ def _check_record(label, refs, fields, studies, chunks, initial):
             caveats.append((header, CITE.sub("", body)))
         values.extend(measures)
     columns = {_metric(header) for header, _ in fields}
-    if any(_contradicts(values, caveat, header, columns) for header, caveat in caveats):
+    evidence = values if initial else [*values, *_facts(study, allowed)]
+    if any(_contradicts(evidence, caveat, header, columns) for header, caveat in caveats):
         return False
     if study["ambiguous"] or study.get("uncertain") or not allowed:
         if initial:
@@ -868,7 +892,6 @@ def _check_record(label, refs, fields, studies, chunks, initial):
 
 def _check_prose(text, studies, chunks, initial, seen):
     assigned = Counter()
-    partial = set()
     caveats = {}
     for refs, claim in _claims(text, studies):
         if not refs or not refs.issubset(chunks):
@@ -907,29 +930,24 @@ def _check_prose(text, studies, chunks, initial, seen):
         if values and any(_contradicts(values, note) for note in caveats.get(label, ())):
             return False
         assigned.update(v.value for v in values)
-        if values and (study["ambiguous"] or (study.get("uncertain") and not (label in partial and named))):
+        if values and (study["ambiguous"] or (study.get("uncertain") and not (initial and named))):
             return False
         if values and not initial and not named and label not in seen:
             return False  # a bare or renamed numeric assertion has no verifiable identity
         seen.add(label)
         if named and (study["ambiguous"] or not initial and study.get("uncertain")) and not MISSING.search(claim):
             return False
+        if not values and MISSING.search(claim):
+            existing = list(_facts(study, set(chunks)))
+            if _contradicts(existing, body):
+                return False
+            if initial:
+                caveats.setdefault(label, []).append(body)
+                study["uncertain"] = not existing
         if initial:
             study["claims"].append(dict(refs=sorted(refs), facts=values))
             if values:
                 study["uncertain"] = False
-            elif MISSING.search(claim):
-                caveats.setdefault(label, []).append(body)
-                existing = list(_facts(study, set(chunks)))
-                if _contradicts(existing, body):
-                    return False
-                if existing:
-                    continue
-                if not study.get("uncertain") and SECONDARY.search(claim):
-                    partial.add(label)
-                else:
-                    partial.discard(label)
-                study["uncertain"] = True
         elif not _supported(values, study, refs):
             return False
     plain = _strip_names(" ".join(_claim_lines(text, studies)), studies)
