@@ -47,6 +47,7 @@ from just_os.references import (
     _doi,
     metadata_passage_allowed,
     normalize_doi,
+    passage_paragraphs,
     plain_metadata,
     publication_year,
     short_authors,
@@ -1462,6 +1463,9 @@ class ReferenceProcessor:
     def reference_data(self, node, unverified: bool = False) -> Dict[str, Any]:
         """Tooltip data for one cited chunk. The front end inserts it as text, not HTML."""
         meta = plain_metadata(node.metadata)
+        text = ""
+        if metadata_passage_allowed(meta):
+            text = "\n\n".join(passage_paragraphs(node.text)) or "No readable passage is available."
         return {
             "unverified": unverified,
             "title": meta.get(TITLE_KEY, "Unknown Title"),
@@ -1469,7 +1473,7 @@ class ReferenceProcessor:
                                                 else "Unknown Author"),
             "year": publication_year(meta, self.pub_years),
             "url": reference_url(meta),
-            "text": node.text if metadata_passage_allowed(meta) else "",
+            "text": text,
         }
 
     def process_markdown_with_references(

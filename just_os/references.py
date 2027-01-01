@@ -7,7 +7,7 @@ import csv
 import re
 import urllib.parse
 from pathlib import Path
-from typing import Dict, Optional, Union
+from typing import Dict, Iterator, Optional, Union
 
 # A DOI is "10.<registrant>/<suffix>"; the suffix may contain almost anything
 DOI_PATTERN = re.compile(r"10\.\d{4,9}/[^\s\"'<>]+", re.IGNORECASE)
@@ -186,15 +186,50 @@ WORD = re.compile(r"[a-z0-9]{3,}")
 
 
 MIN_LETTER_SHARE = 0.75  # below this a "sentence" is mostly numbers, links or table cells
+SUPERSCRIPT = re.compile(r"<sup(?:>|\s)\s*([+−-]?\d+(?:\s*[,–-]\s*\d+)*)\s*</sup\b>?", re.I)
+RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
+KEYWORDS = re.compile(r"^key\s*words?\b(?:\s*[:–-]|\s*$|.*[;,·])", re.I)
+FRONT_MATTER = re.compile(
+    r"^(?:received|accepted|revised|published online|corresponding author|e-?mail|doi)\s*:"
+    r"|^(?:department|faculty|school) of\b|orcid\.org/|©", re.I
+)
+
+
+def passage_paragraphs(passage: str) -> Iterator[str]:
+    """Keep prose separate from PDF headings and metadata before flattening Markdown."""
+    # An Abstract heading separates the title, byline and affiliations from the paper.
+    abstract = re.search(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", passage, re.I | re.M)
+    if abstract:
+        passage = passage[abstract.end():]
+    paragraph = []
+    after_keywords = False
+    for line in passage.splitlines():
+        label = line.strip(" \t#*_")
+        is_list = after_keywords or KEYWORDS.match(label)
+        if not label or is_list or line.lstrip().startswith("#") or FRONT_MATTER.search(label):
+            if paragraph:
+                yield " ".join(paragraph)
+                paragraph = []
+            if not label:
+                continue
+            # A keyword heading can stand alone, or a list can end before prose on the same line.
+            after_keywords = bool(re.fullmatch(r"key\s*words?\s*:?", label, re.I))
+            if not is_list or ". " not in line:
+                continue
+            line = line.split(". ", 1)[1]
+        # Keep citation numbers and exponents even when a closing angle bracket is missing.
+        paragraph.append(SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), line.strip()))
+    if paragraph:
+        yield " ".join(paragraph)
 
 
 def clean_markdown(text: str) -> str:
     """Plain text from converted-PDF Markdown: [text](link) -> text, no "( page-7-27)"
-    anchors, no backslash escapes, no #*_|>` marks, single spaces."""
+    anchors, no backslash escapes, single spaces."""
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)  # Markdown links keep their words
     text = re.sub(r"\(\s*#?page-[\d-]+\s*\)", "", text)  # page anchors from the PDF converter
     text = re.sub(r"\\([\\()\[\]*_#.-])", r"\1", text)
-    return re.sub(r"[#*_|>`]+|\s+", " ", text).strip()
+    return " ".join(re.sub(r"[#*_|`]+", " ", text).split())
 
 
 def readable(sentence: str) -> bool:
@@ -204,6 +239,8 @@ def readable(sentence: str) -> bool:
     first = sentence[:1]
     return (
         len(sentence) >= 40
+        and sentence.rstrip('"”’').endswith((".", "!", "?"))
+        and not re.search(r"</?sup\b", sentence, re.I)
         and (first.isdigit() or (first.isalpha() and not first.islower()))
         and sum(c.isalpha() for c in chars) >= MIN_LETTER_SHARE * len(chars)
     )
@@ -213,7 +250,8 @@ def best_snippet(claim: str, passage: str) -> str:
     """The readable sentence of the passage that shares the most words with the claim
     citing it, cut at SNIPPET_MAX. Empty when no sentence is readable: a broken quote
     (reference lists, tables, link debris) is withheld rather than shown."""
-    sentences = [s for s in re.split(r"(?<=[.!?])\s+", clean_markdown(passage)) if readable(s)]
+    sentences = [s for p in passage_paragraphs(passage)
+                 for s in re.split(r"(?<=[.!?])\s+", clean_markdown(p)) if readable(s)]
     if not sentences:
         return ""
     words = set(WORD.findall(claim.lower()))

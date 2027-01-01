@@ -234,3 +234,58 @@ def test_reference_list_snippet_follows_the_cited_chunk_and_the_licence():
     assert entries[0]["snippet"] == "Open data makes results easier to check for other researchers."
     assert entries[1]["snippet"] == ""  # licence does not allow showing a passage
     assert qualle.ReferenceProcessor().reference_list(nodes, [0])[0]["snippet"] == ""  # no answer, no snippet
+
+
+@pytest.mark.parametrize("header", [
+    "#### **Keywords**\n\nReplication; false positives; researcher flexibility; selective reporting\n\n"
+    "Received: 1 May 2020; accepted: 2 June 2020\n\n# **Introduction**",
+    "Keywords: Replication; false positives; researcher flexibility; selective reporting.",
+    "# **Replication and False Positives in Selective Reporting**\n\n"
+    "**Alice Smith[a](https://orcid.org/0000)1 · Bob Jones<sup>2</sup>**\n\n"
+    "Accepted: 1 May 2020 / Published online: 2 June 2020 © The Authors\n\n# **Abstract**",
+    "Replication and False Positives in Selective Reporting\nAlice Smith and Bob Jones\n"
+    "Department of Psychology, University of Example.\nAbstract",
+])
+def test_snippets_skip_front_matter_even_when_it_matches_the_claim(header):
+    from just_os.references import best_snippet
+
+    claim = "Replication, false positives and selective reporting"
+    evidence = "Selective reporting increased false positives in our simulations."
+    assert best_snippet(claim, header) == ""
+    passage = f"{header}\nWe simulated experiments under the null hypothesis. {evidence}"
+    assert best_snippet(claim, passage) == evidence
+
+
+def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
+    from just_os.references import best_snippet
+
+    evidence = "The researchers retained participants with scores > 10 on the first test."
+    assert best_snippet("scores", "Keywords: scoring; participants; tests. " + evidence) == evidence
+    assert best_snippet("scores", "Keywords: scoring; participants; tests.\n" + evidence[:-1]) == ""
+
+
+@pytest.mark.parametrize("marker", ["<sup>30,31</sup>", "<sup 30,31</sup"])
+def test_superscripts_in_sources_and_popovers_preserve_the_cited_numbers(marker):
+    sentence = f"The replication project{marker} gave students experience analysing real data."
+    context = "All students worked in groups during the course."
+    nodes = [chunk("Teaching", "10.1234/t", f"## Results\n{sentence} {context}")]
+    answer = "Students gained experience analysing real data [0]."
+    processor = qualle.ReferenceProcessor()
+    html, used = processor.process_markdown_with_references(answer, nodes)
+    cleaned = sentence.replace(marker, "³⁰,³¹")
+    assert processor.reference_list(nodes, used, answer=answer)[0]["snippet"] == cleaned
+    assert links(html)[0][1]["text"] == f"{cleaned} {context}"
+
+
+def test_metadata_only_and_restricted_sources_have_no_quote():
+    processor = qualle.ReferenceProcessor()
+    keywords = "Keywords: Replication; open data; selective reporting; data analysis."
+    evidence = "Open data helped researchers reproduce the original analysis."
+    nodes = [
+        chunk("Index terms", "10.1234/k", keywords),
+        chunk("Restricted", "10.1234/r", f"{keywords}\n{evidence}", licence="CC BY-ND"),
+    ]
+    answer = "Open data helps with replication [0][1]."
+    html, used = processor.process_markdown_with_references(answer, nodes)
+    assert [entry["snippet"] for entry in processor.reference_list(nodes, used, answer=answer)] == ["", ""]
+    assert [data["text"] for _, data in links(html)] == ["No readable passage is available.", ""]
