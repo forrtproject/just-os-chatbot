@@ -8,7 +8,7 @@ import pytest
 from llama_index.core.schema import TextNode
 
 from just_os import questions
-from just_os.evidence import asks_for_definition
+from just_os.evidence import asks_for_definition, research_concepts
 from just_os.forrt_content import ForrtContent
 from just_os.qualle import glossary_entries
 from scripts.build_glossary import documents, page_urls
@@ -75,6 +75,9 @@ def test_requested_entry_reaches_writer_and_sources(tmp_path, route, question):
 
 
 @pytest.mark.parametrize("question,expected", [
+    ("Glossary - publication bias", EN),
+    ("Glossary — publication bias", EN),
+    ("Glossary – citation bias", OTHER),
     ("Where is the Chinese FORRT Glossary entry for publication bias?", ZH),
     ("Where is the FORRT Glossary entry for publication bias in Chinese?", ZH),
     ("Where is the FORRT Glossary entry for publication bias (in Chinese)?", ZH),
@@ -457,9 +460,10 @@ def test_research_mentions_share_alias_and_collision_rules(tmp_path):
     content = chat(tmp_path, "both").forrt_pages.content
     for i, title in enumerate(("Open Science Framework (OSF)", "Model (statistical)", "Model (computational)")):
         add_entry(content, title, title, "english", str(i))
-    assert content.research_concepts("What is OSF? Where is the glossary entry for citation bias?") == {
+    aliases, _ = content.glossary_pages
+    assert research_concepts("What is OSF? Where is the glossary entry for citation bias?", aliases) == {
         "open science framework (osf)"}
-    assert content.research_concepts("What is a model? Where is the glossary entry for citation bias?") == set()
+    assert research_concepts("What is a model? Where is the glossary entry for citation bias?", aliases) == set()
 
 
 @pytest.mark.parametrize("route", ["forrt", "both"])
@@ -480,3 +484,17 @@ def test_history_edition_override_is_authoritative(tmp_path, route, prior, typed
     selected = (turn["forrt"]["trace"]["selected"] if route == "forrt" else
                 [n.metadata["link_to_resource"] for n in turn["page_sources"]])
     assert selected == [expected]
+
+
+@pytest.mark.parametrize("separate", [False, True])
+def test_mixed_without_content_store_filters_unrequested_library_entries(tmp_path, separate):
+    q = chat(tmp_path, "both")
+    q.config["EVIDENCE_ROUTING"] = separate
+    chinese, citation, _ = q.forrt_pages.content.nodes
+    q.forrt_pages.content = None
+    paper = TextNode(text="Research.", metadata={"title": "Paper", "link_to_resource": "https://x"})
+    q.document_retriever.retrieve_and_rerank = lambda *a: ([chinese, citation, paper], [])
+    record = {}
+    query = "What is citation bias, and where is the English glossary entry for publication bias?"
+    list(q.get_response(query, "chat", evidence=record))
+    assert [n.metadata["link_to_resource"] for n in record["nodes"]] == [OTHER, "https://x", INDEX]

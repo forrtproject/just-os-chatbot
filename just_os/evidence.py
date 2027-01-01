@@ -4,7 +4,7 @@ import re
 from typing import TYPE_CHECKING, Dict
 from urllib.parse import urlparse
 
-from just_os.glossary import GLOSSARY, glossary_clause, split_edition
+from just_os.glossary import GLOSSARY, glossary_clause, name_pattern, normalize, requested_name, split_edition, split_questions
 from just_os.references import GLOSSARY_TYPE, plain_metadata
 
 if TYPE_CHECKING:
@@ -56,6 +56,32 @@ def glossary_names(concept, versions):
         title = plain_metadata(node.metadata).get("title", "")
         names.add(re.split(r" \[| \(FORRT Glossary", title)[0])
     return names
+
+
+def glossary_aliases(entries):
+    """Resolve full names first, keeping only unambiguous shorter forms."""
+    exact, aliases = {}, {}
+    for concept, versions in entries.items():
+        for name in glossary_names(concept, versions):
+            exact.setdefault(normalize(name), set()).add(concept)
+            qualifier = re.fullmatch(r"(.+?)(?:\s+\(|（)([^()（）]+)[)）]?", name)
+            if qualifier:
+                aliases.setdefault(normalize(qualifier[1]), set()).add(concept)
+                if re.fullmatch(r"[A-Z][A-Z-]+s?", qualifier[2]):
+                    aliases.setdefault(normalize(qualifier[2]), set()).add(concept)
+    names = {name: next(iter(keys)) if len(keys) == 1 else None
+             for name, keys in (aliases | exact).items() if name}
+    return names, name_pattern(names)
+
+
+def research_concepts(question, aliases):
+    """Keep definitions requested outside the lookup without reintroducing a competing edition."""
+    names, pattern = aliases
+    concepts = {names[m[0]] for part in split_questions(question) if not GLOSSARY.search(part)
+                for m in pattern.finditer(normalize(part)) if names[m[0]]}
+    if concepts:
+        concepts.discard(names.get(requested_name(glossary_clause(question), pattern)))
+    return concepts
 
 
 def asks_for_definition(query):

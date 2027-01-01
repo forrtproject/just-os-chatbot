@@ -27,8 +27,8 @@ from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
                                evidence_routing, is_unigpt_model, origin, routes_for)
-from just_os.evidence import (asks_for_definition, glossary_concept, glossary_entries,
-                              glossary_term, mixed_context, requested_definitions, research_sources, with_definitions)
+from just_os.evidence import (asks_for_definition, glossary_aliases, glossary_concept, glossary_entries,
+                              glossary_term, mixed_context, requested_definitions, research_concepts, research_sources, with_definitions)
 from just_os.forrt_lookup import ForrtLookup
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
@@ -2401,9 +2401,12 @@ class Qualle:
                 page_sources = self.forrt_in_papers_result(pages_job, timings)
             missing = []
             if intent == "both" and GLOSSARY.search(query) and any(
-                    "/glossary/" in n.metadata["link_to_resource"] for n in page_sources) and self.forrt_pages.content:
-                # The website already supplies the selected edition or the collection on a miss.
-                concepts = self.forrt_pages.content.research_concepts(query)
+                    "/glossary/" in n.metadata["link_to_resource"] for n in page_sources):
+                # The optional content store can be offline while the library still contains glossary entries.
+                content = self.forrt_pages.content
+                aliases = content.glossary_pages[0] if content else glossary_aliases(
+                    getattr(self.document_retriever, "glossary_terms", {}))
+                concepts = research_concepts(query, aliases)
                 concepts.difference_update(glossary_concept(n.metadata) for n in page_sources if n.metadata.get("en_title"))
                 ranked_nodes = research_sources(ranked_nodes, concepts)
                 if separate_evidence:

@@ -8,7 +8,6 @@ or broken content index is skipped with a warning: the papers and the FORRT page
 
 import json
 import logging
-import re
 from functools import cached_property
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -17,8 +16,8 @@ import numpy as np
 from llama_index.core import StorageContext
 from llama_index.vector_stores.faiss import FaissVectorStore
 
-from just_os.evidence import glossary_concept, glossary_entries, glossary_names, is_glossary_entry
-from just_os.glossary import GLOSSARY, name_pattern, normalize, requested_name, split_questions
+from just_os.evidence import glossary_aliases, glossary_concept, glossary_entries, is_glossary_entry
+from just_os.glossary import requested_name
 from just_os.manifest import check_index_dir, embedder_dimension
 from just_os.references import DOI_PATTERN, plain_metadata
 
@@ -85,17 +84,6 @@ class ForrtContent:
     def glossary_pages(self):
         """Only entries with their own stored page. A language landing page is not a term."""
         entries = glossary_entries(dict(enumerate(self.nodes)))
-        exact, aliases = {}, {}
-        for concept, versions in entries.items():
-            for name in glossary_names(concept, versions):
-                exact.setdefault(normalize(name), set()).add(concept)
-                qualifier = re.fullmatch(r"(.+?)(?:\s+\(|（)([^()（）]+)[)）]?", name)
-                if qualifier:
-                    aliases.setdefault(normalize(qualifier[1]), set()).add(concept)
-                    if re.fullmatch(r"[A-Z][A-Z-]+s?", qualifier[2]):
-                        aliases.setdefault(normalize(qualifier[2]), set()).add(concept)
-        # Keep names from editions without a direct page to find a labelled fallback.
-        # Full names take precedence. Ambiguous shortened names never select a concept.
         available = {}
         for concept, versions in entries.items():
             available[concept] = {}
@@ -103,19 +91,12 @@ class ForrtContent:
                 url = plain_metadata(node.metadata).get("link_to_resource")
                 if url in self.pages and is_glossary_entry(url):
                     available[concept][lang] = node
-        names = {name: next(iter(keys)) if len(keys) == 1 else None
-                 for name, keys in (aliases | exact).items() if name}
-        return names, name_pattern(names), available
-
-    def research_concepts(self, question):
-        """Resolve independent research terms with the same aliases and ambiguity rules as navigation."""
-        names, pattern, _ = self.glossary_pages
-        return {names[m[0]] for part in split_questions(question) if not GLOSSARY.search(part)
-                for m in pattern.finditer(normalize(part)) if names[m[0]]}
+        # Names from editions without a direct page can still find a labelled fallback.
+        return glossary_aliases(entries), available
 
     def glossary_entry(self, question, language):
         """Resolve a named website entry independently of vector rank, using only indexed URLs."""
-        names, pattern, available = self.glossary_pages
+        (names, pattern), available = self.glossary_pages
         versions = available.get(names.get(requested_name(question, pattern)))
         if not versions:
             return None

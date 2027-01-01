@@ -210,7 +210,7 @@ def requested_name(clause, pattern):
             elif not left and not right and match[0] not in quoted:
                 # "Is the glossary open access?" describes the collection. A
                 # quoted term or a lookup separator indicates a named request.
-                if not re.match(r"\s*[:：]", text[marker.end():]):
+                if not re.match(r"\s*[:：–—-]", text[marker.end():]):
                     continue
             # FORRT is also a term. A publisher alongside the marker is not a target.
             if match[0] == "forrt" and not right and (first or not left):
