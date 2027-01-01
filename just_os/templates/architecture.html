@@ -129,7 +129,11 @@
         <p>The bot checks for direct requests like “Which sources did you use?” before checking the answer cache.
             It lists the last answer’s saved citations from <a href="#q-redis">Redis</a> in order, with each work linked
             once, or explains why it cannot list them. The rewrite model can also select <code>prior_sources</code>
-            for other phrasings. Asking for more evidence starts a new search.</p>
+            for other requests for the full list.</p>
+        <p>For questions about particular references, <code>discuss_sources</code> uses the previous answer, its
+            citation numbers and any excerpts already approved for display. It can explain which source the answer
+            cited for a claim and why a particular work is relevant. It keeps the same numbers and links, even for
+            a single source. This does not independently verify the claim. Asking for more evidence starts a new search.</p>
         <p>For follow-ups that need a search, <code>CONTEXT_METHOD</code> controls how the bot uses the conversation
             (this server runs <b>{{ s.value('CONTEXT_METHOD') }}</b>).</p>
         <ul>
@@ -137,7 +141,8 @@
                 into one question that makes sense alone; everything after uses the rewrite.</li>
             <li><b>hybrid</b>: the same rewrite for the topic check and the search; the answer model gets the last
                 {{ c.history_turns }} messages of the chat and the question as typed, plus "(Meaning: the rewrite)" when it differs.</li>
-            <li><b>history</b>: no rewrite; the search sees the last user question plus the new one, and the answer model gets the
+            <li><b>history</b> checks for source questions when the previous answer has saved references. The search
+                uses the last user question plus the new one without a rewrite, and the answer model gets the
                 last {{ c.history_turns }} messages.</li>
         </ul>
         <p>In the prompt, the bot's earlier answers are cut to {{ c.rephrase_answer_chars }} characters, so the rewrite takes its

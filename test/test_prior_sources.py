@@ -181,3 +181,132 @@ def test_first_turn_without_a_back_reference_uses_normal_routing(question):
     evidence = {}
     result = ask(q, question, evidence=evidence)
     assert result["outcome"] == "answered" and evidence["nodes"] == nodes
+
+
+def discuss(q, question, reply, method="hybrid"):
+    """Run both model boundaries and the real history, routing and rendering code."""
+    forbid_search(q)
+    q.config = {**q.config, "CONTEXT_METHOD": method}
+    tool = completion(tool_arguments=json.dumps({"mode": "discuss_sources", "reformulated_query": "ignored"}))
+    client = FakeClient(tool, completion(content=reply))
+    q.query_processor = qualle.QueryProcessor(client, q.config, q.chat_manager)
+    q.response_generator.client_manager = client
+    evidence = {}
+    result = ask(q, question, stream=True, evidence=evidence)
+    assert evidence["route"] == "discuss_sources" and "nodes" not in evidence
+    assert "discuss_sources" in client.calls[0]["tools"][0]["function"]["parameters"]["properties"]["mode"]["enum"]
+    record = json.loads(client.calls[1]["messages"][-1]["content"]) if len(client.calls) > 1 else None
+    if record:
+        assert record["request"] == question
+        return result, record["previous"]
+    return result, None
+
+
+@pytest.mark.parametrize("method", ["hybrid", "rephrase", "history"])
+def test_discussion_after_a_list_tracks_claims_and_display_numbers(method):
+    nodes = [node("Replication", "Private passage"), node("Unused"), node("Survey"), node("Survey")]
+    nodes[0].metadata["link_to_resource"] = "https://example.org/replication"
+    q = make_qualle(True, nodes, nodes, "Broad context [3]. Main result [0]. More context [2].")
+    q.chat_manager = MemoryChatManager()
+    original = ask(q, "Did the result replicate?")
+    q.chat_manager.messages[-1]["citations"]["studies"] = {"unrelated": "comparison"}
+    ask(q, "Sources?")
+    ask(q, "List those references")
+    assert "studies" not in q.chat_manager.messages[-1]["citations"]
+    result, record = discuss(q, "Which is the most important reference here?",
+                             "For the main result I cited the replication [2]. The survey gives context [1].", method)
+    assert record["question"] == "Did the result replicate?"
+    assert record["answer"] == "Broad context [1]. Main result [2]. More context [1]."
+    assert [(s["number"], s["title"]) for s in record["sources"]] == [(1, "Survey"), (2, "Replication")]
+    assert "Private passage" not in str(record)
+    assert "Unused" not in str(record)
+    assert result["metadata"] == original["metadata"]
+    links = qualle.BeautifulSoup(result["message"], "html.parser").select("a.reference-link")
+    assert [(a.text, json.loads(a["data-reference"])["title"]) for a in links] == [
+        ("[2]", "Replication"), ("[1]", "Survey")]
+    second, context = discuss(q, "Nur der Link zur zweiten Quelle, bitte.", "Hier ist die Replikation [2].")
+    assert "main result" in context["answer"]
+    assert second["metadata"]["references"] == original["metadata"]["references"][1:]
+    assert second["metadata"]["sources"].startswith("[2] ")
+    assert ">[2]</a>" in second["message"]
+    assert ask(q, "Sources?")["metadata"] == second["metadata"]
+
+
+@pytest.mark.parametrize("listing,number", [(False, 3), (True, 1)])
+def test_prior_page_number_matches_legacy_display_or_renumbered_list(listing, number):
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    pages = {"1": JOIN, "2": {"title": "Uncited", "url": "https://forrt.org/"}, "3": TEAMS}
+    q.chat_manager.add_turn("chat", "How do I find collaborators?", r"Teams [3]. Join [1]. CI [0, 1]. See \[2\].", {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": pages}})
+    if listing:
+        ask(q, "Show references")
+    result, record = discuss(q, f"À quoi renvoie [{number}] ?", f"Les équipes [{number}].")
+    assert "Uncited" not in str(record)
+    assert f"Teams [{number}]" in record["answer"]
+    assert result["metadata"]["references"] == [{**qualle.page_references([TEAMS])[0], "number": number}]
+    assert f">[{number}]</a>" in result["message"]
+
+
+def test_discuss_mixed_sources_only_exposes_saved_evidence(tmp_path):
+    q = default_chat(tmp_path, "both", "Who to contact [1]. Study findings [0].")
+    q.chat_manager = MemoryChatManager()
+    ask(q, "Describe the paper and how to contact FORRT.")
+    snap = q.chat_manager.messages[-1]["citations"]
+    snap["extra_links"] = [{"title": "Uncited", "url": "https://forrt.org/"}]
+    ref = list(snap["docs"].values())[1]["ref"]
+    ref.update(snippet="Licensed excerpt", unverified=True)
+    result, record = discuss(q, "What is the basis for the contact information?",
+                             "I cited the Teams page for the contact details [1].")
+    assert record["answer"] == "Who to contact [1]. Study findings [2]."
+    assert record["sources"][1]["snippet"] == "Licensed excerpt" and record["sources"][1]["flagged"]
+    assert record["sources"][0]["has_link"]
+    assert "Uncited" not in str(record)
+    assert [r["title"] for r in result["metadata"]["references"]] == ["Teams"]
+
+
+@pytest.mark.parametrize("reply", ["Fresh work [0].", "Another [1][3].", "No sources.", "See https://new.org [1]."])
+def test_unsupported_discussion_does_not_search_or_replace_last_good_answer(reply):
+    q = make_qualle(True, [node("Source")], [], "A finding [0].")
+    q.chat_manager = MemoryChatManager()
+    ask(q, "What was reported?")
+    result, _ = discuss(q, "Which report was this?", reply)
+    assert result["outcome"] == "error" and "metadata" not in result
+    assert len(q.chat_manager.messages) == 2
+
+
+def test_missing_discussion_context_does_not_prompt_for_an_answer():
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager([{"role": "assistant", "content": "Old claim [2]."}])
+    result, record = discuss(q, "Which study did this come from?", "Should never be called")
+    assert record is None and messages.messages()["en"]["sources_unavailable"] in result["message"]
+
+
+def test_discussion_after_edit_uses_only_its_retained_work_and_claim():
+    nodes = [node("First"), node("Second")]
+    q = make_qualle(True, nodes, nodes, "First claim [0]. Retained claim [1].")
+    q.chat_manager = MemoryChatManager()
+    ask(q, "What can we conclude?")
+    q.query_processor.rephrase_with_mode = lambda query, *a, **kw: (query, "transform_only")
+    q.response_generator.client_manager = FakeClient(completion(content="- Retained claim [1]."))
+    edited = ask(q, "Keep the last point")
+    result, record = discuss(q, "Which of these backed that point?", "The edited answer cited Second [1].")
+    assert "First" not in str(record)
+    assert "Retained claim [1]" in record["answer"]
+    assert result["metadata"] == edited["metadata"]
+
+
+def test_history_retrieval_still_uses_original_question_after_source_decision():
+    nodes = [node("New evidence")]
+    q = make_qualle(True, nodes, nodes, "New finding [0].")
+    q.config = {**CONFIG, "CONTEXT_METHOD": "history"}
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "How to join?", "Teams [1].", {
+        "citations": {"kind": "forrt", "pages": {"1": TEAMS}}})
+    client = FakeClient(completion(tool_arguments='{"mode":"retrieve","reformulated_query":"Different"}'))
+    q.query_processor = qualle.QueryProcessor(client, q.config, q.chat_manager)
+    seen = []
+    q.route = lambda query, *a, **kw: seen.append(query) or "open_science"
+    result = ask(q, "Find something newer.")
+    assert seen == ["How to join? Find something newer."]
+    assert result["metadata"]["references"][0]["title"] == "New evidence"

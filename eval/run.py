@@ -94,7 +94,7 @@ def outcome_of(final):
 
 
 # Follow-ups that use citations from chat history have no fresh retrieval to score.
-INHERITED_ROUTES = {"transform_only": "edit", "prior_sources": "prior sources"}
+INHERITED_ROUTES = {"transform_only": "edit", "prior_sources": "prior sources", "discuss_sources": "source discussion"}
 
 
 def answer_source(seen, refs):

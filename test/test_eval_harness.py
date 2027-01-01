@@ -679,7 +679,7 @@ def test_evidence_matches_chat_doi_links_and_ignores_numeric_markdown_links():
     assert run.source_hits(target, [], ["https://forrt.org/tools/#about"])["url_hit"] == 0
 
 
-@pytest.mark.parametrize("route", ["transform_only", "prior_sources"])
+@pytest.mark.parametrize("route", ["transform_only", "prior_sources", "discuss_sources"])
 def test_followups_keep_the_answer_without_scoring_inherited_citations_as_retrieval(route):
     q = {"id": "p", "expect": "answer", "question": "Shorter?", "expected_dois": ["10.1234/foo"]}
     seen = run.turn_record({"route": route, "answer": "Shorter [0]."})

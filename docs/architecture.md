@@ -68,7 +68,7 @@ just-os-chatbot/
 | `questions.py` | The eval question bank `eval/questions.jsonl` (#61): `read("main,forrt")` (sets of the bank or `.jsonl` files, each question once), `load(tags, tests, use, reviewed)` (`use` `tune` questions only when asked), `by_id` (with earlier IDs, `aliases`); the `tests` vocabulary is `config/question_tests.json` | `eval/*`, `eval_report` |
 | `references.py` | Pure helpers (no heavy imports): `normalize_doi`, `reference_url` (`https://doi.org/<doi>`, else an http(s) link), `document_key` (one key per paper), `passage_allowed` (licence gate), `publication_year` + `load_publication_years` (`PUB_YEARS_FILE`), `best_snippet` (the quote under a source: Markdown and PDF-converter debris cleaned by `clean_markdown`; only `readable` sentences, which start a sentence and are at least 75% letters, else no quote) | `qualle`, `ingest/helpers`, `scripts/get_pub_years` |
 | `openscholar.py` | The OpenScholar system prompt and answer template (keep the Apache-2.0 header) | `qualle` |
-| `chat_manager.py` | `ChatManager`: chat history in the Redis list `chat:{chat_id}`, TTL `MESSAGE_TTL` (1 h), the newest `MAX_HISTORY_MESSAGES` (20) kept (one transaction: `LPUSH`, `LTRIM`, `EXPIRE`). `add_turn` keeps a question and its answer together; the answer's message also holds its `outcome` and `citations` snapshot for edits (`transform_only`) and citation lists (`prior_sources`); failed answers are not kept | `database` |
+| `chat_manager.py` | `ChatManager`: chat history in the Redis list `chat:{chat_id}`, TTL `MESSAGE_TTL` (1 h), the newest `MAX_HISTORY_MESSAGES` (20) kept (one transaction: `LPUSH`, `LTRIM`, `EXPIRE`). `add_turn` keeps a question and its answer together; the answer's message also holds its `outcome` and `citations` snapshot for edits (`transform_only`) and source follow-ups (`prior_sources`, `discuss_sources`); failed answers are not kept | `database` |
 | `database.py` | `get_redis_client()`: one Redis connection per process | `chat_manager` |
 | `extensions.py` | `flask_static_digest` instance (fingerprinted static files) | `app` |
 | `templates/index.html` | Built-in chat page | `public/js/app.js`, `public/css/app.css` |
@@ -201,12 +201,14 @@ flowchart LR
     A --> H[(Redis: chat history)]
     A --> Q[Qualle.get_response]
     Q -->|direct source request| S[List the last answer's saved citations]
-    Q -->|hybrid or rephrase with history| RP[1 Rephrase - GENERAL_MODEL]
+    Q -->|follow-up with context| RP[1 Follow-up mode - GENERAL_MODEL]
     RP -->|prior_sources| S
+    RP -->|discuss_sources| D[Explain saved claims and citations - CITATION_MODEL]
+    D --> W
     RP -->|transform_only| T[Edit the last answer with saved citations]
     S --> W
     T --> P
-    Q -->|first question or history mode| C
+    Q -->|first question or history without sources| C
     RP -->|retrieve| C{2 Classify - decision model if DECISION_ROUTER and confident, else GENERAL_MODEL}
     C -->|forrt, if FORRT_PAGES| FP[FORRT page router: page index → decision model picks pages → live fetch → answer → checks]
     C -->|forrt, if FORRT_LOOKUP and no FORRT_PAGES| L[FORRT sheet search → list of links]
@@ -222,7 +224,9 @@ flowchart LR
     P -->|NDJSON stream| W
 ```
 
-Direct requests for the last answer's sources bypass the cache and search in every context mode. With `CONTEXT_METHOD=hybrid` (default) or `rephrase`, the follow-up classifier can also select `prior_sources` for other phrasings. This route lists the cited works in order or explains why the list is unavailable. Requests for additional evidence use `retrieve`.
+Direct requests for the last answer's sources bypass the cache and search in every context mode. The classifier can also select `prior_sources` for other requests for the whole list. The bot lists the cited works in order or explains why the list is unavailable. For questions about particular citations, `discuss_sources` gives the answer model the previous question and answer in display numbering, source metadata and any licensed snippets. A list retains up to 1,000 characters of the question and 8,000 of the answer so a later question can still refer to a claim. A discussion keeps the original numbers of the sources it cites, even if it only uses [2]. It cannot verify a paper independently. Requests for additional evidence use `retrieve`.
+
+With `CONTEXT_METHOD=history`, the classifier runs only when the previous answer has saved works or pages. Only the two source modes change routing in this case. Retrieval still uses the last user question plus the new one.
 
 Longer steps yield status lines (`{"status": "in-progress", "message": ...}`). The last line has `status: complete`, the HTML answer and the sources.
 
