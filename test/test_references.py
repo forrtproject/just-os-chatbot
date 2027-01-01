@@ -858,6 +858,31 @@ def test_no_at_the_end_of_a_sentence_is_not_a_number_label():
     assert list(cited_clauses(answer)) == ["We found [0] that the answer is no.", "Study No. 2 found the opposite [1]."]
 
 
+@pytest.mark.parametrize("label", [
+    "Protocol No. A12", "Study No. IV", "Trials Nos. A and B", "Grant No. ERC-42",
+    "Report no. 12", "Studies Nos. 2 and 3", "Experiment No. B", "Trial no. C15",
+])
+def test_number_labels_keep_their_identifiers_with_the_claim(label):
+    from just_os.claims import cited_clauses
+
+    claim = f"We registered {label} before collecting data [0]."
+    assert list(cited_clauses(claim)) == [claim]
+    assert list(cited_clauses(f"Data were shared. [1]; [2] {claim}")) == ["Data were shared. [1]; [2]", claim]
+
+
+@pytest.mark.parametrize("reply,following", [
+    ("The answer was no.", "Replication failed [0]."),
+    ("The answer was no.", "IV estimates changed [0]."),
+    ("The answer was no.", "COVID-19 studies varied [0]."),
+    ("No.", "A replication failed [0]."),
+    ("Their answer was No.", "I found conflicting evidence [0]."),
+])
+def test_no_before_an_independent_sentence_ends_the_answer(reply, following):
+    from just_os.claims import cited_clauses
+
+    assert list(cited_clauses(f"{reply} {following}")) == [following]
+
+
 @pytest.mark.parametrize("bullet", ["-", "*", "+"])
 def test_intro_without_punctuation_does_not_belong_to_a_bullet(bullet):
     from just_os.claims import cited_clauses

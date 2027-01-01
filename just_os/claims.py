@@ -7,6 +7,11 @@ from typing import Iterator
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
 NUMBER_LABEL = re.compile(r"\bnos?\.$", re.I)
+NUMBER_CODE = re.compile(r"[A-Za-z]+[-/]?\d")
+LETTER_LABEL = re.compile(
+    r"\b(?:stud(?:y|ies)|trials?|protocols?|experiments?|reports?|grants?|projects?|"
+    r"registrations?|cases?|items?|issues?|volumes?|figures?|tables?|samples?)\s+nos?\.$", re.I
+)
 # Allow "version A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s)[A-Z]\.$")
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
@@ -231,8 +236,14 @@ def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
         period = end.start() + 1
         if not end["after"] and INLINE_ABBREVIATION.search(block, start, period):
             continue
-        if NUMBER_LABEL.search(block, start, period) and block[period:].lstrip()[:1].isdigit():
-            continue
+        if label := NUMBER_LABEL.search(block, start, period):
+            # A bare letter or Roman numeral needs a label noun. A capitalised
+            # "No." can also introduce a code after an unfamiliar label.
+            value = block[period:].lstrip()
+            named = LETTER_LABEL.search(block, start, period)
+            if (value[:1].isdigit() or (named and re.match(r"[A-Z]+\b", value))
+                    or ((named or label[0][0].isupper()) and NUMBER_CODE.match(value))):
+                continue
         if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
             continue
         yield end
