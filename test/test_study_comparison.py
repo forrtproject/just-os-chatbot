@@ -709,7 +709,10 @@ def test_cited_heading_can_repeat_its_own_name_and_keep_a_missing_value():
     assert not saved["Allen (2020)"]["uncertain"]
     switched = prior.replace("Allen reported", "Baker reported")
     assert not check_answer(switched, studies, {"0", "1"}, initial=True)
-    changed = check_answer(switched.replace("35%.", "35% [1]."), studies, {"0", "1"}, initial=True)
+    attributed = switched.replace("35%.", "35% [1].")
+    assert not check_answer(attributed, studies, {"0", "1"}, initial=True)  # Baker also says unavailable
+    changed = check_answer(attributed.replace("Baker (2021) reported — [1]", "Allen (2020) reported — [0]"),
+                           studies, {"0", "1"}, initial=True)
     assert changed and changed["Baker (2021)"]["claims"][0]["facts"][0][:2] == ("35", "%")
     assert not any(c["facts"] for c in changed["Allen (2020)"]["claims"])
     assert not check_answer(prior.replace("reported —", "found an increase"), saved, {"0", "1"})
@@ -1362,7 +1365,10 @@ def test_repeating_a_name_cannot_erase_an_unavailable_primary_result():
 
 
 @pytest.mark.parametrize("finding", ["86% (rate not reported)", "86%, rate unavailable", "86% (data missing)",
-                                     "Project 2 found 86%", "Many Labs 1 reported 86%"])
+                                     "Project 2 found 86%", "Many Labs 1 reported 86%", "Martinez: 86%",
+                                     "Lee et al.: 86%", "Study 4: 86%", "Many Labs 1: 86%",
+                                     "noted that Many Labs 1 found 86%", "Reports that Martinez found 86%",
+                                     "is a practical guide noting that the replication consortium observed 86%"])
 @pytest.mark.parametrize("initial_table", [True, False])
 def test_unreported_or_foreign_measurement_never_seeds_a_followup(finding, initial_table):
     table = "| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | Unavailable |"
@@ -1375,6 +1381,88 @@ def test_unreported_or_foreign_measurement_never_seeds_a_followup(finding, initi
     assert saved["citations"]["studies"]["Baker (2021)"]["uncertain"]
     assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
     assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("draft", [
+    "No rate for Baker (2021) [1]: 86%.",
+    "Unavailable for Baker (2021) [1] (86%).",
+    "Rate unavailable in Baker (2021) [1], 86%.",
+    "Baker (2021) reported 86% [1]. Baker (2021) reported no rate [1].",
+    "Rate not reported", "Unavailable",
+])
+def test_a_caveat_in_another_clause_or_column_cannot_be_lost_in_an_edit(draft):
+    table = "| Study | Rate | Notes |\n|---|---|---|\n| Allen (2020) [0] | 14% | Reported |\n| Baker (2021) [1] | — | No rate |"
+    wrong = (f"Allen (2020) reported 14% [0]. {draft}" if "[1]" in draft
+             else table.replace("— | No rate", f"86% | {draft}"))
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], wrong, table,
+                     table.replace("— | No rate", "86% | Reported"), table, modes=[("transform_only", "table")])
+    assert q.chat_manager.messages[-1]["content"] == table
+    assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+def test_missing_rate_does_not_hide_a_reported_count():
+    table = ("| Study | Studies | Rate |\n|---|---|---|\n| Allen (2020) [0] | 21 | 14% |\n"
+             "| Baker (2021) [1] | 100 | Rate not reported |")
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], table,
+                     table.replace("Rate not reported", "86%"), table, modes=[("transform_only", "table")])
+    assert q.chat_manager.messages[-1]["content"] == table
+    assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("finding", [
+    "Total: 100 studies", "Replication Rate: 36%", "Replication: 36%", "Overall: 36%", "Result: 36%",
+    "Count: 100", "Approx. 36%", "tested 100 studies and successfully replicated 36%",
+    "tested 100 studies and subsequently found 36%", "tested 100 studies and only found 36%",
+    "This study found 36%", "Analysis of 100 studies found 36%", "100 psychology studies replicated, showing 36% success",
+])
+def test_table_edits_accept_equivalent_count_and_rate_descriptions(finding):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    prior = ("Allen (2020) found 14% [0]. As reported in the abstract, Baker (2021) [1] tested 100 studies "
+             "and found 36% replicated.")
+    table = f"| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | {finding} |"
+    saved = check_answer(prior, studies, {"0", "1"}, initial=True)
+    assert saved and check_answer(table, saved, {"0", "1"})
+    assert not check_answer(table.replace(finding, "14%"), saved, {"0", "1"})
+
+
+@pytest.mark.parametrize("metric,value", [
+    ("Correlation", "0.37"), ("Effect size", "-0.4"), ("Odds ratio", "1.5"), ("Variance", "0.25"),
+    ("Estimate", "0.35"), ("Sensitivity", "76%"), ("Specificity", "0.81"), ("RMSE", "1.8"),
+    ("MAE", "0.44"), ("NNT", "12"), ("BF", "3.1"), ("R²", "0.63"), ("p", "0.04"),
+])
+def test_named_values_keep_their_labels_in_cells_or_headers(metric, value):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    finding = f"{metric}: {value}"
+    prior = f"Allen (2020) found 14% [0]. Baker (2021) [1] {finding}."
+    table = f"| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | {finding} |"
+    bare = table.replace(finding, value)
+    for draft in (prior, table):
+        saved = check_answer(draft, studies, {"0", "1"}, initial=True)
+        assert saved and check_answer(table, saved, {"0", "1"})
+        assert check_answer(bare.replace("Result", metric), saved, {"0", "1"})
+        assert not check_answer(bare, saved, {"0", "1"})
+        assert not check_answer(table.replace(metric, "Other"), saved, {"0", "1"})
+        assert not check_answer(prior.replace(finding, value), saved, {"0", "1"})
+
+
+@pytest.mark.parametrize("initial_table", [False, True])
+def test_ambiguous_value_cannot_be_saved_without_its_label(initial_table):
+    finding = "Atlas: 0.89"
+    prior = f"Allen (2020) found 14% [0]. Baker (2021) [1] {finding}."
+    table = f"| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | {finding} |"
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], table if initial_table else prior,
+                     table.replace(finding, "0.89"), table, modes=[("transform_only", "table")])
+    assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+    assert len(q.response_generator.client_manager.calls) == 3
 
 
 @pytest.mark.parametrize("finding", [
