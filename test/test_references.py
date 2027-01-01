@@ -802,6 +802,19 @@ def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
     assert list(cited_clauses(table + "\n" + prose)) == ["A B (pilot) Enrollment [0]", prose]
 
 
+@pytest.mark.parametrize("value", ["2|r| > .6", "-3|x|≥0.6", "0.5|y| < 1", "2|x - y| = 1"])
+def test_line_initial_absolute_value_comparison_ends_a_table(value):
+    from just_os.claims import cited_clauses, separate_tables
+
+    table = "| n | x | y |\n|---|---|---|\n| 2 | z | data [0] |"
+    prose = f"{value} [1]."
+    raw = table + "\n" + prose
+    assert list(cited_clauses(raw)) == ["2 z data [0]", prose]
+    assert separate_tables(raw) == table + "\n\n" + prose
+    rendered = qualle.render_markdown(separate_tables(raw), extensions=qualle.MARKDOWN_EXTENSIONS)
+    assert BeautifulSoup(rendered, "html.parser").p.get_text() == prose
+
+
 @pytest.mark.parametrize("table", [
     "| Study | Result | Notes |\n| --- | --- | --- |\n| A | Enrollment [0] |\n| B | Retention [1] | Good |",
     "Study | Note\n--- | ---\nA | 1) Enrollment [0]\nB | 2) Retention [1].",
@@ -810,6 +823,7 @@ def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
     "Rate|Pass|Source\n---|---|---\n10%|Yes|[0]\n20%|No|[1]",
     "Year|Group|Outcome\n---|---|---\n2024|A| Retained [0]\n2025|B| Enrolled [1]",
     "Year|Topic|Change\n---|---|---\n2024|Open data|<= 5% [0]\n2025|Blinding|> 10% [1]",
+    "Year|Group|Change\n---|---|---\n2024|A|<= 5% [0]\n2025|B|> 10% [1]",
     "N|Metric|Threshold\n---|---|---\n100|p | < 0.05 [0]\n200|p | < 0.01 [1]",
 ])
 def test_framed_and_compact_rows_remain_in_the_table(table):

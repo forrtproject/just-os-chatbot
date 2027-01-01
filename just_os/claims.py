@@ -38,12 +38,14 @@ TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"(`+).*?\1")
 CELL_BREAK = re.compile(r"(?<!\\)\|")
-# A quote or operator can introduce an absolute value. A leading number
-# can also be the first cell of a compact row (2024|Open data|> 5%).
 PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
+COEFFICIENT = r"[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
 ABSOLUTE_VALUE = re.compile(
     rf"""(?:^|[\s"'‘“„«‹「『=<>≤≥≠+−:–-]){PAIRED_BARS}(?!\w)"""
-    rf"|(?<=\s)[+−-]?\d+(?:[.,]\d+)?{PAIRED_BARS}\s*[=<>≤≥≠]"
+    rf"|(?<=\s){COEFFICIENT}{PAIRED_BARS}\s*[=<>≤≥≠]"
+    # At line start, require an expression and a scalar comparison. A topic
+    # or percentage can occupy a compact table cell (2024|Open data|> 5%).
+    rf"|^{COEFFICIENT}\|{TERM}(?:{BINARY}{TERM})*\|\s*(?:[<>]=?|[=≤≥≠])\s*{SCALAR}(?![\w%]|\.\d)"
 )
 # Asterisks can touch CJK prose. Underscores inside Unicode identifiers
 # are literal, just as they are in the Markdown renderer.
