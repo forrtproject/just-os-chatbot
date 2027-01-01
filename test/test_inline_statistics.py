@@ -102,6 +102,7 @@ def test_inline_math(source, expected):
     r"$p \approx$ and $p \le$ and $p \times$ and $1 + 2 +$",
     r"$5-$10, $5 and $10 or US$99.99. $HOME_DIR$",
     r"$from 5-10$ and $ From 2*5 dollars $",
+    "Pay $50 $ not math $",
     r"\$p=.05\$ and $$p=.05$$ and $\frac{a}{b}$",
     r"$p = \unknown{1}$ and $x^{1+{2}}$",
     r"$\text{hello world}$ and $plain text$",
@@ -178,6 +179,23 @@ def test_math_does_not_change_raw_html_attributes(title):
     assert link.text == "p = .01"
 
 
+@pytest.mark.parametrize("url", ["https://example.org/?a=$p=.05$&b=1", "https://example.org/$a*b$"])
+def test_visible_urls_and_destinations_stay_literal(url):
+    source = f"<{url}> and [{url}]({url}) beside $p=.05$."
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert [(a.text, a["href"]) for a in soup.select("a")] == [(url, url), (url, url)]
+    assert soup.text.endswith("beside p = .05.")
+
+
+def test_mail_address_and_malformed_anchor_are_literal():
+    soup = BeautifulSoup(render_markdown("<mailto:$p_1$@example.org>"), "html.parser")
+    assert soup.a.text == "$p_1$@example.org"
+    assert soup.a["href"] == "mailto:$p_1$@example.org"
+    # A math placeholder must not turn invalid HTML into a real link.
+    source = "See <a href=https://example.org/$p=.05$>link</a>"
+    assert render_markdown(source) == "<p>See &lt;a href=https://example.org/$p=.05$&gt;link</p>"
+
+
 def test_inequalities_inside_code_stay_literal():
     text = "x<y, $p_1$ > 0"
     soup = BeautifulSoup(render_markdown(f"`{text}` and <code>{text}</code>"), "html.parser")
@@ -228,6 +246,26 @@ def test_formatted_left_operand_keeps_the_citation(operand, visible):
     soup = BeautifulSoup(final["message"], "html.parser")
     assert soup.text == f"When {visible}<b [1] and z>0."
     assert soup.select_one("a.reference-link").text == "[1]"
+
+
+@pytest.mark.parametrize("comparison, visible", [
+    ("x <b [0] and t(20)>0", "x <b [1] and t(20)>0"),
+    ("x<a [0] and |z|>0", "x<a [1] and |z|>0"),
+    ("x<i [0] and **z**>0", "x<i [1] and z>0"),
+    ("x<q [0] and `z`>0", "x<q [1] and z>0"),
+    ("x<var [0] and y<c and z>0", "x<var [1] and y<c and z>0"),
+    ("x<math [0] and $P <.05$ and z>0", "x<math [1] and P < .05 and z>0"),
+    ("x<alpha [0] and $P <.05$ and z>0", "x<alpha [1] and P < .05 and z>0"),
+    ("the <data [0] subset ($P <.05$), z>0", "the <data [1] subset (P < .05), z>0"),
+])
+def test_prose_and_citations_cannot_become_tag_attributes(comparison, visible):
+    papers = [node("Original"), node("Replication")]
+    q = make_qualle(True, papers, papers, f"Given {comparison} [1].")
+    final = list(q.get_response("What did the study find?", "chat"))[-1]
+    soup = BeautifulSoup(final["message"], "html.parser")
+    assert soup.text == f"Given {visible} [2]."
+    assert [link.text for link in soup.select("a.reference-link")] == ["[1]", "[2]"]
+    assert [ref["title"] for ref in final["metadata"]["references"]] == ["Original", "Replication"]
 
 
 def test_adjacent_html_with_valueless_attributes_stays_markup():

@@ -4,14 +4,16 @@ import html
 import re
 from html.entities import name2codepoint
 
-from markdown.inlinepatterns import HTML_RE, InlineProcessor
-from markdown.util import ETX
+from markdown.inlinepatterns import AUTOMAIL_RE, AUTOLINK_RE, HTML_RE, InlineProcessor
 
 # Consider adjacent, unescaped single dollars on the same line. A price
 # cannot close a formula, and neither half of a display delimiter counts.
 # After a space, "$p" or "$\alpha" opens a new expression rather than
 # closing a span that started with a price earlier in the sentence.
 _INLINE = re.compile(r"(?<![\\$])\$(?=([^\n$]{1,512})(?<!\\)\$(?![\d$])(?!(?<=\s\$)[\w\\]))")
+# URL labels, including the text of auto-links, are literal even when
+# they contain a pair of dollars that would be valid math in prose.
+_TEXT = re.compile(r"(?i:https?://|mailto:)[^\s<>]+|(?<!\S)[^@\s<>]+@[^@\s<>]+|" + _INLINE.pattern)
 _SYMBOLS = {name: chr(value) for name, value in name2codepoint.items() if 0x391 <= value <= 0x3FF}
 _SYMBOLS.update({
     "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "lt": "<", "gt": ">",
@@ -74,51 +76,44 @@ def _render_match(match, *, decode=False) -> str | None:
 
     source = match[1]
     # A price and the following math can share a candidate delimiter.
-    # Prefer the complete formula after the space, regardless of its first
-    # symbol. Both Markdown and the HTML pass must choose the same pair.
+    # Don't consume a price before an unsupported span either. In a pair
+    # of formulas, the intervening prose may itself look like a span.
     if source[-1].isspace() and re.match(r"\s*[.\d]", source):
         following = _INLINE.match(match.string, match.end(1))
-        if following and (not following[1][-1].isspace() or render(following[1]) is not None):
+        if following and (not _INLINE.match(match.string, following.end(1)) or render(following[1]) is not None):
             return None
     return render(source)
 
 
-# A left operand can end in emphasis, a closing bracket, a closing tag,
-# or a Markdown placeholder (e.g. an inline code span).
-_OPERAND_END = rf"[\w*)\]}}>{ETX}]"
+# Markdown accepts almost any non-space text as a valueless HTML
+# attribute, even a source marker or a parenthesized expression.
+_BARE_TAG = re.compile(r"[a-zA-Z][\w:.-]*(?:\s+[\w:.-]+)*")
 
 
 def _comparison(match) -> bool:
-    """Distinguish x<b [1] and z>0 from a real tag immediately after prose."""
+    """Keep prose that Markdown would otherwise turn into HTML attributes."""
     start, end = match.span()
     data = match.string
-    if match[0] == "<":
-        # A partial comparison can become a tag when a later '<' is
-        # hidden by Markdown, e.g. x<b and y<c and z>0.
-        return True
     body = match[0][1:-1].rstrip()
-    if not start or not re.match(_OPERAND_END, data[start - 1]) or not re.match(r"[a-zA-Z][,;:]?\s+", body):
+    if not re.match(r"[a-zA-Z][\w:.-]*[,;]?\s+", body) or body.endswith("/"):
         return False
-    # Attribute syntax before the first dollar belongs to HTML. Inside
-    # formulas an assignment or '>' can be part of the expression itself.
-    prefix, dollar, _ = body.partition("$")
-    if re.search(r"""["']|\s[\w:-]+\s*=""", prefix):
+    # Quoted or assigned attributes belong to HTML. An assignment inside
+    # a formula (or following a source marker) is part of the prose.
+    prefix, assignment, _ = body.partition("=")
+    if '"' in body or "'" in body or (assignment and _BARE_TAG.fullmatch(prefix.rstrip())):
         return False
-    if dollar:
+    if not _BARE_TAG.fullmatch(body):
         return True
+
+    # With only words between the operators, favor HTML unless this
+    # looks like x<b and z>0. Preserve pairs even with nested markup.
     tail = data[end:]
-    if len(body.split()) < 3 or not re.search(r"\s\w+$", body) or not re.match(r"\s*[+−-]?(?:\w|\.\d)", tail):
+    if (not start or not data[start - 1].isalnum() or not re.match(r"[a-zA-Z]\s+", body)
+            or len(body.split()) < 3 or not re.match(r"\s*[+−-]?(?:\w\b|\d|\.\d)", tail)
+            or (start > 1 and data[start - 2:start].isalpha())):
         return False
-    # With only words between the operators, this might be HTML with
-    # valueless attributes. Require a short operand on each side and
-    # prefer a paired tag even if it contains nested formatting.
-    if re.fullmatch(r"[\w\s-]+", body):
-        if (start > 1 and data[start - 2:start].isalpha()) or re.match(r"\s*[a-zA-Z]{2}", tail):
-            return False
-        following = re.search(rf"<(/?){body[0]}(?=[\s>])", tail, re.I)
-        if following and following[1]:
-            return False
-    return True
+    following = re.search(rf"<(/?){body[0]}(?=[\s>])", tail, re.I)
+    return not (following and following[1])
 
 
 class InlineMathProcessor(InlineProcessor):
@@ -128,12 +123,14 @@ class InlineMathProcessor(InlineProcessor):
         # A match for a whole tag skips its quoted attributes, including
         # any '<' or '$' inside them. A formula similarly protects its own
         # operators. Keep group 1 for the formula source in _render_match.
-        super().__init__(_INLINE.pattern + "|" + HTML_RE + rf"|(?<={_OPERAND_END})<(?=[a-zA-Z][,;:]?\s)")
+        # Protect unmatched tag openers too. Otherwise hiding a later
+        # formula can turn a literal '<word' into a tag in the HTML pass.
+        super().__init__("|".join((_INLINE.pattern, AUTOLINK_RE, AUTOMAIL_RE, HTML_RE, r"<(?=[a-zA-Z])")))
 
     def handleMatch(self, match, data):
         start = match.start()
         if match[1] is None:
-            if _comparison(match):
+            if match[0] == "<" or _comparison(match):
                 return "<", start, start + 1
             return None, None, None
         if _render_match(match, decode=True) is None:
@@ -148,10 +145,10 @@ def render_statistics(text: str) -> str:
     """Escape a decoded text node, allowing only generated sub/sup markup."""
     parts = []
     end = 0
-    for match in _INLINE.finditer(text):
+    for match in _TEXT.finditer(text):
         # An unmatched price or malformed expression must not consume
         # the opening dollar of the next valid expression.
-        if match.start() < end:
+        if match[1] is None or match.start() < end:
             continue
         rendered = _render_match(match)
         if rendered is not None:
