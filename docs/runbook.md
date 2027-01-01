@@ -45,22 +45,24 @@ The bot applies the reviewed `citations` and `forrt_document_links` in [index_co
 To persist the repairs, run these commands at the repository root on the build host with the source indexes mounted read-only. The commands create fresh copies and never promote them.
 
 ```bash
-mkdir -p data/indexes_other
+mkdir -p data/indexes_other &&
 stage=$(mktemp -d data/indexes_other/metadata.XXXXXX) &&
-cp -r data/indexes/open_science_papers data/indexes/forrt_content "$stage/" &&
-python3 -m scripts.fix_index_titles --check "$stage/open_science_papers" "$stage/forrt_content"
+mkdir -p "$stage/data/indexes" "$stage/data/lists/resources" &&
+cp -RL data/indexes/{open_science_papers,forrt_content,forrt_pages} "$stage/data/indexes/" &&
+cp data/lists/resources/{pub_years,forrt_sheet1_261028,forrt_article_list}.csv "$stage/data/lists/resources/" &&
+python3 -m scripts.fix_index_titles --check "${stage:?}/data/indexes/open_science_papers" "$stage/data/indexes/forrt_content"
 ```
 
 Exit 1 indicates pending changes. Inspect the reported titles, including any older cluster PDF rules. Other citation-like titles marked `Review (unchanged)` are leads only. Check their identifiers and versions against the original source before adding rules. In the same shell, apply the reviewed changes to the copies and check again.
 
 ```bash
-python3 -m scripts.fix_index_titles "$stage/open_science_papers" "$stage/forrt_content" &&
-python3 -m scripts.fix_index_titles --check "$stage/open_science_papers" "$stage/forrt_content"
+python3 -m scripts.fix_index_titles "${stage:?}/data/indexes/open_science_papers" "$stage/data/indexes/forrt_content" &&
+python3 -m scripts.fix_index_titles --check "${stage:?}/data/indexes/open_science_papers" "$stage/data/indexes/forrt_content"
 ```
 
 Expect zero pending changes. The script backs up each changed docstore once per day and leaves chunk text and vectors intact. Repeat the check after a rebuild, including a conversion with `build_open_science` that copies stored chunks.
 
-Move all backups outside the two index directories before fingerprinting. The release check hashes every file directly inside each index directory, including old backups copied from the source.
+Move all docstore backups outside the release data directory before fingerprinting the staged copy. The release check hashes every file directly inside each index directory, including old backups copied from the source.
 
 ```bash
 (
@@ -68,14 +70,16 @@ Move all backups outside the two index directories before fingerprinting. The re
     backups=$(mktemp -d "${stage:?}/backups.XXXXXX")
     for name in open_science_papers forrt_content; do
         mkdir "$backups/$name"
-        for file in "$stage/$name"/docstore.json.bak-*; do
+        for file in "$stage/data/indexes/$name"/docstore.json.bak-*; do
             if [ -f "$file" ]; then mv "$file" "$backups/$name/"; fi
         done
     done
+    python3 -m scripts.release_data --data "$stage/data" > "$stage/release-data.json"
+    python3 -m scripts.release_data --data "$stage/data" --check "$stage/release-data.json"
 )
 ```
 
-Keep the backups private. Place the two checked index directories alongside the other required inputs in the staged release data directory. Follow the fingerprint and evaluation steps above on that complete copy before promotion.
+Keep the backups and fingerprint private. Evaluate the copy in `$stage/data`. Use its `indexes/` and `lists/` directories for the release and verify the destination against `$stage/release-data.json` as described above before promotion.
 
 #### Evidence for [#103](https://github.com/forrtproject/just-os-chatbot/issues/103)
 
