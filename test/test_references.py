@@ -671,10 +671,26 @@ def test_prose_after_bold_heading_survives_in_sources_and_popovers(evidence):
     "| Practice | Effect |\n|---|---|\n| {a} [0] | {b} [1] |",
     "| Practice | Source | Effect | Source |\n|---|---|---|---|\n| {a}. | [0] | {b} | [1] |",
     "| Source | Practice | Source | Effect |\n|---|---|---|---|\n| [0] | {a} | [1] | {b} |",
+    "| Practice | Source | Effect | Source |\n|---|---|---|---|\n| {a}. | ([0]). | {b} | [1]. |",
+    "| Source | Practice | Source | Effect |\n|---|---|---|---|\n| [0]. | {a} | ([1]) | {b} |",
     "{a} [0]; {b} [1].",
     "{a} [0], whereas {b} [1].",
     "{a} [0] but {b} [1].",
     "{a} [0] while {b} [1].",
+    "[0] {a}; [1] {b}.",
+    "[0] {a}. [1] {b}.",
+    "{a} [0]. [1] {b}.",
+    "{a} [0]؛ {b} [1].",
+    "{a} [0]; [1] {b}.",
+    "[0] {a}； {b} [1].",
+    "According to Allen [0], {a}; according to Baker [1], {b}.",
+    "Allen [0] reported {a}, whereas Baker [1] reported {b}.",
+    "According to the reference [0], {a}, and {b} [1].",
+    "{a} [0] compared with {b} [1].",
+    "**{a} [0]**, whereas **{b} [1]**.",
+    "{a} **[0]**, whereas {b} **[1]**.",
+    "{a} [0] (Allen), whereas {b} [1] (Baker).",
+    "{a}. **[0]** {b}. _[1]_",
 ])
 def test_independent_claims_do_not_borrow_each_others_evidence(template):
     a = "Sharing materials enables independent verification"
@@ -699,6 +715,9 @@ def test_independent_claims_do_not_borrow_each_others_evidence(template):
     "Sharing materials, independent verification [0] and [1].",
     "Sharing materials, independent verification.\n[0], [1]",
     "Sharing materials and independent verification. [0], and [1]",
+    "Sharing materials and independent verification [0]; [1].",
+    "Sharing materials and independent verification [0]–[1].",
+    "[0] and [1] Sharing materials and independent verification go together.",
     "| Sharing materials and independent verification | **[0], [1]** |",
     "| Sharing materials and independent verification | [0][1] |",
     "| Sharing materials and independent verification | [0] | [1] |",
@@ -711,3 +730,41 @@ def test_shared_citations_retain_the_whole_claim(answer):
     [(claim, refs)] = list(cited_claims(answer))
     assert refs == [0, 1]
     assert "Sharing materials" in claim and "independent verification" in claim
+
+
+def test_cited_clauses_retain_markers_for_their_local_claims():
+    from just_os.claims import cited_clauses
+
+    answer = ("According to the reference [0], the centre offers fellowships and workshops, "
+              "and a community group runs reading sessions [1], and [2].")
+    assert list(cited_clauses(answer)) == [
+        "According to the reference [0], the centre offers fellowships and workshops",
+        "a community group runs reading sessions [1], and [2].",
+    ]
+    repeated = "Reference [0] describes how sharing materials enables independent verification [0]."
+    assert list(cited_clauses(repeated)) == [repeated]
+    assert not list(cited_clauses("Allen [0], sharing materials helps independent verification [1]."))
+
+
+@pytest.mark.parametrize("gap", ["\u202f", "\u00a0", "\t"])
+def test_nonbreaking_spaces_in_source_cells_and_abbreviations(gap):
+    from just_os.claims import cited_claims
+
+    claim = "Sharing materials enables independent verification"
+    row = f"| {claim} |{gap}([0]).{gap}| Blinding reduces bias |{gap}[1]{gap}|"
+    assert list(cited_claims(row)) == [(claim, [0]), ("Blinding reduces bias", [1])]
+    [(text, refs)] = cited_claims(f"{claim} according to Allen et{gap}al. (2018){gap}[0][1].")
+    assert claim in text and refs == [0, 1]
+
+
+@pytest.mark.parametrize("row", [
+    "| Sharing materials enables independent verification | Yes | [0] |",
+    "| [0] | Sharing materials | Enables independent verification |",
+    "| Sharing materials | Enables independent verification [0] |",
+    "| **資料共有 (sharing materials)** | 可能 | [0] |",
+])
+def test_single_cited_table_row_keeps_the_subject_column(row):
+    evidence = "Sharing materials enables independent verification."
+    node = chunk("First", "10.1234/a", evidence)
+    refs = qualle.ReferenceProcessor().reference_list([node], [0], answer=row)
+    assert refs[0]["snippet"] == evidence
