@@ -24,6 +24,7 @@ from config.settings import DEFAULT_CONFIG
 from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
+from just_os.claims import REFERENCE_GROUP, cited_clauses
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
                                evidence_routing, is_unigpt_model, origin, routes_for)
@@ -310,7 +311,34 @@ def source_prose(content: str) -> str:
         tag.decompose()
     for link in soup.select("a"):
         link.replace_with(CITATION_GROUP.sub("", link.get_text()))
-    return soup.get_text()
+    # Distinguish soft wraps from block boundaries before flattening the markup.
+    for row in soup.select("tr"):
+        cells = [cell.get_text().strip().replace("|", r"\|") for cell in row.select("th, td")]
+        row.replace_with("| " + " | ".join(cells) + " |\n\n")
+    for block in soup.select("p, li, h1, h2, h3, h4, h5, h6, br"):
+        block.append("\n\n")
+    return soup.get_text().strip()
+
+
+def bounded_answer(prose: str) -> str:
+    """Do not turn a joint citation into a single citation at the context limit."""
+    limit = 8000
+    if len(prose) > limit:
+        for group in REFERENCE_GROUP.finditer(prose):
+            if group.start() < limit < group.end():
+                return prose[:group.start()].rstrip()
+    return prose[:limit]
+
+
+def retained_claims(prose: str, ids: set) -> str:
+    """Carry only claims whose entire group of cited works survives selection."""
+    claims = []
+    for clause in cited_clauses(prose):
+        cited = set(CITATION_GROUP.findall(clause))
+        if cited and cited <= ids and re.search(r"\w", REFERENCE_GROUP.sub("", clause)):
+            claims.append(clause.strip())
+    # Keep claims separate if another follow-up narrows the selection further.
+    return bounded_answer("\n\n".join(claims))
 
 
 def paper_numbers(snapshot):
@@ -410,7 +438,7 @@ def prior_sources(
     saved["display_numbered"] = True
     saved["allowed_urls"] = [r["url"] for r in refs if r.get("url")]
     saved["source_context"] = snapshot.get("source_context") or {
-        "question": question[:1000], "answer": CITATION_GROUP.sub(renumber, prose)[:8000],
+        "question": question[:1000], "answer": bounded_answer(CITATION_GROUP.sub(renumber, prose)),
     }
     markdown = "\n".join(f"- {plain_title(r['title'])} [{r['number']}]" for r in refs)
     return refs, sources, markdown, saved
@@ -2932,13 +2960,8 @@ class Qualle:
         # from the original answer, excluding claims that also cite removed works.
         context = snapshot["source_context"]
         original = context.get("earlier_claims", context["answer"])
-        claims = []
-        for sentence in re.split(r"(?<=[.!?。！？])\s+|\n+", original):
-            cited = set(CITATION_GROUP.findall(sentence))
-            if cited and cited <= ids:
-                claims.append(sentence)
-        snapshot["source_context"] = {"question": question[:1000], "answer": source_prose(text)[:8000],
-                                      "earlier_claims": " ".join(claims)[:8000]}
+        snapshot["source_context"] = {"question": question[:1000], "answer": bounded_answer(source_prose(text)),
+                                      "earlier_claims": retained_claims(original, ids)}
         if snapshot["kind"] == "papers":
             chunks = {n: c for n, c in entries.items() if n in ids}
             snapshot["chunks"] = chunks

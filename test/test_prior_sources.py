@@ -368,6 +368,53 @@ def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_wo
     assert result["metadata"] == selected["metadata"]
 
 
+@pytest.mark.parametrize("answer,first,second", [
+    ("Volunteers enrolled. [0] Interviews began. [1]", "Volunteers", "Interviews"),
+    ("Volunteers enrolled.\n[0] Interviews began.\n[1]", "Volunteers", "Interviews"),
+    ("Lee et al. wrote “Volunteers enrolled.” [0] Interviews began [1].", "Volunteers", "Interviews"),
+    ("志愿者报名了。[0]访谈开始了。[1]", "志愿者", "访谈"),
+    ("Volunteers enrolled [0]; interviews began [1].", "Volunteers", "interviews"),
+    ("[0] Volunteers enrolled; [1] interviews began.", "Volunteers", "interviews"),
+    ("**Volunteers enrolled [0]**, whereas **staff withdrew [1]**.", "Volunteers", "staff"),
+    ("According to Lee [0], volunteers enrolled; Tan [1] reported interviews.", "volunteers", "interviews"),
+    ("- Volunteers enrolled [0]\n- Interviews began [1]", "Volunteers", "Interviews"),
+    ("| Who | What |\n|---|---|\n| Volunteers [0] | Interviews [1] |", "Volunteers", "Interviews"),
+    ("| What | Source |\n|---|---|\n| Enrollment | [0] |\n| Interviews | [1] |", "Enrollment", "Interviews"),
+    ("| Source | What |\n|---|---|\n| [0] | Enrollment |\n| [1] | Interviews |", "Enrollment", "Interviews"),
+])
+@pytest.mark.parametrize("number", [1, 2])
+def test_claim_after_a_targeted_link_stays_with_its_source(answer, first, second, number):
+    nodes = [node("Registration"), node("Report")]
+    q = make_qualle(True, nodes, nodes, answer)
+    q.chat_manager = MemoryChatManager()
+    ask(q, "How was the study run?")
+    discuss(q, f"Can I have a permalink for item {number} alone?", f"Here it is [{number}].")
+    _, record = discuss(q, "Remind me where that came into the story.", f"You cited this [{number}].")
+    wanted, other = (first, second) if number == 1 else (second, first)
+    assert wanted in record["earlier_claims"] and other not in record["earlier_claims"]
+    assert qualle.CITATION_GROUP.findall(record["earlier_claims"]) == [str(number)]
+
+
+@pytest.mark.parametrize("group", ["[1][2]", "[1], and [2]", "[1]\n[2]", "[1, 2]"])
+def test_narrowing_a_page_discussion_cannot_turn_joint_evidence_into_a_single_source(group):
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    answer = f"Both pages describe the community. {group} Teams are listed here. [2]\n\n[1]"
+    q.chat_manager.add_turn("chat", "How do I take part?", answer, {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
+    discuss(q, "Where do the pages overlap?", "Both mention the community [1][2].")
+    _, both = discuss(q, "Send just the first page.", "Here it is [1].")
+    assert "Both pages" in both["earlier_claims"] and "Teams" in both["earlier_claims"]
+    _, one = discuss(q, "What did that page alone establish?", "The record is insufficient [1].")
+    assert one["earlier_claims"] == ""
+
+
+def test_context_limit_does_not_cut_a_joint_citation_in_half():
+    answer = "Intro [1]. Evidence".ljust(7997) + "[1][2]"
+    assert answer[:8000].endswith("[1]")
+    assert qualle.bounded_answer(answer) == "Intro [1]. Evidence"
+
+
 @pytest.mark.parametrize("mode,question,prior,notice", [
     ("prior_sources", "Welche Quellen hast du verwendet?", "Earlier claim [2].", "sources_unavailable"),
     ("discuss_sources", "Which study did this come from?", "Earlier claim [2].", "sources_unavailable"),

@@ -1,0 +1,125 @@
+"""Associate numbered citations with local claims in Markdown answers."""
+
+import re
+from typing import Iterator
+
+
+ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
+REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
+# Consecutive markers share a claim. A semicolon can also introduce a new
+# leading citation ("A [0]; [1] B"), so group it only in a trailing list.
+GROUP_SEPARATOR = r"(?:[,、，–-]|[;；؛](?=\s*\[\d+\]\s*(?:[.!?。！？;；؛]|$)))"
+REFERENCE_GROUP = re.compile(
+    rf"{REFERENCE_MARKER.pattern}(?:\s*(?:{GROUP_SEPARATOR}\s*)?(?:(?:and|or)\s+)?{REFERENCE_MARKER.pattern})*", re.I
+)
+CLAIM_END = re.compile(
+    r'(?:[。！？؟।]|[.!?](?=["”’]*(?:\s|\[|$)))["”’]*' + rf"(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
+)
+WORD = re.compile(r"[^\W\d_]+")
+CONTRAST = re.compile(r"[,，،]?\s*\b(?:whereas|while|but|although|yet|compared (?:with|to)|versus)\b", re.I)
+COORDINATION = re.compile(r"(?:[,，،]|^)\s*(?:and|or)\b", re.I)
+
+
+def _table_cell(cell: str) -> str:
+    """Allow punctuation around a source column without stripping it from prose."""
+    markers = cell.strip(" \t().,;:!?（）。，；：！？")
+    return markers if REFERENCE_GROUP.fullmatch(markers) else cell.strip()
+
+
+def _claim_blocks(answer: str) -> Iterator[str]:
+    """Keep prose wraps together, but separate paragraphs, list items and table cells."""
+    prose = []
+    for line in answer.splitlines():
+        # Escaped pipes and inline code are content, not cell or citation boundaries.
+        line = re.sub(r"(`+).*?\1|\\\|", lambda m: m[0].replace("|", " ").replace("[", " "), line)
+        line = " ".join(line.split())
+        if prose and (not line or "|" in line or re.match(r"(?:[-*+]|\d+\.)\s", line)):
+            yield " ".join(prose)
+            prose = []
+        # Emphasis can wrap the claim, its markers or both.
+        line = re.sub(r"\*+|(?<!\w)_+|_+(?!\w)", "", line)
+        if "|" in line:
+            # A dedicated source column cites the adjacent claim. A leading
+            # source column instead supplies the markers for the cell to its right.
+            cells = [_table_cell(cell) for cell in line.split("|") if cell.strip()]
+            # One source can cite the entire row, including a subject or translated
+            # term in another column. Isolate cells only when sources compete.
+            if len(REFERENCE_GROUP.findall(line)) == 1:
+                yield " ".join(cells)
+                continue
+            leading = cells and REFERENCE_GROUP.fullmatch(cells[0])
+            claims = []
+            for cell in reversed(cells) if leading else cells:
+                if claims and REFERENCE_GROUP.fullmatch(cell):
+                    claims[-1] += " " + cell
+                else:
+                    claims.append(cell)
+            yield from reversed(claims) if leading else claims
+        elif line:
+            prose.append(line)
+    if prose:
+        yield " ".join(prose)
+
+
+def _answer_sentences(answer: str) -> Iterator[str]:
+    """Keep trailing citation groups with their sentence, including after closing quotes."""
+    for block in _claim_blocks(answer):
+        start = 0
+        for end in CLAIM_END.finditer(block):
+            if ABBREVIATION.search(block, start, end.start() + 1):
+                continue
+            stop = end.end()
+            # If the first sentence is already cited, a group introducing more
+            # prose belongs to the next sentence ("[0] A. [1] B.").
+            if end["after"] and REFERENCE_MARKER.search(block, start, end.start()) and WORD.search(block, stop):
+                stop = end.start("after")
+            yield block[start:stop]
+            start = stop
+        if start < len(block):
+            yield block[start:]
+
+
+def _clause_break(gap: str, prefix: str):
+    """Prefer explicit separators over a comma following a source attribution."""
+    boundary = (re.search(r"[;；؛]", gap) or CONTRAST.search(gap)
+                or COORDINATION.search(gap) or re.search(r"\s[—–]\s", gap))
+    if boundary:
+        return boundary
+    # A bare comma after a short label could just introduce the finding.
+    if len(WORD.findall(prefix)) > 4:
+        return re.match(r"\s*[,，،]", gap)
+    return None
+
+
+def _cited_clauses(sentence: str) -> Iterator[str]:
+    """Either side of a boundary can have a leading or a trailing reference."""
+    start = 0
+    groups = list(REFERENCE_GROUP.finditer(sentence))
+    for previous, group in zip(groups, groups[1:]):
+        gap = sentence[previous.end():group.start()]
+        boundary = _clause_break(gap, sentence[start:previous.start()])
+        if boundary:
+            yield sentence[start:previous.end() + boundary.start()]
+            start = previous.end() + boundary.end()
+    if groups:
+        yield sentence[start:]
+
+
+def cited_clauses(answer: str) -> Iterator[str]:
+    """Keep markers for downstream consumers, omitting ambiguous multi-claim spans."""
+    for sentence in _answer_sentences(answer):
+        for clause in _cited_clauses(sentence):
+            # Repeating one source before and after its claim is unambiguous.
+            if len(REFERENCE_GROUP.findall(clause)) > 1 and len(set(REFERENCE_MARKER.findall(clause))) > 1:
+                continue
+            if WORD.search(clause):
+                yield clause.strip()
+
+
+def cited_claims(answer: str) -> Iterator[tuple[str, list[int]]]:
+    """Yield each locally cited claim and its reference numbers, excluding Markdown links."""
+    for clause in cited_clauses(answer):
+        refs = {int(n) for n in REFERENCE_MARKER.findall(clause)}
+        claim = REFERENCE_GROUP.sub("", clause).strip()
+        if claim:
+            yield claim, sorted(refs)
