@@ -34,7 +34,7 @@ MIN_UNCUE_TITLE_WORDS = 6
 MAX_MATCHES = 10
 WORD = re.compile(r"[^\W\d_]{3,}", re.U)
 YEAR = re.compile(r"\b(19[5-9]\d|20[0-4]\d)\b")
-MONTHS = {month.lower() for month in calendar.month_name}
+MONTHS = {month.lower() for names in (calendar.month_name, calendar.month_abbr) for month in names}
 PAREN = re.compile(r"\([^)]*\)")
 ORG_SUFFIX = re.compile(
     r"\b(collaboration|consortium|committee|accelerator|alliance|coalition|initiative|project|network|"
@@ -134,29 +134,31 @@ def paper_from_metadata(key, meta, years):
                  short_title=short_title(title), orgs=org_phrases(creators), work_doi=normalize_doi(meta.get("work_doi")) or "")
 
 
-def _identifiers(p: Paper) -> set:
+def _identifiers(p: Paper, collisions=()) -> set:
     keys = {("key", p.key)}
     if p.work_doi or p.doi:
         keys.add(("doi", p.work_doi or p.doi))
-    if not p.work_doi and (title := paper_key({"title": p.title})):
+    if not p.work_doi and (title := paper_key({"title": p.title})) and title not in collisions:
         keys.add(("title", title))
     return keys
+
+
+def _colliding_titles(papers):
+    titles = {}
+    for p in papers:
+        if p.doi or p.work_doi:
+            titles.setdefault(paper_key({"title": p.title}), set()).add(p.work_doi or p.doi)
+    return {title for title, dois in titles.items() if len(dois) > 1}
 
 
 def _distinct(papers: Iterable[Paper]) -> List[Paper]:
     """Different document IDs can be copies of one DOI or versions sharing a title."""
     papers = list(papers)
-    titles = {}
-    for p in papers:
-        if p.doi or p.work_doi:
-            titles.setdefault(paper_key({"title": p.title}), set()).add(p.work_doi or p.doi)
+    collisions = _colliding_titles(papers)
     seen = set()
     out = []
     for p in papers:
-        keys = _identifiers(p)
-        title = paper_key({"title": p.title})
-        if len(titles.get(title, ())) > 1:
-            keys.discard(("title", title))
+        keys = _identifiers(p, collisions)
         if not seen.intersection(keys):
             out.append(p)
         seen.update(keys)
@@ -178,7 +180,7 @@ def _group_author(before: str, orgs: List[str]) -> str:
     parts = INSTRUCTION.sub("", before).split()
     if parts and ORG_SUFFIX.fullmatch(parts[-1]):
         start = len(parts) - 1
-        while start and parts[start - 1].istitle() and parts[start - 1].lower() not in {"the", "did"}:
+        while start and parts[start - 1].istitle() and parts[start - 1].lower() not in STOP | {"in", "do", "did"}:
             start -= 1
         if len(parts) - start >= 3:
             return " ".join(parts[start:])
@@ -193,7 +195,7 @@ JOIN = re.compile(rf"(?:,|(?:,\s*)?(?:&|\b(?:{CONNECTOR}|"
                   rf"(?:\s+(?:the\s+)?(?:{WORK_CUE}))?", re.I)
 # A lowercase title must not swallow its connector or surrounding question.
 BOUNDARY = rf"{CONNECTOR}|{'|'.join(sorted(STOP))}|of|in|do|did|mean|meant|only|just|{WORK_CUE}"
-SERIES = re.compile(rf"\b(?:(?!(?:{BOUNDARY})\b)[A-Z][\w-]+\s+){{2,6}}\d{{1,3}}\b"
+SERIES = re.compile(rf"\b(?:the\s+)?(?:(?!(?:{BOUNDARY})\b)[A-Z][\w-]+\s+){{2,6}}\d{{1,3}}\b"
                     r"(?![.,]\d|\s*%|\s+(?:years?|months?|weeks?|days?|studies|participants)\b)", re.I)
 COMPARISON = re.compile(r"\b(compar\w*|contrast\w*|versus|vs|differ\w*)\b", re.I)
 
@@ -205,6 +207,11 @@ def _title_candidates(question):
     start = prefix.end() if prefix and SERIES.match(question, prefix.end()) else 0
     for series in SERIES.finditer(question, start):
         title = series.group()
+        # In ordinary prose the number can instead quantify the following
+        # noun ("highlight top 3 differences"). Require a title boundary.
+        rest = question[series.end():].lstrip()
+        if not title.istitle() and rest[:1].isalpha() and not JOIN.match(rest):
+            continue
         if not SECTION.search(title):
             yield series, title
 
@@ -324,9 +331,10 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
         for title, candidates in works.items():
             # A title next to a citation can supply missing creator metadata.
             actor = rf"\b{re.escape(name)}(?:\s+et al\.?)?"
+            work = rf"""["“‘']?{re.escape(title)}\b["”’']?"""
             if re.search(
-                rf'{actor},?\s+(?:(?:\(?{year}\)?\s*,?\s*)?I\s+mean(?:t)?|\(?{year}\)?\s*[:—–(-])\s*["“]?{re.escape(title)}\b'
-                rf"|\b{re.escape(title)}\s*\({actor},?\s+{year}\)", question, re.I,
+                rf"{actor},?\s+(?:(?:\(?{year}\)?\s*,?\s*)?I\s+mean(?:t)?|\(?{year}\)?\s*[:—–(-])\s*{work}"
+                rf"|(?<!\w){work}\s*\({actor},?\s+{year}\)", question, re.I,
             ):
                 group = [p for p in candidates if not p.year or p.year == year]
                 named = []
@@ -346,9 +354,10 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     if len(groups) == len(works) == 1 and not (linked or COMPARISON.search(question) or DOI_PATTERN.search(question)):
         return {}
 
-    grouped = {key for group in groups.values() for p in group for key in _identifiers(p)}
+    collisions = _colliding_titles(p for group in (*groups.values(), *works.values()) for p in group)
+    grouped = {key for group in groups.values() for p in group for key in _identifiers(p, collisions)}
     for label, candidates in works.items():
-        candidates = _distinct(p for p in candidates if not grouped.intersection(_identifiers(p)))
+        candidates = _distinct(p for p in candidates if not grouped.intersection(_identifiers(p, collisions)))
         if label in clarified or (not candidates and works[label]):
             continue
         date = re.search(re.escape(label) + r'["”’\']?\s*\(?' + YEAR.pattern, question, re.I)
@@ -357,7 +366,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
         years = {p.year for p in candidates}
         year = date[1] if date else next(iter(years)) if len(years) == 1 else ""
         groups[label + (f" ({year})" if year else "")] = candidates
-        grouped.update(key for p in candidates for key in _identifiers(p))
+        grouped.update(key for p in candidates for key in _identifiers(p, collisions))
     return groups if len(groups) >= 2 and any(groups.values()) else {}
 
 

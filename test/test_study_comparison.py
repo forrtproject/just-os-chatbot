@@ -195,7 +195,7 @@ def test_comparison_bypasses_semantic_answer_cache(lookup):
 
 def test_unmatched_dates_are_not_missing_authors():
     for phrase in ("what changed in 2019", "trends through 2019", "data collected 2019", "published 2010-2015",
-                   "in August 2018", "Studien seit 2010", "August 2018", "studies in Nature (2010–2015)"):
+                   "in August 2018", "Studien seit 2010", "August 2018", "Aug 2018", "studies in Nature (2010–2015)"):
         assert not comparison_groups(f"Compare Camerer 2018 and {phrase}", CATALOG)
     august = paper("aug", "A paper", year="2018", creators="Jane August")
     assert comparison_groups("Compare Camerer 2018 and August 2018", [CAM, august])["August (2018)"] == [august]
@@ -372,11 +372,13 @@ def test_real_followup_path_blocks_changes_to_identity_and_measurements(request_
     assert q.chat_manager.messages[-1]["content"].strip() == good
 
 
-def test_non_numeric_summary_and_explicit_subset():
+@pytest.mark.parametrize("subset", ["only Allen (2020)", "only the results for Allen (2020)",
+                                    "only Allen (2020), not Baker (2021)"])
+def test_non_numeric_summary_and_explicit_subset(subset):
     q = conversation("Contrast Allen 2020 and Baker 2021", [ALLEN, BAKER], CHANGE, "Results differed [0][1].",
                      "Allen (2020) found a decline [0].", modes=[("transform_only", "summary")] * 2)
     assert list(q.get_response("Summarize in prose", "chat"))[-1]["outcome"] == "answered"
-    assert list(q.get_response("Give me only Allen (2020)", "chat"))[-1]["outcome"] == "answered"
+    assert list(q.get_response(f"Give me {subset}", "chat"))[-1]["outcome"] == "answered"
     assert list(q.chat_manager.messages[-1]["citations"]["studies"]) == ["Allen (2020)"]
 
 
@@ -447,6 +449,7 @@ def test_absent_named_works_are_gaps():
     ("Review Panel 2 and Allen 2020", "Review Panel 2"),
     ("Compare Allen 2020 to “Hidden Valley”.", "Hidden Valley"),
     ("Compare blue moon 4 to Allen (2020).", "blue moon 4"),
+    ("Allen 2020 and The Blue Moon 4", "The Blue Moon 4"),
     ("Compare Allen 2020 and many labs 2.", "many labs 2"),
     ("How does Allen (2020) compare to south coast survey 5?", "south coast survey 5"),
     ("Discuss Open Science Collaboration (2015) and Allen 2020.", "Open Science Collaboration (2015)"),
@@ -738,3 +741,99 @@ def test_polite_reordering_keeps_all_rows_and_their_own_measurements():
                      modes=[("transform_only", "table")])
     assert list(q.get_response("Just put Baker (2021) first in the table", "chat"))[-1]["outcome"] == "answered"
     assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("correct_first", [True, False])
+@pytest.mark.parametrize("prior,a,b", [
+    ("Participation declined in Allen (2020) [0] while 35% improved in Baker (2021) [1].", "Decline", "35%"),
+    ("Baker (2021) found a decline [1] — compared with 14% in Allen (2020) [0].", "14%", "Decline"),
+    ("35% improved in Baker (2021) [1] versus 14% in Allen (2020) [0].", "14%", "35%"),
+    ("According to Allen (2020) [0], 14% improved, while Baker (2021) [1] reported no change.", "14%", "No change"),
+    ("In Baker (2021) [1], 35% improved, while 14% improved in Allen (2020) [0].", "14%", "35%"),
+    ("The rate in Allen (2020) [0] was 14%, while Baker (2021) [1] reported 35%.", "14%", "35%"),
+    ("The replication rate in Baker (2021) [1] was 35%, while Allen (2020) [0] reported no change.", "No change", "35%"),
+    ("Allen (2020) [0] reported 14% and Baker (2021) [1] reported 35%.", "14%", "35%"),
+])
+def test_cited_clause_owns_measurement_in_saved_table(prior, a, b, correct_first):
+    def table(x, y):
+        return f"| Study | Outcome |\n|---|---|\n| Allen (2020) [0] | {x} |\n| Baker (2021) [1] | {y} |"
+
+    good, swapped = table(a, b), table(b, a)
+    drafts = [good, swapped] if correct_first else [swapped, good]
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, *drafts,
+                     modes=[("transform_only", "table")])
+    result = list(q.get_response("Put the results in a table.", "chat"))[-1]
+    assert result["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == good
+    assert len(q.response_generator.client_manager.calls) == (2 if correct_first else 3)
+
+
+@pytest.mark.parametrize("prior", [
+    "Allen (2020) [0] 14% versus 35% Baker (2021) [1].",
+    "According to Allen (2020) [0], 14% improved whereas there was no change in Baker (2021) [1].",
+])
+def test_ambiguous_measurement_between_labels_requires_retry(prior):
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, CHANGE)
+    assert q.chat_manager.messages[-1]["content"] == CHANGE
+
+
+def test_first_uncited_caveat_and_comparison_introduction_are_separate_from_evidence():
+    for separator in ("\n", " "):
+        prior = f"Many Labs 2 is unavailable.{separator}Allen (2020) found 35% [0]."
+        q = conversation("Compare Many Labs 2 and Allen 2020", [ALLEN], prior)
+        studies = q.chat_manager.messages[-1]["citations"]["studies"]
+        assert studies["Many Labs 2"]["uncertain"] and studies["Many Labs 2"]["claims"] == []
+    intro = "Here is a comparison of Allen (2020) and Baker (2021):\n"
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], intro + CHANGE)
+    assert q.chat_manager.messages[-1]["content"] == intro + CHANGE
+
+
+def test_missing_project_number_in_caveat_cannot_supply_a_count():
+    prior = PRIOR.split("Klein")[0] + ("Klein et al. (2018) is ambiguous: the retrieved paper is a practical "
+                                       "guide to transparency [2], not Many Labs 2, and reports no rate.")
+    q = comparison(prior=prior)
+    study = q.chat_manager.messages[-1]["citations"]["studies"]["Klein et al. (2018)"]
+    assert study["uncertain"] and not any(c["facts"] for c in study["claims"])
+    q.response_generator.client_manager = FakeClient(completion(GOOD.replace("Unavailable", "2")), completion(GOOD))
+    assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == GOOD
+
+
+def test_study_counts_and_copied_year_range_are_preserved():
+    prior = ("Open Science Collaboration (2015) replicated 100 psychology studies and found 36% [0].\n"
+             "Camerer et al. (2018) replicated 21 social science experiments in Nature and Science (2010–2015) "
+             "and found 62% [1].")
+    table = """| Project | Studies | Rate | Scope |
+|---|---|---|---|
+| Open Science Collaboration (2015) [0] | 100 | 36% | Psychology |
+| Camerer et al. (2018) [1] | 21 | 62% | Nature and Science (2010–2015) |"""
+    q = conversation("Compare Open Science Collaboration (2015) and Camerer et al. (2018)",
+                     [OSC, CAM], prior, table.replace("2010–2015", "2011–2015"), table,
+                     modes=[("transform_only", "table")])
+    assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+def test_distinct_dois_override_a_shared_title_without_a_work_identifier():
+    first = paper("first", "Bayes Factors", "10.1234/one", "2020", "Allen")
+    second = paper("second", "Bayes Factors", "10.1234/two", "2021", "Baker")
+    for label in ("Allen 2020", first.doi):
+        groups = comparison_groups(f"Compare {label} and {second.doi}", [first, second])
+        assert list(groups.values()) == [[first], [second]]
+
+
+def test_quoted_clarification_excludes_the_guide_even_without_project_authors():
+    indexed = paper("indexed", LABS.title, LABS.doi, "2018")
+    for question in (QUESTION.replace("Klein et al. (2018)", 'the paper "Many Labs 2" (Klein et al., 2018)'),
+                     QUESTION + " By Klein I mean 'Many Labs 2'."):
+        for projects in ([], [indexed]):
+            groups = comparison_groups(question, CATALOG + projects)
+            assert list(groups.values()) == [[OSC], [CAM], projects]
+
+
+def test_instructions_and_sentence_openers_do_not_change_study_names():
+    for instruction in ("highlight top 3 differences", "cite at least 2 passages", "use APA 7 format"):
+        assert not comparison_groups(f"Summarize Allen 2020 and {instruction}.", [ALLEN])
+    for opener in ("Does", "Between", "In"):
+        groups = comparison_groups(f"{opener} Open Science Collaboration (2015) and Allen (2020)", [ALLEN])
+        assert groups == {"Open Science Collaboration (2015)": [], "Allen (2020)": [ALLEN]}
