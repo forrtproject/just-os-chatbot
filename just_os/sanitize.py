@@ -15,6 +15,8 @@ from typing import List, Optional
 
 import markdown
 
+from just_os.markdown_lists import AnswerListProcessor
+
 ALLOWED_TAGS = frozenset({
     "p", "br", "strong", "em", "b", "i", "code", "pre", "ul", "ol", "li", "blockquote",
     "h1", "h2", "h3", "h4", "h5", "h6", "table", "thead", "tbody", "tr", "th", "td",
@@ -205,4 +207,7 @@ def sanitize_html(text: str, allow_references: bool = False) -> str:
 
 def render_markdown(text: str, extensions: Optional[list] = None) -> str:
     """Markdown -> sanitized HTML (no citation links: those are added by the reference processor)."""
-    return sanitize_html(markdown.markdown(text or "", extensions=extensions or []))
+    md = markdown.Markdown(extensions=["fenced_code", *(extensions or [])])
+    # After structured blocks (tables, code, existing lists), just before paragraphs (10).
+    md.parser.blockprocessors.register(AnswerListProcessor(md.parser), "answer_list", 11)
+    return sanitize_html(md.convert(text or ""))

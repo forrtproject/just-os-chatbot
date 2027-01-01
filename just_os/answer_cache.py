@@ -87,9 +87,9 @@ NAMESPACE_KEYS = (
 )
 
 
-# Raised when a rule that changes stored answers changes outside the settings above (2: quotes only from a licence
-# in conditions_of_use, so answers cached with cluster PDF quotes are not sent again)
-CACHE_VERSION = 2
+# Raised when stored answers change outside the settings above. Version 3 keeps
+# cached HTML with collapsed Markdown lists from being served again.
+CACHE_VERSION = 3
 
 
 def file_hash(path: Optional[str]) -> Optional[str]:

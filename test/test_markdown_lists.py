@@ -1,0 +1,119 @@
+"""Final answer HTML for fixed Markdown, independent of prompts and model output."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from bs4 import BeautifulSoup
+
+from just_os.sanitize import render_markdown
+from test_answer_cache import cache
+from test_evidence_routing import default_chat, respond
+from test_qualle import make_qualle, node
+from test_transform_followup import MemoryChatManager
+
+EXAMPLE = """Common examples include:
+* **Data collection:** First example [1].
+* **Analysis:** Second example [2]."""
+
+
+def check_example(html):
+    soup = BeautifulSoup(html, "html.parser")
+    assert [tag.name for tag in soup.find_all(recursive=False)] == ["p", "ul"]
+    assert soup.p.text == "Common examples include:"
+    items = soup.select("ul > li")
+    assert [item.strong.text for item in items] == ["Data collection:", "Analysis:"]
+    assert [item.text for item in items] == ["Data collection: First example [1].", "Analysis: Second example [2]."]
+    return soup
+
+
+def test_paper_answer_and_cached_repeat():
+    papers = [node("Unused"), node("Collection"), node("Analysis")]
+    q = make_qualle(True, papers, papers, EXAMPLE)
+    q.answer_cache = cache()
+    for question in ("What is preregistration?", "what is preregistration"):
+        final, evidence = respond(q, question)
+        soup = check_example(final["message"])
+        links = soup.select('li a.reference-link[href="#"]')
+        assert [json.loads(a["data-reference"])["title"] for a in links] == ["Collection", "Analysis"]
+    assert evidence["cached"]
+
+
+@pytest.mark.parametrize("route", ["forrt", "both"])
+def test_page_and_mixed_answers_and_followups(tmp_path, route):
+    # Mixed answers use zero-based chunk ids. FORRT uses one-based page ids.
+    answer = EXAMPLE if route == "forrt" else EXAMPLE.replace("[1]", "[0]").replace("[2]", "[1]")
+    q = default_chat(tmp_path, route, answer)
+    q.chat_manager = MemoryChatManager()
+    if route == "forrt":
+        pages = [{"n": i, "title": title, "url": f"https://forrt.org/{i}/"}
+                 for i, title in enumerate(("Collection", "Analysis"), 1)]
+        q.forrt_pages.answer = lambda *a, **kw: {"text": answer, "sources": pages, "found": True}
+    first, _ = respond(q, "Which research teams can I join?")
+    q.query_processor.rephrase_with_mode = lambda query, *a, **kw: (query, "transform_only")
+    followup, evidence = respond(q, "List the examples again")
+    assert evidence["route"] == "transform_only"
+    for final in (first, followup):
+        assert final["outcome"] == route
+        soup = check_example(final["message"])
+        assert len(final["metadata"]["references"]) == 2
+        if route == "both":
+            assert len(soup.select("li a.reference-link")) == 2
+
+
+def test_lookup_and_arena():
+    papers = [node("Unused"), node("Collection"), node("Analysis")]
+    q = make_qualle(True, papers, papers, EXAMPLE)
+    arena = list(q.get_arena_response("Give examples", ["model-a"]))[-1]
+    check_example(arena["responses"][0]["message"])
+    q.route = lambda query, router=None: "forrt_lookup"
+    q.forrt_lookup = SimpleNamespace(answer=lambda query: EXAMPLE)
+    final, _ = respond(q, "Where can I find examples?")
+    assert final["outcome"] == "forrt_lookup"
+    check_example(final["message"])
+
+
+@pytest.mark.parametrize("intro,items", [
+    ("Common examples include:", "* **First**\n    * nested\n* *Second*"),
+    ("**Praktische Schritte**", "- Daten\n- Code"),
+    ("**Ejemplos:**", "1. Uno\n2. Dos"),
+    ("Here are two examples.", "+ Collect\n+ Analyse"),
+    ("Here are the steps", "* First.\n* Next.\n* Last."),
+    ("One step:", "* Share"),
+])
+def test_same_as_a_blank_line_before_the_list(intro, items):
+    expected = render_markdown(f"{intro}\n\n{items}")
+    assert "<li>" in expected
+    assert render_markdown(f"{intro}\n{items}") == expected
+
+
+def test_preserve_other_blocks_and_literal_markers():
+    text = """*Emphasis*, p* and 2 * 3. Use `* literal`.
+The product is 2
+* 3
+* 4.
+
+| Formula | Value |
+| --- | --- |
+| 2 * 3 | 6 |
+
+    Example:
+    * literal
+
+```text
+Example:
+* literal
+```
+
+Example:
+* real"""
+    soup = BeautifulSoup(render_markdown(text, extensions=["tables"]), "html.parser")
+    assert soup.em.text == "Emphasis" and "p* and 2 * 3" in soup.p.text
+    assert "2\n* 3\n* 4" in soup.p.text
+    assert soup.table.td.text == "2 * 3"
+    assert [code.text.strip() for code in soup.select("code")] == ["* literal", "Example:\n* literal", "Example:\n* literal"]
+    assert [item.text for item in soup.select("li")] == ["real"]
+
+
+def test_multiline_inline_code_is_not_a_list():
+    assert render_markdown("Use `like this:\n* literal\n* text`") == "<p>Use <code>like this:\n* literal\n* text</code></p>"
