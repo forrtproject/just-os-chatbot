@@ -416,3 +416,47 @@ def test_forrt_sources_do_not_inherit_paper_identity_or_excerpts(kind, paper_doi
     nodes[0].metadata = {**paper, "doi": ""}
     nodes[1].metadata = {**source, "doi": "10.1234/doc"}
     assert "work_doi" not in citation_metadata(nodes)[0]
+
+
+@pytest.mark.parametrize("paper_doi", ["", "10.1017/s0140525x20001685"])
+def test_live_page_nodes_preserve_distinct_urls_and_do_not_inherit_paper_quotes(paper_doi):
+    from just_os.qualle import citation_metadata, page_nodes
+
+    title = "The Generalizability Crisis"
+    url = "https://forrt.org/neurodiversity-lessonbank/generalizability/"
+    other = "https://forrt.org/course/generalizability/"
+    pages = page_nodes([{"title": title, "url": link, "date": "2024-01-01", "text": "Live page text."}
+                        for link in (url, other, url.rstrip("/"))])
+    paper = SimpleNamespace(metadata={"title": title, "doi": paper_doi, "conditions_of_use": "CC BY"},
+                            text="The research paper describes the limits of generalizability in psychology.")
+    nodes = [pages[0], paper, *pages[1:]]
+    answer = "First lesson [0]. The research paper describes the limits of generalizability in psychology [1]. Course [2]. Lesson [3]."
+    processor = ReferenceProcessor()
+    html, used = processor.process_markdown_with_references(answer, nodes)
+    assert used == [0, 1, 2]
+    assert all("work_doi" not in meta for meta in citation_metadata(nodes))
+    links = BeautifulSoup(html, "html.parser").select(".reference-link")
+    assert [a.text for a in links] == ["[1]", "[2]", "[3]", "[1]"]
+    assert [json.loads(a["data-reference"])["text"] for a in links] == ["", paper.text, "", ""]
+    entries = processor.reference_list(nodes, used, answer=answer)
+    assert [entries[i]["url"] for i in (0, 2)] == [url, other]
+    assert [entry["snippet"] for entry in entries] == ["", paper.text, ""]
+    snapshot = processor.build_paper_snapshot(answer, nodes, used, frozenset(), entries)
+    assert len(snapshot["docs"]) == 3
+    assert snapshot["chunks"]["0"]["doc_key"] == snapshot["chunks"]["3"]["doc_key"]
+    assert processor.references_from_nodes(nodes).count(title) == 3
+
+
+def test_live_and_stored_copy_of_one_page_keep_their_own_quotation_permissions():
+    from just_os.qualle import page_nodes
+
+    url = "https://forrt.org/awop/"
+    live, = page_nodes([{"title": "Academic Wheel of Privilege", "url": url, "text": "Live page text."}])
+    stored = SimpleNamespace(metadata={"title": "AWoP", "link_to_resource": url, "material_type": "FORRT page"},
+                             text="The stored page explains how the academic wheel of privilege works.")
+    processor = ReferenceProcessor()
+    html, used = processor.process_markdown_with_references("Live [0]. Stored [1].", [live, stored])
+    assert used == [0]
+    links = BeautifulSoup(html, "html.parser").select(".reference-link")
+    assert [json.loads(a["data-reference"])["text"] for a in links] == ["", stored.text]
+    assert reg.audit(live.metadata, {}) == ("web page", {})

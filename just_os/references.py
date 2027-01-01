@@ -150,6 +150,8 @@ def paper_key(metadata: Dict) -> str:
         link = normalize_url(metadata.get("link_to_resource"))
         if kind == GLOSSARY_TYPE:
             return f"{kind}:{link}:{title}"
+        if kind == LIVE_PAGE_TYPE:
+            kind = "FORRT page"
         return f"{kind}:{link or _doi(metadata) or title}"
     if work := normalize_doi(metadata.get("work_doi")) or _doi(metadata):
         return "work:" + work
@@ -169,7 +171,9 @@ def licence_vetoes(text: Optional[str]) -> bool:
 
 # material types of the FORRT content index that are FORRT's own text (scripts/build_forrt_content.py)
 FORRT_TEXTS = ("FORRT page", GLOSSARY_TYPE)
-FORRT_CONTENT_TYPES = (*FORRT_TEXTS, "FORRT document")
+# A live page shares its stored copy's citation identity but has no licence to quote its text.
+LIVE_PAGE_TYPE = "FORRT live page"
+FORRT_CONTENT_TYPES = (*FORRT_TEXTS, "FORRT document", LIVE_PAGE_TYPE)
 
 
 def passage_allowed(conditions_of_use: Union[str, Dict, None]) -> bool:

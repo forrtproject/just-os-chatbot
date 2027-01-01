@@ -215,13 +215,14 @@ def audit(meta, records):
     """Return (decision, fields to update). Preserve unverified records and all non-bibliographic fields."""
     title = str(meta.get("title") or "").strip()
     kind = meta.get("material_type")
-    if kind in ("FORRT page", "FORRT Glossary"):
-        return "web page", {}
     if kind == "FORRT document":
         if meta.get("link_to_resource") or meta.get("doi"):
             return "linked document", {}
         link = records.get(PUBLICATIONS, {}).get(key(title))
         return ("FORRT publication", {"link_to_resource": link}) if link else ("review: unlinked document", {})
+
+    if kind in FORRT_CONTENT_TYPES:
+        return "web page", {}
 
     ids = identifiers(meta)
     if not ids:

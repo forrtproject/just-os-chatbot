@@ -40,6 +40,7 @@ from llama_index.core.schema import NodeWithScore, TextNode
 from just_os.references import (
     FORRT_CONTENT_TYPES,
     GLOSSARY_TYPE,
+    LIVE_PAGE_TYPE,
     best_snippet,
     is_reference_chunk,
     document_key,
@@ -261,6 +262,7 @@ def page_nodes(pages: List[Dict[str, Any]]) -> List[TextNode]:
     """forrt.org pages read next to the papers (FORRT_IN_PAPERS) as source nodes after the paper chunks,
     so they get [n] citations and a Sources entry like a paper. No licence: no quote under the source."""
     return [TextNode(text=p["text"], metadata={TITLE_KEY: p["title"], CREATOR_KEY: "FORRT", "link_to_resource": p["url"],
+                                               "material_type": LIVE_PAGE_TYPE,
                                                "pub_year": (p.get("date") or "")[:4] or None}) for p in pages]
 
 
