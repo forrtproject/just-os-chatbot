@@ -74,6 +74,11 @@ export function setupReferenceHandlers() {
       const position = () => positionReference(link, tooltip);
       position();
       window.addEventListener("resize", position);
+      // Tables and arena cards scroll independently of the document.
+      function onScroll(event) {
+        if (event.target !== document && event.target.contains(link)) position();
+      }
+      document.addEventListener("scroll", onScroll, true);
 
       // The opening click stops at the marker.
       function onOutsideClick(event) {
@@ -82,6 +87,7 @@ export function setupReferenceHandlers() {
       closeReference = () => {
         tooltip.remove();
         window.removeEventListener("resize", position);
+        document.removeEventListener("scroll", onScroll, true);
         document.removeEventListener("click", onOutsideClick);
         closeReference = null;
       };

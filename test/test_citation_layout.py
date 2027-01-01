@@ -54,6 +54,26 @@ for (const [index, marker] of card.querySelectorAll(".reference-link").entries()
   const target = source.getBoundingClientRect();
   check(target.height > 0 && target.top >= top && target.bottom <= bottom, "source link out of reach");
 }
+if (innerWidth === 1280) {
+  const marker = card.querySelector(".reference-link");
+  marker.removeAttribute("style");
+  marker.dataset.reference = JSON.stringify(ref);
+  table.rows[0].cells[1].replaceChildren(marker);
+  marker.click();
+  const tip = document.querySelector(".reference-tooltip");
+  const left = tip.getBoundingClientRect().left;
+  table.scrollLeft = 40;
+  table.dispatchEvent(new Event("scroll"));
+  check(tip.getBoundingClientRect().left === left - 40, "popover did not follow the table marker");
+
+  // Dispatch synchronously after layout changes so --dump-dom sees the result.
+  frameElement.width = 375;
+  frameElement.height = 568;
+  window.dispatchEvent(new Event("resize"));
+  const rect = tip.getBoundingClientRect();
+  check(innerWidth === 375 && rect.left >= 0 && rect.right <= innerWidth &&
+        rect.top >= 0 && rect.bottom <= innerHeight, "open popover did not fit after resize");
+}
 document.body.click();
 check(!document.querySelector(".reference-tooltip"), "outside click did not close the popover");
 table.scrollLeft = 10;
