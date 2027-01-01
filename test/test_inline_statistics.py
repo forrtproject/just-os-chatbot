@@ -72,6 +72,7 @@ $P <.05$
     (r"$0.053$ and $P(H|x)$", "0.053 and P(H|x)"),
     (r"N $ 4,670, and $\Delta R^2 < .001$", "N $ 4,670, and Δ R<sup>2</sup> &lt; .001"),
     ("$P < .05 $ and $  r=-.20$ and $   t=+2.70  $", "P &lt; .05 and r = -.20 and t = +2.70"),
+    (r"When x<y and $0<i \le n$ and $j>0$.", "When x&lt;y and 0 &lt; i ≤ n and j &gt; 0."),
     (r"$0<i \le n$ and $j>0$", "0 &lt; i ≤ n and j &gt; 0"),
     (r"$a<b + c$ and $d>0$", "a &lt; b + c and d &gt; 0"),
     (r"$2*3 = 6$ and $4*5 = 20$", "2*3 = 6 and 4*5 = 20"),
@@ -145,3 +146,15 @@ def test_price_range_before_unparenthesized_math():
 def test_price_and_sample_size_before_statistics(prefix):
     source = prefix + r" $p < .05$ and $\alpha=.05$."
     assert BeautifulSoup(render_markdown(source), "html.parser").text == prefix + " p < .05 and α = .05."
+
+
+@pytest.mark.parametrize("price", ["$50", "$5-$10", "$50 (N = 80)", "$50-100."])
+@pytest.mark.parametrize("notation, expected", [
+    ("$< .05$", "< .05"),
+    ("$-.20$", "-.20"),
+    (r"$(1 - \beta)$", "(1 - β)"),
+    ("$ p < .05$", "p < .05"),
+])
+def test_math_after_prices_preserves_the_price(price, notation, expected):
+    output = render_markdown(f"Cost {price} {notation}")
+    assert BeautifulSoup(output, "html.parser").text == f"Cost {price} {expected}"

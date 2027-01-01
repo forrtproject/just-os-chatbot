@@ -137,6 +137,8 @@ def test_multiline_inline_code_is_not_a_list():
     "**Alpha** times **beta**\n* 3",
     "The product is A\n* B\n* C",
     "The product is 2\n* 3 = 6",
+    "The product is 2\n* (3 + 4) = 14",
+    "The product is 2\n* -3 = -6",
     "The product is 2\n* 3,\n* 4.",
     "The product is (a + b)\n* (c + d)\n* (e + f)",
 ])
@@ -177,6 +179,10 @@ def test_nested_list_in_a_second_paragraph():
     ("See [FORRT](https://forrt.org/)", "- A resource"),
     ("See the paper (Smith, 2024)", "- A summary of the methods"),
     ("Introduced in 2024", "- 2 examples"),
+    ("Introduced in 2024", "- 1,000 participants enrolled"),
+    ("See the paper (Smith, 2024)", "- N = 120 participants"),
+    ("See the paper (Smith, 2024)", "- N = 120"),
+    ("See the report (Table 1)", "- r = 0.35 in replication"),
     ("Visit [FORRT](https://forrt.org/).", "- Join the team"),
     ("See the glossary (updated 2024)", "- Open science"),
     ("Introduced in 2024.", "- Read the guidelines"),
@@ -252,12 +258,17 @@ def test_loose_siblings_with_leading_spaces(pad, first, second, tag):
     assert [li.text.strip() for li in soup.find(tag).find_all("li", recursive=False)] == ["First", "Second"]
 
 
-def test_loose_items_follow_relative_indentation():
-    text = "- Parent\n\n  - First\n\n    - Detail\n\n  - Second\n\n- Next"
-    soup = BeautifulSoup(render_markdown(text), "html.parser")
-    assert soup.select_one("li li li").text == "Detail"
-    assert len(soup.ul.find_all("li", recursive=False)) == 2
-    assert len(soup.ul.li.ul.find_all("li", recursive=False)) == 2
+@pytest.mark.parametrize("first, last, tag", [("-", "-", "ul"), ("1.", "2.", "ol")])
+@pytest.mark.parametrize("pad", ["  ", "   ", "    "])
+@pytest.mark.parametrize("separator", ["\n", "\n\n"])
+def test_loose_items_follow_relative_indentation(first, last, tag, pad, separator):
+    text = f"{first} Parent{separator}{pad}- First\n\n{pad}{pad}- Detail\n\n{pad}- Second\n{last} Next"
+    outer = BeautifulSoup(render_markdown(text), "html.parser").find(tag)
+    parent, following = outer.find_all("li", recursive=False)
+    child, sibling = parent.ul.find_all("li", recursive=False)
+    assert child.ul.li.text == "Detail"
+    assert sibling.text.strip() == "Second"
+    assert following.text.strip() == "Next"
 
 
 def test_loose_code_continuation_keeps_relative_indent():

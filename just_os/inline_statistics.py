@@ -65,6 +65,18 @@ def _formula(source: str) -> str | None:
     return _SCRIPT.sub(script, html.escape(" ".join(value.split()), quote=False))
 
 
+def _render_match(match, *, decode=False) -> str | None:
+    source = match[1]
+    # A price and the following math can share a candidate delimiter.
+    # Prefer the complete formula after the space, regardless of its first
+    # symbol. Both Markdown and the HTML pass must choose the same pair.
+    if source[-1].isspace() and re.match(r"\s*[.\d]", source):
+        following = _INLINE.match(match.string, match.end(1))
+        if following and _formula(html.unescape(following[1]).strip()) is not None:
+            return None
+    return _formula((html.unescape(source) if decode else source).strip())
+
+
 class InlineMathProcessor(InlineProcessor):
     """Protect math from HTML, emphasis and escapes until the sanitizer sees it."""
 
@@ -74,9 +86,9 @@ class InlineMathProcessor(InlineProcessor):
     def handleMatch(self, match, data):
         start, end = match.start(), match.end(1) + 1
         # Leave raw HTML attributes to Markdown's HTML processor.
-        if re.search(r"<[a-zA-Z][\w-]*\s[^<>]*$", data[:start]):
+        if re.search(r"<[a-zA-Z][\w-]*\s[^<>]*=[^<>]*$", data[:start]):
             return None, None, None
-        if _formula(html.unescape(match[1]).strip()) is None:
+        if _render_match(match, decode=True) is None:
             return None, None, None
         # Return literal text. Markdown still escapes it and the sanitizer
         # decides whether this is prose, code, or part of a link destination.
@@ -92,7 +104,7 @@ def render_statistics(text: str) -> str:
         # the opening dollar of the next valid expression.
         if match.start() < end:
             continue
-        rendered = _formula(match[1].strip())
+        rendered = _render_match(match)
         if rendered is not None:
             parts.extend((html.escape(text[end:match.start()], quote=False), rendered))
             end = match.end(1) + 1
