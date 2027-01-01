@@ -11,7 +11,7 @@ from markdown.blockprocessors import ReferenceProcessor
 from markdown.inlinepatterns import ReferenceInlineProcessor
 
 from just_os.citation_code import code_spans
-from just_os.citation_math import AMOUNT, price_with_source, sub_inline
+from just_os.citation_math import AMOUNT, INLINE, cell_breaks, price_with_source
 
 
 def nested(atom: str, delimiters: str) -> str:
@@ -29,7 +29,7 @@ def nested(atom: str, delimiters: str) -> str:
 # formula may already be hidden by edit_prose when the autolinker runs.
 URL_CHAR = (
     r"""(?:[^\s()\[\]<>|"'`，。！？、；：…（）“”‘’《》「」『』【】〈〉〔〕［］—–]"""
-    r"|(?<!/)[—–](?!(?:https?://|mailto:|\ue000+math|\$(?!\s)[^$\n]+(?<!\s)\$)))"
+    r"|(?<!/)[—–](?!https?://|mailto:|[(*_]*(?:\ue000+math|\$(?!\s)[^$\n]+(?<!\s)\$)))"
 )
 # Keep a literal unmatched '(' in a path, but leave '(see note)' outside it.
 URL_BODY = rf"(?:{nested(URL_CHAR, '()')}|\((?![^()\s]*\s[^()\n]*\)))+"
@@ -91,6 +91,20 @@ def protect_references(prose, definitions, hide, valid_ids):
     return "".join(parts) + prose[start:]
 
 
+def sub_inline(edit: Callable[[re.Match], str], text: str) -> str:
+    """A currency sign in one Markdown cell cannot close a span in another."""
+    if "$" not in text:
+        return INLINE.sub(edit, text)
+    parts = []
+    start = 0
+    for end in cell_breaks(text):
+        parts.append(INLINE.sub(edit, text[start:end]))
+        parts.append("|")
+        start = end + 1
+    parts.append(INLINE.sub(edit, text[start:]))
+    return "".join(parts)
+
+
 def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
                valid_ids: Optional[Collection[int]] = None, mask_inline: bool = True) -> str:
     saved = []
@@ -119,10 +133,11 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
     prose = "".join(parts)
     if links:
         def inline_link(m: re.Match) -> str:
-            if valid_ids is None:
-                return hide(m[0])
-            # Prevent a shortcut reference from creating a nested anchor inside a label.
-            label = literal_label(m[1])
+            # An autolink or a shortcut reference inside a label must not
+            # create a second anchor on routes without an allowlist check.
+            label = AUTOLINK.sub(r"\1", m[1])
+            if valid_ids is not None:
+                label = literal_label(label)
             return hide(f"[{label}]" + m[0][m.end(1) - m.start() + 1:])
 
         prose = MD_LINK.sub(inline_link, prose)
@@ -168,6 +183,7 @@ def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> boo
     claims or links, while the same digits in a formula or interval are data.
     """
     before = m.string[m.string.rfind("\n", 0, m.start()) + 1:m.start()]
+    before = re.sub(r"(?<!\w)_+|_+(?!\w)", "", before)
     if not all(i in valid_ids for i in ids) or VALUE_CUE.search(before) or before.rstrip().endswith("="):
         return False
     if len(ids) != 2 or ids[0] > ids[1] or ";" in m[0] or SOURCE_CUE.search(before):
@@ -176,7 +192,7 @@ def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> boo
         return True
     # A protected link ends in the placeholder delimiter. A pair on its own
     # or following a value/operator has no evidence of being a citation.
-    return bool(re.search(r"(?:[^\W\d_]|\*\*|\))\s+$|[\ue001\u3040-\u30ff\u3400-\u9fff]\s*$", before))
+    return bool(re.search(r"(?:[^\W\d_]\*?|\*\*|\))\s+$|[\ue001\u3040-\u30ff\u3400-\u9fff]\s*$", before))
 
 
 def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
@@ -206,7 +222,11 @@ def markdown(tagged: str, remap: Optional[dict] = None) -> str:
     # save the literal dollars as Markdown entities. Leave real formulas alone.
     def dollars(m: re.Match) -> str:
         if m["math"] and TAG.search(m["math"]) and not price_with_source(TAG.sub(r"[\1]", m["math"])):
-            return f"&#36;{m['math']}&#36;"
+            # An unfamiliar fee description may precede a complete formula.
+            # Preserve that formula's opener so its indices stay literal.
+            following = INLINE.match(m.string, m.end() - 1)
+            closing = "$" if following and following["math"] else "&#36;"
+            return f"&#36;{m['math']}{closing}"
         return m[0]
 
     if "$" in tagged and TAG.search(tagged):

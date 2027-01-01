@@ -126,6 +126,9 @@ def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
 
 
 @pytest.mark.parametrize("text", [
+    "Fee $500 [cite:3] for students—$x[2]=0$.", "Fee $500 [cite:3]/year—$x[2]=0$.",
+    "Fee $500 [cite:3] (members)—$［2］+x$.", "Fee $500 [cite:3] (2024), **$x[2]=0$**.",
+    "费用为$500[cite:3]（学生），$x[2]=0$。", "Fee $500 [cite:3], see **$x[2]$**.",
     "For *$x'$* [cite:3], prices in US$ or CA$.", "（$|t|$）[cite:3]，见$y[2]=0$。",
     "For ($x[1]!$) [cite:3] and ($y[2]=0$).", "Fee $500—$x[2]$ [cite:3].",
     "费用为$500[cite:3]，$α[2]=0$。", "Fee $500 [cite:3]—$-x[2]$.", "Fee $500 [cite:3]—$|x[2]|$.",
@@ -228,6 +231,14 @@ def test_explicit_marker_survives_ambiguous_dollars_in_saved_markdown():
         result = processor.render_from_snapshot(edited, snapshot)
 
 
+def test_unrecognized_price_separator_cannot_expose_a_following_formula_index():
+    draft = "Cost $500 [cite:3] per student →$x[2]=0$."
+    saved = forrt_checks.clean_citations(draft, len(PAGES))
+    assert "$x[2]=0$" in saved
+    assert citations.citation_ids(saved, PAGES) == [3]
+    assert citations.for_editor(saved, PAGES).endswith("[cite:3] per student →$x[2]=0$.")
+
+
 @pytest.mark.parametrize("separator", [" - ", " – ", "—", "\u00a0–\u00a0"])
 def test_saved_price_range_retains_its_source_but_subtraction_keeps_literal_indices(separator):
     text = f"Fee $500{separator}600 [1] - US$. Formula $2 - 3x[2] - CI$."
@@ -237,6 +248,9 @@ def test_saved_price_range_retains_its_source_but_subtraction_keeps_literal_indi
 
 @pytest.mark.parametrize("text", [
     "$500 [1]–$600 [2]", "$500 [1]-$600 [2]", "$500 [1]/$600 [2]",
+    "Fees are **$500** [1] and **$600** [2].", "The fee is $500 [1]. The grant is **$600** [2].",
+    "$500 [1] (members)—$600 [2] (non-members).", "$500 [1]/year—$600 [2]/year.",
+    "$500 [1] (~$600 [2]).", "$500 [1] (<$600 [2]).", "$500 [1] (>$600 [2]).",
     "|$500 [1]|$600 [2]|", "A$500 [1], A$600 [2].", "C$500 [1], C$600 [2].",
     "R$500 [1], R$600 [2].", "$500 (2024) [1]—$.50 [2].",
 ])
@@ -250,10 +264,18 @@ def test_successive_prices_keep_each_source_during_edits(text):
 @pytest.mark.parametrize("separator", ["-", "—", "–", "，", "；", "。", " **", " /", "「"])
 def test_followup_protection_keeps_the_price_citation_on_every_pass(separator):
     # A follow-up discussion protects indices with full-width brackets before validation.
+    processor = qualle.ReferenceProcessor()
     for index in ("[2]", "［2］"):
         text = f"Fee $500 [1]{separator}${index}+x$."
         assert citations.citation_ids(text, PAGES) == [1]
-        assert citations.for_editor(text, PAGES) == text.replace("[1]", "[cite:1]")
+        result = processor.render_forrt_answer(text, PAGES)
+        for _ in range(2):
+            _, _, _, saved, snapshot = result
+            edited = citations.for_editor(saved, {1})
+            assert edited == text.replace("[1]", "[cite:1]")
+            result = processor.render_from_snapshot(edited, snapshot)
+            assert result[3] == text
+            assert [r["url"] for r in result[2]] == [PAGES[1]["url"]]
 
 
 def test_price_displays_and_adjacent_formula_citations():
@@ -302,6 +324,39 @@ def test_table_cells_cannot_share_dollar_delimiters(row, border):
     assert [r["title"] for r in refs] == [PAGES[n]["title"] for n in expected]
     assert len(BeautifulSoup(html, "html.parser").select("td .reference-link")) == len(expected)
     assert processor.render_from_snapshot(citations.for_editor(saved, {1, 2}), snapshot)[0] == html
+
+
+@pytest.mark.parametrize("literal", [
+    "$$\n|x[1]|\n$$", "$$\n|a| = |b[1]|\n$$",
+    "| <code>$x[1] | y$</code> |", "| <pre>$x[1] | y</pre> |",
+    '| <a href="https://forrt.org/">$x[1] | y</a> |',
+])
+def test_literal_bars_are_not_cell_boundaries(literal):
+    borders = [0, len(literal) - 1] if literal.startswith("|") else []
+    assert list(cell_breaks(literal)) == borders
+    text = literal + "\n\nDetails [2]."
+    assert citations.citation_ids(text, PAGES) == [2]
+    edited = citations.for_editor(text, PAGES)
+    assert edited == literal + "\n\nDetails [cite:2]."
+    assert forrt_checks.clean_citations(edited, len(PAGES)) == text
+
+
+@pytest.mark.parametrize("gap", ["", "The results follow.\n", "~~~\nexample\n~~~\n", "\n"])
+def test_formula_bars_after_a_table_do_not_reopen_it(gap):
+    table = "A | B | C\n--- | --- | ---\nStudy | A | Data [2]\n"
+    for expression in ("|x[1]|", "2|r[1]|", "P(A | B)[1]", "P(A|B)[1]"):
+        text = table + gap + f"See ${expression}$ [3]."
+        assert list(cell_breaks(text)) == list(cell_breaks(table))
+        assert citations.citation_ids(text, PAGES) == [2, 3]
+    if gap:
+        assert list(cell_breaks(table + gap + "One | two")) == list(cell_breaks(table))
+
+
+def test_quoted_price_table_preserves_the_source():
+    text = "> | Fee | Note |\n> | --- | --- |\n> | $500 [1] | Paid in US$ |"
+    assert citations.for_editor(text, PAGES) == text.replace("[1]", "[cite:1]")
+    html = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)[0]
+    assert BeautifulSoup(html, "html.parser").select_one("blockquote td .reference-link").text == "[1]"
 
 
 def test_table_boundaries_precede_link_and_code_masking():
@@ -457,6 +512,23 @@ def test_formula_follows_bare_address_without_becoming_part_of_the_link(dash):
     assert citations.for_editor(checked, PAGES) == checked.replace("[3]", "[cite:3]")
     path = f"{url}{dash}$score"
     assert forrt_checks.autolink(path) == f"<{path}>"
+    for suffix in ("**$a[2]=0$**", "_$a[2]=0$_", "($a[2]=0$)", " a hub", "(see note)", '"quoted"', "「hub」"):
+        text = f"See {url}{dash}{suffix} [3]."
+        assert citations.citation_ids(text, PAGES) == [3]
+        assert forrt_checks.autolink(text) == text.replace(url, f"<{url}>")
+
+
+def test_unchecked_link_label_with_an_autolink_renders_once():
+    url = "https://forrt.org/nexus/"
+    text = forrt_checks.autolink(f"[<{url}>]({url})")
+    soup = BeautifulSoup(qualle.render_markdown(text), "html.parser")
+    assert [(a["href"], a.text) for a in soup.select("a")] == [(url, url)]
+
+
+def test_legacy_group_after_an_italic_claim_keeps_its_interval_literal():
+    for mark in ("*", "_"):
+        text = f"See {mark}Teams{mark} [1, 2]. {mark}CI{mark} [2, 3]."
+        assert citations.citation_ids(text, PAGES) == [1, 2]
 
 
 def test_dollar_in_bare_url_survives_serialization_and_link_checks():

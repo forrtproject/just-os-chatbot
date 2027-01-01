@@ -110,7 +110,7 @@ def autolink(text: str) -> str:
             closing = re.search(rf"{re.escape(opener[::-1])}(?=[—–]|[.,;:!?]*$)", address)
             if closing:
                 address = address[:closing.start()]
-        address = address.rstrip(TRAILING)
+        address = address.rstrip(TRAILING + "—–")
         return f"{emphasis}<{clean_url(address)}>{raw[len(address):]}"
 
     return edit_prose(text, lambda prose: BARE.sub(wrap, prose), links=True)
