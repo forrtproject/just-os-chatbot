@@ -137,10 +137,21 @@ SUMMARY_LABEL = re.compile(
 )
 GENERIC_COLUMN = re.compile(
     r"(?:(?:key|main|primary|overall|reported|principal|study)\s+)*"
-    r"(?:results?|findings?|outcomes?|values?|measures?|metrics?|notes?|details?|summary|scope|evidence|"
+    r"(?:results?|findings?|outcomes?|values?|measures?|metrics?|notes?|details?|summary|scope|evidence|status|sources?|"
     r"ergebnis(?:se)?|replication success|counts? and rates?)", re.I,
 )
 SIGNIFICANCE = re.compile(r"\b(?:statistically\s+significant|statistical\s+significance)\b", re.I)
+SIGNIFICANCE_OUTCOME = re.compile(
+    r"\s*%\s*\)?\s*(?:of (?:the )?(?:replications|studies|experiments|trials|results)\s+)?"
+    rf"(?:(?:were|was|had|showed|yielded|reached|achieved|attained)\s+)?{SIGNIFICANCE.pattern}", re.I,
+)
+# In a note without a corresponding column, only unambiguous measurement
+# names narrow a caveat. Capitalization and noun endings alone are unsafe
+# here ("DATA unavailable", "Information not provided").
+NOTE_METRIC = re.compile(
+    r"(?:effect size|correlation|variance|(?:odds|risk|hazard) ratio|power|sensitivity|specificity|"
+    r"(?:signal |response )?(?:delay|latency)|RMSE|MAE|AUC|OR|NNT|BF|R²|p(?:[- ]value)?)", re.I,
+)
 APPROX = re.compile(r"(?:[~≈]|(?:about|roughly|approx(?:\.|imately)?)\s*)$", re.I)
 UNITS = set("ms s sec min h hr days months years hours minutes seconds kg g mg μg µg km m cm mm ml l hz bpm points pp".split())
 UNIT_ALIASES = {"seconds": "s", "sec": "s", "minutes": "min", "hours": "h", "hr": "h", "percent": "%"}
@@ -179,8 +190,12 @@ def _statistic(text):
 def _specific_label(text):
     """Use the same definition for the original table, edits and missing cells."""
     key = _metric(text)
-    if key in {"significant", "significance"} or SIGNIFICANCE.search(key):
+    if key in {"significant", "significance"} or SIGNIFICANCE.fullmatch(key):
         return "label:statistical significance"
+    if key.startswith("statistically significant "):
+        key = key.removeprefix("statistically significant ")
+        if key in {"results", "replications", "studies", "effects", "findings"}:
+            return "label:statistical significance"
     if not key or _unit(key) or GENERIC_COLUMN.fullmatch(key) or SUMMARY_LABEL.fullmatch(key):
         return ""
     if _measure(key) or (REPORT.search(key) and not _statistic(text)):
@@ -190,13 +205,13 @@ def _specific_label(text):
 
 def _prose_metric(phrase):
     """Keep the noun phrase in 'reported an odds ratio of' and 'the effect size was'."""
-    phrase = re.split(r"\b(?:a|an|the|its|their)\b|:", phrase, flags=re.I)[-1].strip()
+    phrase = re.split(r"\b(?:a|an|the|its|their|that|with)\b|:", phrase, flags=re.I)[-1].strip()
     # A reporting verb can introduce a measure without an article. An
     # estimate at the end of the phrase is itself part of the measure.
     start = max((v.end() for v in REPORT.finditer(phrase) if v.end() < len(phrase)), default=0)
     phrase = phrase[start:].strip()
-    if _statistic(phrase) and _specific_label(phrase):
-        return _metric(phrase)
+    if _statistic(phrase):
+        return _specific_label(phrase).removeprefix("label:")
     return ""
 
 
@@ -234,7 +249,10 @@ def _measurements(text, header=""):
             label = _prose_metric(prefix[:verb.start()]) or label
         elif re.search(r"\bd\s*=$", prefix):
             label = "label:cohen's d"
-        if SIGNIFICANCE.search(prefix) or re.match(r"\s*%\s+(?:(?:were|was)\s+)?statistically significant\b", after):
+        # Significance can be the outcome of a percentage or simply
+        # modify a different statistic ("a significant correlation of ...").
+        if SIGNIFICANCE_OUTCOME.match(after) or (
+                (unit or header_unit) == "%" and not label and SIGNIFICANCE.search(prefix)):
             label = "label:statistical significance"
         role = measures[i] if len(measures) == len(matches) else measures[0] if len(measures) == 1 else ""
         measure = (MEASURE.get(word) if not unit else "") or role or _measure(context.casefold())
@@ -248,7 +266,7 @@ def _measurements(text, header=""):
         # Never infer a locale for grouped numbers or rewrite the displayed text.
         if re.fullmatch(r"[+-]?\d*,(?!\d{3}$)\d+", value):
             value = value.replace(",", ".")
-        yield Measurement(value, unit or header_unit, label if label.startswith("label:") else measure or label)
+        yield Measurement(value, unit or header_unit, label or measure)
 
 
 def normalized_label(text):
@@ -561,7 +579,7 @@ def _outside_source(text):
     return bool(re.search(r"\b(?:registry|survey|study|trial|project) estimate of\s+\d", text, re.I))
 
 
-def _contradicts(values, caveat, header=""):
+def _contradicts(values, caveat, header="", columns=()):
     """A missing rate rules out a rate, but not a separately reported count."""
     if SECONDARY.search(caveat):
         return False
@@ -583,7 +601,9 @@ def _contradicts(values, caveat, header=""):
             # the equivalent separate auxiliary and article as well.
             subject = re.sub(r"\b(?:is|was|are|were|has been|have been)\s*$", "", caveat[:missing.start()], flags=re.I)
             subject = re.sub(r"^(?:the|an?)\s+", "", subject.strip(" :.,-*"), flags=re.I).strip()
-            if subject and not SAME_SUBJECT.fullmatch(subject) and not re.fullmatch(r"paper|article|authors?", subject, re.I):
+            # A free-text note is not a column heading. Only narrow it
+            # to a named statistic or one of the table's actual columns.
+            if NOTE_METRIC.fullmatch(subject) or _metric(subject) in columns:
                 key = _specific_label(subject).removeprefix("label:") or key
         if key:
             return any(v.measure.removeprefix("label:") == key for v in values)
@@ -828,7 +848,8 @@ def _check_record(label, refs, fields, studies, chunks, initial):
         if not measures and MISSING.search(body):
             caveats.append((header, CITE.sub("", body)))
         values.extend(measures)
-    if any(_contradicts(values, caveat, header) for header, caveat in caveats):
+    columns = {_metric(header) for header, _ in fields}
+    if any(_contradicts(values, caveat, header, columns) for header, caveat in caveats):
         return False
     if study["ambiguous"] or study.get("uncertain") or not allowed:
         if initial:

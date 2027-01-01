@@ -1401,6 +1401,12 @@ def test_unreported_or_foreign_measurement_never_seeds_a_followup(finding, initi
     "Baker (2021) [1] reported 86%. Baker (2021) [1]: The rate was not disclosed.",
     "Rate not reported in this study", "Unavailable for this study", "N/A", "N/A for Baker (2021) [1]: 86%.",
     "No data for Baker (2021) [1], the study reported 86%.",
+    "Data unavailable for Baker (2021) [1], which reported 86%.",
+    "Baker (2021) [1] reported 86%. Baker (2021) [1] is a practical guide and data are unavailable.",
+    "Baker (2021) [1] reported 86%. Baker (2021) [1]: Data were not reported.",
+    "Data not available", "Practical guide; unavailable", "The authors did not report results",
+    "The paper did not provide data", "Source is ambiguous", "Status: Unavailable", "However, not reported",
+    "Figures not reported", "Currently unavailable", "Information not provided", "DATA unavailable",
     "Baker (2021) tested 100 studies [1]. Baker (2021) reported no rate [1]. Baker (2021) found 86% [1].",
 ])
 def test_a_caveat_in_another_clause_or_column_cannot_be_lost_in_an_edit(draft):
@@ -1578,6 +1584,40 @@ def test_statistical_significance_and_replication_are_distinct_outcomes():
     assert check_answer(prior.replace("36% replicated", "36% were statistically significant"), significant, {"0", "1"})
 
 
+@pytest.mark.parametrize("result", [
+    "36% of replications had statistically significant results", "36% had statistically significant results",
+    "36% reached statistical significance", "36% were statistically significant",
+])
+def test_significance_percentages_stay_with_their_outcome_in_a_comparison(result):
+    prior = (f"Open Science Collaboration (2015) [0] tested 100 studies and {result}.\n"
+             "Camerer et al. (2018) [1] tested 21 studies and 13 (62%) were statistically significant.\n"
+             "Klein et al. (2018) [2] is ambiguous, unavailable.")
+    table = GOOD.replace("Replication rate", "Statistically significant")
+    q = conversation(QUESTION, CATALOG, prior, GOOD, table, modes=[("transform_only", "table")])
+    assert q.chat_manager.messages[-1]["content"] == prior
+    assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("description,metric", [
+    ("a statistically significant correlation of", "Correlation"),
+    ("a statistically significant effect size of", "Effect size"),
+    ("a statistically significant difference of", "Difference"),
+    ("a statistically significant d =", "Cohen's d"),
+    ("an effect size of", "Effect size"), ("a correlation of", "Correlation"),
+])
+def test_count_and_significance_modifier_do_not_replace_the_following_statistic(description, metric):
+    prior = (f"Allen (2020) [0] replicated 100 studies with {description} 0.14.\n"
+             f"Baker (2021) [1] replicated 21 studies with {description} 0.37.")
+    table = (f"| Study | Studies | {metric} |\n|---|---|---|\n"
+             "| Allen (2020) [0] | 100 | 0.14 |\n| Baker (2021) [1] | 21 | 0.37 |")
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior,
+                     table.replace(metric, "Variance"), table, modes=[("transform_only", "table")])
+    assert q.chat_manager.messages[-1]["content"] == prior
+    assert list(q.get_response("Tabulate the results", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
 @pytest.mark.parametrize("metric", ["RMSE", "Signal delay (ms)", "Effect size", "Correlation"])
 def test_caveat_applies_to_its_own_column(metric):
     from just_os.study_comparison import check_answer
@@ -1589,6 +1629,9 @@ def test_caveat_applies_to_its_own_column(metric):
     assert check_answer(table, studies, {"0", "1"}, initial=True)
     for verb in ("was not", "wasn't", "wasn’t"):
         note = f"The {metric.split(' (')[0]} {verb} reported"
+        notes_only = table.replace(f"{metric} | ", "").replace("|---|---|---|---|", "|---|---|---|")
+        notes_only = notes_only.replace("0.2 | ", "").replace("Not reported | —", note)
+        assert check_answer(notes_only, studies, {"0", "1"}, initial=True)
         assert not check_answer(table.replace("Not reported | —", f"0.37 | {note}"), studies, {"0", "1"}, initial=True)
         assert check_answer(table.replace("Not reported | —", f"N/A | {note}"), studies, {"0", "1"}, initial=True)
 
