@@ -75,13 +75,12 @@ def _starts_with_number(item, sibling):
     """Distinguish a pair of cited values from a factor before a list."""
     if not _CITED_NUMBER.fullmatch(item):
         return False
-    if not _CALCULATION.fullmatch(sibling):
-        return True
-    # "2\n* 3. [0]" ends a sentence before "* 7 [1]". Matching
-    # punctuation on both values still supports a list.
-    return bool(_CITED_NUMBER.fullmatch(sibling) and (
-        _OPEN_EXPRESSION.fullmatch(item) or not _OPEN_EXPRESSION.fullmatch(sibling)
-    ))
+    if _OPEN_EXPRESSION.fullmatch(item):
+        return bool(_CITED_NUMBER.fullmatch(sibling) or not _CALCULATION.fullmatch(sibling))
+    # "2\n* 3. [0]" completes the sentence. Only parallel numbers with
+    # the same terminal punctuation override that boundary.
+    ending = _SOURCE_MARKER.sub("", item).rstrip()[-1]
+    return bool(_CITED_NUMBER.fullmatch(sibling) and _SOURCE_MARKER.sub("", sibling).rstrip().endswith(ending))
 
 
 def _list_start(blocks):
@@ -230,6 +229,11 @@ class NestedListProcessor(BlockProcessor):
             if not i and depth:
                 loose_child = True
                 padding = " " * (4 * depth - base)
+            # In "* 7. [1]" the value is the entire cited item. Markdown
+            # would otherwise turn "7." into a nested ordered-list marker.
+            item = line[marker.end():]
+            if _CITED_NUMBER.fullmatch(item.rstrip()):
+                line = line[:marker.end()] + re.sub(r"^(\d+)\. ", r"\1\\. ", item)
             lines[i] = " " * (4 * depth) + line[indent:]
         blocks[0] = "\n".join(lines)
         return False

@@ -190,6 +190,7 @@ def test_wrapped_calculation_keeps_links_before_a_list():
 @pytest.mark.parametrize("gap", ["\n", "\n\n"])
 @pytest.mark.parametrize("intro, first, second", [
     ("Round 2", "10? [0]", "20! [1]"),
+    ("Round 2", "12. [0]", "No response [1]"),
     ("Round 2", "12 [0]", "2 + 2 = 4 [1]."),
     ("Group 1", "2 + 2 = 4 [0].", "12 [1]"),
 ])
@@ -286,11 +287,31 @@ def test_cited_calculation_before_numeric_bullets(intro, marker, gap):
     ]
 
 
-def test_parallel_cited_numbers_after_prose_stay_in_the_list():
-    source = "The counts were 2\n- 12? [0]\n- 13? [1]"
+@pytest.mark.parametrize("punctuation", ["?", ".", "："])
+def test_parallel_cited_numbers_after_prose_stay_in_the_list(punctuation):
+    source = f"The counts were 2\n- 12{punctuation} [0]\n- 13{punctuation} [1]"
     soup = BeautifulSoup(render_markdown(source), "html.parser")
     assert soup.p.text == "The counts were 2"
-    assert [li.text for li in soup.select("ul > li")] == ["12? [0]", "13? [1]"]
+    assert [li.text for li in soup.select("ul > li")] == [f"12{punctuation} [0]", f"13{punctuation} [1]"]
+    assert not soup.ol
+
+
+@pytest.mark.parametrize("gap", ["\n", "\n\n"])
+@pytest.mark.parametrize("factor, first, second", [
+    ("5. [0]", "First finding", "Second finding"),
+    ("5 [0].", "7 participants", "8 participants"),
+    ("5 [0]!", "$p < .05$", "$p < .01$"),
+    ("5 [0]:", "7", "8"),
+    ("5： [0]", "7", "8"),
+])
+def test_completed_factor_before_cited_bullets(factor, first, second, gap):
+    intro = f"The sum is 4\n+ {factor}"
+    source = f"{intro}{gap}+ {first} [1].\n+ {second} [2]."
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert soup.p.text == intro
+    assert [li.text.strip() for li in soup.select("ul > li")] == [
+        f"{first.strip('$')} [1].", f"{second.strip('$')} [2].",
+    ]
 
 
 @pytest.mark.parametrize("terms", [
