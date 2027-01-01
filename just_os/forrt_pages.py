@@ -587,8 +587,10 @@ class ForrtPages:
             vector = query_vector if query_vector is not None else self.embed_model.get_query_embedding(question)
             urls = {r["url"] for r in chosen}
             chosen = chosen + [hit for hit in self.content.search(vector) if hit["url"] not in urls]
-        with trace.span("page fetch"), ThreadPoolExecutor(max(1, len(chosen))) as pool:
-            fetched = list(pool.map(lambda r: {**self.fetch(r["url"]), "rec": r}, chosen))
+        fetched = []
+        if chosen:
+            with trace.span("page fetch"), ThreadPoolExecutor(len(chosen)) as pool:
+                fetched = list(pool.map(lambda r: {**self.fetch(r["url"]), "rec": r}, chosen))
         pages = []
         for f in fetched:
             excerpt = trim(f["markdown"], question, self.config.get("FORRT_MAX_CHARS_PER_PAGE", 12000))

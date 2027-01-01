@@ -171,7 +171,10 @@ def test_search_starts_after_lazy_embedding_and_times_faiss(monkeypatch):
     q.references = ReferenceLookup.from_index(index, embed)
     q.document_retriever = qualle.DocumentRetriever(q.config, index.as_retriever())
     clock = [0.]
-    monkeypatch.setattr(trace, "time", SimpleNamespace(perf_counter=lambda: clock[0], thread_time=lambda: 0.))
+    fake_time = SimpleNamespace(perf_counter=lambda: clock[0], time=lambda: clock[0],
+                                monotonic=lambda: clock[0], thread_time=lambda: 0.)
+    monkeypatch.setattr(trace, "time", fake_time)
+    monkeypatch.setattr(qualle, "time", fake_time)
 
     def delayed(self, query):
         clock[0] += 10
@@ -179,13 +182,16 @@ def test_search_starts_after_lazy_embedding_and_times_faiss(monkeypatch):
 
     monkeypatch.setattr(MockEmbedding, "_get_query_embedding", delayed)
     final = list(q.get_response("What does 10.1234/example report?", "chat", debug=True))[-1]
+    names = [s["name"] for s in final["debug"]["steps"]]
+    assert names.index("sources") < names.index("query embedding") < names.index("search") < names.index("FAISS")
     steps = {s["name"]: s for s in final["debug"]["steps"]}
     assert steps["query embedding"]["ms"] == 10000
     assert steps["search"]["start_ms"] == 10000 and steps["search"]["parent"] == "sources"
     assert steps["FAISS"]["parent"] == "search"
     assert steps["reference match"]["start_ms"] == 0
     assert steps["reference chunks"]["start_ms"] == 10000
-    assert final["timings"]["search_s"] < 10 and final["outcome"] == "answered"
+    assert final["timings"]["total_s"] == 10 and final["timings"]["search_s"] == 0
+    assert final["outcome"] == "answered"
 
 
 def test_page_job_shares_embedding_and_times_fetch_without_copying_inputs(tmp_path):
@@ -196,6 +202,7 @@ def test_page_job_shares_embedding_and_times_fetch_without_copying_inputs(tmp_pa
     final = list(q.get_response("Which teams can I join?", "chat", debug=True))[-1]
     steps = final["debug"]["steps"]
     assert [s["name"] for s in steps].count("query embedding") == 1
+    assert any(s["name"] == "router FAISS" and s["parent"] == "topic check" for s in steps)
     fetch, = [s for s in steps if s["name"] == "page fetch"]
     assert fetch["parent"] == "FORRT pages next to papers"
     assert set(fetch) == {"name", "start_ms", "ms", "thread_cpu_ms", "parent"}
@@ -231,5 +238,17 @@ def test_wait_is_separate_from_embedding_and_span_does_not_record_exception_text
             {"name": "embedding wait", "start_ms": 0, "ms": 2000},
             {"name": "query embedding", "start_ms": 2000, "ms": 3000, "thread_cpu_ms": 0},
         ]
+    finally:
+        trace.end(token)
+
+
+def test_export_is_a_snapshot_even_if_a_page_job_finishes_later():
+    token = trace.begin()
+    try:
+        with trace.span("page fetch"):
+            snapshot = trace.active().export({})
+        trace.note(late=True)
+        assert snapshot["steps"] == [] and snapshot["info"] == {}
+        assert trace.active().export({})["steps"][0]["name"] == "page fetch"
     finally:
         trace.end(token)

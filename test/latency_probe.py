@@ -93,7 +93,7 @@ if __name__ == "__main__":
             times = np.array([ms for ms, _ in group])
             print("turn", turn + 1, "n", len(group), "median/max ms", round(np.median(times)), round(max(times)),
                   ">15s", sum(times > 15000), ">30s", sum(times > 30000))
-            for name in ("sources", "search", "FAISS", "reference match", "reference chunks", "page search", "answer"):
+            for name in ("router FAISS", "sources", "search", "FAISS", "reference match", "reference chunks", "page search", "answer"):
                 values = [s[name]["ms"] for _, s in group if name in s]
                 if values:
                     print(name, len(values), np.median(values), max(values))
