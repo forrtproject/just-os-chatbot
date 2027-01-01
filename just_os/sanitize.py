@@ -113,7 +113,15 @@ class _Sanitizer(HTMLParser):
         if self.drop_depth:
             return
         if tag not in HTML_ELEMENTS:
-            self.out.append(html.escape(self.get_starttag_text() or "", quote=False))
+            # Both Markdown and HTMLParser can read a comparison such as
+            # "x<y, $p_1$ > 0" as a tag. Treat the literal text as prose,
+            # including the normal exemptions for code and preformatted text.
+            raw = self.get_starttag_text() or ""
+            # Leave dollar pairs inside custom element attributes literal.
+            if any(value and value.count("$") >= 2 for _, value in attrs):
+                self.out.append(html.escape(raw, quote=False))
+            else:
+                self.handle_data(raw)
             return
         if tag not in ALLOWED_TAGS:
             return

@@ -73,6 +73,9 @@ $P <.05$
     (r"N $ 4,670, and $\Delta R^2 < .001$", "N $ 4,670, and Δ R<sup>2</sup> &lt; .001"),
     ("$P < .05 $ and $  r=-.20$ and $   t=+2.70  $", "P &lt; .05 and r = -.20 and t = +2.70"),
     (r"When x<y (N = 50), $2*3 = 6$ and $4*5 = 20$.", "When x&lt;y (N = 50), 2*3 = 6 and 4*5 = 20."),
+    (r"x<y, $p_1$ > 0", "x&lt;y, p<sub>1</sub> &gt; 0"),
+    (r"x<y, $p=.05$ and z>0", "x&lt;y, p = .05 and z&gt;0"),
+    (r"x<y and $2*3 = 6$ and $4*5 = 20$, unless x>z.", "x&lt;y and 2*3 = 6 and 4*5 = 20, unless x&gt;z."),
     (r"When x<y (N = 50), $0<i a=1$ and $j>0$.", "When x&lt;y (N = 50), 0 &lt; i a = 1 and j &gt; 0."),
     (r"When x<y and $0<i \le n$ and $j>0$.", "When x&lt;y and 0 &lt; i ≤ n and j &gt; 0."),
     (r"$0<i \le n$ and $j>0$", "0 &lt; i ≤ n and j &gt; 0"),
@@ -169,6 +172,17 @@ def test_math_does_not_change_raw_html_attributes():
     assert link["href"] == "https://example.org/$a*b$"
     assert link["title"] == "$x_1$"
     assert link.text == "p = .01"
+
+
+def test_inequalities_inside_code_stay_literal():
+    text = "x<y, $p_1$ > 0"
+    soup = BeautifulSoup(render_markdown(f"`{text}` and <code>{text}</code>"), "html.parser")
+    assert [code.text for code in soup.select("code")] == [text, text]
+
+
+def test_escaped_custom_element_keeps_literal_attribute():
+    source = 'See <x-card title="$p_1$"> and $p_1$.'
+    assert render_markdown(source) == '<p>See &lt;x-card title="$p_1$"&gt; and p<sub>1</sub>.</p>'
 
 
 def test_entity_after_price_is_decoded_once():
