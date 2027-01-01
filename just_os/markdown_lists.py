@@ -8,7 +8,8 @@ from markdown.blockprocessors import BlockProcessor
 _ITEM = re.compile(r" *([*+-]|[12]\.) +(?=\S)")
 _WRAPPED_YEAR = re.compile(r"^ *\d{4}\.(?= +\S)")
 _HEADING = re.compile(r"(\*\*|__|\*|_)(?:(?!\1).)+\1")
-_SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+|[a-zA-Z])"
+_NUMBER = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)"
+_SCALAR = rf"(?:{_NUMBER}|[+−-]?[a-zA-Z])"
 _BINARY = r"\s*[-+*/=−]\s*"
 _TERM = rf"(?:{_SCALAR}|\({_SCALAR}(?:{_BINARY}{_SCALAR})*\))"
 _OPERAND = re.compile(rf"(?<!\w){_TERM}[,.;]?$")
@@ -16,7 +17,10 @@ _OPERAND = re.compile(rf"(?<!\w){_TERM}[,.;]?$")
 # temporary citation tags intact for the reference processor.
 _SOURCE = r"(?:\[(?:cite: *)?\d+(?:[,;] *(?:cite: *)?\d+)*\]|\ue002\d+\ue003)"
 _PUNCTUATION = r"[,.;:!?。！？：]?"
-_CALCULATION = re.compile(rf"{_TERM}(?:{_BINARY}{_TERM})*{_PUNCTUATION}(?:\s*{_SOURCE}{_PUNCTUATION})*(?:[,;]\s.*)?")
+_CITATION = rf"(?:\s*{_SOURCE}{_PUNCTUATION})"
+_CALCULATION = re.compile(rf"{_TERM}(?:{_BINARY}{_TERM})*{_PUNCTUATION}{_CITATION}*(?:[,;]\s.*)?")
+_CITED_NUMBER = re.compile(rf"{_NUMBER}{_PUNCTUATION}{_CITATION}+")
+_ENDS_IN_SOURCE = re.compile(rf"{_SOURCE}{_PUNCTUATION}$")
 _VALUE = re.compile(r"[.,]?\d")
 
 
@@ -46,14 +50,24 @@ def _confirms_list(previous, marker):
     return 2 <= extra <= 4
 
 
-def _following_marker(blocks):
+def _following_marker(blocks, *, skip_code=True):
     # A new four-space block may be code. Only look past it for an
     # unindented sibling or a child with less than four leading spaces.
+    # For a pair of cited values the next nonblank line must be adjacent.
     for i in range(1, len(blocks)):
         for line in blocks[i].splitlines():
-            if line.strip() and not line.startswith("    "):
+            if line.strip() and not (skip_code and line.startswith("    ")):
                 return _ITEM.match(line)
     return None
+
+
+def _cited_sibling(blocks, lines, i, marker) -> bool:
+    """A second cited value or description distinguishes a list from arithmetic."""
+    following = _ITEM.match(lines[i + 1]) if i + 1 < len(lines) else _following_marker(blocks, skip_code=False)
+    if not following or following[1] != marker[1] or following.start(1) != marker.start(1):
+        return False
+    item = following.string[following.end():].strip()
+    return bool(_ENDS_IN_SOURCE.search(item) and (_CITED_NUMBER.fullmatch(item) or not _CALCULATION.fullmatch(item)))
 
 
 def _list_start(blocks, lines):
@@ -97,6 +111,9 @@ def _list_start(blocks, lines):
         # the operator as a list marker. Allow a prose aside after a comma
         # or semicolon, but keep the comma in a number like 1,000.
         if marker[1] in "*+-" and not intro.endswith(".") and _OPERAND.search(intro) and _CALCULATION.fullmatch(item):
+            # A heading like "Round 2" can also end in an operand.
+            if _CITED_NUMBER.fullmatch(item) and _cited_sibling(blocks, lines, i, marker):
+                return i
             continue
         first = i, marker, signed
     if first is not None:

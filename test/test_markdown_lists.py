@@ -186,6 +186,50 @@ def test_wrapped_calculation_keeps_links_before_a_list():
     ]
 
 
+@pytest.mark.parametrize("marker", ["-", "+", "*"])
+@pytest.mark.parametrize("gap", ["\n", "\n\n"])
+def test_cited_numbers_after_a_numeric_intro_keep_both_links(marker, gap):
+    answer = f"Round 2\n{marker} 10? [0]{gap}{marker} 20! [1]"
+    papers = [node("Original"), node("Replication")]
+    q = make_qualle(True, papers, papers, answer)
+    final = list(q.get_response("What did the study find?", "chat"))[-1]
+    soup = BeautifulSoup(final["message"], "html.parser")
+    assert soup.p.text == "Round 2"
+    assert [li.text.strip() for li in soup.select("ul > li")] == ["10? [1]", "20! [2]"]
+    assert [json.loads(a["data-reference"])["title"] for a in soup.select("li a.reference-link")] == [
+        "Original", "Replication",
+    ]
+
+
+@pytest.mark.parametrize("items", [
+    "- 10 [cite:1].\n- 20 [cite:2].",
+    "* .25 \ue0021\ue003\n* 0.5 \ue0022\ue003",
+    "  + -10 [0][1]\n  + +20 [2]",
+    "- 12 [0]\n- 13 participants [1]",
+    "- 12% [0]\n\n- 13 [1]",
+    "* 12 [0]\n\n* No response [1]",
+])
+def test_cited_numeric_siblings_use_the_same_list_as_a_blank_line(items):
+    expected = render_markdown(f"Round 2\n\n{items}")
+    assert expected.count("<li>") == 2
+    assert render_markdown(f"Round 2\n{items}") == expected
+
+
+@pytest.mark.parametrize("terms", [
+    "* 3,\n* 4.",
+    "* 3 [0]\n* 4.",
+    "* 3\n* 4 [1].",
+    "* 3 [0]\n* 4 = 24 [1].",
+    "* 3 = 6 [0]\n* 4 [1].",
+    "* A [0]\n* B [1].",
+    "* 3 [0]\n+ 4 [1].",
+    "* 3 [0]\n  * 4 [1].",
+])
+def test_wrapped_arithmetic_is_not_a_pair_of_cited_list_items(terms):
+    source = f"The product is 2\n{terms}"
+    assert render_markdown(source) == f"<p>{source}</p>"
+
+
 @pytest.mark.parametrize("intro, value", [
     ("The coefficient was", "0.25 SD units"),
     ("The effect was:", ".35 points"),
