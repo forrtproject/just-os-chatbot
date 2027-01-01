@@ -1463,13 +1463,20 @@ class ReferenceProcessor:
 
     def set_glossary_terms(self, entries: Dict) -> None:
         """Index translated names once, without translating or modifying quoted text."""
-        for concept, versions in entries.items():
-            english = concept.split(" (", 1)[0].strip().casefold()
+        meanings = {}
+        for versions in entries.values():
             for node in versions.values():
-                title = plain_metadata(node.metadata).get("title") or ""
+                # Retrieval may group by local title instead of the canonical English name.
+                meta = plain_metadata(node.metadata)
+                concept = glossary_concept(meta)
+                english = concept.split(" (", 1)[0].strip().casefold()
+                title = meta.get("title") or ""
                 name = re.split(r" \[| \(", title)[0].strip().casefold()
                 if name and english and name != english:
-                    self.snippet_terms[name] = self.snippet_terms[english] = concept
+                    for alias in (name, english):
+                        meanings.setdefault(alias, set()).add(concept)
+        # A shortened label such as "model" can refer to several different concepts.
+        self.snippet_terms = {name: next(iter(keys)) for name, keys in meanings.items() if len(keys) == 1}
 
     def reference_data(self, node, unverified: bool = False) -> Dict[str, Any]:
         """Tooltip data for one cited chunk. The front end inserts it as text, not HTML."""
@@ -1604,7 +1611,10 @@ class ReferenceProcessor:
     def snippets(self, nodes: List[Any], answer: str) -> Dict[str, str]:
         """Use the first citation per document with a matching, licence-permitted excerpt."""
         found: Dict[str, str] = {}
-        for sentence in re.split(r"(?<=[.!?])\s+|(?<=[。！？؟।])\s*|\n(?=\s*(?:[-*+]|\d+\.)\s)", answer):
+        # Associate trailing markers with their claim before splitting. Only this
+        # local copy changes, so punctuation in the rendered answer stays intact.
+        answer = re.sub(r"([.!?。！？؟।])((?:[ \t]*\[\d+\](?!\())+)", r"\2\1", answer)
+        for sentence in re.split(r"(?<=[.!?])\s+|(?<=[。！？؟।])\s*|\n(?=[ \t]*(?:\||(?:[-*+]|\d+\.)\s))", answer):
             claim = re.sub(r"\[\d+\]", "", sentence).strip()
             for ref in sorted({int(m) for m in re.findall(r"\[(\d+)\]", sentence)}):
                 if not claim or ref >= len(nodes):

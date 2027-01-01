@@ -209,9 +209,11 @@ SECTION_HEADING = re.compile(
     r"(?:\d+(?:\.\d+)*\.?\s+)?(?:introduction|background|methods?|materials and methods|results|discussion|conclusions?)\s*:?", re.I
 )
 FRONT_MATTER = re.compile(
-    r"^(?:received|accepted|revised|published online|corresponding author|e-?mail|doi)\s*:"
-    r"|^(?:(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]+|[a-z])(?:\s*[,;]\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹a-z]+)*\.?\s*)?"
-    r"(?:department|faculty|school) of(?:\s+[\w&-]+){1,4}\s*(?:[,;]|\.?$)|^©", re.I
+    r"^(?:received|accepted|revised|published online|corresponding author|e-?mail|doi)\s*:|^©", re.I
+)
+AFFILIATION = re.compile(
+    r"^(?:(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]+|[a-z])(?:\s*[,;]\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹a-z]+)*\.?\s*)?"
+    r"(?:department|faculty|school) of\b", re.I
 )
 INTEREST_LABEL = r"(?:(?:declaration of )?(?:competing|conflicts? of) interests?|declaration of interests?)(?: statement)?"
 DISCLOSURE = re.compile(
@@ -220,6 +222,7 @@ DISCLOSURE = re.compile(
     r"\b(?:competing interests?|conflicts? of interest|financial (?:ties|interests?|relationships?))\b"
     r"|^(?:there (?:are|is)|no)\s+(?:no\s+)?(?:competing interests?|conflicts? of interest)\b"
     rf"|^{INTEREST_LABEL}\s*[:.]?\s*(?:none\b|$)"
+    rf"|^(?:{INTEREST_LABEL}|disclosure statement)\s*:"
     r"|^(?:disclaimer\b|(?:the authors|we) (?:thank|are grateful to)\b)", re.I
 )
 
@@ -234,7 +237,15 @@ def _term_list(line: str) -> bool:
     # A list of short coordinated clauses can still report findings.
     if lengths[-1] >= 3 and re.match(r"^\s*(and|or|und|et|y|e)\s", items[-1], re.I):
         return False
-    return len(items) >= 3 and 0 < min(lengths[:-1]) and max(lengths) <= 3
+    return len(items) >= 3 and 0 < min(lengths) and max(lengths) <= 3
+
+
+def _front_matter(line: str) -> bool:
+    """Affiliations list short institution and location fields, not whole clauses."""
+    if FRONT_MATTER.match(line):
+        return True
+    marker = AFFILIATION.match(line)
+    return bool(marker and all(len(field.split()) <= 5 for field in re.split("[,;]", line[marker.end():])))
 
 
 def _sentence_ends(text: str) -> Iterator[re.Match]:
@@ -258,8 +269,8 @@ def _without_title_and_byline(header: str) -> str:
     for i in reversed(range(len(lines))):
         # Ignore letter affiliation markers only when recognising metadata. Never
         # silently remove an exponent from prose that survives the header scan.
-        line = re.sub(r"<sup>[a-z](?:,\s*[a-z])*</sup>", "", lines[i], flags=re.I).strip(" \t#*_")
-        if not line or FRONT_MATTER.match(line):
+        line = re.sub(r"<sup>[a-z\d,*†‡§ ]{1,12}</sup>", "", lines[i], flags=re.I).strip(" \t#*_")
+        if not line or _front_matter(line):
             lines[i] = ""
             continue
         if _author_line(line) and ":" not in line.split("http")[0]:
@@ -274,6 +285,18 @@ def _without_title_and_byline(header: str) -> str:
     return "\n".join(lines)
 
 
+def _split_bold_heading(match: re.Match) -> str:
+    """A bold number or a few bold words can be part of a longer title."""
+    heading, label, tail = match.groups()
+    if SECTION_HEADING.fullmatch(label) or KEYWORD_HEADING.fullmatch(label) or label.rstrip(":").lower() == "abstract":
+        return heading + "\n" + tail
+    # Otherwise require prose after the bold span before treating it as a heading.
+    end = next(_sentence_ends(tail), None)
+    if end and label[0].isalpha() and tail[end.start()] in ".。।" and readable(tail[:end.end()]):
+        return heading + "\n" + tail
+    return match[0]
+
+
 def passage_paragraphs(passage: str) -> Iterator[str]:
     """Keep prose separate from PDF headings and metadata before flattening Markdown."""
     passage = SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), passage)
@@ -281,7 +304,7 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
     passage = re.sub(r"<br\b(?:\s*/?>)?", " ", passage, flags=re.I)
     passage = re.sub(r"[ \t]+(?=#{1,6} )", "\n", passage)
     passage = re.sub(r"^#{1,6} +Abstract +", "\nAbstract: ", passage, flags=re.I | re.M)
-    passage = re.sub(r"^(#{1,6} +\*\*[^*\n]+\*\*) +(?=\S)", r"\1\n", passage, flags=re.M)
+    passage = re.sub(r"^(#{1,6} +\*\*([^*\n]+)\*\*) +(\S.*)$", _split_bold_heading, passage, flags=re.M)
     passage = re.sub(r" {2,}Abstract +(?=[A-Z])", "\nAbstract: ", passage)
     parts = re.split(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", passage, flags=re.I | re.M)
     if len(parts) > 1:
@@ -294,7 +317,7 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
         label = re.sub(r"[*_]", "", line).strip(" \t#")
         byline = "orcid.org/" in line.lower() and ("·" in line or _author_line(line))
         boundary = (not label or line.lstrip().startswith("#") or SECTION_HEADING.fullmatch(label)
-                    or FRONT_MATTER.match(label) or byline)
+                    or _front_matter(label) or byline)
         # A list can follow a separate heading or wrap after a separator.
         continuation = previous_terms and not boundary and (
             KEYWORD_HEADING.fullmatch(previous_terms) or previous_terms.endswith((";", ",", "·"))
@@ -308,7 +331,7 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
                 continue
             previous_terms = ""
             if keywords:
-                end = re.search(r"(?<!\.\w)\.[*_]*(?:\s+|$)", line)
+                end = next(_sentence_ends(re.sub(r"[*_]", " ", line)), None)
                 if not end:
                     previous_terms = label
                     continue
@@ -322,7 +345,7 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
                     continue
             else:
                 continue
-            line = line[end.end():].strip()
+            line = line[end.end():].lstrip("*_").strip()
         previous_terms = ""
         while DISCLOSURE.match(line.replace("*", "").replace("_", "")):
             end = next(_sentence_ends(line), None)
@@ -384,7 +407,7 @@ def _terms(text: str, aliases: Dict[str, str]) -> tuple[set, dict, set]:
     names = {}
     for name, concept in aliases.items():
         if name in text and (HAN.search(name) or re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text)):
-            names[concept] = name
+            names.setdefault(concept, set()).add(name)
     return words, names, identifiers
 
 

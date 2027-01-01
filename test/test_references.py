@@ -252,6 +252,8 @@ def test_reference_list_snippet_follows_the_cited_chunk_and_the_licence():
     "Replication and Selective Reporting: Why Do Studies Fail?\nA Meta-Analysis of Empirical Studies\n"
     "Alice Smith<sup>a</sup> and Bob Jones<sup>b</sup>\n<sup>a</sup> Department of Psychology\nAbstract",
     "Why Do Replication Studies Produce False Positives in Selective Reporting?\n"
+    "Alice Smith<sup>1*</sup> and Bob Jones<sup>1,a</sup>\nDepartment of Psychology\nAbstract",
+    "Why Do Replication Studies Produce False Positives in Selective Reporting?\n"
     "Alice M. Smith<sup>1</sup> and Bob Jones<sup>2</sup>\nCarol White, David Brown\n"
     "Department of Psychology, University of Example.\nAccepted: 1 May 2020\nAbstract",
     "# **Replication and False Positives in Selective Reporting**\n\n"
@@ -292,6 +294,8 @@ def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
     "**1. Introduction**\n",
     "## 1. Introduction\n",
     "## **1. Introduction**\n",
+    "## **1.** **Replication and False Positives in Selective Reporting**\n",
+    "## **Study 1:** Replication and Selective Reporting\n",
     "## 1. Replication and False Positives in Selective Reporting.\n",
     "## Why Do Studies Fail? A Meta-Analysis\n",
     "#### **Schlüsselwörter:** Forschung, Methodik, Evaluation, Daten, Ethik.\n",
@@ -301,6 +305,9 @@ def test_snippet_keeps_prose_after_inline_keywords_and_preserves_comparisons():
     "Competing interests. The authors declare no competing interests. ",
     "Conflict of interest statement: The authors declare no competing interests.\n",
     "Declaration of competing interests: The authors declare no competing interests.\n",
+    "Competing interests: The authors declare none.\n",
+    "Disclosure statement: No potential conflict of interest was reported by the authors.\n",
+    "Keywords: Open science; J. Cohen; power analysis; selective reporting.\n",
     "Alice A. Example [ORCID](https://orcid.org/0000-0000-0000-0000)\n",
     "Alice Smith,<sup>1</sup> [ORCID](https://orcid.org/0000-0000-0000-0000)\n",
     "Methods\n",
@@ -362,6 +369,9 @@ def test_snippet_splits_after_sentence_final_citations(numbers, raised):
     "A school of thought in metascience argues for sharing all research materials.",
     "In metascience, there is\na school of thought that argues for sharing all research materials.",
     "A Department of Health report showed that open data improves independent verification.",
+    "A school of thought, however, argues for sharing all research materials openly.",
+    "A Department of Health report, published in 2021, showed that open data improves verification.",
+    "Note: in 2020, for example,\nwe tested whether preregistration reduces selective reporting.",
     "The survey was funded by the\nDepartment of Education and tested open data practices across schools.",
 ])
 @pytest.mark.parametrize("header", ["Keywords: methods; scoring", "**Keywords: methods; scoring.**"])
@@ -443,7 +453,8 @@ def test_evidence_survives_multilingual_labels_and_disclosures(claim, evidence):
     assert best_snippet(claim, passage) == evidence
 
 
-def test_reference_list_matches_translated_glossary_concepts_without_changing_the_quote():
+@pytest.mark.parametrize("name", ["Offene Daten", "Open data (Offene Daten)"])
+def test_reference_list_matches_translated_glossary_concepts_without_changing_the_quote(name):
     english = "Open data allows independent teams to check the original findings."
     article = chunk("Sharing", "10.1234/s", "The study ran for two years in several cities. " + english)
     closed = chunk("Restricted", "10.1234/c", english, licence="CC BY-NC")
@@ -453,7 +464,7 @@ def test_reference_list_matches_translated_glossary_concepts_without_changing_th
     })
     processor = qualle.ReferenceProcessor()
     processor.set_glossary_terms(qualle.glossary_entries({"de": term}))
-    answer = "Offene Daten erleichtern die Überprüfung [0][1]."
+    answer = f"{name} erleichtern die Überprüfung [0][1]."
     html, used = processor.process_markdown_with_references(answer, [article, closed])
     refs = processor.reference_list([article, closed], used, answer=answer)
     assert [ref["snippet"] for ref in refs] == [english, ""]
@@ -472,6 +483,7 @@ def test_later_citation_can_supply_evidence_when_the_first_passage_is_unrelated(
     "# Does the experiment replicate? ",
     "## Materials The authors describe the original experiment. ",
     "## **Methods** ",
+    "## **Influence on policy** ",
     "# Study documentation. ## Abstract ",
     "## Methods Data from U.S. hospitals were analysed. ",
     "How does publication bias affect replication?\nAlice Brown and Bob Lee\n# **Abstract** ",
@@ -528,13 +540,14 @@ def test_aliases_do_not_count_as_ordinary_words():
                         aliases=aliases) == ""
 
 
-def test_translated_glossary_labels_in_parentheses():
+@pytest.mark.parametrize("by_concept", [True, False])
+def test_translated_glossary_labels_in_parentheses(by_concept):
     processor = qualle.ReferenceProcessor()
     term = SimpleNamespace(text="# Ön baskı", metadata={
         "title": "Ön baskı (Preprint) (FORRT Glossary, Turkish)", "material_type": "FORRT Glossary",
         "en_title": "Preprint", "language": "turkish",
     })
-    processor.set_glossary_terms(qualle.glossary_entries({"tr": term}))
+    processor.set_glossary_terms(qualle.glossary_entries({"tr": term}, by_concept))
     evidence = "Preprint servers accelerate sharing of research findings."
     nodes = [chunk("Sharing", "10.1234/s", evidence)]
     answer = "Ön baskı araştırmaları hızlandırır [0]."
@@ -543,10 +556,43 @@ def test_translated_glossary_labels_in_parentheses():
 
 @pytest.mark.parametrize(("answer", "evidence"), [
     ("开放数据提高独立验证[0]。预注册减少选择性报告[1]。", "开放数据允许其他研究人员独立验证研究结果。"),
+    ("开放数据提高独立验证。[0]预注册减少选择性报告。[1]", "开放数据允许其他研究人员独立验证研究结果。"),
+    ("Open data allows independent verification. [0] Blinding reduces bias. [1]",
+     "Open data allows other teams to verify results independently."),
     ("- Open materials support independent verification [0]\n- Blinding reduces bias [1]",
+     "Open materials make independent verification possible."),
+    ("| Sharing | Open materials support independent verification [0] |\n| Trials | Blinding reduces bias [1] |",
      "Open materials make independent verification possible."),
 ])
 def test_each_source_matches_its_own_claim(answer, evidence):
     nodes = [chunk("First", "10.1234/a", evidence), chunk("Second", "10.1234/b", evidence)]
     refs = qualle.ReferenceProcessor().reference_list(nodes, [0, 1], answer=answer)
     assert [entry["snippet"] for entry in refs] == [evidence, ""]
+
+
+def test_citation_group_after_punctuation_stays_with_preceding_claim():
+    evidence = "开放数据允许其他研究人员独立验证研究结果。"
+    second = "预注册研究设计有助于减少选择性报告的风险。"
+    nodes = [chunk(str(i), f"10.1234/{i}", text) for i, text in enumerate([evidence, evidence, second])]
+    answer = "开放数据提高独立验证。 [0][1]预注册减少选择性报告！[2]"
+    refs = qualle.ReferenceProcessor().reference_list(nodes, answer=answer)
+    assert [entry["snippet"] for entry in refs] == [evidence, evidence, second]
+
+
+def test_ambiguous_shortened_glossary_name_is_not_evidence():
+    processor = qualle.ReferenceProcessor()
+    terms = {name: SimpleNamespace(text=f"# {name}", metadata={
+        "title": f"{name} [{concept}] (FORRT Glossary, German)", "material_type": "FORRT Glossary",
+        "en_title": concept, "language": "german",
+    }) for name, concept in [("Rechenmodell", "Model (computational)"), ("Denkmodell", "Model (philosophy)")]}
+    processor.set_glossary_terms(qualle.glossary_entries(terms))
+    nodes = [chunk("Models", "10.1234/m", "A model provides a simplified account of a phenomenon.")]
+    for name in terms:
+        assert processor.reference_list(nodes, answer=f"{name} [0].")[0]["snippet"] == ""
+
+
+def test_inline_keyword_list_ends_at_chinese_full_stop():
+    from just_os.references import best_snippet
+
+    evidence = "开放数据允许其他研究人员独立验证研究结果。"
+    assert best_snippet("开放数据", "关键词：开放数据，预注册，可重复性。" + evidence) == evidence
