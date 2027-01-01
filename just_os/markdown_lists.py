@@ -20,7 +20,7 @@ _PUNCTUATION = r"[,.;:!?。！？：]?"
 _CITATION = rf"(?:\s*{_SOURCE}{_PUNCTUATION})"
 _CALCULATION = re.compile(rf"{_TERM}(?:{_BINARY}{_TERM})*{_PUNCTUATION}{_CITATION}*(?:[,;]\s.*)?")
 _CITED_NUMBER = re.compile(rf"{_NUMBER}{_PUNCTUATION}{_CITATION}+")
-_ENDS_IN_SOURCE = re.compile(rf"{_SOURCE}{_PUNCTUATION}$")
+_SOURCE_MARKER = re.compile(rf"(?<!\\){_SOURCE}(?!\()")
 _VALUE = re.compile(r"[.,]?\d")
 
 
@@ -67,7 +67,7 @@ def _cited_sibling(blocks, lines, i, marker) -> bool:
     if not following or following[1] != marker[1] or following.start(1) != marker.start(1):
         return False
     item = following.string[following.end():].strip()
-    return bool(_ENDS_IN_SOURCE.search(item) and (_CITED_NUMBER.fullmatch(item) or not _CALCULATION.fullmatch(item)))
+    return bool(_CITED_NUMBER.fullmatch(item) or (_SOURCE_MARKER.search(item) and not _CALCULATION.fullmatch(item)))
 
 
 def _list_start(blocks, lines):

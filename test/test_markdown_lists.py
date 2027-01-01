@@ -206,6 +206,8 @@ def test_cited_numbers_after_a_numeric_intro_keep_both_links(marker, gap):
     "* .25 \ue0021\ue003\n* 0.5 \ue0022\ue003",
     "  + -10 [0][1]\n  + +20 [2]",
     "- 12 [0]\n- 13 participants [1]",
+    "- 12 [0]\n- 13 [1] participants",
+    "* 12 [0]\n* [1] No response",
     "- 12% [0]\n\n- 13 [1]",
     "* 12 [0]\n\n* No response [1]",
 ])
