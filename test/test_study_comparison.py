@@ -1,13 +1,12 @@
 """Regression for #102. The projects, cited passages and caveats must travel together."""
 
 import json
-from types import SimpleNamespace
 
 from bs4 import BeautifulSoup
 import pytest
 
 from just_os.qualle import QueryProcessor
-from just_os.reference_lookup import match
+from just_os.reference_lookup import ReferenceLookup, comparison_groups, match
 from test_qualle import FakeClient, completion, make_qualle, node
 from test_reference_lookup import paper
 from test_transform_followup import MemoryChatManager
@@ -58,7 +57,7 @@ GOOD = """| Project | Studies | Replication rate | Source |
 | Klein et al. (2018) | Unavailable | Ambiguous, no rate in the guide | [2] |"""
 
 
-def comparison(catalog=CATALOG, passages=(OSC, CAM, GUIDE), prior=PRIOR):
+def comparison(catalog=CATALOG, passages=(OSC, CAM, GUIDE), prior=PRIOR, question=QUESTION, rewrite=None):
     def passage(p):
         chunk = node(p.title, text=p.key)
         chunk.metadata = dict(title=p.title, creators=", ".join(p.authors + p.orgs), doi=p.doi, pub_year=p.year)
@@ -67,9 +66,12 @@ def comparison(catalog=CATALOG, passages=(OSC, CAM, GUIDE), prior=PRIOR):
     q = make_qualle(True, [passage(EARLIER)], [], prior)
     q.config = {**q.config, "CONTEXT_METHOD": "hybrid"}
     q.chat_manager = MemoryChatManager()
-    q.references = SimpleNamespace(match=lambda question, rewrite: match(question, catalog),
-                                   chunks=lambda *args, **kw: list(map(passage, passages)))
-    first = list(q.get_response(QUESTION, "chat"))[-1]
+    q.references = ReferenceLookup(catalog, {}, {}, None, None, None)
+    q.references.chunks = lambda *args, **kw: list(map(passage, passages))
+    if rewrite:
+        q.chat_manager.add_turn("chat", "Which studies?", "The three projects.")
+        q.query_processor.rephrase_with_mode = lambda *a, **kw: (rewrite, "retrieve")
+    first = list(q.get_response(question, "chat"))[-1]
     assert first["outcome"] == "answered"
     q.query_processor.rephrase_with_mode = lambda query, *a, **kw: (query, "transform_only")
     return q
@@ -126,6 +128,7 @@ def test_unmatched_study_keeps_an_unavailable_row_without_borrowing_a_citation()
     last = BeautifulSoup(result["message"], "html.parser").select("tbody tr")[-1]
     assert "Klein et al. (2018)" in last.text and "Unavailable" in last.text and not last.find("a")
 
+
 def test_summary_of_a_table_can_still_be_prose():
     q = comparison()
     transform = completion(tool_arguments=json.dumps({"mode": "transform_only", "reformulated_query": TABLE}))
@@ -136,3 +139,49 @@ def test_summary_of_a_table_can_still_be_prose():
     assert "one row per study" in router.calls[0]["messages"][0]["content"]
     result = list(q.get_response("Summarize the table in a sentence.", "chat"))[-1]
     assert result["outcome"] == "answered" and "Results differed" in result["message"]
+
+@pytest.mark.parametrize("missing", ["Nosek 2018", "Nosek et al. (2018)", "Open Science Collaboration (2015)"])
+def test_one_of_two_studies_missing(missing):
+    q = comparison([CAM], [CAM], "Camerer found 62% [0].", f"Compare Camerer 2018 and {missing}.")
+    studies = q.chat_manager.messages[-1]["citations"]["studies"]
+    assert len(studies) == 2 and [study["ids"] for study in studies.values()] == [["0"], []]
+
+
+def test_repeated_citation_is_not_a_comparison():
+    assert not comparison_groups("What did Camerer et al. (2018) find and how did Camerer (2018) measure it?", CATALOG)
+
+
+def test_named_series_in_comparison_without_creator_metadata():
+    indexed = paper("indexed", LABS.title, LABS.doi, "2018")
+    for title in ("Many Labs 2", "Many Labs 2 (2018)"):
+        question = f"Compare Open Science Collaboration (2015), Camerer et al. (2018) and {title}."
+        assert match(question, CATALOG + [indexed]) == ([OSC, CAM, indexed], "authors")
+    assert match("Compare Camerer (2018) & Many Labs 2 (2018)", CATALOG + [indexed]) == ([CAM, indexed], "authors")
+    assert match(f"{QUESTION} By Klein I mean Many Labs 2.", CATALOG + [indexed]) == ([OSC, CAM, indexed], "authors")
+
+
+def test_rewrite_keeps_study_checks_and_accepts_alternative_citation_positions():
+    prior = ("- Open Science Collaboration (2015) [0]: 100 studies, 36 percent.\n"
+             "**Camerer et al. (2018)**\n- Studies: 21\n- Replication rate: 62% [1]\n"
+             "Klein et al. (2018) is unclear [2].")
+    q = comparison(prior=prior, question="Compare those projects", rewrite=QUESTION)
+    table = GOOD.replace(" | [0]", " | ").replace("(2015)", "(2015) [0]").replace("Camerer et al.", "camerer et al")
+    client = q.response_generator.client_manager = FakeClient(completion(GOOD.replace("[1]", "[0]")), completion(table))
+    result = list(q.get_response("Put that in a comparison table", "chat"))[-1]
+    assert result["outcome"] == "answered" and len(client.calls) == 2
+
+
+def test_ambiguity_can_name_the_series_and_year_without_claiming_a_result():
+    q = comparison([*CATALOG, LABS], (OSC, CAM, GUIDE, LABS), PRIOR.split("An earlier")[0])
+    table = GOOD.replace("no rate in the guide", "possibly Many Labs 2 (2018)")
+    q.response_generator.client_manager = FakeClient(completion(table))
+    result = list(q.get_response("Tabulate that", "chat"))[-1]
+    assert result["outcome"] == "answered" and "Many Labs 2" in result["message"]
+
+def test_comparison_bypasses_semantic_answer_cache():
+    q = comparison()
+    q.chat_manager = MemoryChatManager()
+    q.answer_cache = object()  # neither lookup nor store may run
+    result = list(q.get_response(QUESTION, "chat"))[-1]
+    assert result["outcome"] == "answered"
+    assert len(q.chat_manager.messages[-1]["citations"]["studies"]) == 3

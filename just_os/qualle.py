@@ -22,6 +22,7 @@ from sentence_transformers import CrossEncoder
 
 from config.settings import DEFAULT_CONFIG
 from just_os.answer_cache import AnswerCache
+from just_os.reference_lookup import YEAR
 from just_os import trace, study_comparison
 from just_os.chat_manager import ChatManager
 from just_os.clusters import ClusterBoost, document_clusters
@@ -2205,7 +2206,9 @@ class Qualle:
             conversation_history = self.chat_manager.get_history(chat_id)
 
             # A first question very close to a recent one gets the stored answer
-            use_cache = self.answer_cache is not None and not conversation_history
+            # Similar wording can refer to different studies. Resolve cited years before reusing an answer.
+            use_cache = (self.answer_cache is not None and not conversation_history
+                         and not (self.references and len(YEAR.findall(query)) >= 2))
             if use_cache:
                 cached = self.answer_cache.lookup(query, model, router=router, **with_vector(vectors.get_or_none(query)))
                 if cached:
@@ -2457,7 +2460,9 @@ class Qualle:
                 yield from self.no_relevant_nodes_handler(user_query, chat_id)
                 return
             context = self.document_retriever.context_from_nodes(ranked_nodes)
-            studies = study_comparison.study_sources(user_query, found, ranked_nodes) if matched_by == "authors" and found else {}
+            studies = {}
+            if matched_by == "authors" and found:
+                studies = study_comparison.study_sources(user_query, query, getattr(self.references, "papers", found), ranked_nodes)
             if studies:
                 context += "\n" + study_comparison.study_instructions(studies)
             if mixed:
@@ -2675,10 +2680,7 @@ class Qualle:
         prior = str(last_assistant["content"])
         studies = snapshot.get("studies")
         instruction = user_query
-        check_table = studies and re.search(
-            r"(?:^|\b(?:a|as|in|into|make|create)\s+)(?:markdown\s+)?table\b|\brow per (?:study|project|paper)\b",
-            user_query, re.I,
-        )
+        check_table = studies and study_comparison.TABLE_REQUEST.search(user_query)
         if check_table:
             instruction += "\n" + study_comparison.study_instructions(studies, snapshot["chunks"])
 
@@ -2699,6 +2701,9 @@ class Qualle:
             edited = None
             if attempt == 0:
                 logger.info("Transform failed citation or study checks, retrying once")
+                if check_table:
+                    instruction += ("\nCheck every requested row label, year and citation. "
+                                    "Replace uncertain figures with —.")
                 instruction += ("\n(Important: preserve the original [n] citation numbers from the previous answer "
                                 "on every retained claim.)")
         timings["answer_s"] = time.time() - start

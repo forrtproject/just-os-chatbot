@@ -141,40 +141,77 @@ def _title_phrase(text: str) -> str:
     return " " + " ".join(re.findall(r"[^\W\d_]{3,}|\d+", text.lower())) + " "
 
 
+def _group_author(before: str, orgs: List[str]) -> str:
+    """Prefer a catalog name, but keep a missing capitalized group such as Open Science Collaboration."""
+    for org in orgs:
+        if re.search(r"\b" + re.escape(org) + r"$", before, re.I):
+            return org
+    parts = before.split()
+    if parts and ORG_SUFFIX.fullmatch(parts[-1]):
+        start = len(parts) - 1
+        while start and parts[start - 1].istitle() and parts[start - 1].lower() not in {"compare", "the", "did"}:
+            start -= 1
+        if len(parts) - start >= 3:
+            return " ".join(parts[start:])
+    return ""
+
+
 def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Paper]]:
-    """Candidates per cited work, in question order. Bind each year to its own author."""
+    """Candidates per cited work, including explicit references with no matching evidence."""
     dates = list(YEAR.finditer(question or ""))
-    if len(dates) < 2:
+    if not dates:
+        return {}
+    phrase = _title_phrase(question)
+    # A numbered project can be a separate study, or clarify an author citation even
+    # when the index contains its title but no authors.
+    projects = [p for p in papers if p.short_title and p.short_title[-1].isdigit()
+                and f" {p.short_title} " in phrase]
+    if len(dates) < 2 and not (projects and re.search(r"\b(compare|versus|vs)\b", question, re.I)):
         return {}
     orgs = sorted({org for p in papers for org in p.orgs}, key=len, reverse=True)
-    phrase = _title_phrase(question)
     groups = {}
+    seen = set()
     for ym in dates:
         year = ym.group()
         before = question[:ym.start()].rstrip(" (,")
-        org = next((o for o in orgs if re.search(r"\b" + re.escape(o) + r"$", before, re.I)), None)
-        explicit = bool(org)
+        org = _group_author(before, orgs)
         if org:
             label = org
+            name = org.lower()
             group = [p for p in papers if p.year == year and org in p.orgs]
         else:
             author = re.search(r"\b([^\W\d_]{3,})(\s+et al\.?)?$", before, re.I)
-            if not author or author[1].lower() in COMMON:
+            if not author:
                 continue
-            explicit = bool(author[2])
             label = author.group()
             name = author[1].lower()
+            if name in COMMON or name in {"since", "until", "during", "between", "around"}:
+                continue
             group = [p for p in papers if p.year == year and name in p.authors]
-            # A cited lead author beats a passing match among hundreds of coauthors.
             lead = [p for p in group if p.authors[0] == name]
             group = lead or group
-        if group or explicit:
-            # Keep an explicit missing citation as an empty group for the answer and later edits.
-            # A named title can disambiguate. Mere topical overlap cannot.
-            named = [p for p in group if (p.short_title and f" {p.short_title} " in phrase)
-                     or (len(p.title_words) >= MIN_TITLE_WORDS and _title_phrase(p.title) in phrase)]
-            groups[f"{label} ({year})"] = _distinct(named or group)
-    return groups if sum(bool(group) for group in groups.values()) >= 2 else {}
+        if (name, year) in seen:
+            continue
+        seen.add((name, year))
+        # An explicit title can disambiguate. Mere topical overlap cannot.
+        named = [p for p in group if (p.short_title and f" {p.short_title} " in phrase)
+                 or (len(p.title_words) >= MIN_TITLE_WORDS and _title_phrase(p.title) in phrase)]
+        for project in projects:
+            if project.year == year and re.search(
+                rf"\b{re.escape(name)}\s+(?:I\s+mean|(?:et al\.?\s+)?\(?{year}\)?\s*[:—-])\s*"
+                rf"{re.escape(project.short_title)}\b", question, re.I,
+            ):
+                named = [project]
+        groups[f"{label} ({year})"] = _distinct(named or group)
+
+    for project in _distinct(projects):
+        if any(project in group for group in groups.values()):
+            continue
+        label = re.split(r"[:?]", project.title, maxsplit=1)[0].strip()
+        date = re.search(rf" {re.escape(project.short_title)} {YEAR.pattern} ", phrase)
+        year = date[1] if date else project.year
+        groups[label + (f" ({year})" if year else "")] = [project] if year == project.year else []
+    return groups if len(groups) >= 2 and any(groups.values()) else {}
 
 
 def _org_matches(question: str, p: Paper) -> bool:
