@@ -31,7 +31,7 @@ import httpx
 import numpy as np
 from bs4 import BeautifulSoup, NavigableString, Tag
 
-from just_os import forrt_checks as checks
+from just_os import citations, forrt_checks as checks
 from just_os import messages as msg
 from just_os.decisions import DecisionClient
 from just_os.manifest import check_manifest, embedder_dimension, read_manifest
@@ -66,7 +66,7 @@ NOISE_SELECTORS = [".navbar", ".page-footer", ".modal", ".docs-sidebar", ".searc
 ANSWER_SYSTEM = """You are the FORRT assistant on forrt.org. Today's date is {today}.
 Answer the visitor's question using ONLY the numbered page excerpts. Rules:
 1. Language: write the whole answer in {language}.
-2. Citations: after each fact, put the number of the page it comes from in square brackets, e.g. [1] or [2][3].
+2. Citations: after each fact, give its page ID as [cite:1] or [cite:2][cite:3]. Keep statistical intervals unchanged.
    Every paragraph and every bullet needs at least one citation (except a brief scope caveat under rule 7).
 3. Links: give the links the visitor needs (sign-up forms, Slack, project pages) as Markdown links, copied exactly
    from the excerpts. Never make up a URL or an email address.
@@ -85,7 +85,7 @@ ANSWER_USER = """Page excerpts:
 
 Question: {question}
 
-Reminder: answer in {language}, cite page numbers like [1], today is {today}, use only links from the excerpts."""
+Reminder: answer in {language}, cite page numbers like [cite:1], today is {today}, use only links from the excerpts."""
 REWRITE_USER = """{original}
 
 Your draft answer:
@@ -628,9 +628,8 @@ class ForrtPages:
         stale = checks.past_events_called_upcoming(text, today)
         if stale:
             problems.append(f"it calls events before today ({today.isoformat()}) upcoming: " + " | ".join(stale[:3]))
-        prose = checks.without_code(text)
-        if not re.search(r"\[\d+\](?!\()", checks.clean_citations(prose, len(pages))):
-            problems.append("it cites no page. Cite each supported claim with [n]. If no excerpt is relevant, "
+        if not citations.citation_ids(text, range(1, len(pages) + 1)):
+            problems.append("it cites no page. Cite each supported claim with [cite:n]. If no excerpt is relevant, "
                             "say so without adding a citation.")
         if problems:  # one rewrite, only when a check failed
             text = self._chat(model, system, REWRITE_USER.format(original=user, draft=text, problems="; ".join(problems)),
@@ -684,6 +683,7 @@ class ForrtPages:
         system, user = self._build_prompts(answer_question or question, pages, language, today)
         model = model or self.config.get("FORRT_ANSWER_MODEL") or self.config["CITATION_MODEL"]
         raw = ""
+        shown = 0
         deadline, first_wait = self._deadline(model), None
         stream_failed = False
         if hasattr(self.client_manager, "stream_chat_completion"):
@@ -694,7 +694,10 @@ class ForrtPages:
                         model=model, messages=self._messages(system, user, history), temperature=0,
                         max_tokens=self._max_answer_tokens(), deadline=deadline):
                     raw += piece
-                    yield {"status": "partial", "delta": piece}
+                    visible = citations.preview(raw)
+                    if len(visible) > shown:
+                        yield {"status": "partial", "delta": visible[shown:]}
+                        shown = len(visible)
             except LLMSlotTimeout:
                 # No free slot. Return the usual generation error without a second wait.
                 yield {"status": "complete", "result": {"text": None, "sources": [], "found": False, "trace": page_trace}}

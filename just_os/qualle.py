@@ -32,7 +32,7 @@ from just_os.forrt_lookup import ForrtLookup
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
 from just_os.hybrid import retrieve_with_vector, vector_cosine
-from just_os import messages as msg
+from just_os import citations, messages as msg
 from just_os.sanitize import render_markdown, sanitize_html
 from just_os.openscholar import generation_instance_prompts_w_references, system_prompt
 from llama_index.core.schema import NodeWithScore, TextNode
@@ -204,7 +204,7 @@ TRANSFORM_SYSTEM_PROMPT = (
     "according to the user's request. Follow these rules strictly: "
     "1. Use ONLY the facts, caveats, and links already present in the previous answer; do not add new facts, "
     "examples, claims, or URLs. "
-    "2. Keep the exact original [n] citation numbers attached to every retained claim (never invent new numbers "
+    "2. Keep the exact original [cite:n] citation tokens attached to every retained claim (never invent new numbers "
     "or switch to author-year citations). "
     "3. Follow the user's requested format, length, tone, and language; if no target language is requested, write "
     "in the language of the user's request (or the previous answer if the request is language-neutral). "
@@ -233,21 +233,7 @@ def small_talk(text: str) -> bool:
 
 
 def _normalize_and_filter_citations(text: str, valid_ids: set) -> str:
-    """Normalize bracket styles (【n】, [0, 1]) and remove [n] markers not in valid_ids."""
-    text = re.sub(r"【(\d+)】", r"[\1]", text)
-    text = re.sub(
-        r"\[(\d+(?:\s*,\s*\d+)+)\](?!\()",
-        lambda m: "".join(f"[{n.strip()}]" for n in m.group(1).split(",")),
-        text,
-    )
-    text = re.sub(
-        r"\[(\d+)\](?!\()",
-        lambda m: m.group(0) if int(m.group(1)) in valid_ids else "",
-        text,
-    )
-    text = re.sub(r"[ \t]{2,}", " ", text)
-    text = re.sub(r" ([.,;:!?])", r"\1", text)
-    return text.strip()
+    return citations.markdown(citations.tag(text, valid_ids)).strip()
 
 
 def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[str, Any]]:
@@ -351,15 +337,14 @@ def visible_answer(raw: str, marked: bool) -> str:
             return ""
         raw = raw.split("[Response_Start]", 1)[1]
     raw = raw.split("[Response_End]")[0]
-    cut = raw.rfind("[")
-    return raw[:cut] if cut != -1 and "]" not in raw[cut:] else raw
+    return citations.preview(raw)
 
 # PROMPT_STYLE=short: a short, model-neutral prompt instead of the OpenScholar prompt
 # (~1.5k tokens with a worked example, made for the fine-tuned OpenScholar model)
 SHORT_SYSTEM_PROMPT = (
     "You are JUST-OS, an assistant for questions about open and reproducible research. "
     "Answer only with information from the numbered sources. Cite every claim with the "
-    "number of its source in square brackets, for example [0] or [2]. If the sources do "
+    "source ID, for example [cite:0] or [cite:2]. If the sources do "
     "not answer the question, say so."
 )
 
@@ -411,8 +396,8 @@ ANSWER_STYLE = (
 
 LANGUAGE_RULE = (
     "Always answer in the language of the question, even though the sources are in English. "
-    "In every language, cite only with the source number in square brackets, for example [0], "
-    "never with author names and years. "
+    "Cite sources as [cite:0] or [cite:1][cite:2]. Keep ordinary numbers and intervals unchanged. "
+    "Do not use author names and years as citations. "
     "Keep these terms in English in every language: " + ", ".join(GLOSSARY_TERMS) + "."
 )
 # Only for a question detected as non-English: Gemma 4 31B applied it to English answers too (Korean words in
@@ -695,9 +680,9 @@ class DocumentRetriever:
             Indices of the cited nodes that no citing sentence is supported by
         """
         pairs, refs = [], []
-        for sentence in re.split(r"(?<=[.!?])\s+", text):
-            claim = re.sub(r"\[\d+\]", "", sentence).strip()
-            for ref in {int(m) for m in re.findall(r"\[(\d+)\]", sentence)}:
+        for sentence in re.split(r"(?<=[.!?])\s+", citations.tag(text, range(len(nodes)))):
+            claim = citations.TAG.sub("", sentence).strip()
+            for ref in set(map(int, citations.TAG.findall(sentence))):
                 if claim and ref < len(nodes):
                     pairs.append((claim, self.node_to_text(nodes[ref])))
                     refs.append(ref)
@@ -1045,6 +1030,9 @@ class ResponseGenerator:
         self, prior_markdown: str, instruction: str, model: Optional[str] = None, deadline: Optional[float] = None
     ) -> Optional[str]:
         """Reword, shorten, reformat, or translate a prior sourced answer without new retrieval."""
+        # Stored markers were already checked against the snapshot. Re-encode them for
+        # the editor, then validate its final answer against the actual retained IDs.
+        prior_markdown = citations.for_editor(prior_markdown)
         messages = [
             {"role": "system", "content": TRANSFORM_SYSTEM_PROMPT},
             {
@@ -1489,10 +1477,8 @@ class ReferenceProcessor:
         """
         try:
             # Sanitized first: reference links written by the model lose their attributes
-            html_text = render_markdown(markdown_text, extensions=MARKDOWN_EXTENSIONS)
-            soup = BeautifulSoup(html_text, "html.parser")
-            reference_pattern = r"\[(\d+)\]"
-            text_nodes = soup.find_all(string=True)
+            tagged = citations.tag(markdown_text, range(len(references_nodes)))
+            soup, text_nodes = self._citation_nodes(tagged)
 
             used_refs_ordered = []  # first node index of each cited document
             doc_numbers = {}  # document key -> new number
@@ -1500,7 +1486,7 @@ class ReferenceProcessor:
 
             # First pass - number documents in order of appearance
             for text in text_nodes:
-                for match in re.finditer(reference_pattern, text):
+                for match in citations.TAG.finditer(text):
                     ref_idx = int(match.group(1))
                     if ref_idx >= len(references_nodes) or ref_idx in ref_mapping:
                         continue
@@ -1520,11 +1506,17 @@ class ReferenceProcessor:
             return render_markdown(markdown_text, extensions=MARKDOWN_EXTENSIONS), []
 
     @staticmethod
+    def _citation_nodes(tagged):
+        html = render_markdown(citations.flush_left_fences(tagged), extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"])
+        soup = BeautifulSoup(html, "html.parser")
+        return soup, [t for t in soup.find_all(string=citations.TAG) if not t.find_parent(["a", "code", "pre"])]
+
+    @staticmethod
     def _link_citations(soup, text_nodes, ref_mapping, tooltip):
         # Second pass - replace references with new numbers. The text around a citation stays a
         # text node and the link is built as a tag, so "A<B" or "&lt;img&gt;" stay plain text.
         for text in text_nodes:
-            matches = list(re.finditer(r"\[(\d+)\]", text))
+            matches = list(citations.TAG.finditer(text))
             if not matches or not any(int(m.group(1)) in ref_mapping for m in matches):
                 continue
             parts: List[Any] = []
@@ -1591,9 +1583,9 @@ class ReferenceProcessor:
         """Per document: the sentence of a cited chunk that best matches the first answer
         sentence citing it. Only for licences that allow showing a passage."""
         found: Dict[str, str] = {}
-        for sentence in re.split(r"(?<=[.!?])\s+", answer):
-            claim = re.sub(r"\[\d+\]", "", sentence).strip()
-            for ref in sorted({int(m) for m in re.findall(r"\[(\d+)\]", sentence)}):
+        for sentence in re.split(r"(?<=[.!?])\s+", citations.tag(answer, range(len(nodes)))):
+            claim = citations.TAG.sub("", sentence).strip()
+            for ref in sorted(set(map(int, citations.TAG.findall(sentence)))):
                 if not claim or ref >= len(nodes):
                     continue
                 meta = plain_metadata(nodes[ref].metadata)
@@ -1656,7 +1648,7 @@ class ReferenceProcessor:
     ) -> Dict[str, Any]:
         """Compact per-chunk + per-document citation snapshot stored with an assistant turn in ChatManager."""
         flagged = {paper_key(plain_metadata(nodes[i].metadata)) for i in unverified if i < len(nodes)}
-        cited_ids = {int(m) for m in re.findall(r"\[(\d+)\](?!\()", markdown_text) if int(m) < len(nodes)}
+        cited_ids = set(citations.citation_ids(markdown_text, range(len(nodes))))
         cited_ids.update(i for i in used_refs_ordered if i < len(nodes))
         chunks: Dict[str, Dict[str, Any]] = {}
         for idx in sorted(cited_ids):
@@ -1716,13 +1708,11 @@ class ReferenceProcessor:
     ) -> Tuple[str, str, List[Dict[str, Any]], str, Dict[str, Any]]:
         """Number cited pages once for the answer, Sources and the next turn's Markdown and snapshot."""
         pages = {n: p for n, p in pages.items() if n > 0 and safe_url(p.get("url"))}
-        clean_md = checks.page_markers(markdown_text, pages)
-        html = render_markdown(checks.flush_left_fences(clean_md), extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"])
-        soup = BeautifulSoup(html, "html.parser")
-        text_nodes = [t for t in soup.find_all(string=True) if not t.find_parent(["a", "code", "pre"])]
+        tagged = citations.tag(markdown_text, pages)
+        soup, text_nodes = self._citation_nodes(tagged)
         remap: Dict[int, int] = {}
         for text in text_nodes:
-            for match in re.finditer(r"\[(\d+)\]", text):
+            for match in citations.TAG.finditer(text):
                 old = int(match.group(1))
                 if old in pages:
                     remap.setdefault(old, len(remap) + 1)
@@ -1733,14 +1723,7 @@ class ReferenceProcessor:
                     "text": "", "unverified": False}
 
         self._link_citations(soup, text_nodes, remap, tooltip)
-        # Collapse adjacent repeats in history just as _link_citations does in the HTML.
-        def renumber(match):
-            number = remap.get(int(match.group(1)))
-            return f"[{number}]" if number else ""
-
-        saved_md = checks.page_prose(
-            clean_md, lambda prose: re.sub(r"\[(\d+)\](?!\()(?:\[\1\](?!\())*", renumber, prose)
-        )
+        saved_md = citations.markdown(tagged, remap)
         retained = [{**pages[old], "n": number} for old, number in remap.items()]
         refs = page_references(retained)
         snapshot = self.build_forrt_snapshot(saved_md, retained)
@@ -1776,11 +1759,9 @@ class ReferenceProcessor:
         safe_text, _ = checks.strip_unsupported_links(
             markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(allowed_urls)}]
         )
-        clean_md = _normalize_and_filter_citations(safe_text, valid_ids)
-        html_text = render_markdown(clean_md, extensions=MARKDOWN_EXTENSIONS)
-        soup = BeautifulSoup(html_text, "html.parser")
-        reference_pattern = r"\[(\d+)\]"
-        text_nodes = soup.find_all(string=True)
+        tagged = citations.tag(safe_text, valid_ids)
+        clean_md = citations.markdown(tagged)
+        soup, text_nodes = self._citation_nodes(tagged)
 
         used_doc_keys: List[str] = []
         used_chunk_ids: set = set()
@@ -1788,7 +1769,7 @@ class ReferenceProcessor:
         ref_mapping: Dict[int, int] = {}
 
         for text in text_nodes:
-            for match in re.finditer(reference_pattern, text):
+            for match in citations.TAG.finditer(text):
                 ref_idx = int(match.group(1))
                 entry = chunks.get(str(ref_idx))
                 if not entry or ref_idx in ref_mapping:
@@ -2517,8 +2498,6 @@ class Qualle:
             valid_ids = set(range(len(ranked_nodes)))
             retry_note = ""
             visible = self.response_generator.post_process_response(response_text) if response_text else ""
-            if checked:
-                visible = _normalize_and_filter_citations(visible, valid_ids)
             if mixed and visible:
                 lang = checks.question_language(user_query)
                 if checks.wrong_language(visible, lang):
@@ -2527,7 +2506,7 @@ class Qualle:
                     retry_note += " Do not describe past events as upcoming."
             if (
                 response_text
-                and (retry_note or not re.search(r"\[\d+\](?!\()", visible))
+                and (retry_note or not citations.citation_ids(visible, valid_ids))
                 and time.time() - start < self.config.get("LLM_TIMEOUT", 60)
             ):
                 logger.info("Answer failed citation or FORRT checks, asking again")
@@ -2550,9 +2529,9 @@ class Qualle:
                 processed_message, turn["removed_links"] = checks.strip_unsupported_links(
                     processed_message, sources, strict=checked
                 )
-                processed_message = _normalize_and_filter_citations(processed_message, valid_ids)
                 # As on the website route, judges must see the checked text and its surviving citations.
                 turn["unchecked_draft"] = response_text
+            processed_message = _normalize_and_filter_citations(processed_message, valid_ids)
             turn.update(raw=processed_message if mixed or checked else response_text, answer=processed_message)
             unverified = set()
             if self.config.get("VERIFY_CITATIONS"):

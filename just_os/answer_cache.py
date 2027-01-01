@@ -132,7 +132,7 @@ class AnswerCache:
         if router:
             values[NAMESPACE_KEYS.index("ROUTER")] = router
         # Ignore cached answers with unlinked page citations or nested URL anchors.
-        link_format = 1
+        link_format = 2
         raw = json.dumps([CACHE_VERSION, link_format, *values, self.fingerprint], default=str)
         return f"answer_cache:{hashlib.md5(raw.encode()).hexdigest()[:12]}"
 
