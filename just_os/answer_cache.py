@@ -88,8 +88,8 @@ NAMESPACE_KEYS = (
 
 
 # Raised when a rule that changes stored answers changes outside the settings above (2: quotes only from a licence
-# in conditions_of_use, so answers cached with cluster PDF quotes are not sent again)
-CACHE_VERSION = 2
+# in conditions_of_use, 3: clickable FORRT citations with only cited pages in Sources and history).
+CACHE_VERSION = 3
 
 
 def file_hash(path: Optional[str]) -> Optional[str]:

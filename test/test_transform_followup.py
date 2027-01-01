@@ -142,6 +142,72 @@ def test_paper_transform_preserves_multi_chunk_tooltips_drops_unused_strips_unkn
     assert "[1]" not in BeautifulSoup(t3["message"], "html.parser").get_text().split("Ungültig")[1]
 
 
+def test_forrt_citations_follow_first_use_through_cache_and_edit():
+    from test_answer_cache import cache
+
+    pages = [
+        {"n": n, "title": title, "url": f"https://forrt.org/{n}/", "excerpt": "Private excerpt"}
+        for n, title in enumerate(["Glossary", "Handbook", "Lesson plans", "Other"], 1)
+    ]
+    answer = "See **lesson plans** [3][1]. More [3][3]."
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.route = lambda query, router=None: "forrt"
+    q.forrt_pages = SimpleNamespace(answer=lambda *a, **kw: {"found": True, "sources": pages, "text": answer})
+    q.answer_cache = cache()
+    evidence = {}
+    first = list(q.get_response("What is preregistration?", "first", evidence=evidence))[-1]
+    assert first["outcome"] == "forrt"
+    markers = BeautifulSoup(first["message"], "html.parser").select("a.reference-link")
+    assert [a.text for a in markers] == ["[1]", "[2]", "[1]"]
+    assert [json.loads(a["data-reference"])["url"] for a in markers] == [pages[i]["url"] for i in (2, 0, 2)]
+    assert "Private excerpt" not in first["message"]
+    assert [(r["number"], r["title"]) for r in first["metadata"]["references"]] == [(1, "Lesson plans"), (2, "Glossary")]
+    assert first["metadata"]["sources"] == "[1] Lesson plans. https://forrt.org/3/\n[2] Glossary. https://forrt.org/1/"
+    saved = q.chat_manager.messages[-1]
+    assert saved["content"] == "See **lesson plans** [1][2]. More [1]."
+    assert saved["citations"] == {
+        "kind": "forrt",
+        "pages": {"1": {"title": "Lesson plans", "url": pages[2]["url"]},
+                  "2": {"title": "Glossary", "url": pages[0]["url"]}},
+        "allowed_urls": [pages[2]["url"], pages[0]["url"]],
+    }
+    # The evaluation harness matches the writer's original numbers to all retrieved excerpts.
+    assert evidence["answer"] == answer and evidence["forrt"]["sources"] == pages
+
+    q.chat_manager = MemoryChatManager()
+    q.route = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no new retrieval"))
+    hit = list(q.get_response("what is preregistration", "second"))[-1]
+    assert hit["message"] == first["message"] and hit["metadata"] == first["metadata"]
+    assert q.chat_manager.messages[-1] == saved
+
+    q.query_processor.rephrase_with_mode = lambda query, chat_id, history=None: (query, "transform_only")
+    q.response_generator.client_manager = FakeClient(completion(content="Glossary [2][3]."))
+    edit = list(q.get_response("Make it shorter", "second"))[-1]
+    links = BeautifulSoup(edit["message"], "html.parser").select("a.reference-link")
+    assert [a.text for a in links] == ["[1]"]
+    assert json.loads(links[0]["data-reference"])["url"] == pages[0]["url"]
+    assert edit["metadata"]["sources"] == "[1] Glossary. https://forrt.org/1/"
+    assert q.chat_manager.messages[-1]["content"] == "Glossary [1]."
+    assert q.chat_manager.messages[-1]["citations"]["pages"] == {"1": saved["citations"]["pages"]["2"]}
+
+
+def test_forrt_without_valid_citations_is_retryable_and_never_saved():
+    from test_answer_cache import cache
+
+    q = make_qualle(True, [], [], "unused")
+    q.route = lambda query, router=None: "forrt"
+    q.answer_cache = cache()
+    q.forrt_pages = SimpleNamespace(answer=lambda *a, **kw: {
+        "found": True, "text": "Uncited [0][7]. See [1](https://forrt.org/).",
+        "sources": [{"n": 1, "title": "FORRT", "url": "https://forrt.org/"}],
+    })
+    question = "What is preregistration?"
+    final = list(q.get_response(question, "chat"))[-1]
+    assert final["outcome"] == "error" and "Uncited" not in final["message"]
+    assert not q.chat_manager.messages and q.answer_cache.lookup(question) is None
+
+
 def test_forrt_transform_renumbers_and_strips_invented_links():
     q = make_qualle(True, [], [], "unused")
     q.config = {**CONFIG, "CONTEXT_METHOD": "hybrid"}

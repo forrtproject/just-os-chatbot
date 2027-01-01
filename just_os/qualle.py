@@ -1710,6 +1710,37 @@ class ReferenceProcessor:
         ))
         return {"kind": "forrt", "pages": pages, "allowed_urls": allowed}
 
+    def render_forrt_answer(
+        self, markdown_text: str, pages: Dict[int, Dict[str, Any]]
+    ) -> Tuple[str, str, List[Dict[str, Any]], str, Dict[str, Any]]:
+        """Number cited pages once for the answer, Sources and the next turn's Markdown and snapshot."""
+        clean_md = _normalize_and_filter_citations(markdown_text, set(pages))
+        soup = BeautifulSoup(render_markdown(clean_md, extensions=MARKDOWN_EXTENSIONS), "html.parser")
+        text_nodes = [t for t in soup.find_all(string=True) if not t.find_parent("a")]
+        remap: Dict[int, int] = {}
+        for text in text_nodes:
+            for match in re.finditer(r"\[(\d+)\]", text):
+                old = int(match.group(1))
+                if old in pages:
+                    remap.setdefault(old, len(remap) + 1)
+
+        def tooltip(old):
+            page = pages[old]
+            return {"title": page["title"], "url": page["url"], "authors": "FORRT", "year": "n.d.",
+                    "text": "", "unverified": False}
+
+        self._link_citations(soup, text_nodes, remap, tooltip)
+        # Collapse adjacent repeats in history just as _link_citations does in the HTML.
+        def renumber(match):
+            number = remap.get(int(match.group(1)))
+            return f"[{number}]" if number else ""
+
+        saved_md = re.sub(r"\[(\d+)\](?!\()(?:\[\1\](?!\())*", renumber, clean_md)
+        retained = [{**pages[old], "n": number} for old, number in remap.items()]
+        refs = page_references(retained)
+        snapshot = self.build_forrt_snapshot(saved_md, retained)
+        return sanitize_html(str(soup), allow_references=True), page_source_lines(refs), refs, saved_md, snapshot
+
     def render_from_snapshot(
         self, markdown_text: str, snapshot: Dict[str, Any]
     ) -> Tuple[str, str, List[Dict[str, Any]], str, Dict[str, Any]]:
@@ -1722,47 +1753,10 @@ class ReferenceProcessor:
         if kind == "forrt":
             pages = snapshot.get("pages") or {}
             allowed_urls = snapshot.get("allowed_urls") or []
-            valid_ids = {int(k) for k in pages if str(k).isdigit()}
             safe_text, _ = checks.strip_unsupported_links(
                 markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(allowed_urls)}]
             )
-            clean_md = _normalize_and_filter_citations(safe_text, valid_ids)
-            retained_order: List[int] = []
-            remap: Dict[int, int] = {}
-            for m in re.finditer(r"\[(\d+)\](?!\()", clean_md):
-                old_id = int(m.group(1))
-                if old_id in valid_ids and old_id not in remap:
-                    remap[old_id] = len(retained_order) + 1
-                    retained_order.append(old_id)
-
-            def _remap_forrt(text: str) -> str:
-                matches = list(re.finditer(r"\[(\d+)\](?!\()", text))
-                out = text
-                for i in reversed(range(len(matches))):
-                    m = matches[i]
-                    old_id = int(m.group(1))
-                    if old_id not in remap:
-                        continue
-                    new_num = remap[old_id]
-                    start, end = m.span()
-                    nxt = matches[i + 1] if i + 1 < len(matches) else None
-                    if nxt and nxt.start() == end and remap.get(int(nxt.group(1))) == new_num:
-                        out = out[:start] + out[end:]
-                    else:
-                        out = out[:start] + f"[{new_num}]" + out[end:]
-                return out
-
-            remapped_md = _remap_forrt(clean_md)
-            retained_pages = [pages[str(oid)] for oid in retained_order]
-            refs = page_references(retained_pages)
-            sources_text = page_source_lines(refs)
-            html_message = render_markdown(remapped_md, extensions=MARKDOWN_EXTENSIONS)
-            next_snapshot = {
-                "kind": "forrt",
-                "pages": {str(i): p for i, p in enumerate(retained_pages, start=1)},
-                "allowed_urls": allowed_urls,
-            }
-            return html_message, sources_text, refs, remapped_md, next_snapshot
+            return self.render_forrt_answer(safe_text, {int(k): p for k, p in pages.items() if str(k).isdigit()})
 
         chunks = snapshot.get("chunks") or {}
         docs = snapshot.get("docs") or {}
@@ -2317,16 +2311,26 @@ class Qualle:
                     error = msg.message("generation_error", user_query)
                     yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
                     return
-                outcome = "forrt" if result["found"] else "no_sources"
-                forrt_snapshot = (self.reference_processor.build_forrt_snapshot(result["text"], result["sources"])
-                                  if result["found"] else None)
-                refs = page_references(result["sources"])
-                final = {"status": "complete", "message": render_markdown(result["text"], extensions=MARKDOWN_EXTENSIONS),
-                         "outcome": outcome,
-                         "metadata": {"sources": page_source_lines(refs), "references": refs}}
-                remember(result["text"], outcome=outcome, citations=forrt_snapshot)
-                if use_cache and result["found"]:
-                    self.answer_cache.store(query, final, result["text"], model, router=router, citations=forrt_snapshot,
+                if not result["found"]:
+                    remember(result["text"], outcome="no_sources")
+                    yield {"status": "complete", "message": render_markdown(result["text"]), "outcome": "no_sources",
+                           "metadata": {"sources": "", "references": []}}
+                    return
+
+                # Evaluation keeps the writer's original numbers alongside all retrieved excerpts.
+                html, sources, refs, saved_md, snapshot = self.reference_processor.render_forrt_answer(
+                    result["text"], {p["n"]: p for p in result["sources"]}
+                )
+                if not refs:
+                    error = msg.message("generation_error", user_query)
+                    turn.update(raw="", answer=error, missing_citations=True)
+                    yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
+                    return
+                final = {"status": "complete", "message": html, "outcome": "forrt",
+                         "metadata": {"sources": sources, "references": refs}}
+                remember(saved_md, outcome="forrt", citations=snapshot)
+                if use_cache:
+                    self.answer_cache.store(query, final, saved_md, model, router=router, citations=snapshot,
                                             **with_vector(vectors.get_or_none(query)))
                 yield final
                 return
