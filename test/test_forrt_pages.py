@@ -312,6 +312,19 @@ def test_parenthesized_addresses_and_link_labels_stay_single_links():
         assert not soup.select("a a") and all(link.get_text(strip=True) for link in soup.select("a"))
 
 
+def test_autolink_leaves_code_and_reference_labels_alone():
+    url = "https://forrt.org/nexus/"
+    for text in [f"[{url}][1].\n\n[1]: {url}", f"[{url}].\n\n[{url}]: {url}",
+                 f"[{url} [v2]]({url})", f"[Read\n{url}]({url})"]:
+        answer = f"Run `curl {url}` or see {text}"
+        for draft in (answer, forrt_checks.autolink(answer)):
+            checked, removed = forrt_checks.strip_unsupported_links(draft, [{"url": url}], strict=True)
+            assert not removed
+            soup = BeautifulSoup(qualle.render_markdown(checked), "html.parser")
+            assert [a["href"] for a in soup.select("a")] == [url], checked
+            assert url in soup.a.text and soup.code.text == f"curl {url}"
+
+
 def test_forrt_and_mixed_render_allowed_addresses_once(tmp_path):
     from test_evidence_routing import default_chat, respond
 

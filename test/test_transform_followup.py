@@ -203,6 +203,39 @@ def test_forrt_code_is_neither_cited_nor_renumbered():
     assert not BeautifulSoup(html, "html.parser").select("code a")
 
 
+def test_forrt_reference_links_are_not_page_markers():
+    pages = {i: {"title": f"Page {i}", "url": f"https://forrt.org/{i}/"} for i in range(1, 4)}
+    processor = qualle.ReferenceProcessor()
+    for text, label in [
+        ("See [9] and [1].\n\n[9]: https://forrt.org/3/", "9"),
+        ("See [Teams][3] and `foo()`. Details [1].\n\n[3]: https://forrt.org/3/", "Teams"),
+        ("[1] explains teams. See [Link][1].\n\n[1]: https://forrt.org/3/", "Link"),
+        ("See [2][teams] and [1].\n\n[teams]: https://forrt.org/3/", "2"),
+        ("See [2][3] and [1].\n\n[3]: https://forrt.org/3/", "2"),
+        ("[Items [1, 3]](https://forrt.org/3/) and [1].", "Items [1, 3]"),
+    ]:
+        html, _, refs, saved, snapshot = processor.render_forrt_answer(text, pages)
+        assert [ref["title"] for ref in refs] == ["Page 1"], text
+        soup = BeautifulSoup(html, "html.parser")
+        assert soup.select_one('a[href="https://forrt.org/3/"]').text == label
+        assert processor.render_from_snapshot(saved, snapshot)[0] == html, text
+
+
+def test_forrt_code_blocks_never_supply_citations():
+    pages = {i: {"title": f"Page {i}", "url": f"https://forrt.org/{i}/"} for i in range(1, 4)}
+    processor = qualle.ReferenceProcessor()
+    for code in ["   ~~~python\nx[3] = 1\n   ~~~", "Example:\n\n\tdata[2] = 1",
+                 "~~~python\ndata[1] = 0\n~~~", "```python\nx = data[2]\n\ny = data[3]\n```",
+                 "Example:\n\n    data[2] = data[1]"]:
+        assert not processor.render_forrt_answer(code, pages)[2]
+        html, _, refs, saved, _ = processor.render_forrt_answer(f"{code}\n\nDetails [3].", pages)
+        assert [ref["title"] for ref in refs] == ["Page 3"]
+        assert saved == f"{code}\n\nDetails [1]."
+        assert len(BeautifulSoup(html, "html.parser").select("a.reference-link")) == 1
+    text = "Don`t forget [3].\n\nUse `x` and [1]."
+    assert processor.render_forrt_answer(text, pages)[3] == "Don`t forget [1].\n\nUse `x` and [2]."
+
+
 def test_forrt_link_labels_and_definitions_survive_renumbering():
     pages = {1: {"title": "Team", "url": "https://forrt.org/team/"},
              2: {"title": "Broken", "url": ""},

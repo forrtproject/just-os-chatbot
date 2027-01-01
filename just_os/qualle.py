@@ -1717,7 +1717,8 @@ class ReferenceProcessor:
         """Number cited pages once for the answer, Sources and the next turn's Markdown and snapshot."""
         pages = {n: p for n, p in pages.items() if n > 0 and safe_url(p.get("url"))}
         clean_md = checks.page_markers(markdown_text, pages)
-        soup = BeautifulSoup(render_markdown(clean_md, extensions=MARKDOWN_EXTENSIONS), "html.parser")
+        html = render_markdown(checks.flush_left_fences(clean_md), extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"])
+        soup = BeautifulSoup(html, "html.parser")
         text_nodes = [t for t in soup.find_all(string=True) if not t.find_parent(["a", "code", "pre"])]
         remap: Dict[int, int] = {}
         for text in text_nodes:
