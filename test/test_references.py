@@ -597,6 +597,10 @@ def test_translated_glossary_labels_in_parentheses(by_concept):
      "Open materials make independent verification possible."),
     ("Nosek et al. [0] showed that preregistration reduces selective reporting. Blinding reduces bias [1].",
      "Preregistration reduces selective reporting and false positives in experiments."),
+    ("Smith, A. [0] found that open materials support independent verification. Blinding reduces bias [1].",
+     "Open materials make independent verification possible."),
+    ("Smith, A. B. [0] found that open materials support independent verification. Blinding reduces bias [1].",
+     "Open materials make independent verification possible."),
     ("In the U.S. [0] open materials support independent verification. Blinding reduces bias [1].",
      "Open materials make independent verification possible."),
     ('“Open materials support independent verification.” [0] Blinding reduces bias. [1]',
@@ -683,7 +687,9 @@ def test_prose_after_bold_heading_survives_in_sources_and_popovers(evidence):
     "{a} [0]. [1] {b}.",
     "{a} [0]؛ {b} [1].",
     "{a} [0]; [1] {b}.",
+    "{a}. [0]; [1] {b}.",
     "{a} [0], [1] {b}.",
+    "In summary, while {a} [0], {b} [1].",
     "[0] {a}； {b} [1].",
     "According to Allen [0], {a}; according to Baker [1], {b}.",
     "Allen [0] reported {a}, whereas Baker [1] reported {b}.",
@@ -719,6 +725,7 @@ def test_independent_claims_do_not_borrow_each_others_evidence(template):
     "Sharing materials and independent verification. [0], and [1]",
     "[0], [1] Sharing materials and independent verification go together.",
     "Sharing materials and independent verification ([0], [1]) are linked.",
+    "Sharing materials and independent verification [0], [1] are linked.",
     "Sharing materials and independent verification [0]; [1].",
     "Sharing materials and independent verification ([0]; [1]).",
     "“Sharing materials and independent verification [0]; [1]”.",
@@ -778,6 +785,24 @@ def test_sentence_final_labels_are_distinct_from_initials():
 
     answer = "A. Smith used version A. [0] Teachers used version B. [1]"
     assert list(cited_claims(answer)) == [("A. Smith used version A.", [0]), ("Teachers used version B.", [1])]
+    assert list(cited_claims("A. [0] B. [1]")) == [("A.", [0]), ("B.", [1])]
+
+
+def test_only_line_initial_list_markers_are_removed():
+    from just_os.claims import cited_clauses
+
+    answer = "**Open data** became mandatory in 2020. [0] Blinding reduces observer bias (version 2) [1]."
+    assert list(cited_clauses(answer)) == [
+        "Open data became mandatory in 2020. [0]", "Blinding reduces observer bias (version 2) [1]."
+    ]
+
+
+@pytest.mark.parametrize("connector", ["and", "while", "compared with"])
+def test_shared_pair_before_a_connector_stays_with_the_first_claim(connector):
+    from just_os.claims import cited_claims
+
+    answer = f"Sharing enables verification [0], [1] {connector} blinding reduces bias [2]."
+    assert [refs for _, refs in cited_claims(answer)] == [[0, 1], [2]]
 
 
 @pytest.mark.parametrize("gap", ["\u202f", "\u00a0", "\t"])

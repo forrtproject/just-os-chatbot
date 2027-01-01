@@ -5,20 +5,23 @@ from typing import Iterator
 
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
+# Allow "version A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
+CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s)[A-Z]\.$")
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
 # Keep a complete marker list together, including within parentheses and quotes.
 SEPARATOR = r"[,，،;；؛]"
 REFERENCE_GROUP = re.compile(
     rf"{REFERENCE_MARKER.pattern}(?:\s*(?:(?:{SEPARATOR}|[、–-])\s*)?(?:(?:and|or)\s+)?{REFERENCE_MARKER.pattern})*", re.I
 )
-MARKER_PAIR = re.compile(rf"\[\d+\]\s*{SEPARATOR}\s*\[\d+\]")
-LIST_PREFIX = re.compile(r"(?:[-*+]|\d+[.)])\s+")
+MARKER_PAIR = re.compile(rf"\s*\[\d+\](?P<gap>\s*(?P<sep>{SEPARATOR})\s*)\[\d+\]")
+LIST_PREFIX = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
 CLAIM_END = re.compile(
     r'(?:[。！？؟।]|[.!?](?=["”’]*(?:\s|\[|$)))["”’]*' + rf"(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
 WORD = re.compile(r"[^\W\d_]+")
 CONTRAST = re.compile(r"[,，،]?\s*\b(?:whereas|while|but|although|yet|compared (?:with|to)|versus)\b", re.I)
 COORDINATION = re.compile(r"(?:[,，،]|^)\s*(?:and|or)\b", re.I)
+ATTRIBUTION = re.compile(r"\s*(?:according to|as cited in|in|by|from|per)(?:\s+[^,，،;；؛\s]+){0,4}\s*", re.I)
 
 
 def _table_cell(cell: str) -> str:
@@ -63,23 +66,36 @@ def _claim_blocks(answer: str) -> Iterator[str]:
         yield " ".join(prose)
 
 
+def _mixed_pair(markers: str, tail: str, *, after_period: bool = False) -> re.Match | None:
+    """A semicolon or fresh capitalised clause can separate trailing and leading markers."""
+    pair = MARKER_PAIR.fullmatch(markers)
+    tail = tail.lstrip()
+    if not pair or not tail[:1].isalpha() or CONTRAST.match(tail) or COORDINATION.match(tail):
+        return None
+    # Keep "The students [0], [1] took part" and "Claim. [0], [1] Next claim" joint.
+    if pair["sep"] in ",，،" and (after_period or tail[0].islower()):
+        return None
+    return pair
+
+
 def _answer_sentences(answer: str) -> Iterator[str]:
     """Keep trailing citation groups with their sentence, including after closing quotes."""
     for block in _claim_blocks(answer):
         start = 0
         for end in CLAIM_END.finditer(block):
-            abbreviation = ABBREVIATION.search(block, start, end.start() + 1)
-            if abbreviation:
-                # A cited label can finish a sentence ("version A. [0]").
-                # Keep initials inside names and dotted abbreviations like U.S.
-                if not (end["after"] and len(abbreviation[0]) == 2
-                        and abbreviation.start() > start and block[abbreviation.start() - 1].isspace()):
-                    continue
+            period = end.start() + 1
+            if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
+                continue
             stop = end.end()
             # If the first sentence is already cited, a group introducing more
             # prose belongs to the next sentence ("[0] A. [1] B.").
-            if end["after"] and REFERENCE_MARKER.search(block, start, end.start()) and WORD.search(block, stop):
-                stop = end.start("after")
+            if end["after"]:
+                if REFERENCE_MARKER.search(block, start, end.start()) and WORD.search(block, stop):
+                    stop = end.start("after")
+                elif pair := _mixed_pair(end["after"], block[stop:], after_period=True):
+                    yield block[start:end.start("after") + pair.start("gap")]
+                    start = end.start("after") + pair.end("gap")
+                    continue
             yield block[start:stop]
             start = stop
         if start < len(block):
@@ -89,8 +105,7 @@ def _answer_sentences(answer: str) -> Iterator[str]:
 def _local_groups(sentence: str) -> Iterator[re.Match]:
     """Distinguish 'A [0], [1] B' from a leading, trailing or parenthesised list."""
     for group in REFERENCE_GROUP.finditer(sentence):
-        if (MARKER_PAIR.fullmatch(group[0]) and WORD.search(sentence, 0, group.start())
-                and re.match(r"\s*[^\W\d_]", sentence[group.end():])):
+        if _mixed_pair(group[0], sentence[group.end():]) and WORD.search(sentence, 0, group.start()):
             yield from REFERENCE_MARKER.finditer(sentence, group.start(), group.end())
         else:
             yield group
@@ -106,8 +121,7 @@ def _clause_break(gap: str, prefix: str):
     # the finding. Word counts cannot distinguish names from short or CJK prose.
     if gap.strip() in {",", "，", "،"}:
         return re.search(SEPARATOR, gap)
-    if (not prefix.strip() or prefix.istitle() or prefix.rstrip().endswith("et al.")
-            or re.match(r"\s*(?:according to|as cited in|in|by|from|per)\b", prefix, re.I)):
+    if not prefix.strip() or prefix.istitle() or prefix.rstrip().endswith("et al.") or ATTRIBUTION.fullmatch(prefix):
         return None
     return re.match(r"\s*[,，،]", gap)
 
