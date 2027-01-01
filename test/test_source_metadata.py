@@ -307,3 +307,41 @@ def test_datacite_version_relations(relation):
     record = reg.datacite_record({"relatedIdentifiers": [{"relationType": relation, "relatedIdentifierType": "DOI",
                                                          "relatedIdentifier": "10.5678/Related"}]})
     assert record["versions"] == ["10.5678/related"]
+
+
+def test_osf_family_does_not_require_base_or_split_journal():
+    records = catalog()
+    doi = "10.31235/osf.io/pz9jr"
+    for suffix in ("_v1", "_v2"):
+        records[doi + suffix] = dict(records[doi])
+    journal = "10.1177/1609406920976417"
+    for include_base in (True, False):
+        if not include_base:
+            del records[doi]
+        ids = reg.work_ids(records)
+        assert ids[doi + "_v1"] == ids[doi + "_v2"] == ids[journal]
+    assert reg.registered(doi + "_v1", {doi: {"url": None}}) is None
+
+
+def test_curation_uses_clean_publisher_doi_and_replaces_fragment(tmp_path, monkeypatch):
+    from scripts import curate
+    monkeypatch.setattr(cli, "load", catalog)
+    path = tmp_path / "input.csv"
+    doi = "10.1002/jaba.724"
+    row = {"title": DOWDY, "link_to_resource": f"https://publisher.example/articles/{doi}.pdf"}
+    cli.write_csv(path, [row])
+    prepared, = curate.read_rows(path)
+    assert prepared["doi"] == doi and prepared["title"] == catalog()[doi]["title"]
+    assert reg.audit({**row, "doi": doi + "#page2"}, catalog())[1]["doi"] == doi
+
+
+def test_registered_title_takes_precedence_over_citation_warning(tmp_path):
+    doi = "10.1234/studies"
+    title = "Replication of U.S. studies (2020)"
+    cache = tmp_path / "cache.json"
+    cache.write_text(json.dumps({doi: {"title": title, "authors": ["Ana Smith"], "year": "2020",
+                                     "url": "https://example.org/studies"}}))
+    path = tmp_path / "input.csv"
+    cli.write_csv(path, [{"title": title, "doi": doi, "creators": "Ana Smith", "pub_year": "2020",
+                          "link_to_resource": f"https://doi.org/{doi}"}])
+    cli.main(["--csv", str(path), "--cache", str(cache), "--out", str(tmp_path / "reports"), "--check"])

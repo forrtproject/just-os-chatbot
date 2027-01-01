@@ -102,7 +102,7 @@ if __name__ == "__main__":
     index = load_index(args.index, embed_model)
     check_index(index, args.index, justos_settings.EMBEDDING_MODEL, embed_model)  # never a mixed index
     # doi_hash as text: file names such as 0011 are not numbers
-    metadata = unique_metadata(pd.read_csv(args.metadata_csv, dtype={"doi_hash": str, "pub_year": str}).set_index("doi_hash"))
+    metadata = unique_metadata(pd.read_csv(args.metadata_csv, dtype={"doi_hash": str, "pub_year": str, "year": str}).set_index("doi_hash"))
     added = add_documents(index, new_documents(args.markdown_dir, metadata, indexed_keys(index)))
     output = args.output or args.index
     index.storage_context.persist(output)

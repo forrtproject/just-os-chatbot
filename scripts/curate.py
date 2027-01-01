@@ -32,7 +32,8 @@ from pathlib import Path
 import pandas as pd
 
 from scripts.audit_metadata import prepare_table
-from just_os.references import document_key, normalize_doi, normalize_url, plain_metadata
+from scripts.metadata_registry import doi_of
+from just_os.references import document_key, normalize_url, plain_metadata
 
 MAX_TRIES = 6  # PDF copies tried per resource (each one may go through GROBID)
 MIN_PROSE_WORDS = 200  # words in lines of 8+ words: a page below is a menu or landing page (26 Nov: 102 of 420)
@@ -90,7 +91,7 @@ def read_rows(csv_path, limit=None, recommendations=None):
     for column in ("title", "link_to_resource", "doi", "creators", "conditions_of_use", "material_type"):
         if column not in df:
             df[column] = ""
-    df["doi"] = [normalize_doi(d) or normalize_doi(link) or "" for d, link in zip(df["doi"], df["link_to_resource"])]
+    df["doi"] = [doi_of(d) or doi_of(link) or "" for d, link in zip(df["doi"], df["link_to_resource"])]
     df = prepare_table(df)
     rows, seen = [], set()
     for row in df.to_dict("records"):  # link-only rows (no DOI, no title) are told apart by their link

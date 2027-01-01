@@ -42,7 +42,7 @@ if __name__ == "__main__":
     from ingest.drive import authenticate, upload_folder
 
     metadata = unique_metadata(
-        pd.read_csv(justos_settings.URL_JUST_OS_DB, dtype={"pub_year": str}).set_index("doi_hash")
+        pd.read_csv(justos_settings.URL_JUST_OS_DB, dtype={"doi_hash": str, "pub_year": str, "year": str}).set_index("doi_hash")
     )
 
     metadata = prepare_table(metadata)

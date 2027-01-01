@@ -106,7 +106,7 @@ def report(rows, records, out):
             update_node(node, patch)
         apply(row, patch, any(alias in row for alias in ARTICLE.values()) and "creators" not in row)
         title = str(row.get("title") or "")
-        if citation_title(title):
+        if citation_title(title) and not (work and key(title) == key(work["title"])):
             counts[source]["remaining citation titles"] += 1
         if ids and key(title):
             by_title[key(title)].add(ids[0])

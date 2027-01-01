@@ -51,7 +51,7 @@ def datacite_record(work):
                if item.get("relationType") in ("IsVersionOf", "HasVersion", "IsIdenticalTo", "IsNewVersionOf", "IsPreviousVersionOf")
                and item.get("relatedIdentifierType") == "DOI" and (doi := normalize_doi(item["relatedIdentifier"]))]
     return {"registry": "DataCite", "versions": related, "title": clean(titles[0].get("title")), "authors": authors,
-            "year": str(work.get("publicationYear") or ""), "url": work.get("url", "")}
+            "year": str(work.get("publicationYear") or ""), "url": work.get("url") or ""}
 
 
 def request(url):
@@ -207,7 +207,7 @@ def registered(doi, records):
     # Early OSF DOIs can be unversioned. Only use one for the exact version its registry URL identifies.
     if match := OSF_VERSION.fullmatch(doi):
         work = records.get(match[1])
-        if work and work["url"].rstrip("/") == f"https://osf.io/{match[2]}_v{match[3]}":
+        if work and (work.get("url") or "").rstrip("/") == f"https://osf.io/{match[2]}_v{match[3]}":
             return work
 
 
@@ -274,7 +274,7 @@ def audit(meta, records):
         patch["creators"] = creators
     if not meta.get("pub_year"):
         patch["pub_year"] = year
-    if not meta.get("doi") or str(meta["doi"]).startswith(("http://", "https://")):
+    if not doi_of(meta.get("doi")) or str(meta["doi"]).lower().startswith(("http://", "https://")):
         patch["doi"] = doi
     if not meta.get("link_to_resource"):
         patch["link_to_resource"] = f"https://doi.org/{doi}"
@@ -302,6 +302,7 @@ def work_ids(records):
     """
     groups = {}
     by_title = {}
+    osf = {}
 
     def join(doi, other):
         group = groups.get(doi, {doi}) | groups.get(other, {other})
@@ -311,8 +312,11 @@ def work_ids(records):
     for doi, work in records.items():
         if doi == PUBLICATIONS:
             continue
-        if (match := OSF_VERSION.fullmatch(doi)) and match[1] in records:
-            join(doi, match[1])
+        if match := OSF_VERSION.fullmatch(doi):
+            # OSF may register only numbered versions, with no resolvable base DOI.
+            representative = osf.setdefault(match[1], match[1] if match[1] in records else doi)
+            if representative != doi:
+                join(doi, representative)
         for other in work.get("versions", []):
             if other in records and other != PUBLICATIONS:
                 join(doi, other)
@@ -324,11 +328,14 @@ def work_ids(records):
             continue
         for doi in dois:
             groups.setdefault(doi, {doi})
-        if len(dois) == 2 and len(title) >= 20:
-            first, second = (records[d] for d in dois)
-            if ({first.get("type"), second.get("type")} == {"posted-content", "journal-article"}
-                    and same_byline(first["authors"], second["authors"])):
-                join(*dois)
+        # Count distinct version groups, not rows in the registry cache.
+        posted = [d for d in dois if records[d].get("type") == "posted-content"]
+        articles = [d for d in dois if records[d].get("type") == "journal-article"]
+        if (len(title) >= 20 and posted and articles and len(posted) + len(articles) == len(dois)
+                and all(groups[d] == groups[posted[0]] for d in posted)
+                and all(groups[d] == groups[articles[0]] for d in articles)
+                and any(same_byline(records[p]["authors"], records[a]["authors"]) for p in posted for a in articles)):
+            join(posted[0], articles[0])
     return {doi: min(group) for doi, group in groups.items()}
 
 
