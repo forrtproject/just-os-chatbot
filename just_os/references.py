@@ -91,13 +91,18 @@ def safe_url(url: Optional[str]) -> Optional[str]:
     return url if re.match(r"https?://", url, re.I) else None
 
 
+def is_forrt_url(link: str) -> bool:
+    try:
+        parts = urllib.parse.urlsplit(str(link or "").strip())
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and ("." + (parts.hostname or "")).endswith(".forrt.org")
+
+
 def _doi(metadata: Dict) -> Optional[str]:
     link = str(metadata.get("link_to_resource") or "")
-    host = re.match(r"https?://([^/]+)", link, re.I)
-    # a forrt.org page about a paper (the replication atlas) is its own source: cited by its address, not by that DOI
-    if host and ("." + host[1].lower()).endswith(".forrt.org"):
-        link = ""
-    return normalize_doi(metadata.get("doi")) or normalize_doi(link)
+    # A replication atlas URL may contain the DOI of the paper it describes.
+    return normalize_doi(metadata.get("doi")) or (None if is_forrt_url(link) else normalize_doi(link))
 
 
 def reference_url(metadata: Dict) -> Optional[str]:
@@ -141,17 +146,25 @@ def title_key(title: str) -> str:
     return "".join(c for c in title if c.isalnum() or unicodedata.category(c).startswith("M"))
 
 
-def paper_key(metadata: Dict) -> str:
-    """Prefer the audited version group. Distinct unaudited DOIs always retain distinct keys."""
+def forrt_citation_type(metadata: Dict) -> Optional[str]:
+    """Group page copies across indexes without changing the material type used for quotation rights."""
     kind = metadata.get("material_type")
     if kind in FORRT_CONTENT_TYPES:
+        return "FORRT page" if kind == LIVE_PAGE_TYPE else kind
+    # The resource catalogue uses categories like "Reading, Article" even for FORRT's own pages.
+    if is_forrt_url(metadata.get("link_to_resource")) and not (normalize_doi(metadata.get("work_doi")) or _doi(metadata)):
+        return "FORRT page"
+    return None
+
+
+def paper_key(metadata: Dict) -> str:
+    """Prefer the audited version group. Distinct unaudited DOIs always retain distinct keys."""
+    if kind := forrt_citation_type(metadata):
         # Several glossary terms may share a language's landing page.
         title = title_key(metadata.get("title"))
         link = normalize_url(metadata.get("link_to_resource"))
         if kind == GLOSSARY_TYPE:
             return f"{kind}:{link}:{title}"
-        if kind == LIVE_PAGE_TYPE:
-            kind = "FORRT page"
         return f"{kind}:{link or _doi(metadata) or title}"
     if work := normalize_doi(metadata.get("work_doi")) or _doi(metadata):
         return "work:" + work

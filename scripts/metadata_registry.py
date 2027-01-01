@@ -9,7 +9,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from just_os.references import FORRT_CONTENT_TYPES, normalize_doi, title_key
+from just_os.references import FORRT_CONTENT_TYPES, is_forrt_url, normalize_doi, title_key
 
 CROSSREF = "https://api.crossref.org/works"
 DATACITE = "https://api.datacite.org/dois/"
@@ -121,6 +121,8 @@ def doi_of(value):
     """Exclude query parameters and fragments from DOI URLs, including publisher PDF links."""
     value = str(value or "").strip()
     if value.lower().startswith(("http://", "https://")):
+        if is_forrt_url(value):
+            return None
         try:
             parts = urllib.parse.urlsplit(value)
         except ValueError:

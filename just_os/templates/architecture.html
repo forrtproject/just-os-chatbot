@@ -400,7 +400,7 @@
             <li>The Markdown becomes HTML. Citations get <b>one number per work</b> in order of first appearance.
                 Audited versions share a <code>work_doi</code>. Otherwise each DOI keeps its own number.
                 A paper without a DOI joins an identified work only when its title matches unambiguously.
-                FORRT pages, glossary entries and documents keep separate citations.</li>
+                A FORRT page shares one number across the resource catalogue and live and stored copies at the same URL. Each passage keeps its own quotation permissions. Glossary terms sharing a landing page and separate documents keep their own citations.</li>
             <li>Each citation opens the cited version’s title, authors, year and link. If <code>pub_year</code>
                 is missing, the bot looks up the cited version’s DOI in <code>PUB_YEARS_FILE</code>.
                 It shows “n.d.” when the version has no DOI or the lookup finds no year.

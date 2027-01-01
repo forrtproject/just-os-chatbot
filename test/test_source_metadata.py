@@ -460,3 +460,91 @@ def test_live_and_stored_copy_of_one_page_keep_their_own_quotation_permissions()
     links = BeautifulSoup(html, "html.parser").select(".reference-link")
     assert [json.loads(a["data-reference"])["text"] for a in links] == ["", stored.text]
     assert reg.audit(live.metadata, {}) == ("web page", {})
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_catalogue_and_page_index_overlaps_share_one_source_in_both_orders(stored):
+    from pathlib import Path
+
+    from just_os.qualle import page_nodes
+    from just_os.references import normalize_url
+
+    data = Path(__file__).resolve().parents[1] / "data"
+    pages = {normalize_url(p["url"]): p for p in json.loads((data / "indexes/forrt_pages/index.json").read_text())}
+    processor = ReferenceProcessor()
+    answer = "Catalogue or page [0][1]. First [0]. Second [1]."
+    overlaps = 0
+    with (data / "lists/resources/forrt_sheet1_261111.csv").open() as stream:
+        for row in csv.DictReader(stream):
+            url = next(v for k, v in row.items() if k.startswith("URL/DOI"))
+            page = pages.get(normalize_url(url))
+            if not page or row["Exclude"].strip() or row["DOI"].strip():
+                continue
+            overlaps += 1
+            resource = SimpleNamespace(text=row["Abstract"], metadata={
+                "title": row["Title"], "link_to_resource": url, "creators": row["Provider/Creators"],
+                "material_type": next(v for k, v in row.items() if k.startswith("Material Type")).strip(),
+                "conditions_of_use": row["Conditions of Use"]})
+            copy, = page_nodes([{**page, "text": page["summary"]}])
+            if stored:
+                copy.metadata["material_type"] = "FORRT page"
+            for nodes in ([resource, copy], [copy, resource]):
+                html, used = processor.process_markdown_with_references(answer, nodes)
+                assert used == [0], url
+                entries = processor.reference_list(nodes, used, answer=answer)
+                assert entries == processor.reference_list(nodes, answer=answer)
+                assert [normalize_url(e["url"]) for e in entries] == [normalize_url(url)]
+                assert len(processor.references_from_nodes(nodes).splitlines()) == 1
+                snapshot = processor.build_paper_snapshot(answer, nodes, used, frozenset(), entries)
+                assert len(snapshot["docs"]) == 1
+                assert snapshot["chunks"]["0"]["doc_key"] == snapshot["chunks"]["1"]["doc_key"]
+                replay, _, refs, _, _ = processor.render_from_snapshot(answer, snapshot)
+                assert refs == entries
+                for output in (html, replay):
+                    links = BeautifulSoup(output, "html.parser").select(".reference-link")
+                    assert [a.text for a in links] == ["[1]", "[1]", "[1]"]
+                    assert [json.loads(a["data-reference"])["title"] for a in links] == [
+                        nodes[i].metadata["title"] for i in (1, 0, 1)]
+    assert overlaps > 0
+
+
+def test_catalogue_page_identity_respects_identifiers_url_components_and_glossary_terms():
+    from just_os.qualle import citation_keys
+
+    url = "https://atlas.forrt.org/paper/10.1234/example"
+    resource = {"title": "Example", "link_to_resource": url, "material_type": "Reading, Article"}
+    assert reg.identifiers(resource) == []
+    glossary = {**resource, "material_type": "FORRT Glossary"}
+    rows = [resource, {**resource, "material_type": "FORRT page", "link_to_resource": url + "/"},
+            {**resource, "doi": "10.1234/example"}, {**resource, "doi": "10.1234/other"},
+            {**resource, "work_doi": "10.1234/group"}, glossary, {**glossary, "title": "Other term"},
+            *[{**resource, "link_to_resource": url + suffix} for suffix in ("?id=A", "?id=a", "#A", "#a")],
+            {"title": "Example", "link_to_resource": "https://notforrt.org/paper"}]
+    keys = citation_keys([SimpleNamespace(metadata=row) for row in rows])
+    assert keys[0] == keys[1]
+    assert len(set(keys)) == len(rows) - 1
+    # A single matching DOI cannot absorb the resource via title fallback.
+    assert len(set(citation_keys([SimpleNamespace(metadata=m) for m in (resource, rows[2])]))) == 2
+
+
+def test_catalogue_and_page_copies_do_not_share_quotation_rights():
+    from just_os.qualle import page_nodes
+
+    url = "https://forrt.org/course/"
+    text = "The course describes how to teach reproducibility in psychology."
+    resource = SimpleNamespace(text=text, metadata={"title": "Course", "link_to_resource": url,
+                                                   "material_type": "Reading", "conditions_of_use": "CC BY-NC"})
+    live, = page_nodes([{"title": "Course", "url": url, "text": text}])
+    stored = SimpleNamespace(text="The stored page describes how to teach reproducibility in psychology.",
+                             metadata={"title": "Course", "link_to_resource": url, "material_type": "FORRT page"})
+    processor = ReferenceProcessor()
+    for nodes in ([resource, live], [resource, live, stored], [stored, live, resource]):
+        answer = " ".join(f"{node.text[:-1]} [{i}]." for i, node in enumerate(nodes))
+        html, used = processor.process_markdown_with_references(answer, nodes)
+        assert used == [0]
+        links = BeautifulSoup(html, "html.parser").select(".reference-link")
+        assert [json.loads(a["data-reference"])["text"] for a in links] == [
+            stored.text if n is stored else "" for n in nodes]
+        entry, = processor.reference_list(nodes, used, {1}, answer)
+        assert entry["snippet"] == (stored.text if stored in nodes else "")
+        assert entry["unverified"]
