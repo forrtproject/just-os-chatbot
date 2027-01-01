@@ -918,9 +918,11 @@ def test_identifier_boundary_preserves_lowercase_labels(prefix, label):
     from just_os.claims import cited_clauses
 
     for name in (label, label[0].upper() + label[1:]):
-        for suffix in (" [0].", ". [0]", ", as reported [0]."):
+        for suffix in (" [0].", ". [0]", ", as reported [0].", " in our analysis [0].", " before recruitment [0]."):
             claim = f"{prefix} {name}{suffix}"
             assert list(cited_clauses(claim)) == [claim]
+            assert list(cited_clauses(f"Data were shared. [1]; [2] {claim}")) == ["Data were shared. [1]; [2]", claim]
+            assert list(cited_clauses(f"{claim} Replication succeeded [1].")) == [claim, "Replication succeeded [1]."]
 
 
 def test_plural_label_can_open_a_sentence_without_a_name():
@@ -934,6 +936,10 @@ def test_plural_label_can_open_a_sentence_without_a_name():
     ("The answer was no.", "Replication failed [0]."),
     ("The answer was no.", "IV estimates changed [0]."),
     ("The answer was no.", "COVID-19 studies varied [0]."),
+    ("The answer was no.", "CO2 emissions increased [0]."),
+    ("They said no.", "IV (instrumental variable) estimates changed [0]."),
+    ("They replied no.", "A new team replicated the finding [0]."),
+    ("It depends on more than a simple yes or no.", "A large study found a difference [0]."),
     ("No.", "A replication failed [0]."),
     ("Their answer was No.", "I found conflicting evidence [0]."),
     ("The response was No.", "IV estimates changed [0]."),

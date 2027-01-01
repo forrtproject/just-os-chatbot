@@ -6,10 +6,11 @@ from typing import Iterator
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
-NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>no)(?P<plural>s)?\.$", re.I)
+NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?no(?P<plural>s)?\.$", re.I)
+REPLY_PREFIX = re.compile(r"or|is|was|are|were|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
 IDENTIFIER = re.compile(r"(?P<code>[A-Za-z]+[-/]?\d\w*)|[A-Z]+\b")
-# Allow "version A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
-CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s)[A-Z]\.$")
+# Allow "version A. [0]" and "No. A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
+CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s|\b(?i:nos?)\.\s+)[A-Z]\.$")
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
 # Keep a complete marker list together, including within parentheses and quotes.
 SEPARATOR = r"[,，،;；؛]"
@@ -245,17 +246,15 @@ def _continues_label(label: re.Match, value: str) -> bool:
     identifier = IDENTIFIER.match(value)
     if not identifier:
         return False
-    name = label["name"] or ""
-    if label["plural"] or name[:1].isupper():
+    # "Nos." is unambiguous. A bare "No." needs a code such as "No. A12".
+    if label["plural"]:
         return True
-    # In running prose the name can be lowercase. A citation or punctuation
-    # closes the identifier in "see study No. IV [0]", unlike "no. IV estimates".
-    tail = value[identifier.end():].lstrip()
-    if name and (not tail or tail[0] in "[,.;:!?()，。；：！？"):
-        return True
-    # A joined code like A12 is stronger evidence than a hyphenated word
-    # starting another sentence, as in "The answer was no. COVID-19 ...".
-    return bool(identifier["code"] and (label["label"][0].isupper() or "-" not in identifier[0]))
+    name = label["name"]
+    if not name:
+        return bool(identifier["code"])
+    # The preceding word can name an item in either case ("study No. IV
+    # in our analysis"). Exclude replies like "they said no" or "yes or no".
+    return not REPLY_PREFIX.fullmatch(name)
 
 
 def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
