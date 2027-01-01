@@ -211,6 +211,7 @@ def test_project_and_author_matching_different_copies_create_one_group():
     "[0] 100 studies, 36%. [1] 21 studies, 62%.",
     "Open Science Collaboration (2015) [0]: 100 studies, 36%. Camerer (2018) [1]: 21 studies, 62%.",
     "100 studies, 36% [0]. 21 studies, 62% [1].",
+    "Open Science Collaboration (2015) [0] found 36% and 100 studies. Camerer (2018) reported 21 studies and 62% [1].",
     "Open Science Collaboration (2015) [0] tested 100 studies (36%), Camerer et al. (2018) [1] tested 21 studies (62%).",
     "**Open Science Collaboration (2015)** [0]\n- Studies: 100\n- Rate: 36%\n\n"
     "**Camerer et al. (2018)** [1]\n- Studies: 21\n- Rate: 62%",
@@ -754,6 +755,8 @@ def test_polite_reordering_keeps_all_rows_and_their_own_measurements():
      "14%", "No change"),
     ("Despite missing baseline data in Baker (2021) [1], 35% improved, while Allen (2020) [0] found a decline.",
      "Decline", "35%"),
+    ("Allen (2020) found a decline [0], while 35% improved, Baker (2021) [1] reported.", "Decline", "35%"),
+    ("Allen (2020) found a decline [0], while 35% improved — Baker (2021) [1] reported.", "Decline", "35%"),
     ("In the large replication by Allen (2020) [0], 14% improved, whereas Baker (2021) [1] reported no change.",
      "14%", "No change"),
     ("Among younger adults in Baker (2021) [1], 35% improved, while there was no change in Allen (2020) [0].",
@@ -791,6 +794,7 @@ def test_cited_clause_owns_measurement_in_saved_table(prior, a, b, correct_first
 
 
 @pytest.mark.parametrize("prior", [
+    "Allen (2020) [0] reported 14% whereas among 120 people, Baker (2021) [1] reported 35%.",
     "Among 240 participants in Allen (2020) [0], 14% improved whereas no change was seen in Baker (2021) [1].",
     "Allen (2020) reported 14% [0]. Baker (2021) reported 35% [1], whereas another study reported 86%.",
     "Allen (2020) [0] tested 100 studies, 36% while 62% replicated in Baker (2021) [1].",
@@ -861,7 +865,8 @@ def test_distinct_dois_override_a_shared_title_without_a_work_identifier():
 
 def test_title_clarification_excludes_the_guide_even_without_project_authors():
     indexed = paper("indexed", LABS.title, LABS.doi, "2018")
-    for question in (QUESTION.replace("Klein et al. (2018)", "Many Labs 2 (Klein et al., 2018)"),
+    for question in (QUESTION.replace("Klein et al. (2018)", "Klein et al. (2018, Many Labs 2)"),
+                     QUESTION.replace("Klein et al. (2018)", "Many Labs 2 (Klein et al., 2018)"),
                      QUESTION.replace("Klein et al. (2018)", "Klein et al. (2018) (Many Labs 2)"),
                      QUESTION.replace("Klein et al. (2018)", 'the paper "Many Labs 2" (Klein et al., 2018)'),
                      QUESTION + " By Klein I mean 'Many Labs 2'."):
@@ -908,6 +913,7 @@ def test_third_study_does_not_shift_a_result_to_the_first():
 
 
 @pytest.mark.parametrize("prior", [
+    "Among 240 people in Allen (2020) [0], 14% improved, whereas among 120 people, [1] Baker (2021) found 35%.",
     "Among 240 people in Allen (2020) [0], 14% improved, whereas among 120 in Baker (2021) [1], 35% improved.",
     "Among 120 people in [1] Baker (2021), 35% improved, while among 240 in [0] Allen (2020), 14% improved.",
     "Allen (2020) found 14% in 240 people [0], while Baker (2021) found 35% in 120 people [1].",
@@ -940,3 +946,57 @@ def test_numbered_caption_does_not_claim_the_next_study_citation(heading):
     assert [c["facts"] for s in studies.values() for c in s["claims"]] == [[["14", "%", ""]], [["35", "%", ""]]]
     assert list(q.get_response("Tabulate those findings", "chat"))[-1]["outcome"] == "answered"
     assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("bad_last", [
+    "Klein et al. (2018) [2] is a guide with no rate. An earlier project reported 86%.",
+    "Klein et al. (2018) [2] is a guide with no rate; another study reported 86%.",
+    "Klein et al. (2018) is a guide with no rate, whereas another study reported 86% [2].",
+    "[2] Klein et al. (2018) is a guide with no rate and another study reported 86%.",
+    "Klein et al. (2018) [2] is a guide with no rate, whereas another study reported 86%.",
+    "Klein et al. (2018) [2] is a guide with no rate — another project reported 86%.",
+    "Klein et al. (2018) [2]\nAn earlier study reported 86%.",
+    "Schweinsberg 2016 found 86% [2].",
+    "Klein et al. (2018) is ambiguous; Schweinsberg et al. 2016 found 86% [2].",
+])
+def test_wrong_project_cannot_supply_a_rate_to_saved_history_or_table(bad_last):
+    prior = PRIOR.split("An earlier")[0].strip()
+    bad = PRIOR.split("Klein")[0] + bad_last
+    wrong_table = GOOD.replace("Ambiguous, no rate in the guide", "86%")
+    q = conversation(QUESTION, CATALOG, bad, prior, wrong_table, GOOD, modes=[("transform_only", "table")])
+    saved = q.chat_manager.messages[-1]
+    assert saved["content"] == prior
+    klein = saved["citations"]["studies"]["Klein et al. (2018)"]
+    assert klein["uncertain"] and not any(c["facts"] for c in klein["claims"])
+    assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == GOOD
+
+
+@pytest.mark.parametrize("first", [
+    "Open Science Collaboration (2015) reported 36% across 100 studies [0]",
+    "Open Science Collaboration (2015) [0] reported 36% across 100 studies",
+])
+def test_introductory_count_belongs_to_the_second_study(first):
+    prior = (first + ", whereas across 21 studies, Camerer et al. (2018) [1] reported 62%.\n"
+             "Klein et al. (2018) is ambiguous; the guide reports no rate [2].")
+    wrong = GOOD.replace("21 | 62%", "— | 62%").replace("100 | 36%", "21 | 36%")
+    q = conversation(QUESTION, CATALOG, prior, wrong, GOOD, modes=[("transform_only", "table")])
+    assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == GOOD
+
+
+def test_numbered_caveat_does_not_cancel_an_uncited_count_elsewhere():
+    prior = PRIOR.split("Klein")[0] + "Klein et al. (2018) is ambiguous: the guide [2], not Many Labs 2, has no rate."
+    bad = prior.replace("[1].", "[1], and 2 studies were excluded.")
+    q = conversation(QUESTION, CATALOG, bad, prior)
+    assert q.chat_manager.messages[-1]["content"] == prior
+
+
+@pytest.mark.parametrize("other", ["Schweinsberg 2016", "Schweinsberg et al. 2018"])
+def test_other_author_cannot_seed_numbers_in_prose_or_tables(other):
+    from just_os.study_comparison import check_answer
+
+    snapshot = comparison().chat_manager.messages[-1]["citations"]
+    for draft in (PRIOR.split("Klein")[0] + f"{other} found 86% [2].",
+                  GOOD.replace("Ambiguous, no rate in the guide", f"{other} found 86%")):
+        assert not check_answer(draft, snapshot["studies"], snapshot["chunks"], initial=True)

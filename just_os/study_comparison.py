@@ -235,7 +235,13 @@ def _claim_lines(prior, studies):
 # A comparison can start a new clause immediately after a citation
 # ("A [0], whereas 35% improved in B [1]") or introduce the next label
 # ("A [0] found 14%, whereas B [1] ..."). Its position matters.
-CONTRAST = r"\b(?:and|but|while|whereas|versus|vs|unlike|compared (?:with|to)|in contrast to)\b\.?"
+OPPOSITION = r"\b(?:but|while|whereas|versus|vs|unlike|compared (?:with|to)|in contrast to)\b\.?"
+CONTRAST = rf"(?:\band\b|{OPPOSITION})"
+CLAUSE_BREAK = re.compile(rf",\s+{CONTRAST}|[—–]\s+", re.I)
+# A new subject or contrast needs its own source. A conjunction can
+# also join measures or predicates ("100 studies and found 36%").
+NEW_CLAUSE = re.compile(rf"{CLAUSE_BREAK.pattern}|{OPPOSITION}|\band\s+(?=an?\b|another\b|the\b|\d)", re.I)
+SENTENCE_BREAK = re.compile(r"(?<!\bal)[.!?;]\s+")
 
 
 def _claim_boundary(between, next_refs, studies):
@@ -253,17 +259,18 @@ def _claim_boundary(between, next_refs, studies):
     if not (NUMBER.search(middle) or MISSING.search(middle)):
         return name
 
-    if re.search(rf"(?:[,—–]|{CONTRAST})\s*$", middle, re.I):
-        return name
-
-    # A plain comma can be internal to a list of measurements. Only
-    # split on a distinctly marked clause, or ask for a clearer draft.
-    breaks = [m for m in re.finditer(rf",\s+{CONTRAST}|[—–]\s+", middle, re.I)
-              if middle[:m.start()].strip()]
+    # An introductory number belongs to its own clause, even when
+    # set off by another comma ("... whereas in 21 studies, B [1] ...").
+    # A terminal separator alone is weaker evidence than that clause.
+    breaks = [m for m in CLAUSE_BREAK.finditer(middle) if middle[m.end():].strip()]
     if breaks:
-        return breaks[0].end() if len(breaks) == 1 else None
+        return breaks[0].start() if len(breaks) == 1 else None
     if re.match(rf"[\s,—–]*{CONTRAST}|\s*,\s*with\b", middle, re.I):
         return 0
+    if re.search(rf"(?:[,—–]|{CONTRAST})\s*$", middle, re.I):
+        if any(NUMBER.search(middle[m.end():]) for m in re.finditer(CONTRAST, middle, re.I)):
+            return None
+        return name
     # Parallel trailing attributions, e.g. "14% in A [0], 35% in B [1]".
     if name < len(between) and re.fullmatch(
             rf"\s*,\s*{NUMBER.pattern}\s*%?\s+(?:in|for|from|by)\s+", middle, re.I):
@@ -286,6 +293,38 @@ def _continues_claim(left, right, refs, studies):
     return False
 
 
+def _measurement_fragment(text):
+    """A compact list item like '21 studies' or 'about 36% replicated'."""
+    match = re.fullmatch(rf"(?:about\s+)?{NUMBER.pattern}\s*(%?)\s*(\w*)[.!]?", text.strip(), re.I)
+    return match and (match[2].lower() in MEASURE or (match[1] and not match[2]))
+
+
+def _extra_result(body):
+    # Apply the same ownership check to both leading and trailing
+    # citations. A second comparison needs a local source of its own.
+    for boundary in NEW_CLAUSE.finditer(body):
+        right = body[boundary.end():]
+        if not body[:boundary.start()].strip(" ,:—–*_") or not NUMBER.search(right):
+            continue
+        if boundary.group().strip().lower() == "and" and _measurement_fragment(right):
+            continue
+        return True
+    return False
+
+
+def _claim_tail(tail):
+    """Limit a leading reference to its own clause, even without a second citation."""
+    parts = SENTENCE_BREAK.split(tail)
+    # A colon can introduce a compact list of measurements, e.g.
+    # "[0]: 100 studies. About 36% replicated." Stop before a new subject.
+    if tail.lstrip(" *_").startswith(":"):
+        for i, part in enumerate(parts[1:], 1):
+            if not _measurement_fragment(part):
+                return " ".join(parts[:i])
+        return " ".join(parts)
+    return parts[0]
+
+
 def _claims(prior, studies):
     """Keep claim text together with its own citation, before display renumbering."""
     pending = []
@@ -297,18 +336,15 @@ def _claims(prior, studies):
             continue
         markers = list(CITE_GROUP.finditer(line))
         if not markers:
-            if heading and not any(_identity(k, v).search(line) and heading.isdisjoint(v["ids"])
-                                   for k, v in studies.items()):
-                yield heading, line
+            named = [k for k, v in studies.items() if _identity(k, v).search(line)]
+            item = re.match(r"\s*[-*+]\s", line)
+            if heading and (named or item) and all(heading.intersection(studies[k]["ids"]) for k in named):
+                yield heading, _claim_tail(line)
             else:
                 heading = set()
-                # A heading can supply context to a following cited bullet,
-                # but an introduction or a separate caveat has no such owner.
-                named = [k for k, v in studies.items() if _identity(k, v).search(line)]
                 # Only carry a number forward as part of a headed list.
                 # A separate uncited result must not acquire the next source.
-                bullet = re.match(r"\s*[-*+]\s", line) and any(
-                    _identity(k, v).search(" ".join(pending)) for k, v in studies.items())
+                bullet = item and any(_identity(k, v).search(" ".join(pending)) for k, v in studies.items())
                 if NUMBER.search(_strip_names(line, studies)) and not bullet:
                     yield set(), line
                     return
@@ -322,7 +358,7 @@ def _claims(prior, studies):
         tail = line[markers[-1].end():]
         heading = set()
         if (len(markers) == 1 and not tail.strip(": *_") and YEAR.search(parts[0])
-                and not NUMBER.search(_strip_names(parts[0], studies))):
+                and not re.search(r"\w", _strip_names(parts[0], studies))):
             heading = refs[0]
 
         for i in range(len(markers) - 1):
@@ -336,7 +372,7 @@ def _claims(prior, studies):
 
         # Any unassigned figures fail the final count check.
         if _continues_claim(parts[-1], tail, refs[-1], studies):
-            parts[-1] += " " + re.split(r"[.!?;]\s+(?=[^.!?;]*" + YEAR.pattern + ")", tail, 1)[0]
+            parts[-1] += " " + _claim_tail(tail)
         for citations, text in zip(refs, parts):
             yield citations, " ".join(pending + [text])
             pending.clear()
@@ -387,15 +423,22 @@ def _supported(values, study, refs):
     return True
 
 
+# After removing the requested names and years, a remaining author/date
+# can signal a substitution in either prose or a table. Exclude date ranges
+# and counts such as "Among 2020 participants".
+ATTRIBUTION_YEAR = re.compile(
+    r"(?:\(|\b[A-Z][\w-]+(?: et al\.?)?,?\s+)" + YEAR.pattern
+    + r"(?!\s*[-–—]\s*\d{2,4}\b|\s+(?:participants|people|subjects|studies|trials|experiments)\b)"
+)
+
+
 def _check_record(label, refs, fields, studies, chunks, initial):
     study = studies[label]
     allowed = set(study["ids"]).intersection(chunks)
     if not refs <= allowed or (allowed and not refs):
         return False
     text = " ".join(cell for _, cell in fields)
-    # Reject a second author/year attribution, without treating a large sample size as a date.
-    dates = re.findall(r"(?:\(|\b[A-Z][\w-]+(?: et al\.?)?,?\s+)" + YEAR.pattern + r"(?!\s*[-–—]\s*\d{2,4}\b)", text)
-    if any(not label.endswith(f"({year})") for year in dates):
+    if ATTRIBUTION_YEAR.search(_strip_names(text, {label: study})):
         return False
     if any(_identity(other, item).search(text) and not _identity(label, study).search(text)
            for other, item in studies.items() if other != label):
@@ -432,10 +475,9 @@ def _check_prose(text, studies, chunks, initial, seen):
         if owners and not refs <= {i for label in owners for i in studies[label]["ids"] if i in chunks}:
             return False
         body = _strip_names(claim, studies)
-        if re.search(r"\(\d{4}\)", body):
+        if ATTRIBUTION_YEAR.search(body):
             return False  # an unknown author or the wrong year
         values = list(_measurements(body))
-        assigned.update(v.value for v in values)
         if len(owners) != 1:
             if values:
                 return False
@@ -449,7 +491,11 @@ def _check_prose(text, studies, chunks, initial, seen):
             projects = re.findall(r"\b(?:[A-Z][\w-]+\s+){2,6}\d{1,3}\b(?!\s*%|[.,]\d)", body)
             if projects:
                 study.setdefault("caveat_projects", []).extend(projects)
-                values = list(_measurements(_strip_names(body, {label: study})))
+                body = _strip_names(body, {label: study})
+                values = list(_measurements(body))
+        if values and _extra_result(body):
+            return False
+        assigned.update(v.value for v in values)
         if values and (study["ambiguous"] or (not initial and study.get("uncertain"))):
             return False
         if values and not initial and not named and label not in seen:

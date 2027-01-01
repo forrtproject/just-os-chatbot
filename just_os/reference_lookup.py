@@ -340,7 +340,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
             work = rf"""["“‘']?{re.escape(title)}\b["”’']?"""
             if re.search(
                 rf"{actor},?\s+(?:(?:\(?{year}\)?\s*,?\s*)?I\s+mean(?:t)?|\(?{year}\)?\s*[:—–(-])\s*{work}"
-                rf"|(?<!\w){work}\s*\({actor},?\s+{year}\)", question, re.I,
+                rf"|{actor}\s+\({year},\s*{work}\)|(?<!\w){work}\s*\({actor},?\s+{year}\)", question, re.I,
             ):
                 group = [p for p in candidates if not p.year or p.year == year]
                 named = []
