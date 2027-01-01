@@ -195,8 +195,10 @@ def test_comparison_bypasses_semantic_answer_cache(lookup):
 
 def test_unmatched_dates_are_not_missing_authors():
     for phrase in ("what changed in 2019", "trends through 2019", "data collected 2019", "published 2010-2015",
-                   "in August 2018", "Studien seit 2010"):
+                   "in August 2018", "Studien seit 2010", "August 2018", "studies in Nature (2010–2015)"):
         assert not comparison_groups(f"Compare Camerer 2018 and {phrase}", CATALOG)
+    august = paper("aug", "A paper", year="2018", creators="Jane August")
+    assert comparison_groups("Compare Camerer 2018 and August 2018", [CAM, august])["August (2018)"] == [august]
 
 
 def test_project_and_author_matching_different_copies_create_one_group():
@@ -443,6 +445,11 @@ def test_absent_named_works_are_gaps():
     ("Eastern Glacier Census 17 alongside Allen 2020", "Eastern Glacier Census 17"),
     ("Please contrast Allen 2020 with Western Desert Soil Survey 8", "Western Desert Soil Survey 8"),
     ("Review Panel 2 and Allen 2020", "Review Panel 2"),
+    ("Compare Allen 2020 to “Hidden Valley”.", "Hidden Valley"),
+    ("Compare blue moon 4 to Allen (2020).", "blue moon 4"),
+    ("Compare Allen 2020 and many labs 2.", "many labs 2"),
+    ("How does Allen (2020) compare to south coast survey 5?", "south coast survey 5"),
+    ("Discuss Open Science Collaboration (2015) and Allen 2020.", "Open Science Collaboration (2015)"),
 ])
 def test_unindexed_peer_survives_retrieval_and_table_edit(question, missing):
     prior = f"Allen (2020) reported 35% [0].\n{missing} is unavailable."
@@ -459,14 +466,29 @@ def test_unindexed_peer_survives_retrieval_and_table_edit(question, missing):
 
 def test_coordinate_titles_with_identified_works_only():
     for question, known in (("River Delta vs Mountain Range 8", "River Delta"),
+                            ("Compare “River Delta” (2020) to Mountain Range 8", "River Delta"),
+                            ("10.1234/delta (2020) vs Mountain Range 8", "10.1234/delta"),
                             ("Mountain Range 8 and 10.1234/delta", "10.1234/delta")):
         assert comparison_groups(question, [ALLEN]) == {f"{known} (2020)": [ALLEN], "Mountain Range 8": []}
     for question in ('What did Allen 2020 say about “Hidden Valley” and “Other Topics”?',
                      'Compare Allen 2020 and “open science”.',
                      'What did Allen (2020) mean by “successful replication”?',
+                     'Did Allen (2020) study "p-hacking"?', 'Does Allen (2020) study "replication rates"?',
+                     'In the article "successful replication", what did Allen (2020) find?',
+                     'Summarize 10.1234/delta (2020)', 'Summarize River Delta (2020)',
+                     'Compare Allen 2020 to data table 2.', 'Compare Allen 2020 and show only 2 rows.',
+                     'What happened to Allen 2020 and data collection 2 years later?',
+                     'Summarize Allen 2020 and list just 2 findings.',
                      'Review Study 2 and Allen 2020.', 'Data Table 2 versus Allen (2020)',
                      'Compare Allen 2020 and what changed in 2019.'):
         assert not comparison_groups(question, [ALLEN])
+
+
+def test_dates_belong_to_the_named_work_and_not_the_opening_command():
+    for title in ("Many Labs 2", LABS.doi):
+        assert not comparison_groups(f"Summarize {title} (2018)", [LABS])
+        groups = comparison_groups(f"Compare {title} (2018) and Camerer (2018)", [CAM, LABS])
+        assert groups == {f"{title} (2018)": [LABS], "Camerer (2018)": [CAM]}
 
 
 def test_audited_identity_beats_colliding_titles_and_preserves_original_doi():
@@ -699,9 +721,20 @@ def test_mean_abbreviation_is_not_a_length_unit():
     assert q.chat_manager.messages[-1]["content"] == table
 
 
-def test_trailing_citation_before_a_conjunction_does_not_claim_the_next_number():
-    prior = "Allen (2020) found a decline [0], while 35% improved in Baker (2021) [1]."
+@pytest.mark.parametrize("connector", ["while", "compared to", "unlike", "versus", "with"])
+def test_trailing_citation_before_a_conjunction_does_not_claim_the_next_number(connector):
+    prior = f"Allen (2020) found a decline [0], {connector} 35% improved in Baker (2021) [1]."
     q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior)
     studies = q.chat_manager.messages[-1]["citations"]["studies"]
     assert not studies["Allen (2020)"]["claims"][0]["facts"]
     assert studies["Baker (2021)"]["claims"][0]["facts"][0][:2] == ["35", "%"]
+
+
+def test_polite_reordering_keeps_all_rows_and_their_own_measurements():
+    prior = "Allen (2020) found a decline [0], compared to 35% in Baker (2021) [1]."
+    table = "| Study | Rate |\n|---|---|\n| Baker (2021) [1] | 35% |\n| Allen (2020) [0] | Decline |"
+    swapped = table.replace("35%", "Decline").replace("[0] | Decline", "[0] | 35%")
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, swapped, table,
+                     modes=[("transform_only", "table")])
+    assert list(q.get_response("Just put Baker (2021) first in the table", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table

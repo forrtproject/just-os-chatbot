@@ -18,6 +18,7 @@ so criticisms, comparisons, and later replications are not excluded. Only an exp
 title and author matches still run the router so FORRT-org questions cannot be hijacked by short paper titles.
 """
 
+import calendar
 import csv
 import re
 from dataclasses import dataclass, field
@@ -33,6 +34,7 @@ MIN_UNCUE_TITLE_WORDS = 6
 MAX_MATCHES = 10
 WORD = re.compile(r"[^\W\d_]{3,}", re.U)
 YEAR = re.compile(r"\b(19[5-9]\d|20[0-4]\d)\b")
+MONTHS = {month.lower() for month in calendar.month_name}
 PAREN = re.compile(r"\([^)]*\)")
 ORG_SUFFIX = re.compile(
     r"\b(collaboration|consortium|committee|accelerator|alliance|coalition|initiative|project|network|"
@@ -165,15 +167,18 @@ def _title_phrase(text: str) -> str:
     return " " + " ".join(re.findall(r"[^\W\d_]{3,}|\d+", text.lower())) + " "
 
 
+INSTRUCTION = re.compile(r"^\s*(?:please\s+)?(?:compare|contrast|discuss|review|summari[sz]e|include|consider)\s+", re.I)
+
+
 def _group_author(before: str, orgs: List[str]) -> str:
     """Prefer a catalog name, but keep a missing capitalized group such as Open Science Collaboration."""
     for org in orgs:
         if re.search(r"\b" + re.escape(org) + r"$", before, re.I):
             return org
-    parts = before.split()
+    parts = INSTRUCTION.sub("", before).split()
     if parts and ORG_SUFFIX.fullmatch(parts[-1]):
         start = len(parts) - 1
-        while start and parts[start - 1].istitle() and parts[start - 1].lower() not in {"compare", "contrast", "the", "did"}:
+        while start and parts[start - 1].istitle() and parts[start - 1].lower() not in {"the", "did"}:
             start -= 1
         if len(parts) - start >= 3:
             return " ".join(parts[start:])
@@ -181,13 +186,15 @@ def _group_author(before: str, orgs: List[str]) -> str:
 
 
 QUOTED_TITLE = re.compile(r'''["“]([^"”]+)["”]|(?<!\w)['‘]([^'’]+)['’](?!\w)''')
-SERIES = re.compile(r"\b(?:[A-Z][\w-]+\s+){2,6}\d{1,3}\b")
-# Only trim an opening instruction. Whether a title names a second work is
-# decided separately by its relationship to a reference on either side.
-INSTRUCTION = re.compile(r"^\s*(?:please\s+)?(?:compare|contrast|discuss|review|summari[sz]e|include|consider)\s+", re.I)
 SECTION = re.compile(r"\b(?:study|experiment|phase|section|chapter|table|figure|appendix|part|page)\s+\d+$", re.I)
-JOIN = re.compile(r",|(?:,\s*)?(?:&|\b(?:and|versus|vs|alongside|against|with|"
-                  r"(?:compar\w*|contrast\w*|differ\w*)\s+(?:with|to|from))\b\.?)", re.I)
+CONNECTOR = r"and|versus|vs|alongside|against|with|to"
+JOIN = re.compile(rf"(?:,|(?:,\s*)?(?:&|\b(?:{CONNECTOR}|"
+                  rf"(?:compar\w*|contrast\w*|differ\w*)\s+(?:with|to|from))\b\.?))"
+                  rf"(?:\s+(?:the\s+)?(?:{WORK_CUE}))?", re.I)
+# A lowercase title must not swallow its connector or surrounding question.
+BOUNDARY = rf"{CONNECTOR}|{'|'.join(sorted(STOP))}|of|in|do|did|mean|meant|only|just|{WORK_CUE}"
+SERIES = re.compile(rf"\b(?:(?!(?:{BOUNDARY})\b)[A-Z][\w-]+\s+){{2,6}}\d{{1,3}}\b"
+                    r"(?![.,]\d|\s*%|\s+(?:years?|months?|weeks?|days?|studies|participants)\b)", re.I)
 COMPARISON = re.compile(r"\b(compar\w*|contrast\w*|versus|vs|differ\w*)\b", re.I)
 
 
@@ -246,7 +253,10 @@ def _named_works(question, papers):
     for candidate, title in _title_candidates(question):
         if not any(label.casefold() in title.casefold() for label in works):
             matches = [p for p in papers if p.title.casefold() == title.casefold()]
-            if matches or re.search(rf"\b(?:{WORK_CUE}|I mean(?:t)?)\s+$", question[:candidate.start()], re.I):
+            before = question[:candidate.start()]
+            # In "Did Allen study 'X'?" the quoted term is a topic.
+            cue = re.search(rf"\b(?:(?!study\b)(?:{WORK_CUE})|(?:the|a|this|that) study|I mean(?:t)?)\s+$", before, re.I)
+            if matches or cue:
                 works[title] = matches
     return works
 
@@ -258,13 +268,16 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     works = _named_works(question, papers)
     if len(works) < 2 and not may_compare_studies(question):
         return {}
-    # Mask embedded years without moving the offsets of adjoining references.
+    # Mask the title and its own date together. Leaving "(2020)" behind can
+    # turn the instruction before the title into a fictitious author.
     references = []
-    citations = DOI_PATTERN.sub(lambda m: " " * len(m.group()), question)
+    citations = question
     for title in sorted(works, key=len, reverse=True):
+        mention = re.compile(r"""["“‘']?""" + re.escape(title) + r"""["”’']?(?:\s*\(?""" + YEAR.pattern + r"\)?)?", re.I)
         if works[title]:
-            references.extend(m.span() for m in re.finditer(r"""["“‘']?""" + re.escape(title) + r"""["”’']?""", question, re.I))
-        citations = re.sub(re.escape(title), " " * len(title), citations, flags=re.I)
+            references.extend(m.span() for m in mention.finditer(question))
+        citations = mention.sub(lambda m: " " * len(m.group()), citations)
+    citations = DOI_PATTERN.sub(lambda m: " " * len(m.group()), citations)
     orgs = sorted({org for p in papers for org in p.orgs}, key=len, reverse=True)
     groups = {}
     clarified = set()
@@ -289,13 +302,14 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
             group = [p for p in papers if p.year == year and name in p.authors]
             # An unmatched word before a year can just be prose ("through 2020").
             if not group and not author[2]:
-                cue = re.search(r"(?:\bcompare|\bwith|\band|\bvs\.?|\bversus|[,&])\s*$", before[:author.start()], re.I)
+                if name in MONTHS or re.match(r"\s*[-–—]\s*\d{2,4}\b", citations[ym.end():]):
+                    continue
+                cue = re.search(rf"(?:\bcompare|\b(?:{CONNECTOR})\.?|[,&])\s*$", before[:author.start()], re.I)
                 if not author[1][0].isupper() or not (cue or citations[:ym.start()].rstrip().endswith("(")):
                     continue
             lead = [p for p in group if p.authors[0] == name]
             group = lead or group
-        if group:
-            references.append((len(before) - len(label), ym.end() + int(question[ym.end():].startswith(")"))))
+        references.append((len(before) - len(label), ym.end() + int(question[ym.end():].startswith(")"))))
         if (name, year) in seen:
             continue
         seen.add((name, year))
@@ -329,8 +343,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
             works[title] = []
     # A single citation and a title can refer to the same paper even when
     # the catalog lacks its authors ("What did Smith (2020) find in ...?").
-    if (len(groups) == len(works) == 1 and any(works.values()) and any(groups.values())
-            and not (linked or COMPARISON.search(question) or DOI_PATTERN.search(question))):
+    if len(groups) == len(works) == 1 and not (linked or COMPARISON.search(question) or DOI_PATTERN.search(question)):
         return {}
 
     grouped = {key for group in groups.values() for p in group for key in _identifiers(p)}

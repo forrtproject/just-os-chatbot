@@ -167,10 +167,12 @@ def _strip_names(text, studies):
 
 def selected_studies(instruction, studies):
     """Narrow an edit only when the user explicitly singles out a saved identity."""
-    if not studies or not re.search(r"\b(?:only|just)\b", instruction, re.I):
+    if not studies:
         return studies
-    subset = {k: v for k, v in studies.items() if _identity(k, v).search(instruction)}
-    return subset or studies
+    for cue in re.finditer(r"\b(?:only|just)\s+", instruction, re.I):
+        if any(_identity(k, v).match(instruction, cue.end()) for k, v in studies.items()):
+            return {k: v for k, v in studies.items() if _identity(k, v).search(instruction, cue.end())}
+    return studies
 
 
 def _claim_lines(prior):
@@ -206,6 +208,10 @@ def _claims(prior, studies):
         suffix = line[markers[0].end():]
         introductory = not NUMBER.search(YEAR.sub("", _strip_names(prefix, studies)))
         leading = introductory and not re.match(r"[.;!?]|$|,\s+(?:and|but|while|whereas)\b", suffix, re.I)
+        # A comma between two clauses with end citations ends the first
+        # claim, even when only the second clause contains a measurement.
+        if len(markers) > 1 and suffix.startswith(",") and not line[markers[-1].end():].strip(" .!?"):
+            leading = False
         if len(markers) > 1 and not NUMBER.search(_strip_names(CITE.sub("", suffix), studies)):
             leading = False
         heading = set()
