@@ -57,7 +57,11 @@ def test_paper_snapshot_may_also_contain_a_markdown_link_id():
     q.chat_manager = MemoryChatManager()
     original = ask(q, "What did the replication find?")
     assert [r["title"] for r in original["metadata"]["references"]] == ["Cited"]
-    assert set(q.chat_manager.messages[-1]["citations"]["chunks"]) == {"0", "1"}
+    # Older writers also kept the numeric link definition. Recreate that saved input
+    # independently of whether the current writer still records unused chunks.
+    q.chat_manager.messages[-1]["citations"]["chunks"]["0"] = {
+        "doc_key": "linked-only", "tooltip": q.reference_processor.reference_data(nodes[0]),
+    }
     forbid_search(q)
     assert ask(q, "Sources?")["metadata"] == original["metadata"]
     assert set(q.chat_manager.messages[-1]["citations"]["chunks"]) == {"1"}
@@ -237,12 +241,13 @@ def test_prior_page_number_matches_legacy_display_or_renumbered_list(listing, nu
     q = make_qualle(True, [], [], "unused")
     q.chat_manager = MemoryChatManager()
     pages = {"1": JOIN, "2": {"title": "Uncited", "url": "https://forrt.org/"}, "3": TEAMS}
-    q.chat_manager.add_turn("chat", "How do I find collaborators?", r"Teams [3]. Join [1]. CI [0, 1]. See \[2\].", {
+    q.chat_manager.add_turn("chat", "How do I find collaborators?", r"Teams [3]. Join [1]. CI [0, 1]. 95% CI \[0, 1\]. See \[2\].", {
         "outcome": "forrt", "citations": {"kind": "forrt", "pages": pages}})
     if listing:
         ask(q, "Show references")
     result, record = discuss(q, f"À quoi renvoie [{number}] ?", f"Les équipes [{number}].")
     assert "Uncited" not in str(record)
+    assert "95% CI (0, 1)" in record["answer"]
     assert f"Teams [{number}]" in record["answer"]
     assert result["metadata"]["references"] == [{**qualle.page_references([TEAMS])[0], "number": number}]
     assert f">[{number}]</a>" in result["message"]
