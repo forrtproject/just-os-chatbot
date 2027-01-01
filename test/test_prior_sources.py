@@ -263,11 +263,11 @@ def test_discuss_mixed_sources_only_exposes_saved_evidence(tmp_path):
     snap = q.chat_manager.messages[-1]["citations"]
     snap["extra_links"] = [{"title": "Uncited", "url": "https://forrt.org/"}]
     ref = list(snap["docs"].values())[1]["ref"]
-    ref.update(snippet="Licensed excerpt", unverified=True)
+    ref.update(snippet="Licensed excerpt", unverified=False)
     result, record = discuss(q, "What is the basis for the contact information?",
                              "I cited the Teams page for the contact details [1].")
     assert record["answer"] == "Who to contact [1]. Study findings [2]."
-    assert record["sources"][1]["snippet"] == "Licensed excerpt" and record["sources"][1]["flagged"]
+    assert record["sources"][1]["snippet"] == "Licensed excerpt" and not record["sources"][1]["flagged"]
     assert record["sources"][0]["has_link"]
     assert "Uncited" not in str(record)
     assert [r["title"] for r in result["metadata"]["references"]] == ["Teams"]
@@ -424,3 +424,33 @@ def test_missing_paper_tooltip_uses_document_metadata_without_passage(list_first
     assert tooltip["title"] == "Field study" and tooltip["text"] == ""
     assert tooltip["url"] == original["metadata"]["references"][0]["url"]
     assert "tooltip" not in snapshot["chunks"]["0"]
+
+
+@pytest.mark.parametrize("restricted", [False, True])
+def test_discussion_keeps_a_paper_warning_separate_from_unrelated_excerpts(restricted):
+    nodes = [node("Survey", "Teachers took part in a survey of classroom practices."),
+             node("Survey", "Schools were invited by email and given one week to reply.")]
+    for passage in nodes:
+        passage.metadata["conditions_of_use"] = "CC BY 4.0"
+    if restricted:
+        nodes[1].metadata["conditions_of_use"] = "All rights reserved"
+    q = make_qualle(True, nodes, nodes, "Teachers took part [0]. All schools responded [1].")
+    q.config = {**CONFIG, "VERIFY_CITATIONS": True}
+    q.document_retriever.unsupported_citations = lambda *args: {1}
+    q.chat_manager = MemoryChatManager()
+    ask(q, "Who participated?")
+    chunks = q.chat_manager.messages[-1]["citations"]["chunks"]
+    listed = ask(q, "Sources?")
+    assert listed["metadata"]["references"][0]["snippet"] == nodes[0].text
+    result, record = discuss(q, "Did all schools respond?", "A citation to the survey was flagged [1].")
+    link = qualle.BeautifulSoup(result["message"], "html.parser").select_one("a.reference-link")
+    tooltip = json.loads(link["data-reference"])
+    assert record["sources"][0]["flagged"] and result["metadata"]["references"][0]["unverified"]
+    assert "snippet" not in record["sources"][0]
+    assert nodes[0].text not in str(record) and nodes[1].text not in str(record)
+    assert not result["metadata"]["references"][0]["snippet"]
+    assert listed["metadata"]["references"][0]["snippet"] == nodes[0].text
+    assert tooltip["unverified"] and tooltip["text"] == ("" if restricted else nodes[1].text)
+    if restricted:
+        assert nodes[1].text not in str(result)
+    assert not chunks["0"]["tooltip"]["unverified"]

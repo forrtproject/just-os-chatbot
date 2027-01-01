@@ -371,23 +371,31 @@ def prior_sources(
         if not isinstance(docs, dict) or not isinstance(chunks, dict):
             raise ValueError("Incomplete paper snapshot")
         display = paper_numbers(snapshot)
-        first = {}
+        representative = {}
         for n in cited_ids:
             if n in display:
-                first.setdefault(chunks[n]["doc_key"], n)
+                key = chunks[n]["doc_key"]
+                # The follow-up has one tooltip per work. If a citation failed
+                # verification, keep its warning together with the checked passage.
+                if key not in representative or (chunks[n].get("tooltip") or {}).get("unverified"):
+                    representative[key] = n
         # Older renderers counted numbers in code or links as papers. Only retain
         # works with a prose marker, keeping their original display numbers.
-        retained = {key: doc for key, doc in docs.items() if key in first}
+        retained = {key: doc for key, doc in docs.items() if key in representative}
         saved = {"kind": "papers", "docs": retained, "chunks": {}}
         for key, doc in retained.items():
-            marker = first[key]
+            marker = representative[key]
             tooltip = chunks[marker].get("tooltip")
-            if not tooltip:
-                # Older snapshots may only have the document reference. Never infer
-                # permission to display a passage from the presence of a citation.
-                ref = doc["ref"]
-                tooltip = {field: ref.get(field) for field in ("title", "authors", "year", "url")}
-                tooltip.update(text="", unverified=bool(ref.get("unverified")))
+            ref = doc["ref"]
+            if discuss and ref.get("unverified") and ref.get("snippet"):
+                # The document snippet comes from the first eligible passage.
+                # It need not be the one that failed verification.
+                retained[key] = {**doc, "ref": {**ref, "snippet": ""}}
+            if not tooltip or (ref.get("unverified") and not tooltip.get("unverified")):
+                # Older or edited snapshots can lack the relevant passage. Show
+                # only the document metadata, never an unrelated excerpt.
+                tooltip = {field: ref.get(field) for field in ("title", "authors", "year")}
+                tooltip.update(url=ref.get("url") or None, text="", unverified=bool(ref.get("unverified")))
             saved["chunks"][str(display[marker])] = {"doc_key": key, "tooltip": tooltip}
     else:
         raise ValueError("Unknown citation snapshot")
@@ -414,7 +422,8 @@ Use the inline citations next to each claim to explain which source the answer u
 relevance, prioritise the user's goal and direct support for the main claim over citation frequency.
 Distinguish what the answer attributed to a work from what a saved excerpt actually says. You have
 not independently checked the works. Say when evidence is too thin to judge quality or resolve a tie.
-A flagged citation failed a check. A missing flag does not prove the claim. Never infer results from
+The flag applies to the whole work. It means at least one citation failed a check. The record does
+not say which claim failed, so do not single one out. A missing flag does not prove the claim. Never infer results from
 titles, fill in missing findings, invent sources, or quote material absent from the record.
 Be concise. Cite only relevant works, keeping their supplied [n] markers exactly. For a targeted
 link or metadata request, identify and cite only the requested work. The Sources panel automatically
