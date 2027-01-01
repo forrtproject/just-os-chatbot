@@ -8,7 +8,7 @@ from functools import cache
 # Name the glossary in each language. The marker also helps on short queries
 # where a foreign title accounts for most of the text.
 GLOSSARY = re.compile(
-    r"(?P<english>(?<![^\W\u4e00-\u9fff])glossary(?![^\W\u4e00-\u9fff]))|(?P<german>\bglossar(?:eintrag)?\b)|(?P<chinese>术语表|詞彙表)|"
+    r"(?P<english>(?<![^\W\u4e00-\u9fff])glossary(?![^\W\u4e00-\u9fff]))|(?P<german>\bglossar(?:eintrag|seite)?\b)|(?P<chinese>术语表|詞彙表)|"
     r"(?P<turkish>\bsözlü[kğ]\w*\b)|(?P<arabic>\b(?:ال)?مسرد\b)|(?P<bulgarian>\bречник(?:а|ът)?\b)",
     re.I,
 )
@@ -89,11 +89,12 @@ def split_edition(text):
             right,
             re.I,
         )
-        end = re.fullmatch(rf"{PUNCTUATION}(?:(?:{COURTESY}){PUNCTUATION})?", right, re.I)
+        end = re.fullmatch(rf"{PUNCTUATION}(?:(?P<courtesy>{COURTESY}){PUNCTUATION})?", right, re.I)
         label = (match["cjk"] or match["label"]).lower().replace("\u0307", "")
         if label not in names:
             continue
-        if previous and EDITION_SEPARATOR.fullmatch(text[previous[0] : match.start()]):
+        before_target = prep and re.match(r"\s+(?:for|on|about|für|zu|from|in|den|der|das)\b", right, re.I)
+        if previous and (end or modifier or version or before_target) and EDITION_SEPARATOR.fullmatch(text[previous[0] : match.start()]):
             editions.add(previous[1])
             editions.add(names[label])
         previous = match.end(), names[label]
@@ -101,8 +102,8 @@ def split_edition(text):
             version
             or postpositive
             or modifier
-            or (prep and re.match(r"\s+(?:for|on|about|für|zu|from|in|den|der|das)\b", right, re.I))
-            or (end and (prep or not left.strip() or match[0].startswith("ب") or right.strip()))
+            or before_target
+            or (end and (prep or not left.strip() or match[0].startswith("ب") or end["courtesy"] or left.endswith(("(", "（"))))
         ):
             continue
         editions.add(names[label])
@@ -149,19 +150,37 @@ def glossary_clause(query):
     return " ".join(clause.split())
 
 
-# A preposition can introduce a term ("entry for X") or qualify a longer
-# unknown name ("tools for X"). Require a lookup cue before the preposition.
-LEFT = re.compile(
-    r"(?:^(?:for|on|about|to)|\b(?:entry|definition|page|url|meaning|link|permalink|looking|searching|read|say|point me)"
-    r" (?:for|on|about|of|to)|\b(?:is|are|does|find|access|defines?|includes?|cover(?:s|ing)?|entry|page|term|link))"
-    r"(?: the)?$|\b(?:zu|zum|zur|fur|uber|ist|finde|ich|eintrag|definition von|مدخل|تعريف|عن|за|запис|icin)$|[的中里于有]",
+# Check the grammatical position of the *whole* indexed name. For example,
+# "Does the glossary <verb> X?" reserves one word for a verb, so a new verb
+# works without admitting "Does the glossary <verb> regional X?".
+GLOSSARY_SUBJECT = re.compile(
+    r"\b(?:(?:does|do|did|can|could|would|will|should|might|whether|if)(?: the)?|wo im)(?: forrt(?: s)?)?$"
 )
-RIGHT = re.compile(
-    r"^(?:\b(?:please|bitte|ist|lutfen|моля|من فضلك|maddesi|nerede)\b|的?\s*(?:条目|词条|链接|在哪里|在哪|是什么|吗))",
+GERMAN_SUBJECT = re.compile(
+    r"(?:^|\b(?:wie|was|wo) )(?!ist\b|sind\b)\w+ (?:das|dieses)(?: forrt)?$"
+)
+# A term preceding the collection needs both a subject/object boundary and
+# an explicit connection to the collection, e.g. "How is X described in ...".
+REQUEST = re.compile(
+    r"\b(?:(?:(?:can|could|would|will|should|may) (?:you|i|we) (?:please )?|please |bitte |ich |(?:\w+ing|like|want|need) to )"
+    r"\w+(?: up| me| \w+ing)?|(?:wie|was|wo) \w+|is|are|was|does|wird|ist|ich|du|man|me|mir|bitte|find|access)(?: the)?$"
 )
 MEMBERSHIP = re.compile(
-    r"(?:mean according to|(?:(?:entry|definition|(?:einen )?eintrag) )?"
-    r"(?:in|im|from|في|в|在))(?: the| der| من)?(?: forrt)?"
+    r"(?:(?:mean )?according to|(?:(?:entry|definition|\w+ed|(?:einen )?eintrag) )?"
+    r"(?:in|im|from|في|в|在))(?: the| der| من)?(?: forrt(?: s)?)?"
+)
+# A preposition on its own can also qualify an unknown name ("tools for X").
+# Only accept one attached to a lookup cue or directly after the marker.
+ENTRY = re.compile(
+    r"(?:^(?:for|on|about|to|zu|zum|zur|fur|uber)|"
+    r"\b(?:entry|definition|explanation|page|url|meaning|link|permalink|looking|searching|read|say|point me|"
+    r"eintrag|seite|erklarung|begriff) (?:for|on|about|of|to|zu|zum|zur|fur|uber|von)|"
+    r"^(?:page|entry) \w+ to|\b(?:entry|page|term|link|covering|eintrag))"
+    r"(?: the)?$|\b(?:مدخل|تعريف|عن|за|запис|icin)$|[的中里于有]$"
+)
+ENDING = re.compile(
+    r"^(?:\b(?:please|bitte|ist|lutfen|моля|من فضلك|maddesi|nerede)\b|的?\s*(?:条目|词条|链接|在哪里|在哪|是什么|吗))"
+    r"|^(?:and|und) \w+ (?:me |mir )?(?:the |its |den |die )?(?:link|url|permalink)$"
 )
 
 
@@ -170,6 +189,15 @@ def name_pattern(names):
     boundary = r"[^\W\u4e00-\u9fff]"
     alternatives = "|".join(map(re.escape, sorted(names, key=len, reverse=True)))
     return re.compile(rf"(?<!{boundary})(?:{alternatives})(?!{boundary})" if names else r"(?!)")
+
+
+def follows_marker(before, left, right, separated):
+    """A noun following the collection can be a property rather than a requested entry."""
+    if not left:
+        return bool(right or separated or GERMAN_SUBJECT.search(before))
+    if left in ("is", "are"):
+        return bool(re.search(r"\bwhere in\b", before))
+    return bool(GLOSSARY_SUBJECT.search(before) and re.fullmatch(r"\w+(?: the)?", left))
 
 
 def requested_name(clause, pattern):
@@ -183,13 +211,15 @@ def requested_name(clause, pattern):
     after = re.sub(r"^\s+of\b.*?(?=\b(?:entry|definition|page|is|are)\b|$)", "", after, flags=re.I)
     # Quotation marks provide a name boundary even after unfamiliar verbs.
     quoted = {normalize(t) for t in re.findall(r'["“„«「](.+?)["”»“」]', text)}
+    separated = re.match(r"\s*[:：–—-]", after)
     before, after = normalize(before), normalize(after)
+    if after in ("for me", "fur mich"):
+        after = ""
     candidates = set()
     for part, first in ((after, False), (before, True)):
         for match in pattern.finditer(part):
             left, right = part[: match.start()].strip(), part[match.end() :].strip()
-            if left and match[0] not in quoted and not LEFT.search(left):
-                continue
+            named = match[0] in quoted or ENTRY.search(left)
             # An explicit target cannot start halfway through a longer name.
             if re.search(r"\b(?:entry|definition|page|eintrag) (?:for|of|on|about|fur|zu) (?!the$).+", left):
                 continue
@@ -198,19 +228,16 @@ def requested_name(clause, pattern):
                 # membership and never use a prefix to fill a missing named target.
                 if re.search(r"\b(?:for|of|on|about|zu|zum|zur|fur|uber|عن|за)\b|中的|关于", after):
                     continue
+                if left and not named and not REQUEST.search(left):
+                    continue
                 if not (MEMBERSHIP.fullmatch(right) or (not right and re.match(r"(?:entry|definition)\b", after))):
                     continue
-            elif left in ("is", "are") and not re.search(r"\bwhere in\b", before):
-                # "whether the glossary is X" asks about the collection.
-                continue
-            elif left == "的" and right == "是什么":
-                continue
-            elif right and not RIGHT.search(right):
-                continue
-            elif not left and not right and match[0] not in quoted:
-                # "Is the glossary open access?" describes the collection. A
-                # quoted term or a lookup separator indicates a named request.
-                if not re.match(r"\s*[:：–—-]", text[marker.end():]):
+            else:
+                if right and not ENDING.search(right):
+                    continue
+                if left == "的" and right == "是什么":
+                    continue
+                if not named and not follows_marker(before, left, right, separated):
                     continue
             # FORRT is also a term. A publisher alongside the marker is not a target.
             if match[0] == "forrt" and not right and (first or not left):

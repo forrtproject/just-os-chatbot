@@ -75,6 +75,17 @@ def test_requested_entry_reaches_writer_and_sources(tmp_path, route, question):
 
 
 @pytest.mark.parametrize("question,expected", [
+    ("Does FORRT's glossary address publication bias?", EN),
+    ("What is the FORRT glossary's explanation of citation bias?", OTHER),
+    ("How would you describe publication bias according to the FORRT glossary?", EN),
+    ("Could you look up publication bias in the FORRT glossary?", EN),
+    ("Does the glossary explain citation bias?", OTHER),
+    ("How is publication bias defined in the FORRT glossary?", EN),
+    ("Find the FORRT glossary entry for citation bias and send me the link.", OTHER),
+    ("Could you check whether the FORRT glossary lists publication bias?", EN),
+    ("I'm trying to find publication bias in the glossary.", EN),
+    ("Find citation bias in the glossary.", OTHER),
+    ("Please locate citation bias in the glossary for me.", OTHER),
     ("Glossary - publication bias", EN),
     ("Glossary — publication bias", EN),
     ("Glossary – citation bias", OTHER),
@@ -157,7 +168,12 @@ def test_missing_term_reserves_index_even_when_live_selection_misses(tmp_path):
     assert [p["url"] for p in pages.extra_sources(question, None)] == [INDEX]
 
 
-@pytest.mark.parametrize("typed,expected", [("And what about publication bias?", ZH), ("In English instead?", EN)])
+@pytest.mark.parametrize("typed,expected", [
+    ("And what about publication bias?", ZH),
+    ("Why did you mention English?", ZH),
+    ("What about German or Chinese studies?", ZH),
+    ("In English instead?", EN),
+])
 def test_followup_prefers_current_edition_then_rephrased_edition(tmp_path, typed, expected):
     pages = chat(tmp_path, "both").forrt_pages
     query = "Where is the Chinese FORRT Glossary entry for publication bias?"
@@ -251,6 +267,10 @@ def test_line_wrap_before_partial_question_word_keeps_the_term(tmp_path, term):
     ("请问德语FORRT术语表中的预注册条目在哪里？", "german"),
     ("请问英语 FORRT 术语表中的预注册条目在哪里？", "english"),
     ("أين مدخل التسجيل المسبق في مسرد FORRT الألماني؟", "german"),
+    ("Findet man Präregistrierung im FORRT-Glossar?", "german"),
+    ("Wie definiert das FORRT-Glossar Präregistrierung?", "german"),
+    ("Schlag bitte Präregistrierung im FORRT-Glossar nach.", "german"),
+    ("Wie wird Präregistrierung im FORRT-Glossar definiert?", "german"),
     ("Wo ist der Glossar-Eintrag für Präregistrierung auf Englisch?", "english"),
     ("Wo ist der FORRT Glossary Eintrag für Präregistrierung?", "german"),
     ("Wo finde ich auf Englisch den FORRT-Glossareintrag für Präregistrierung?", "english"),
@@ -363,6 +383,13 @@ def test_audit_samples_only_available_titles():
 
 
 @pytest.mark.parametrize("query", [
+    "Ist die Theorie zu publication bias im FORRT-Glossar aufgeführt?",
+    "Steht im Glossar etwas über Tests für citation bias?",
+    "Enthält das Glossar ein Kapitel über publication bias?",
+    "Could you look up regional publication bias in the FORRT glossary?",
+    "Does the glossary discuss automated citation bias?",
+    "Is the measurement of citation bias described in the glossary?",
+    "Where is the glossary page for publication bias and related methods?",
     "Does the FORRT glossary have a checklist for citation bias?",
     "Where is the statistical test for publication bias in the FORRT glossary?",
     "Does the FORRT glossary include tools for publication bias?",
@@ -384,8 +411,14 @@ def test_unsupported_modifiers_and_multiple_editions_do_not_select_a_page(tmp_pa
 @pytest.mark.parametrize("query,expected", [
     ("I need a permalink to the FORRT Glossary definition of Preregistration. In Chinese, please.", "chinese"),
     ("How can I access the Preregistration definition in the FORRT glossary?", "english"),
+    ("What is the entry for Preregistration in the FORRT glossary?", "english"),
+    ("What is the page for Preregistration in the FORRT glossary?", "english"),
+    ("Was ist der FORRT-Glossareintrag für Präregistrierung?", "german"),
+    ("什么是FORRT术语表中的预注册条目？", "chinese"),
+    ("ما هو مدخل التسجيل المسبق في مسرد FORRT؟", "arabic"),
     ("What is the FORRT glossary entry for Preregistration?", "english"),
     ("What is the FORRT glossary page for Preregistration?", "english"),
+    ("Was ist die FORRT-Glossarseite zu Präregistrierung?", "german"),
     ("Was ist die FORRT-Glossar-Seite zu Präregistrierung?", "german"),
     ("什么是FORRT术语表中预注册的链接？", "chinese"),
     ("Kannst du mir sagen, wo die FORRT-Glossar-Definition von Präregistrierung ist?", "german"),
