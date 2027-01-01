@@ -13,6 +13,9 @@ from datetime import date
 from typing import Any, Callable, Collection, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
+from markdown import Markdown
+from markdown.blockprocessors import ReferenceProcessor
+
 from just_os import messages as msg
 
 URL_BODY = r"(?:\([^\s()\]<>\"'`]*\)|[^\s)\]<>\"'`])+"
@@ -21,6 +24,7 @@ EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # [label](url), [label](<url>), each optionally with a title: "t", 't' or (t), after a space or a line
 # break. The URL may hold one level of brackets: [x](https://en.wikipedia.org/wiki/A_(b)), [x](javascript:f(1))
 MD_LABEL = r"\[((?:[^\[\]]|\[[^\[\]]*\])+)\]"
+LINK_LABEL = re.compile(rf"{MD_LABEL}(\(|\s?\[([^\]]*)\])")
 MD_LINK = re.compile(
     rf"{MD_LABEL}\(\s*"
     r"(?:<([^<>\n]*)>|((?:[^()\s]|\([^()\s]*\))+))"
@@ -31,7 +35,7 @@ AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^>\s]+)>")
 # Keep ]( protected even when the label has nested brackets that MD_LINK cannot parse.
 LINK_OR_BARE = re.compile(
     rf"{MD_LINK.pattern}|{AUTOLINK.pattern}|<a\b[^>]*>(?s:.*?)</a>|"
-    rf"{MD_LABEL}(?=\[|:)|\[(?P<shortcut>{URL_IN_TEXT.pattern})\]|"
+    rf"{MD_LABEL}(?=\s?\[|:)|\[(?P<shortcut>{URL_IN_TEXT.pattern})\]|"
     rf"(?P<bare>(?<!\]\()(?<![<\w/]){URL_IN_TEXT.pattern})",
     re.I,
 )
@@ -159,6 +163,26 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
         kept.append(m.group(0))
         return f"\x00{len(kept) - 1}\x00"
 
+    # Remove rejected definitions together with their reference IDs. Leaving [Guide][1]
+    # after stripping the URL would turn the link into an unrelated page citation.
+    rejected = set()
+
+    def check_definition(m: re.Match) -> str:
+        url = m[2].strip("<>")
+        if not ANY_URL.fullmatch(url) or ok(url):
+            return m[0]
+        rejected.add(m[1].strip().lower())
+        removed.append(clean_url(url))
+        return ""
+
+    if "]:" in text:
+        text = page_prose(text, lambda prose: ReferenceProcessor.RE.sub(check_definition, prose))
+        if rejected:
+            def unwrap(m: re.Match) -> str:
+                return m[1] if m[3] is not None and reference_id(m[3] or m[1]) in rejected else m[0]
+
+            text = page_prose(text, lambda prose: LINK_LABEL.sub(unwrap, prose))
+
     text = MD_LINK.sub(md, text)
     text = AUTOLINK.sub(auto, text)
     text = ANY_URL.sub(remaining, text)
@@ -172,7 +196,6 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
 # Fences can contain multiple paragraphs. Inline code ends at a paragraph boundary.
 PAGE_CODE = re.compile(
     r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<body>[^\n]*\n(?s:.*?))^ {0,3}(?P=fence)[ \t]*$"
-    r"|(?:\A|(?<=\n\n))(?:(?: {4}|\t)[^\n]*(?:\n|$))+"
     r"|(?<![\\`])(?P<ticks>`+)(?!`)(?:[^\n]|\n(?!\s*\n))*?(?<!`)(?P=ticks)(?!`)",
     re.M,
 )
@@ -183,21 +206,54 @@ def flush_left_fences(text: str) -> str:
     return PAGE_CODE.sub(lambda m: m["fence"] + m["body"] + m["fence"] if m["fence"] else m[0], text)
 
 
-def link_definitions(text: str) -> Set[str]:
-    """Reference IDs are document-wide, including across intervening code blocks."""
-    prose = PAGE_CODE.sub(" ", text)
-    return {key.lower() for key in re.findall(r"^ {0,3}\[([^\]\n]+)\]:", prose, re.M)}
+INDENTED = re.compile(r"^(?: {4}|\t)[^\n]+", re.M)
 
 
-def page_prose(text: str, edit: Callable[[str], str]) -> str:
-    """Apply a citation edit outside inline and fenced code, including in the saved Markdown."""
+def code_spans(text: str) -> Iterable[re.Match]:
+    """Four spaces can introduce either a code block or a paragraph inside a list.
+    Tag indented lines in a throwaway copy so the Markdown block parser can distinguish them.
+    """
+    spans = list(PAGE_CODE.finditer(text))
+    if INDENTED.search(text):
+        tagged = INDENTED.sub(lambda m: f"{m[0]}\ue000{m.start()}", text)
+        tree = Markdown().parser.parseDocument(tagged.expandtabs(4).split("\n"))
+        offsets = {int(n) for code in tree.findall(".//pre/code")
+                   for n in re.findall(r"\ue000(\d+)$", code.text or "", re.M)}
+        spans.extend(m for m in INDENTED.finditer(text) if m.start() in offsets)
+        spans.sort(key=lambda m: m.start())
+    return spans
+
+
+def page_prose(text: str, edit: Callable[[str], str], *, keep_code: bool = True) -> str:
+    """Apply a citation edit outside code, including in the saved Markdown."""
     parts = []
     start = 0
-    for code in PAGE_CODE.finditer(text):
-        parts.extend((edit(text[start:code.start()]), code[0]))
+    for code in code_spans(text):
+        if code.start() < start:
+            continue
+        parts.extend((edit(text[start:code.start()]), code[0] if keep_code else " "))
         start = code.end()
     parts.append(edit(text[start:]))
     return "".join(parts)
+
+
+def without_code(text: str) -> str:
+    return page_prose(text, lambda prose: prose, keep_code=False)
+
+
+NUMERIC_ID = re.compile(r"\d+(?:\s*,\s*\d+)*")
+
+
+def reference_id(key: str) -> str:
+    # Python-Markdown collapses whitespace in the use of a reference, including line breaks.
+    return re.sub(r"\s+", " ", key.lower())
+
+
+def link_definitions(text: str) -> Set[str]:
+    """Reference IDs are document-wide, including across intervening code blocks."""
+    if "]:" not in text:
+        return set()
+    return {m[1].strip().lower() for m in ReferenceProcessor.RE.finditer(without_code(text))}
 
 
 def page_markers(text: str, valid_ids: Collection[int]) -> str:
@@ -207,33 +263,40 @@ def page_markers(text: str, valid_ids: Collection[int]) -> str:
 
 def _page_markers(text: str, valid_ids: Collection[int], definitions: Set[str]) -> str:
     """Give numbered reference links distinct IDs so they cannot consume citations like [1]."""
+    def rename_definition(match: re.Match) -> str:
+        key = match[1].strip()
+        if NUMERIC_ID.fullmatch(key):
+            return match[0].replace(f"[{match[1]}]", f"[link-{key}]", 1)
+        return match[0]
+
     def protect_label(match: re.Match) -> str:
         label, suffix, key = match.groups()
         if key is not None:
-            if key.lower() not in definitions:
+            key = reference_id(key or label)
+            if key not in definitions:
                 return match[0]
-            if key.isdigit():
+            if NUMERIC_ID.fullmatch(key):
                 suffix = f"[link-{key}]"
             # A numeric reference label like [2][teams] is link text, not a page marker.
-            if label.isdigit():
+            if NUMERIC_ID.fullmatch(label):
                 label = f"&#{ord(label[0])};{label[1:]}"
         label = label.replace("[", "&#91;").replace("]", "&#93;")
         return f"[{label}]{suffix}"
 
     if definitions:
-        text = re.sub(r"^( {0,3})\[(\d+)\]:", r"\1[link-\2]:", text, flags=re.M)
-    text = re.sub(rf"{MD_LABEL}(\(|\[([^\]\n]*)\])", protect_label, text)
+        text = ReferenceProcessor.RE.sub(rename_definition, text)
+    text = LINK_LABEL.sub(protect_label, text)
     text = re.sub(r"【(\d+)(?:†[^】]*)?】", r"[\1]", text)
     text = re.sub(r"\s*\[(?:no|without|not)\b[^\]\n]{0,40}\b(?:page|citation|source|number)s?\b[^\]\n]{0,20}\]", "", text, flags=re.I)
 
     def markers(m: re.Match) -> str:
         # Standalone valid page numbers take precedence over Markdown shortcut links.
         key = m[1]
-        if key in definitions and key.isdigit() and int(key) not in valid_ids:
+        if reference_id(key) in definitions and (not key.isdigit() or int(key) not in valid_ids):
             return f"[&#{ord(key[0])};{key[1:]}][link-{key}]"
         return "".join(f"[{int(n)}]" for n in key.split(",") if int(n) in valid_ids)
 
-    return re.sub(r"\[(\d+(?:\s*,\s*\d+)*)\](?!\()", markers, text)
+    return re.sub(rf"\[({NUMERIC_ID.pattern})\](?!\()", markers, text)
 
 
 def clean_citations(text: str, n_pages: int) -> str:

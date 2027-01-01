@@ -190,6 +190,14 @@ def test_nothing_relevant_gives_the_no_sources_message(tmp_path):
     assert not result["found"] and client.calls == []
 
 
+def test_cited_list_continuation_keeps_links_without_a_rewrite(tmp_path):
+    url = "https://forrt.org/about/teams/"
+    pages, client = make_pages(tmp_path, [f"1. Teams:\n\n    See ({url}) [1]."], [0.95, 0.1])
+    result = pages.answer("Which teams can I join?")
+    assert len(client.calls) == 1 and not result["trace"]["rewrite"]
+    assert f"(<{url}>) [1]" in result["text"]
+
+
 def test_wrong_language_and_stale_dates_get_one_rewrite(tmp_path):
     english = "FORRT presented its work at the Big Team Science Conference, see the Zenodo community for all the talks [1]."
     dutch = "FORRT presenteerde zijn werk op de Big Team Science Conference; alle presentaties staan op Zenodo [1]."
@@ -314,7 +322,7 @@ def test_parenthesized_addresses_and_link_labels_stay_single_links():
 
 def test_autolink_leaves_code_and_reference_labels_alone():
     url = "https://forrt.org/nexus/"
-    for text in [f"[{url}][1].\n\n[1]: {url}", f"[{url}].\n\n[{url}]: {url}",
+    for text in [f"[{url}][1].\n\n[1]: {url}", f"[{url}] [1].\n\n[1]: {url}", f"[{url}].\n\n[{url}]: {url}",
                  f"[{url} [v2]]({url})", f"[Read\n{url}]({url})"]:
         answer = f"Run `curl {url}` or see {text}"
         for draft in (answer, forrt_checks.autolink(answer)):

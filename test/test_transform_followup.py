@@ -211,6 +211,9 @@ def test_forrt_reference_links_are_not_page_markers():
         ("See [Teams][3] and `foo()`. Details [1].\n\n[3]: https://forrt.org/3/", "Teams"),
         ("[1] explains teams. See [Link][1].\n\n[1]: https://forrt.org/3/", "Link"),
         ("See [2][teams] and [1].\n\n[teams]: https://forrt.org/3/", "2"),
+        ("See [2][team   pages] and [1].\n\n[team pages]: https://forrt.org/3/", "2"),
+        ("See [1,  2] and [1].\n\n[1, 2]: https://forrt.org/3/", "1,  2"),
+        ("See [Teams] [3] and [1].\n\n[3]: https://forrt.org/3/", "Teams"),
         ("See [2][3] and [1].\n\n[3]: https://forrt.org/3/", "2"),
         ("[Items [1, 3]](https://forrt.org/3/) and [1].", "Items [1, 3]"),
     ]:
@@ -221,12 +224,37 @@ def test_forrt_reference_links_are_not_page_markers():
         assert processor.render_from_snapshot(saved, snapshot)[0] == html, text
 
 
+def test_forrt_loose_lists_keep_the_same_pages_after_an_edit():
+    pages = {i: {"title": f"Page {i}", "url": f"https://forrt.org/{i}/"} for i in range(1, 4)}
+    processor = qualle.ReferenceProcessor()
+    for draft in ("- Overview [3].\n\n    - Details [1].", "1. Overview [3].\n\n    Details 【1】."):
+        html, _, refs, saved, snapshot = processor.render_forrt_answer(draft, pages)
+        assert [ref["title"] for ref in refs] == ["Page 3", "Page 1"]
+        assert "Details [2]." in saved
+        assert processor.render_from_snapshot(saved, snapshot)[0] == html
+
+
+def test_forrt_rejected_reference_and_prose_prefix_do_not_become_link_ids():
+    pages = {"1": {"title": "Teams", "url": "https://forrt.org/teams/"},
+             "2": {"title": "Glossary", "url": "https://forrt.org/glossary/"}}
+    processor = qualle.ReferenceProcessor()
+    for draft, titles in [
+        ("See [Guide][1] and details [2].\n\n[1]: https://example.org/invented", ["Glossary"]),
+        ("See [9] and details [2].\n\n[9]: https://example.org/invented", ["Glossary"]),
+        ("Summary [2]:\n\n[1]: The glossary defines open science terms.\n\n[other]: https://forrt.org/", ["Glossary", "Teams"]),
+    ]:
+        html, _, refs, saved, snapshot = processor.render_from_snapshot(draft, {"kind": "forrt", "pages": pages})
+        assert "link-" not in saved and "invented" not in saved
+        assert [ref["title"] for ref in refs] == titles
+        assert processor.render_from_snapshot(saved, snapshot)[0] == html
+
+
 def test_forrt_code_blocks_never_supply_citations():
     pages = {i: {"title": f"Page {i}", "url": f"https://forrt.org/{i}/"} for i in range(1, 4)}
     processor = qualle.ReferenceProcessor()
     for code in ["   ~~~python\nx[3] = 1\n   ~~~", "Example:\n\n\tdata[2] = 1",
                  "~~~python\ndata[1] = 0\n~~~", "```python\nx = data[2]\n\ny = data[3]\n```",
-                 "Example:\n\n    data[2] = data[1]"]:
+                 "Example:\n\n    data[2] = data[1]", "- Example:\n\n        data[2] = data[1]"]:
         assert not processor.render_forrt_answer(code, pages)[2]
         html, _, refs, saved, _ = processor.render_forrt_answer(f"{code}\n\nDetails [3].", pages)
         assert [ref["title"] for ref in refs] == ["Page 3"]

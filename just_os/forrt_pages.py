@@ -628,7 +628,7 @@ class ForrtPages:
         stale = checks.past_events_called_upcoming(text, today)
         if stale:
             problems.append(f"it calls events before today ({today.isoformat()}) upcoming: " + " | ".join(stale[:3]))
-        prose = checks.PAGE_CODE.sub("", text)
+        prose = checks.without_code(text)
         if not re.search(r"\[\d+\](?!\()", checks.clean_citations(prose, len(pages))):
             problems.append("it cites no page. Cite each supported claim with [n]. If no excerpt is relevant, "
                             "say so without adding a citation.")
