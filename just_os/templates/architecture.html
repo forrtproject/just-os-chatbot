@@ -141,7 +141,7 @@
                 into one question that makes sense alone; everything after uses the rewrite.</li>
             <li><b>hybrid</b>: the same rewrite for the topic check and the search; the answer model gets the last
                 {{ c.history_turns }} messages of the chat and the question as typed, plus "(Meaning: the rewrite)" when it differs.</li>
-            <li><b>history</b> checks for source questions when the previous answer has saved references. The search
+            <li><b>history</b> checks for source questions even when the previous answer lacks saved references. The search
                 uses the last user question plus the new one without a rewrite, and the answer model gets the
                 last {{ c.history_turns }} messages.</li>
         </ul>

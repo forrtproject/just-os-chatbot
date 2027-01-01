@@ -173,22 +173,24 @@ def loggable(text: str, config: Optional[Dict[str, Any]], limit: int = 120) -> s
 
 SOURCE_MODES = ("prior_sources", "discuss_sources")
 REPHRASE_MODES = ("retrieve", "transform_only", *SOURCE_MODES)
+SOURCE_INSTRUCTIONS = """- Set "mode" to "prior_sources" ONLY for the complete bibliography or all links from the latest answer.
+  Requests for additional or newer evidence,
+  including "Find two more recent studies", require "retrieve".
+- Set "mode" to "discuss_sources" when the user asks ABOUT the evidence cited in the last answer
+  or source list. This includes selecting a subset, giving a specific link or other metadata,
+  identifying a reference by number, tracing a claim, picking a source
+  to read and explaining why, or judging or comparing the cited works from the evidence already given.
+  Use this even if the evidence may be insufficient. Requests for a
+  new search, independent verification or more literature always require "retrieve", even if mixed.
+"""
 REPHRASE_PROMPT = """Conversation so far (oldest first):
 {conversation}
 
 New message from the user: {question}
 
 Decide the mode and rewrite the new message:
-- Set "mode" to "prior_sources" ONLY for the complete bibliography or all links from the latest answer.
-  Return the new message verbatim in "reformulated_query". Requests for additional or newer evidence,
-  including "Find two more recent studies", require "retrieve".
-- Set "mode" to "discuss_sources" when the user asks ABOUT the evidence cited in the last answer
-  or source list. This includes selecting a subset, giving a specific link or other metadata,
-  identifying a reference by number, tracing a claim, picking a source
-  to read and explaining why, or judging or comparing the cited works from the evidence already given.
-  Use this even if the evidence may be insufficient. Return the user message verbatim. Requests for a
-  new search, independent verification or more literature always require "retrieve", even if mixed.
-- Set "mode" to "transform_only" ONLY when the ENTIRE new message asks to reword, shorten, summarize, simplify,
+For either source mode, return the user message verbatim in "reformulated_query".
+""" + SOURCE_INSTRUCTIONS + """- Set "mode" to "transform_only" ONLY when the ENTIRE new message asks to reword, shorten, summarize, simplify,
   reformat (for example bullet points, a table, or simpler language), or translate the latest assistant answer
   WITHOUT needing any new facts, examples, criticisms, explanations of new concepts, or FORRT resources.
   When "mode" is "transform_only", return the new message verbatim in "reformulated_query".
@@ -292,11 +294,15 @@ def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[st
 CITATION_GROUP = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\](?!\()")
 
 
+def protect_values(content: str) -> str:
+    """Distinguish literal numbers from citations before Markdown removes escapes."""
+    content = content.replace(r"\[", "(").replace(r"\]", ")")
+    return re.sub(r"(?i)(\b(?:CI|confidence interval|scale|range)\s*)\[([0-9, ]+,[0-9, ]+)\]", r"\1(\2)", content)
+
+
 def source_prose(content: str) -> str:
     """Keep link labels and prose but exclude markers inside links, definitions and code."""
-    # Preserve escaped literals and numerical intervals as text, never as source IDs.
-    content = content.replace(r"\[", "(").replace(r"\]", ")")
-    content = re.sub(r"(?i)(\b(?:CI|confidence interval)\s*)\[([0-9, ]+)\]", r"\1(\2)", content)
+    content = protect_values(content)
     # Python-Markdown needs fences at column zero, even when the saved example is indented.
     content = re.sub(r"^ {1,3}(?=`{3,}|~{3,})", "", content, flags=re.M)
     soup = BeautifulSoup(render_markdown(content, extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"]), "html.parser")
@@ -334,10 +340,20 @@ def prior_sources(
     """Build a list and retain the original claims in display numbering across list requests."""
     snapshot = answer["citations"]
     prose = source_prose(answer["content"])
+    if snapshot["kind"] == "forrt":
+        # A legacy comma group can also be an interval in any language. Require
+        # a complete set of page IDs. A missing standalone marker still fails closed.
+        pages = snapshot["pages"]
+
+        def page_group(match):
+            if "," in match[1] and any(n.strip() not in pages for n in match[1].split(",")):
+                return f"({match[1]})"
+            return match[0]
+
+        prose = CITATION_GROUP.sub(page_group, prose)
     cited_ids = [n.strip() for group in CITATION_GROUP.findall(prose) for n in group.split(",")]
     if snapshot["kind"] == "forrt":
         # Legacy snapshots include every page read. Newer ones may already be pruned and renumbered.
-        pages = snapshot["pages"]
         cited = {}
         display = {}
         for n in cited_ids:
@@ -345,8 +361,9 @@ def prior_sources(
             # In a legacy answer the user may be asking about [3] even when it was the
             # first page cited. A new list will instead show that page as [1].
             number = int(n) if discuss or snapshot.get("display_numbered") else len(cited) + 1
-            display[n] = cited.setdefault(page["url"], (number, page))[0]
-        saved = {"kind": "forrt", "pages": {str(i): p for i, p in cited.values()}}
+            clean_page = {"title": page["title"], "url": page["url"]}
+            display[n] = cited.setdefault(page["url"], (number, clean_page))[0]
+        saved = {"kind": "forrt", "pages": {str(i): p for i, p in sorted(cited.values())}}
     elif snapshot["kind"] == "papers":
         # docs follows the displayed order, including FORRT nodes on mixed turns. Multiple
         # zero-based chunks can point to a single displayed work. Ignore Markdown link IDs.
@@ -358,10 +375,11 @@ def prior_sources(
         for n in cited_ids:
             if n in display:
                 first.setdefault(chunks[n]["doc_key"], n)
-        # A list or discussion has one marker per work, independent of retrieval order.
-        markers = [str(display[first[key]]) for key in docs]
-        saved = {"kind": "papers", "docs": docs,
-                 "chunks": {n: chunks[first[key]] for n, key in zip(markers, docs)}}
+        # Older renderers counted numbers in code or links as papers. Only retain
+        # works with a prose marker, keeping their original display numbers.
+        retained = {key: doc for key, doc in docs.items() if key in first}
+        saved = {"kind": "papers", "docs": retained,
+                 "chunks": {str(display[first[key]]): chunks[first[key]] for key in retained}}
     else:
         raise ValueError("Unknown citation snapshot")
 
@@ -391,9 +409,14 @@ A flagged citation failed a check. A missing flag does not prove the claim. Neve
 titles, fill in missing findings, invent sources, or quote material absent from the record.
 Be concise. Cite only relevant works, keeping their supplied [n] markers exactly. For a targeted
 link or metadata request, identify and cite only the requested work. The Sources panel automatically
-includes its saved link when has_link is true. Do not write URLs, HTML or new identifiers yourself.
+includes its saved link when has_link is true. Do not write URLs, email addresses, HTML or new identifiers yourself.
 If the requested number or claim is absent, explain the gap without putting an absent number in
 brackets. Cite what is available so the user can see what was actually used."""
+
+
+def literal_numbers(text):
+    """Numeric brackets in bibliographic data belong to the work, not this chat."""
+    return CITATION_GROUP.sub(r"(\1)", text)
 
 
 def discussion_record(refs, snapshot):
@@ -403,7 +426,7 @@ def discussion_record(refs, snapshot):
         source = {"number": ref["number"], "flagged": bool(ref.get("unverified")), "has_link": bool(ref.get("url"))}
         for key in ("title", "authors_short", "year", "snippet"):
             if ref.get(key):
-                source[key] = str(ref[key])[:500]
+                source[key] = literal_numbers(str(ref[key])[:500])
         sources.append(source)
     return {**snapshot["source_context"], "sources": sources}
 
@@ -743,6 +766,15 @@ Return your answer as a valid JSON object with a single string entry "category"
             logger.error(f"Failed to classify intent, got: {loggable(result, self.config)}")
             return None
         return result
+
+    @trace.step("source request")
+    def classify_source_request(self, query, previous):
+        """History mode needs a source decision even if no snapshot survived, but no rewrite."""
+        prompt = (f"Previous answer: {previous[:REPHRASE_ANSWER_CHARS]}\nUser request: {query}\n"
+                  f"Classify the request even if the answer lacks citations.\n{SOURCE_INSTRUCTIONS}"
+                  "Otherwise return mode retrieve. Only return the mode.")
+        result = self._structured_object(prompt, {"mode": {"type": "string", "enum": ["retrieve", *SOURCE_MODES]}}, ["mode"])
+        return (result or {}).get("mode", "retrieve")
 
     @trace.step("rephrase", lambda result, self, query, chat_id, history=None: {"from": query, "to": result[0], "mode": result[1]})
     def rephrase_with_mode(
@@ -2382,10 +2414,9 @@ class Qualle:
             rephrase_mode = "retrieve"
             method = self.config.get("CONTEXT_METHOD", "rephrase")
             if conversation_history:
-                last_snapshot = conversation_history[-1].get("citations") or {}
-                # History keeps its original search and answer inputs. With cited evidence,
-                # use the same semantic decision for source questions, discarding any rewrite.
-                if method != "history" or last_snapshot.get("docs") or last_snapshot.get("pages"):
+                if method == "history":
+                    rephrase_mode = self.query_processor.classify_source_request(query, conversation_history[-1]["content"])
+                else:
                     yield {"status": "in-progress", "message": "Reformulating question"}
                     qp_dict = getattr(self.query_processor, "__dict__", {})
                     if callable(getattr(self.query_processor, "rephrase_with_mode", None)) and (
@@ -2397,15 +2428,14 @@ class Qualle:
                     else:
                         query = self.query_processor.rephrase_query(query, chat_id)
                     logger.debug(f"Rephrased query ({rephrase_mode}): {loggable(query, self.config)}")
-                    if method != "history":
-                        turn["rewrite"] = query
-                    if rephrase_mode in SOURCE_MODES:
-                        turn["route"] = rephrase_mode
-                        yield from self._source_followup(
-                            conversation_history, user_query, remember, timings,
-                            discuss=rephrase_mode == "discuss_sources", model=model,
-                        )
-                        return
+                    turn["rewrite"] = query
+                if rephrase_mode in SOURCE_MODES:
+                    turn["route"] = rephrase_mode
+                    yield from self._source_followup(
+                        conversation_history, user_query, remember, timings,
+                        discuss=rephrase_mode == "discuss_sources", model=model,
+                    )
+                    return
                 if method == "history":
                     history_for_answer = conversation_history[-HISTORY_TURNS:]
                     last_user = [m["content"] for m in conversation_history if m["role"] == "user"][-1:]
@@ -2835,6 +2865,7 @@ class Qualle:
         yield {"status": "complete", "outcome": outcome, "message": html,
                "metadata": {"references": refs, "sources": sources}}
 
+    @trace.step("discuss_sources")
     def _discuss_sources(self, question, refs, snapshot, model):
         record = discussion_record(refs, snapshot)
         response = self.response_generator.client_manager.create_chat_completion(
@@ -2848,6 +2879,12 @@ class Qualle:
         text = response.choices[0].message.content or ""
         # Discussion numbers are part of the question. Keep [2] as [2] even when it is
         # the only citation or appears first. A subsequent edit may renumber normally.
+        text = protect_values(text)
+        for ref in refs:
+            for field in ("title", "snippet"):
+                value = ref.get(field)
+                if value and CITATION_GROUP.search(value):
+                    text = text.replace(value, literal_numbers(value))
         text = re.sub(r"【(\d+)】", r"[\1]", text)
         text = CITATION_GROUP.sub(lambda m: "".join(f"[{n.strip()}]" for n in m[1].split(",")), text)
         soup = BeautifulSoup(render_markdown(text, extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"]), "html.parser")
@@ -2860,7 +2897,17 @@ class Qualle:
             return None
 
         # Keep only the selected works, in their original order, for the next follow-up.
-        snapshot.pop("source_context")
+        # A targeted link may contain no claim of its own. Keep the cited sentences
+        # from the original answer, excluding claims that also cite removed works.
+        context = snapshot["source_context"]
+        original = context.get("earlier_claims", context["answer"])
+        claims = []
+        for sentence in re.split(r"(?<=[.!?。！？])\s+|\n+", original):
+            cited = set(CITATION_GROUP.findall(sentence))
+            if cited and cited <= ids:
+                claims.append(sentence)
+        snapshot["source_context"] = {"question": question[:1000], "answer": source_prose(text)[:8000],
+                                      "earlier_claims": " ".join(claims)[:8000]}
         if snapshot["kind"] == "papers":
             chunks = {n: c for n, c in entries.items() if n in ids}
             snapshot["chunks"] = chunks
@@ -2872,7 +2919,10 @@ class Qualle:
 
         def tooltip(i):
             entry = entries[str(i)]
-            return entry.get("tooltip") or {**entry, "authors": "FORRT", "year": "n.d.", "text": "", "unverified": False}
+            if snapshot["kind"] == "papers":
+                return entry["tooltip"]
+            return {"title": entry["title"], "url": entry["url"], "authors": "FORRT", "year": "n.d.",
+                    "text": "", "unverified": False}
 
         self.reference_processor._link_citations(soup, nodes, {int(n): int(n) for n in ids}, tooltip)
         return sanitize_html(str(soup), allow_references=True), sources, refs, text, snapshot

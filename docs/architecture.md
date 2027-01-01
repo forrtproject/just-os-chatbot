@@ -208,7 +208,7 @@ flowchart LR
     RP -->|transform_only| T[Edit the last answer with saved citations]
     S --> W
     T --> P
-    Q -->|first question or history without sources| C
+    Q -->|first question| C
     RP -->|retrieve| C{2 Classify - decision model if DECISION_ROUTER and confident, else GENERAL_MODEL}
     C -->|forrt, if FORRT_PAGES| FP[FORRT page router: page index → decision model picks pages → live fetch → answer → checks]
     C -->|forrt, if FORRT_LOOKUP and no FORRT_PAGES| L[FORRT sheet search → list of links]
@@ -224,9 +224,9 @@ flowchart LR
     P -->|NDJSON stream| W
 ```
 
-Direct requests for the last answer's sources bypass the cache and search in every context mode. The classifier can also select `prior_sources` for other requests for the whole list. The bot lists the cited works in order or explains why the list is unavailable. For questions about particular citations, `discuss_sources` gives the answer model the previous question and answer in display numbering, source metadata and any licensed snippets. A list retains up to 1,000 characters of the question and 8,000 of the answer so a later question can still refer to a claim. A discussion keeps the original numbers of the sources it cites, even if it only uses [2]. It cannot verify a paper independently. Requests for additional evidence use `retrieve`.
+Direct requests for the last answer's sources bypass the cache and search in every context mode. The classifier can also select `prior_sources` for other requests for the whole list. The bot lists the cited works in order or explains why the list is unavailable. For questions about particular citations, `discuss_sources` gives the answer model the previous question and answer in display numbering, source metadata and any licensed snippets. A list retains up to 1,000 characters of the question and 8,000 of the answer so a later question can still refer to a claim. A discussion keeps the original numbers of the sources it cites, even if it only uses [2]. A targeted discussion keeps earlier sentences cited only to the retained works, so a later question can still trace the evidence behind a link. It cannot verify a paper independently. Requests for additional evidence use `retrieve`.
 
-With `CONTEXT_METHOD=history`, the classifier runs only when the previous answer has saved works or pages. Only the two source modes change routing in this case. Retrieval still uses the last user question plus the new one.
+With `CONTEXT_METHOD=history`, a follow-up gets a source classification without a rewrite, even if the previous answer lacks a citation record. Retrieval still uses the last user question plus the new one.
 
 Longer steps yield status lines (`{"status": "in-progress", "message": ...}`). The last line has `status: complete`, the HTML answer and the sources.
 

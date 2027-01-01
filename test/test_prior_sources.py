@@ -197,11 +197,12 @@ def discuss(q, question, reply, method="hybrid"):
     q.query_processor = qualle.QueryProcessor(client, q.config, q.chat_manager)
     q.response_generator.client_manager = client
     evidence = {}
-    result = ask(q, question, stream=True, evidence=evidence)
+    result = ask(q, question, stream=True, evidence=evidence, debug=True)
     assert evidence["route"] == "discuss_sources" and "nodes" not in evidence
     assert "discuss_sources" in client.calls[0]["tools"][0]["function"]["parameters"]["properties"]["mode"]["enum"]
     record = json.loads(client.calls[1]["messages"][-1]["content"]) if len(client.calls) > 1 else None
     assert ("answer_s" in result["timings"]) == (record is not None)
+    assert any(step["name"] == "discuss_sources" for step in result["debug"]["steps"]) == (record is not None)
     if record:
         assert record["request"] == question
         return result, record["previous"]
@@ -317,3 +318,67 @@ def test_history_retrieval_still_uses_original_question_after_source_decision():
     result = ask(q, "Find something newer.")
     assert seen == ["How to join? Find something newer."]
     assert result["metadata"]["references"][0]["title"] == "New evidence"
+
+
+@pytest.mark.parametrize("literal", ["Use `x[0]`.", "```python\nx[0] = 1\n```", r"See \[0\].",
+                                      "See [study [0]](https://example.org)."])
+def test_legacy_paper_with_a_code_or_link_marker_keeps_the_real_citation(literal):
+    nodes = [node("Incidental"), node("Finding")]
+    q = make_qualle(True, nodes, nodes, "Unused")
+    q.chat_manager = MemoryChatManager()
+    # Older renderers added the incidental document to the Sources box as [1].
+    content = literal + "\n\nResult [1]."
+    snapshot = q.reference_processor.build_paper_snapshot(content, nodes, [0, 1], frozenset(), [])
+    q.chat_manager.add_turn("chat", "What happened?", content, {"outcome": "answered", "citations": snapshot})
+    refs = ask(q, "Sources?")["metadata"]["references"]
+    assert [(r["number"], r["title"]) for r in refs] == [(2, "Finding")]
+    result, record = discuss(q, "What did the paper contribute?", "The result [2].")
+    assert "Incidental" not in str(record) and "Result [2]" in record["answer"]
+    assert result["metadata"]["references"] == refs
+
+
+def test_discussion_labels_intervals_and_escaped_numbers_are_not_citations():
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    pages = {"1": {**JOIN, "title": "Report [2024]", "n": 1, "excerpt": "Private"}, "3": TEAMS}
+    q.chat_manager.add_turn("chat", "Reports?", "Konfidenzintervall [0, 1] [3]. Skala [1, 5] [1].", {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": pages}})
+    result, record = discuss(q, "What is the interval?", r"95% CI [0, 1] [3]. Report [2024] [1]. No \[5\].")
+    assert [r["number"] for r in result["metadata"]["references"]] == [1, 3]
+    assert "Private" not in str(record) + result["message"]
+    assert "Report (2024)" in str(record)
+    links = qualle.BeautifulSoup(result["message"], "html.parser").select("a.reference-link")
+    assert [a.text for a in links] == ["[3]", "[1]"]
+
+
+def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_work():
+    nodes = [node("Survey"), node("Field study")]
+    q = make_qualle(True, nodes, nodes, "Surveyed students [0]. Observed teachers [1].")
+    q.chat_manager = MemoryChatManager()
+    ask(q, "Who participated?")
+    ref = list(q.chat_manager.messages[-1]["citations"]["docs"].values())[1]["ref"]
+    ref["snippet"] = "See [12] for details."
+    selected, record = discuss(q, "Only the second link, please.", "The field study [2].")
+    assert "[12]" not in str(record)
+    assert selected["metadata"]["references"][0]["number"] == 2
+    result, record = discuss(q, "What did this source support?", "The observation of teachers [2]. See [12] for details.")
+    assert "See (12)" in result["message"]
+    assert "Observed teachers [2]" in str(record)
+    assert "Surveyed" not in str(record)
+    assert result["metadata"] == selected["metadata"]
+
+
+@pytest.mark.parametrize("mode,question,prior,notice", [
+    ("prior_sources", "Welche Quellen hast du verwendet?", "Earlier claim [2].", "sources_unavailable"),
+    ("discuss_sources", "Which study did this come from?", "Earlier claim [2].", "sources_unavailable"),
+    ("discuss_sources", "Which study did this come from?", "No citations here.", "no_prior_citations"),
+])
+def test_history_source_decision_without_a_snapshot(mode, question, prior, notice):
+    q = make_qualle(True, [], [], "unused")
+    q.config = {**CONFIG, "CONTEXT_METHOD": "history"}
+    q.chat_manager = MemoryChatManager([{"role": "assistant", "content": prior}])
+    forbid_search(q)
+    client = FakeClient(completion(tool_arguments=json.dumps({"mode": mode, "reformulated_query": question})))
+    q.query_processor = qualle.QueryProcessor(client, q.config, q.chat_manager)
+    result = ask(q, question)
+    assert messages.message(notice, question) in result["message"]
