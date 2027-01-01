@@ -35,7 +35,7 @@ from just_os import forrt_checks as checks
 from just_os import messages as msg
 from just_os.decisions import DecisionClient
 from just_os.evidence import is_glossary_entry
-from just_os.glossary import GLOSSARY, GLOSSARY_LANGUAGES, glossary_clause, split_edition
+from just_os.glossary import GLOSSARY, GLOSSARY_LANGUAGES, edition_request, glossary_clause, split_edition
 from just_os.manifest import check_manifest, embedder_dimension, read_manifest
 from just_os import trace
 
@@ -375,7 +375,8 @@ class ForrtPages:
         # the search text and let the current turn replace any previous choice.
         target, editions = split_edition(clause)
         if typed != clause:
-            editions = split_edition(typed)[1] or editions
+            current = split_edition(typed)[1] if GLOSSARY.search(typed) else edition_request(typed)
+            editions = current or editions
         language = next(iter(editions)) if len(editions) == 1 else None
         if not language:
             # Use the wording around the glossary, so a long foreign title or a

@@ -29,11 +29,34 @@ GLOSSARY_LANGUAGES = {
     "bg": "bulgarian",
 }
 PUNCTUATION = r"[\s,，،.)）!?؟。！？]*"
+EDITION_JOINER = r"\b(?:or|and|oder|und|ve|veya|или|أو)\b|或者|还是|或|和"
 EDITION_SEPARATOR = re.compile(
-    r"\s*(?:[,，،/、]\s*)?(?:\b(?:or|and|oder|und|ve|veya|или|أو)\b|或者|还是|或|和)?\s*(?:(?:in|auf|на)\s*)?",
+    rf"\s*(?:[,，،/、]\s*)?(?:{EDITION_JOINER})?\s*(?:(?:in|auf|на)\s*)?",
     re.I,
 )
 COURTESY = r"please|instead|bitte|lütfen|моля|من فضلك|olarak|请给我|请用|请"
+
+
+# A German lookup can end with an infinitive after the title or the edition.
+GERMAN_ACTIONS = frozenset("""
+    zeigen geben schicken senden verlinken finden heraussuchen nennen aufrufen bereitstellen teilen
+""".split())
+
+EDITION_NOUN = re.compile(
+    r"(?:[- ]language)?(?:\s+(?:version|edition|translation|fassung|ausgabe|übersetzung|sürüm|версия)\b|版本?)", re.I
+)
+ENTRY_NOUN = re.compile(r"(?:[- ]language)?\s+(?:url|link|permalink|entry|page|eintrag|seite)\b", re.I)
+
+# With no edition noun, require a short request referring back to the entry.
+# A separate predicate or object ("teach", "answer", "studies") changes scope.
+BARE_REQUEST_WORDS = GERMAN_ACTIONS | frozenset("""
+    a an the it that this one its link to for entry page version edition instead please just
+    i we me us you d am m can could may would will like need want prefer have get use send give show
+    provide share find include looking receive
+    der die das den eine einen es ihn sie mir uns du ihr ich wir bitte lieber stattdessen
+    hatte gern gerne brauche brauchen mochte mochten bevorzuge wurde wurden kannst konnt konntest
+    konnten gib zeig schick sende eintrag seite fassung
+""".split())
 
 
 @cache
@@ -71,7 +94,7 @@ def edition_pattern():
     return re.compile(rf"(?P<cjk>{chinese})|(?<!{boundary})(?:باللغة\s+|ب)?(?P<label>{words})(?!{boundary})", re.I), names
 
 
-def split_edition(text):
+def split_edition(text, *, standalone=False):
     """Remove edition modifiers. A language in a subject like 'Chinese studies' is not a modifier."""
     pattern, names = edition_pattern()
     editions = set()
@@ -81,11 +104,9 @@ def split_edition(text):
         left, right = text[: match.start()], text[match.end() :]
         prep = re.search(r"(?:\b(?:in|from|auf|на|باللغة)\s+(?:the\s+)?|的|请?用|请给我|请提供)$", left, re.I)
         postpositive = re.search(r"(?:النسخة|(?:ال)?مسرد)(?:\s+FORRT)?\s+$", left, re.I)
-        version = re.match(
-            r"(?:[- ]language)?(?:\s+(?:version|edition|translation|fassung|sürüm|версия)\b|版本?)", right, re.I
-        )
+        version = EDITION_NOUN.match(right)
         modifier = re.match(
-            r"(?:[- ]language)?[ -]+(?:FORRT[ -]+)?(?:glossary|glossar\w*|entry|page|definition|explanation|eintrag|seite|erklärung|sözlü\w+|речник\w*)\b|\s*(?:FORRT\s*)?(?:术语表|词条|条目)",
+            r"(?:[- ]language)?[ -]+(?:FORRT[ -]+)?(?:glossary|glossar\w*|entry|page|url|link|permalink|definition|explanation|eintrag|seite|erklärung|sözlü\w+|речник\w*)\b|\s*(?:FORRT\s*)?(?:术语表|词条|条目)",
             right,
             re.I,
         )
@@ -97,16 +118,21 @@ def split_edition(text):
         # A colon can close a leading edition instruction ("In German: ...").
         coordinated = previous and EDITION_SEPARATOR.fullmatch(text[previous[0] : match.start()])
         prefix = re.match(r"\s*[:：]", right) and (prep or not left.strip() or coordinated)
-        if coordinated and (end or modifier or version or before_target or prefix):
+        final_action = (prep or coordinated) and normalize(right) in GERMAN_ACTIONS
+        if coordinated and (end or modifier or version or before_target or prefix or final_action):
             editions.add(previous[1])
             editions.add(names[label])
         previous = match.end(), names[label]
+        # For a separate sentence, edition_request checks the entire remaining
+        # sentence instead. This also captures "I prefer German" without "in".
         if not (
-            version
+            standalone
+            or version
             or postpositive
             or modifier
             or before_target
             or prefix
+            or final_action
             or (end and (prep or not left.strip() or match[0].startswith("ب") or end["courtesy"] or left.endswith(("(", "（"))))
         ):
             continue
@@ -132,6 +158,45 @@ def split_questions(query):
     )
 
 
+def refers_to_entry(left, right, link):
+    """An edition may belong to another object, before or after the language phrase."""
+    # An explicit possessor, e.g. "the paper's" or "does the paper have a ...".
+    if re.search(r"(?:['’]s|\b(?:the|this|my|your|our)\s+(?:\w+\s+){1,4}(?:has|have)(?: an?| the)?)\s+$", left, re.I):
+        return False
+    # "Version of X" identifies the object. "Version for X" can give a
+    # purpose, while "link for X" identifies a link target.
+    qualifier = r"of|von|des|der|eines|einer"
+    if link:
+        qualifier += r"|zum|zur|für|to|for"
+    complement = re.match(rf"\s+(?:{qualifier})\s+(.+)", right, re.I)
+    return not complement or bool(re.match(
+        r"(?:(?:the|this|den|dem|diesem|dieses)\s+)?(?:entry|page|term|eintrag\w*|seite|begriff\w*)\b",
+        complement[1], re.I,
+    ))
+
+
+def edition_request(text):
+    """Resolve explicit edition phrases independently of surrounding verbs and courtesies."""
+    for language in edition_pattern()[0].finditer(text):
+        right = text[language.end():]
+        link = ENTRY_NOUN.match(right)
+        noun = link or EDITION_NOUN.match(right)
+        if noun:
+            if not refers_to_entry(text[:language.start()], right[noun.end():], link):
+                return set()
+            # Only modifiers and coordinated alternatives count. A language
+            # elsewhere in this sentence might describe a class or a study.
+            return split_edition(text)[1]
+
+    # Bare names need a stronger check on the surrounding sentence.
+    rest, editions = split_edition(text, standalone=True)
+    if not editions:
+        return set()
+    if len(editions) > 1:
+        rest = re.sub(rf"\b(?:either|entweder|in|auf|на)\b|{EDITION_JOINER}", "", rest, flags=re.I)
+    return editions if BARE_REQUEST_WORDS.issuperset(normalize(rest).split()) else set()
+
+
 def glossary_clause(query):
     parts = split_questions(query)
     matches = [i for i, part in enumerate(parts) if GLOSSARY.search(part)]
@@ -142,14 +207,8 @@ def glossary_clause(query):
     # An adjacent sentence can specify only the edition, in either order.
     for j in (i - 1, i + 1):
         if 0 <= j < len(parts):
-            rest, editions = split_edition(parts[j])
-            if len(editions) > 1:
-                # A separate research question may itself mention several languages.
-                rest = edition_pattern()[0].sub("", rest)
-                rest = re.sub(r"^\s*(?:in|auf|на)\b", "", rest, flags=re.I)
-                if EDITION_SEPARATOR.fullmatch(rest):
-                    rest = ""
-            if editions and not normalize(rest):
+            editions = edition_request(parts[j])
+            if editions:
                 clause += " in " + " or ".join(sorted(editions))
     return " ".join(clause.split())
 
@@ -239,7 +298,7 @@ def requested_name(clause, pattern):
                 if not (MEMBERSHIP.fullmatch(right) or (not right and re.match(r"(?:entry|definition)\b", after))):
                     continue
             else:
-                if right and not ENDING.search(right):
+                if right and not ENDING.search(right) and not (marker["german"] and right in GERMAN_ACTIONS):
                     continue
                 if left == "的" and right == "是什么":
                     continue

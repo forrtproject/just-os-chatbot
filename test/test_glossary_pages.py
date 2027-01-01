@@ -120,6 +120,46 @@ def test_concept_before_language_on_both_paths(tmp_path, question, expected):
     assert "fallback" not in mixed[0]["title"]
 
 
+@pytest.mark.parametrize("instruction,expected", [
+    ("Please send the Chinese version.", ZH),
+    ("I need it in Chinese.", ZH),
+    ("If possible, please point me to the Chinese edition.", ZH),
+    ("The Chinese version would be great.", ZH),
+    ("Could you provide its Chinese URL?", ZH),
+    ("I teach English but prefer the Chinese edition.", ZH),
+    ("A Chinese version for my seminar would help.", ZH),
+    ("I'm after a Chinese translation of this entry.", ZH),
+    ("Could I get the Chinese version of the questionnaire?", EN),
+    ("Where is the survey’s Chinese version?", EN),
+    ("Does the questionnaire have a Chinese translation?", EN),
+    ("Please provide a Chinese link to the survey.", EN),
+    ("Would a Chinese or German URL be possible?", INDEX),
+    ("I prefer Chinese.", ZH),
+    ("Could I have the Chinese one?", ZH),
+    ("Please send me the Chinese version of your reply.", EN),
+    ("I teach Chinese.", EN),
+    ("I want Chinese studies.", EN),
+    ("Could you give me the Chinese edition instead?", ZH),
+    ("I'd prefer the entry in Chinese.", ZH),
+    ("I want a link to the Chinese version.", ZH),
+    ("Can I have it in Chinese or English?", INDEX),
+    ("Please send the Chinese or German version.", INDEX),
+    ("Please send either the German or English version.", INDEX),
+    ("Please translate your answer into Chinese.", EN),
+    ("I want the Chinese version of your answer.", EN),
+    ("Could you respond in Chinese?", EN),
+    ("I teach in Chinese.", EN),
+    ("I need papers in Chinese.", EN),
+    ("Are there replication studies in Chinese?", EN),
+    ("What do Chinese studies say?", EN),
+])
+def test_adjacent_edition_requests_are_scoped_to_the_entry(tmp_path, instruction, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    for question in (f"{instruction} {DIRECT}", f"{DIRECT} {instruction}"):
+        assert pages._prepare_pages(question)[2][0]["url"] == expected
+        assert pages.extra_sources(question, None)[0]["url"] == expected
+
+
 def test_missing_edition_and_missing_concept_are_distinct(tmp_path):
     pages = chat(tmp_path, "both").forrt_pages
     fallback = pages.extra_sources("Where is the Chinese FORRT Glossary entry for citation bias?", None)
@@ -132,7 +172,8 @@ def test_missing_edition_and_missing_concept_are_distinct(tmp_path):
 
 
 @pytest.mark.parametrize("separate", [False, True])
-def test_mixed_keeps_paper_and_only_the_requested_edition(tmp_path, separate):
+@pytest.mark.parametrize("question", [MIXED[:-1] + " in Chinese?", MIXED + " I need it in Chinese."])
+def test_mixed_keeps_paper_and_only_the_requested_edition(tmp_path, separate, question):
     q = chat(tmp_path, "both")
     q.config["EVIDENCE_ROUTING"] = separate
     pages = q.forrt_pages
@@ -142,7 +183,7 @@ def test_mixed_keeps_paper_and_only_the_requested_edition(tmp_path, separate):
     q.document_retriever.retrieve_and_rerank = lambda *a: ([english, paper], [])
     q.answer_cache = object()  # a semantic cache hit could return another edition
     record = {}
-    final = list(q.get_response(MIXED[:-1] + " in Chinese?", "chat", evidence=record))[-1]
+    final = list(q.get_response(question, "chat", evidence=record))[-1]
     assert final["outcome"] == "both"
     assert [n.metadata["link_to_resource"] for n in record["nodes"]] == ["https://x", ZH]
 
@@ -175,6 +216,9 @@ def test_missing_term_reserves_index_even_when_live_selection_misses(tmp_path):
 @pytest.mark.parametrize("typed,expected", [
     ("And what about publication bias?", ZH),
     ("Why did you mention English?", ZH),
+    ("Please send the English version.", EN),
+    ("Please give me your answer in English.", ZH),
+    ("I teach in English.", ZH),
     ("What about German or Chinese studies?", ZH),
     ("In English instead?", EN),
 ])
@@ -271,6 +315,19 @@ def test_line_wrap_before_partial_question_word_keeps_the_term(tmp_path, term):
     ("请问德语FORRT术语表中的预注册条目在哪里？", "german"),
     ("请问英语 FORRT 术语表中的预注册条目在哪里？", "english"),
     ("أين مدخل التسجيل المسبق في مسرد FORRT الألماني؟", "german"),
+    ("Ich suche die englische Version. Wo ist der Glossar-Eintrag zu Präregistrierung?", "english"),
+    ("Wo ist der Glossar-Eintrag zu Präregistrierung? Die englische Fassung wäre hilfreich.", "english"),
+    ("Wo ist der Glossar-Eintrag zu Präregistrierung? Ich brauche die englische Version des Fragebogens.", "german"),
+    ("Wo ist der Glossar-Eintrag zu Präregistrierung? Ich suche die englische Übersetzung der Antwort.", "german"),
+    ("Ich möchte die englische Ausgabe. Wo ist der Glossar-Eintrag zu Präregistrierung?", "english"),
+    ("Wo finde ich den FORRT-Glossareintrag zu Präregistrierung? Ich brauche die englische Version.", "english"),
+    ("Könntest du mir die englische Fassung schicken? Wo ist der Glossar-Eintrag zu Präregistrierung?", "english"),
+    ("Kannst du mir den FORRT-Glossareintrag zu Präregistrierung auf Englisch zeigen?", "english"),
+    ("Könntest du mir bitte den Glossar-Eintrag für Präregistrierung auf Englisch verlinken?", "english"),
+    ("Kannst du mir auf Englisch den Glossareintrag zu Präregistrierung schicken?", "english"),
+    ("Wo ist der Glossar-Eintrag zu Präregistrierung? Bitte antworte auf Englisch.", "german"),
+    ("Ich unterrichte auf Englisch. Wo ist der Glossar-Eintrag zu Präregistrierung?", "german"),
+    ("Wo ist der Glossar-Eintrag zu Präregistrierung? Gibt es dazu englische Studien?", "german"),
     ("Wo ist die englische Seite zu Präregistrierung im FORRT-Glossar?", "english"),
     ("Findet man Präregistrierung im FORRT-Glossar?", "german"),
     ("Wie definiert das FORRT-Glossar Präregistrierung?", "german"),
@@ -388,6 +445,7 @@ def test_audit_samples_only_available_titles():
 
 
 @pytest.mark.parametrize("query", [
+    "Kannst du mir den Glossareintrag zu publication bias auf Deutsch oder Englisch schicken?",
     "Wo finde ich regionale publication bias im FORRT-Glossar?",
     "Kann ich automatisierte publication bias im FORRT-Glossar finden?",
     "Schlag bitte regionale citation bias im FORRT-Glossar nach.",
