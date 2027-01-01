@@ -1,6 +1,7 @@
 """Distinguish math and other inline literals from prose containing cited prices."""
 
 import re
+from typing import Callable
 
 
 AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
@@ -35,6 +36,38 @@ INLINE = re.compile(
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
 # Without prose, arbitrary upper-case words can be mathematical factors.
 DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex", "BR", "USD", "CAD", "AUD", "NZD"}
+
+
+TABLE_DIVIDER = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?")
+CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
+
+
+def sub_inline(edit: Callable[[re.Match], str], text: str) -> str:
+    """A currency sign in one Markdown cell cannot close a span in another."""
+    if "|" not in text or "$" not in text:
+        return INLINE.sub(edit, text)
+    # A follow-up can contain just a bordered row. For tables without
+    # borders, use the separator row to distinguish pipes from math bars.
+    lines = text.splitlines(keepends=True)
+    parts = []
+    start = offset = 0
+    in_table = False
+    for i, line in enumerate(lines):
+        row = line.strip()
+        if not row:
+            in_table = False
+        elif "|" in row:
+            if i + 1 < len(lines) and TABLE_DIVIDER.fullmatch(lines[i + 1].strip()):
+                in_table = True
+            if in_table or (row.startswith("|") and row.endswith("|")):
+                for boundary in CELL_BREAK.finditer(line):
+                    end = offset + boundary.end() - 1
+                    parts.append(INLINE.sub(edit, text[start:end]))
+                    parts.append("|")
+                    start = end + 1
+        offset += len(line)
+    parts.append(INLINE.sub(edit, text[start:]))
+    return "".join(parts)
 
 
 def price_with_source(value: str) -> bool:

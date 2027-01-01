@@ -11,7 +11,7 @@ from markdown.blockprocessors import ReferenceProcessor
 from markdown.inlinepatterns import ReferenceInlineProcessor
 
 from just_os.citation_code import code_spans
-from just_os.citation_math import AMOUNT, INLINE, price_with_source
+from just_os.citation_math import AMOUNT, price_with_source, sub_inline
 
 
 def nested(atom: str, delimiters: str) -> str:
@@ -137,7 +137,7 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
             # in its path cannot start or end a formula in adjacent prose.
             dollar = hide("$")
             prose = URL_IN_TEXT.sub(lambda m: m[0].replace("$", dollar), prose)
-    prose = edit(INLINE.sub(inline, prose) if mask_inline else prose)
+    prose = edit(sub_inline(inline, prose) if mask_inline else prose)
     # A link label can itself contain protected inline code.
     for token, value in reversed(saved):
         prose = prose.replace(token, value)
@@ -212,7 +212,7 @@ def markdown(tagged: str, remap: Optional[dict] = None) -> str:
     if "$" in tagged and TAG.search(tagged):
         # Only serialization needs entities. Protect code and links, then
         # inspect the dollar spans ourselves before restoring those literals.
-        tagged = edit_prose(tagged, lambda prose: INLINE.sub(dollars, prose), links=True, mask_inline=False)
+        tagged = edit_prose(tagged, lambda prose: sub_inline(dollars, prose), links=True, mask_inline=False)
     if remap is None:
         return TAG.sub(r"[\1]", tagged)
     return re.sub(r"(\ue002([0-9]+)\ue003)(?:\1)*",

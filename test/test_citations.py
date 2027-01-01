@@ -283,6 +283,26 @@ def test_table_price_and_source_in_different_columns(row):
     assert processor.render_from_snapshot(citations.for_editor(saved, {1}), snapshot)[0] == html
 
 
+@pytest.mark.parametrize("border", ["", "|"])
+@pytest.mark.parametrize("row", [
+    "$500 [3] | Paid in US$", "$500 [3] | (in US$)", "$500 [3]. | US$",
+    "$500 [3] (annual) | US$", "$500 [3]|approx. US$600 [2]", "$500 [3] | $x[1]$",
+    r"$500 [3] | $x[1] \| y$",
+])
+def test_table_cells_cannot_share_dollar_delimiters(row, border):
+    text = "\n".join(border + line + border for line in ("Fee | Note", "--- | ---", row))
+    explicit = text.replace("[3]", "[cite:3]").replace("[2]", "[cite:2]")
+    expected = [3, 2] if "[2]" in text else [3]
+    assert forrt_checks.clean_citations(explicit, len(PAGES)) == text
+    assert citations.citation_ids(text, PAGES) == expected
+    assert citations.for_editor(text, PAGES) == explicit
+    processor = qualle.ReferenceProcessor()
+    html, _, refs, saved, snapshot = processor.render_forrt_answer(text, PAGES)
+    assert [r["title"] for r in refs] == [PAGES[n]["title"] for n in expected]
+    assert len(BeautifulSoup(html, "html.parser").select("td .reference-link")) == len(expected)
+    assert processor.render_from_snapshot(citations.for_editor(saved, {1, 2}), snapshot)[0] == html
+
+
 def test_legacy_price_groups_and_table_cells_survive_edits():
     text = "Fee $500 [1, 2] (in US$).\n\n| Plan | $500 [0] | US$ |"
     assert citations.citation_ids(text, {0, 1, 2}) == [1, 2, 0]
