@@ -92,9 +92,15 @@ def test_formula_indices_are_literal_across_operators_and_edits(gap):
                 assert citations.for_editor(text, {1, 2}) == f"{formula} [cite:2]."
 
 
-def test_rebased_source_does_not_turn_a_formula_index_into_a_link():
+@pytest.mark.parametrize("formula", [
+    "$2x + beta [1]$", r"$2x[1] \approx CI$", r"$2x[1] \leq SD$", "$2x[1] ≈ CI$",
+    "$2x + x[1] y$", "$2x[1] Y$", r"$2x[1] \cdot \beta$", "$2x[1] (y + z)$",
+    "$2 [1] Y$", "$2x[1]'$",
+])
+def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
     processor = qualle.ReferenceProcessor()
-    formula = "$2x + beta [1]$"
+    assert citations.citation_ids(f"{formula} [2].", PAGES) == [2]
+    assert citations.for_editor(f"{formula} [2].", PAGES) == f"{formula} [cite:2]."
     html, _, refs, saved, snapshot = processor.render_forrt_answer(f"{formula} [2].", PAGES)
     assert [r["title"] for r in refs] == ["Page 2"]
     assert len(BeautifulSoup(html, "html.parser").select(".reference-link")) == 1

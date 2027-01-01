@@ -80,31 +80,28 @@ INLINE = re.compile(
     r"|(?<![\\$])\$(?!\s)(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"(?<![\\\s(\[{])\$(?![\d$])", re.I | re.S
 )
-MATH_ATOM = nested(r"[\w\s.,%\[\]{}+−*/^=<>≤≥±×÷-]", "()")
 
 
 def price_with_source(value: str) -> bool:
-    """Two currency symbols can enclose a whole cited sentence.
+    """Keep dollar spans literal unless a saved citation leads into a price note.
 
-    A trailing dollar (US$) can also be the first one on the line. Check the
-    candidate's contents rather than requiring an amount right after it.
+    A second currency symbol can look like a math delimiter. Look for its
+    surrounding prose without trying to recognize every math operator.
     """
-    if value[0].isalpha() or value.startswith("\\") or not re.search(r"\[[0-9]{1,3}\]", value):
+    marker = re.search(r"\[[0-9]{1,3}\]", value)
+    if not marker or value[0].isalpha() or value.startswith("\\"):
         return False
-    plain = re.sub(r"\\[A-Za-z]+", "0", value)
-    if plain.count("[") != plain.count("]") or not re.fullmatch(rf"{MATH_ATOM}+", plain):
+    note = value[marker.end():]
+    # A quoted symbol or a parenthesis that closes outside the span, as in
+    # "Fee $500 [1] (in US$)." The first dollar may itself end a label (US$).
+    if re.search(r"""(?:\s["'“‘]|[(（][^()（）]*)$""", note):
         return True
-    # A balanced expression can index any symbol or subexpression. Look for
-    # a trailing currency label after the index instead of parsing its name.
-    # In "2x + beta_t [1] = CI" an operator introduces the last operand.
-    if not plain[-1].isalpha():
-        return False
-    label = re.search(r"\w+$", plain)
-    before = plain[:label.start()].rstrip()
-    if (label[0].isupper() and re.fullmatch(r"[\d.,]+\s*\[\d+\]\s*-", before)
-            or re.search(r"\s\*\w+\*$", before)):
-        return True  # "$500 [1] - US$" or "$500 [1] *in* US$"
-    return not before.endswith(tuple("+−*/^=<>≤≥±×÷-"))
+    # Prose before a currency prefix ("amounts in US$", "costs in R$").
+    # A TeX command or an implicit factor in x[1] y is not a prose word.
+    if re.search(r"(?:^|[\s*_])[^\W\d_]{2,}[*_]*\s+[A-Z]{1,3}$", note):
+        return True
+    # A bare currency label needs an amount and a prose separator ("$500 [1] - US$").
+    return bool(re.fullmatch(r"[\d.,]+\s*\[\d+\]\s*[-–—]\s*[A-Z]{1,3}", value))
 
 
 def literal_label(label: str) -> str:
