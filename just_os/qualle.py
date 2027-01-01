@@ -2009,8 +2009,11 @@ class Qualle:
             )
             definitions = self.document_retriever.without_excluded(definitions)
             # Definition questions use the library. Preserve a mixed request or a navigation-only query.
-            if intent in ("forrt", "forrt_lookup") and definitions and asks_for_definition(query):
-                intent = "open_science"
+            if intent in ("forrt", "forrt_lookup") and definitions:
+                content = getattr(self.forrt_pages, "content", None)
+                aliases = content.glossary_pages[0] if content and GLOSSARY.search(query) else None
+                if asks_for_definition(query, aliases):
+                    intent = "open_science"
         return intent, found if intent in ("open_science", "both") else [], definitions
 
     @trace.step("topic check", lambda result, self, query, router=None, query_vector=None: {

@@ -391,8 +391,8 @@ class ForrtPages:
                 # English title. "FORRT Glossary" itself is also used as a proper name.
                 language = marker.lastgroup
                 if language == "english":
-                    code = checks.question_language(typed[:marker.start()]) or checks.question_language(typed)
-                    language = GLOSSARY_LANGUAGES.get(code, language)
+                    prefix = GLOSSARY_LANGUAGES.get(checks.question_language(typed[:marker.start()]))
+                    language = prefix or GLOSSARY_LANGUAGES.get(checks.question_language(typed), language)
             else:
                 code = language_code or checks.question_language(typed)
                 language = GLOSSARY_LANGUAGES.get(code, GLOSSARY.search(clause).lastgroup)

@@ -80,11 +80,11 @@ def research_concepts(question, aliases):
     concepts = {names[m[0]] for part in split_questions(question) if not GLOSSARY.search(part)
                 for m in pattern.finditer(normalize(part)) if names[m[0]]}
     if concepts:
-        concepts.discard(names.get(requested_name(glossary_clause(question), pattern)))
+        concepts.discard(names.get(requested_name(glossary_clause(question, aliases), pattern)))
     return concepts
 
 
-def asks_for_definition(query):
+def asks_for_definition(query, aliases=None):
     """A question about finding or editing an entry still needs the website."""
     if GLOSSARY.search(query):
         website = re.search(
@@ -93,7 +93,7 @@ def asks_for_definition(query):
             r"(?:entry|page) (?:for|of|on|about)|(?:eintrag|seite) (?:zu|zum|zur|für|über))\b|链接|条目|词条",
             query, re.I,
         )
-        if website or split_edition(glossary_clause(query))[1]:
+        if website or split_edition(glossary_clause(query, aliases))[1]:
             return False
     navigation = re.search(
         r"^\s*(?:where\b|wo\b|أين|在哪里)|\b(?:link to|url of|edit the|contribute to|link zur|nerede)\b", query, re.I,

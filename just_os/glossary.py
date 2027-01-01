@@ -160,14 +160,20 @@ def split_questions(query):
 
 # An adjacent language mention only changes the lookup if it requests an
 # edition of this entry. A paper can have its own translation in the same turn.
-ENTRY_REFERENCE = re.compile(
-    r"(?:(?:the|this|that|den|dem|diesem|dieses) )?(?:(?:forrt )?glossary )?"
-    r"(?:entry|page|term|eintrag\w*|seite|begriff\w*)|it|this|that"
-)
+DETERMINER = re.compile(r"^(?:the|this|that|a|an|der|die|das|den|dem|des|diesem|dieses) ")
+ENTRY_REFERENCE = r"(?:(?:forrt )?(?:glossary |glossar ?))?(?:entry|page|term|eintrag(?:s|es)?|seite|begriff(?:s|es)?)"
 REQUEST_CONTEXT = re.compile(
     r"\b(?:please|bitte|i|we|us|me|you|ich|wir|du|mir|mich|entry|page|term|eintrag|link|url)\b|"
-    r"^(?:is|does (?:it|this|that) have|gibt es|am besten|what about|where is|send|show|give|use|would)\b|^请"
+    r"^(?:(?:(?:what|which|how|where) )?(?:is|are)|(?:wie|wo|was|welche) (?:ist|sind)|"
+    r"does (?:it|this|that) have|gibt es|am besten|what about|send|show|give|use|would)\b|^请"
 )
+
+
+def entry_object(text):
+    """Separate the object from a following courtesy or predicate ('the entry would help')."""
+    # A comma alone is not a boundary. It can be part of an indexed title.
+    obj = re.split(r"\s+(?:would|could|will|might|should|wäre|würde)\b", text, maxsplit=1, flags=re.I)[0]
+    return normalize(re.sub(rf"\s+(?:{COURTESY}|thanks|thank you|danke)[.!?]*$", "", obj, flags=re.I))
 
 
 def refers_to_entry(left, right, link, clause, aliases):
@@ -181,7 +187,7 @@ def refers_to_entry(left, right, link, clause, aliases):
         return False
     # A question addressed to "you" may still ask about someone else's version.
     if re.search(r"\b(?:has|have)(?: an?| the)?$", prefix) and not re.search(
-        r"\b(?:i|we|you|it|this|that|entry|page|term) (?:has|have)(?: an?| the)?$", prefix
+        r"\b(?:i|we|you|it|this|that|entry|page|term) (?:please )?(?:has|have)(?: an?| the)?$", prefix
     ):
         return False
     if re.match(r"(?:i|we) (?:(?!need\b)\w+ed|read|saw|use|found|have)\b", prefix):
@@ -203,13 +209,18 @@ def refers_to_entry(left, right, link, clause, aliases):
     complement = re.match(rf"\s+(?:{qualifier})\s+(.+)", right, re.I)
     if not complement:
         return True
-    obj = re.sub(rf"\s+(?:{COURTESY})$", "", normalize(re.split(r"[,;]", complement[1])[0]))
-    if ENTRY_REFERENCE.fullmatch(obj):
+    obj = entry_object(complement[1])
+    bare = DETERMINER.sub("", obj)
+    if re.fullmatch(ENTRY_REFERENCE, bare) or bare in {"it", "this", "that"}:
         return True
     if aliases and clause:
         names, pattern = aliases
         concept = names.get(requested_name(clause, pattern))
-        return bool(concept and names.get(obj) == concept)
+        # Respect exact titles first. Only strip wrappers around a complete
+        # name, never match a substring of a longer, unlisted concept.
+        for name in (obj, bare, re.sub(rf" {ENTRY_REFERENCE}$", "", bare)):
+            if name in names:
+                return bool(concept and names[name] == concept)
     return False
 
 
@@ -256,10 +267,13 @@ def glossary_clause(query, aliases=None):
     matches = [i for i, part in enumerate(parts) if GLOSSARY.search(part)]
     if not matches:
         return ""
-    # "the Chinese version of the glossary entry" refers back to the named
-    # lookup. Do not let this second glossary marker replace the target.
-    named = [i for i in matches if not re.search(r"\bglossary\s+(?:entry|page)$", parts[i], re.I)]
-    i = (named or matches)[-1]
+    i = matches[-1]
+    # A second edition instruction can itself say "the glossary entry".
+    # Keep a genuine lookup such as "Where is the X glossary entry?".
+    if len(matches) > 1 and not (aliases and requested_name(parts[i], aliases[1])):
+        previous = matches[-2]
+        if edition_request(parts[i], parts[previous], aliases):
+            i = previous
     clause = parts[i]
     for j in (i - 1, i + 1):
         if 0 <= j < len(parts):

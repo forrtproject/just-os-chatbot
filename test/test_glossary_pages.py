@@ -126,6 +126,21 @@ def test_concept_before_language_on_both_paths(tmp_path, question, expected):
     ("Please send the Chinese version.", ZH),
     ("I prefer Chinese, thanks.", ZH),
     ("I need the Chinese version of the glossary entry.", ZH),
+    ("I need the Chinese version of the glossary entry, please.", ZH),
+    ("Can I get the Chinese link to the glossary page instead?", ZH),
+    ("Please send the Chinese version of the glossary entry, thanks.", ZH),
+    ("The Chinese translation of the entry would help my students.", ZH),
+    ("Which is the Chinese edition?", ZH),
+    ("Could we please have the Chinese version?", ZH),
+    ("What is the Chinese version of the publication bias glossary entry?", ZH),
+    ("How is it listed in the Chinese version?", ZH),
+    ("What is the Chinese translation of the questionnaire?", EN),
+    ("What is the Chinese version of the publication bias entry?", ZH),
+    ("Please send the Chinese version of the publication bias.", ZH),
+    ("The Chinese link to the publication bias page would help.", ZH),
+    ("The Chinese translation of the survey would help.", EN),
+    ("I need the Chinese version of the publication bias indicators entry.", EN),
+    ("I need the Chinese version of the citation bias entry.", EN),
     ("Could I get the Chinese link to the glossary page?", ZH),
     ("I prefer the Chinese edition because I teach in German.", ZH),
     ("The entry's Chinese version, please.", ZH),
@@ -287,8 +302,21 @@ def test_exact_translation_beats_another_concepts_short_name(tmp_path):
     assert content.glossary_entry("Wo ist der FORRT-Glossar-Eintrag zu Modell?", "german")["url"] == exact
 
 
+def test_edition_request_keeps_commas_in_the_repeated_title(tmp_path):
+    pages = chat(tmp_path, "both").forrt_pages
+    title = "Non-Intervention, Reproducible, and Open Systematic Reviews (NIRO-SR)"
+    add_entry(pages.content, title, title, "english", "niro")
+    german = add_entry(pages.content, title, title, "german", "niro")
+    query = f"Where is the glossary entry for {title}? The German version of the {title} entry would help."
+    assert pages._prepare_pages(query)[2][0]["url"] == german
+    assert pages.extra_sources(query, None)[0]["url"] == german
+
+
 @pytest.mark.parametrize("question,expected", [
     ("Does FORRT have a glossary of open science terms\nAlso, what is the difference between a preregistration and a registered report?", INDEX),
+    ("Does FORRT have a glossary? Where is the publication bias glossary entry?", EN),
+    ("Where is the FORRT glossary of open science terms? Where is the publication bias glossary entry?", EN),
+    ("Where is the glossary entry for citation bias? Where is the glossary entry for an unknown term?", INDEX),
     ("Where is the FORRT open science glossary entry for publication bias?", EN),
     ("Where is the FORRT open science glossary entry for quasar sparkle?", INDEX),
     ("Where is the FORRT glossary entry for publication\nbias in Chinese?", ZH),
@@ -350,6 +378,11 @@ def test_line_wrap_before_partial_question_word_keeps_the_term(tmp_path, term):
     ("请问英语 FORRT 术语表中的预注册条目在哪里？", "english"),
     ("أين مدخل التسجيل المسبق في مسرد FORRT الألماني؟", "german"),
     ("Kannst du mir den FORRT Glossary Eintrag zu Präregistrierung auf Englisch zeigen?", "english"),
+    ("Kannst du mir den FORRT Glossary Eintrag zu Präregistrierung zeigen?", "german"),
+    ("Wo ist der FORRT-Glossar-Eintrag zu Präregistrierung? Ich brauche die englische Version vom Glossar-Eintrag.", "english"),
+    ("Wo ist der FORRT-Glossar-Eintrag zu Präregistrierung? Ich brauche die englische Version des Glossareintrags.", "english"),
+    ("Wo ist der FORRT-Glossar-Eintrag zu Präregistrierung? Ich brauche die englische Version der Glossarseite, bitte.", "english"),
+    ("Wo ist der FORRT-Glossar-Eintrag zu Präregistrierung? Wie ist die englische Übersetzung der Präregistrierung?", "english"),
     ("Wo ist der Glossar-Eintrag zu Präregistrierung? Hat der Fragebogen eine englische Version?", "german"),
     ("Wo ist der Glossar-Eintrag zu Präregistrierung? Gibt es eine englische Version vom Fragebogen?", "german"),
     ("Wo ist der Glossar-Eintrag zu Präregistrierung? Ich brauche die englische Version für die Studie.", "german"),
@@ -530,6 +563,7 @@ def test_unsupported_modifiers_and_multiple_editions_do_not_select_a_page(tmp_pa
     ("ما هو مدخل التسجيل المسبق في مسرد FORRT؟", "arabic"),
     ("What is the FORRT glossary entry for Preregistration?", "english"),
     ("What is the FORRT glossary page for Preregistration?", "english"),
+    ("What is Preregistration in the FORRT glossary? I need the Chinese version of Preregistration.", "chinese"),
     ("Was ist die FORRT-Glossarseite zu Präregistrierung?", "german"),
     ("Was ist die FORRT-Glossar-Seite zu Präregistrierung?", "german"),
     ("什么是FORRT术语表中预注册的链接？", "chinese"),
