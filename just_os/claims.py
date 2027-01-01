@@ -423,12 +423,46 @@ def _cited_clauses(sentence: str) -> Iterator[str]:
         yield sentence[start:]
 
 
+def rendered_prose(html: str) -> str:
+    """Keep the renderer's block boundaries and exclude code and linked markers."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup.select("pre, code"):
+        tag.decompose()
+    for link in soup.select("a"):
+        link.replace_with(re.sub(r"\[\d+(?:\s*,\s*\d+)*\](?!\()", "", link.get_text()))
+    for br in soup.select("br"):
+        br.replace_with(" ")
+    for row in soup.select("tr"):
+        cells = [cell.get_text().strip().replace("|", r"\|") for cell in row.select("th, td")]
+        row.replace_with("| " + " | ".join(cells) + " |\n\n")
+    for nested in soup.select("li > ul, li > ol"):
+        nested.insert_before("\n\n")
+    for block in soup.select("p, li, h1, h2, h3, h4, h5, h6"):
+        block.append("\n\n")
+    return soup.get_text().strip()
+
+
+def _mask_code(answer: str) -> str:
+    # A tick on a later line may close a span or belong to a different
+    # heading or list item. Only the Markdown renderer knows which.
+    if any(FENCE.match(line) for line in answer.splitlines()) or any(
+        "\n" in span[0] for span in INLINE_CODE.finditer(answer)
+    ):
+        from just_os.sanitize import render_markdown
+
+        protected = separate_tables(answer.replace(r"\[", "［"))
+        return rendered_prose(render_markdown(protected, extensions=["tables", "fenced_code"]))
+    return INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), answer)
+
+
 def cited_clauses(answer: str, *, rendered: bool = False) -> Iterator[str]:
     """Keep markers for downstream consumers, omitting ambiguous multi-claim spans."""
     # Mask literal indices before splitting lines, since code spans can wrap.
     # In rendered prose actual code is already gone and remaining ticks are literal.
-    if not rendered:
-        answer = INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), answer)
+    if not rendered and ("`" in answer or "~~~" in answer):
+        answer = _mask_code(answer)
     for sentence in _answer_sentences(answer):
         for clause in _cited_clauses(sentence):
             # Repeating one source before and after its claim is unambiguous.

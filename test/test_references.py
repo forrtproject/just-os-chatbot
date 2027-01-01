@@ -876,6 +876,46 @@ def test_inline_code_can_wrap_but_does_not_hide_citations_in_rendered_prose():
     assert list(cited_clauses("` See [1] `", rendered=True)) == ["` See [1] `"]
 
 
+@pytest.mark.parametrize("marker", ["-", "*", "+", "1."])
+def test_wrapped_code_cannot_split_a_claim_at_an_example_bullet(marker):
+    from just_os.claims import cited_clauses
+
+    answer = f"The study measured bias `example\n{marker} dummy [0]` and enrollment [1]."
+    assert list(cited_clauses(answer)) == ["The study measured bias and enrollment [1]."]
+
+
+def test_unpaired_tick_cannot_hide_a_cited_heading_or_later_paragraph():
+    from just_os.claims import cited_clauses
+
+    answer = "An unmatched `tick\n## Data sharing [0]\nThe `other` paragraph [1]."
+    assert list(cited_clauses(answer)) == ["Data sharing [0]", "The paragraph [1]."]
+    assert list(cited_clauses("## An unmatched `tick\nClaim [0] about `things`")) == ["Claim [0] about"]
+
+
+def test_backticks_across_bullets_follow_the_visible_markdown_blocks():
+    from just_os.claims import cited_clauses
+
+    answer = "- An unmatched `tick\n- Claim [0]\n- The `other` part [1]"
+    soup = BeautifulSoup(qualle.render_markdown(answer), "html.parser")
+    for tag in soup.select("code"):
+        tag.decompose()
+    expected = [" ".join(li.get_text().split()) for li in soup.select("li") if "[" in li.get_text()]
+    assert list(cited_clauses(answer)) == expected
+
+
+@pytest.mark.parametrize("fence", ["~~~", "```"])
+def test_code_examples_cannot_supply_a_source_or_steer_a_quote(fence):
+    from just_os.claims import cited_clauses
+
+    evidence = "Sharing materials helps other teams reproduce the original procedure."
+    example = "Blinding reduces the influence of observer expectations."
+    answer = f"{fence}\nBlinding reduces observer expectations [0].\n\n- Blinding [1]\n{fence}\n\nSharing materials helps teams [1]."
+    assert list(cited_clauses(answer)) == ["Sharing materials helps teams [1]."]
+    nodes = [chunk(title, f"10.1234/{i}", f"{example} {evidence}") for i, title in enumerate(["Example", "Evidence"])]
+    refs = qualle.ReferenceProcessor().reference_list(nodes, [0, 1], answer=answer)
+    assert [ref["snippet"] for ref in refs] == ["", evidence]
+
+
 @pytest.mark.parametrize("literal", ["`arr[1]`", r"\[1]", "[1](https://example.org)"])
 def test_literal_indices_cannot_confirm_a_cited_list(literal):
     from just_os.claims import cited_clauses
