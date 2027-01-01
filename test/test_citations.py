@@ -122,7 +122,8 @@ def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
 @pytest.mark.parametrize("text", [
     "费用为$500[cite:3]，$α[2]=0$。", "Fee $500 [cite:3]—$-x[2]$.", "Fee $500 [cite:3]—$|x[2]|$.",
     "Fee $500 [cite:3]—$α[2]$.", "Fee $500 [cite:3]-$[2]+x$.",
-    "$500 per article [cite:3] US$.", "$10/month [cite:3] (in USD$).", "$2k [cite:3] — NZ$.",
+    "Fee $500 (tax included) [cite:3] in US$.", "Fee **$500** (incl. 20% VAT) [cite:3] US$.",
+    "Fee $2,000 (students only) [cite:3]—$α[2]$.", "$500 per article [cite:3] US$.", "$10/month [cite:3] (in USD$).", "$2k [cite:3] — NZ$.",
     "$500 [cite:3] - in US$.", "$500 [cite:3] *in US$*.", "$500 [cite:3] _in US$_.",
     "**$500**[cite:3] (in US$).", "($500)[cite:3] (in US$).", "费用为$500美元[cite:3]（US$）。",
     "$500 [cite:3]/year (in US$).", "$500 [cite:3]/year in US$.", "$500 [cite:3]/article in US$.",
@@ -179,11 +180,24 @@ def test_dollars_in_code_and_links_stay_literal_during_citation_cleanup(example)
     for _ in range(3):
         html, _, refs, saved, snapshot = result
         assert [r["title"] for r in refs] == ["Page 3"]
-        assert "&#36;" not in BeautifulSoup(html, "html.parser").get_text()
+        assert "&#36;" not in html and "&amp;#36;" not in html
         assert saved == example.replace("[cite:3]", "[1]")
         edited = citations.for_editor(saved, {1})
         assert edited == example.replace("[cite:3]", "[cite:1]")
         result = processor.render_from_snapshot(edited, snapshot)
+
+
+def test_verification_scores_the_original_dollars_before_serialization():
+    from test_pipeline_options import checker, node
+
+    retriever = checker([])
+    scored = []
+    retriever.reranker.predict = lambda pairs: scored.extend(pairs) or [1.0]
+    answer = "The fee is $500 [cite:0] A$."
+    assert retriever.unsupported_citations(answer, [node("Fees", "Cost per article")]) == set()
+    assert [claim for claim, _ in scored] == [answer.replace("[cite:0]", "")]
+    saved = citations.markdown(citations.tag(answer, {0}))
+    assert citations.citation_ids(saved, {0}) == [0]
 
 
 def test_explicit_marker_survives_ambiguous_dollars_in_saved_markdown():
