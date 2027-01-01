@@ -751,6 +751,33 @@ def test_wrapped_numeric_item_before_a_sibling_starts_a_list():
     ]
 
 
+@pytest.mark.parametrize("marker", ["-", "+", "*"])
+@pytest.mark.parametrize("gap", ["\n", "\n\n"])
+def test_independently_cited_list_values_survive_a_numeric_intro(marker, gap):
+    from just_os.claims import cited_clauses
+
+    for other in ("13!", "13%", "13 participants", "No response"):
+        for first, second in (("12?", other), (other, "12?")):
+            items = [f"{first} [0]", f"{second} [1]"]
+            raw = "Round 2\n" + gap.join(f"{marker} {item}" for item in items)
+            assert list(cited_clauses(raw)) == items
+            assert list(cited_clauses("\n\n".join(items))) == items
+
+
+def test_numbers_in_reference_groups_are_not_claims():
+    from just_os.claims import cited_clauses
+
+    assert list(cited_clauses("[0]\n\n[1] and [2].\n\n([3])")) == []
+    assert list(cited_clauses("10. [0]\n\n20. [1]")) == ["10. [0]", "20. [1]"]
+
+
+def test_another_factor_is_not_a_list_sibling():
+    from just_os.claims import cited_clauses
+
+    text = "The product is 2\n* 3 [0]\n* 4 = 24 [1]."
+    assert next(cited_clauses(text)) == "The product is 2 * 3 [0]"
+
+
 @pytest.mark.parametrize("marker,value", [("-", "- 0.35 points"), ("+", "+ .15"), ("*", "* 15"), ("2.", "3.")])
 def test_a_previous_list_does_not_consume_wrapped_values_in_a_new_paragraph(marker, value):
     from just_os.claims import cited_clauses
@@ -958,6 +985,21 @@ def test_an_explicit_number_code_can_follow_a_verb(claim):
     assert list(cited_clauses(claim)) == [claim]
 
 
+@pytest.mark.parametrize("label", [
+    "(trial no. A)", "(trial no. A12)", '"study no. A"', "‘study no. A’", "«study no. IV»",
+    "（study no. A）", "「study no. A」", "【study no. A】",
+])
+def test_delimited_lowercase_number_labels_keep_their_cited_claim(label):
+    from just_os.claims import cited_claims, cited_clauses
+    from just_os.references import best_snippet
+
+    claim = f"We registered the replication protocol {label} [3]."
+    assert list(cited_clauses(f"Data were shared. [1]; [2] {claim}")) == ["Data were shared. [1]; [2]", claim]
+    [(text, refs)] = cited_claims(claim)
+    passage = "The team registered the replication protocol prior to data collection."
+    assert refs == [3] and best_snippet(text, passage) == passage
+
+
 @pytest.mark.parametrize("ending", ["would be", "has been", "remains", "is probably", "is still"])
 def test_a_negative_answer_keeps_its_own_source_before_an_article(ending):
     from just_os.claims import cited_clauses
@@ -980,6 +1022,7 @@ def test_a_negative_answer_keeps_its_own_source_before_an_article(ending):
     ("They voted no.", "OSF records were updated [0]."),
     ("The answer is probably no.", "CO2 emissions increased [0]."),
     ("The answer remains no.", "COVID-19 studies varied [0]."),
+    ("The answer remains no.", "I've checked the data [0]."),
     ("Well, no.", "COVID-19 studies varied [0]."),
     ("They replied no.", "A new team replicated the finding [0]."),
     ("It depends on more than a simple yes or no.", "A large study found a difference [0]."),
