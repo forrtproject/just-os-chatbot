@@ -392,11 +392,18 @@ def test_price_note_does_not_hide_the_cited_paper(note):
     "Fee **$500** (incl. 20% VAT) [1][2] US$.",
     "The fee was $500 - 600 [1][2] - US$.",
     "Fees were $500 [1]–$600 [2].",
+    "Fees are **$500** [1] and **$600** [2].",
+    "The fee is $500 [1] (~$600 [2]).",
+    "The fee is $500 [1], see **$x[2]$** [2].",
     "A$500 [1], A$600 [2].",
     "|First|Second|\n|---|---|\n|$500 [1]|$600 [2]|",
     "| Fee | Year | Currency |\n| --- | --- | --- |\n| $500 [1] | 2024 | US$ [2] |",
     "| Fee | Note |\n| --- | --- |\n| $500 [1]. | Paid in US$ [2] |",
     "Study | Fee | Note\n--- | --- | ---\n`Trial` | $500 [1] | Paid in US$ [2]",
+    "Study | Result\n--- | ---\nA | Enrollment [1]\nThe model used $P(A | B[1])$ [2].",
+    "Study | Group | Data\n--- | --- | ---\nA | B | Values [1]\nSee $|x[1]|$ [2].",
+    "Study | Result\n--- | ---\nA | Enrollment [1]\n~~~\n| foo |\n~~~\nThe norm is $|x[1]|$ [2].",
+    "> Study | Result\n> --- | ---\n> A | Enrollment [1]\n> See <code>r|x[3]</code> [2].",
     "| Fee | Sources | Note | Currency |\n| --- | --- | --- | --- |\n| $500 | [1][2] | APC | US$ |",
     "Fee $500 [1][2]. Fees are listed in €/$ for authors.",
     "The result was $x[1]$[1] and the comparison used $x[2]$[2].",
@@ -611,6 +618,18 @@ def test_selected_source_retains_only_its_original_claim(answer, number, claim):
     assert record["earlier_claims"] == claim
 
 
+def test_literal_backticks_in_saved_prose_do_not_hide_the_selected_source():
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    content = r"Use [1] for the code ``a ` b [3]``. See \`source [2] here\`."
+    q.chat_manager.add_turn("chat", "Details?", content, {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
+    assert [ref["url"] for ref in ask(q, "Sources?")["metadata"]["references"]] == [JOIN["url"], TEAMS["url"]]
+    discuss(q, "Link the second source.", "Here [2].")
+    _, record = discuss(q, "What did it support?", "The example [2].")
+    assert record["earlier_claims"] == "See `source [2] here`."
+
+
 @pytest.mark.parametrize("forrt", [False, True])
 def test_new_answer_and_saved_followups_keep_the_statistic_after_a_table(forrt):
     first, second = (1, 2) if forrt else (0, 1)
@@ -663,8 +682,9 @@ def test_missing_joint_paper_prevents_partial_attribution(missing, question):
     assert "metadata" not in result
 
 
-def test_recovering_prose_after_a_table_does_not_surface_clipped_citations():
-    answer = "Study | Result\n--- | ---\nA | Enrollment [1]\nThe test used |r| > .3 [2]."
+@pytest.mark.parametrize("line", ["The test used |r| > .3 [2].", "See <code>a|x[2]|b</code> [2]."])
+def test_recovering_prose_after_a_table_does_not_surface_clipped_citations(line):
+    answer = f"Study | Result\n--- | ---\nA | Enrollment [1]\n{line}"
     q = make_qualle(True, [], [], "unused")
     q.chat_manager = MemoryChatManager()
     q.chat_manager.add_turn("chat", "Study?", answer, {

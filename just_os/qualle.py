@@ -305,7 +305,8 @@ PROSE_BOUNDARY = re.compile(
 )
 
 
-def protect_values(content: str, edit: Optional[Callable[[str], str]] = None) -> str:
+def protect_values(content: str, edit: Optional[Callable[[str], str]] = None, *,
+                   html_edit: Optional[Callable[[str], str]] = None) -> str:
     """Protect literal numbers and apply citation edits only to Markdown prose."""
     def protect_formula(match):
         # Saved formulas keep their array indices. A second currency sign
@@ -327,13 +328,17 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None) ->
     # Find cells while the whole table is intact. A link or code span
     # earlier in a row can otherwise separate a fee from the header rule.
     boundaries = [m.span() for m in code_spans(content)]
-    boundaries.extend(m.span() for m in PROSE_BOUNDARY.finditer(content))
+    literals = {}
+    for match in PROSE_BOUNDARY.finditer(content):
+        boundaries.append(match.span())
+        if html_edit and match["html"] and "|" in match[0]:
+            literals[match.span()] = html_edit(match[0])
     if "$" in content:
         boundaries.extend((i, i + 1) for i in cell_breaks(content))
     for left, right in sorted(boundaries, key=lambda span: (span[0], -span[1])):
         if left < start:  # already inside a larger literal
             continue
-        parts.extend((prose(content[start:left]), content[left:right]))
+        parts.extend((prose(content[start:left]), literals.get((left, right), content[left:right])))
         start = right
     parts.append(prose(content[start:]))
     return "".join(parts)
@@ -341,7 +346,9 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None) ->
 
 def source_prose(content: str) -> str:
     """Keep link labels and prose but exclude markers inside links, definitions and code."""
-    content = protect_values(content)
+    # Legacy tables can split HTML code across cells and expose an index.
+    # Keep the original pipes so the same trailing cells remain clipped.
+    content = protect_values(content, html_edit=literal_numbers)
     prose = _rendered_prose(content)
     if "|" in content:
         separated = separate_tables(content)
@@ -387,7 +394,7 @@ def bounded_answer(prose: str) -> str:
 def retained_claims(prose: str, ids: set) -> str:
     """Carry only claims whose entire group of cited works survives selection."""
     claims = []
-    for clause in cited_clauses(prose):
+    for clause in cited_clauses(prose, rendered=True):
         cited = set(CITATION_GROUP.findall(clause))
         if cited and cited <= ids and re.search(r"\w", REFERENCE_GROUP.sub("", clause)):
             claims.append(clause.strip())
@@ -3041,7 +3048,9 @@ class Qualle:
             prose = re.sub(r"【(\d+)】", r"[\1]", prose)
             return CITATION_GROUP.sub(lambda m: "".join(f"[{n.strip()}]" for n in m[1].split(",")), prose)
 
-        text = separate_tables(protect_values(text, normalize))
+        # Establish table boundaries before protecting formula indices.
+        # Keep a pipe inside inline HTML from splitting the tag across cells.
+        text = protect_values(separate_tables(text), normalize, html_edit=lambda t: t.replace("|", "&#124;"))
         soup = BeautifulSoup(render_answer(text), "html.parser")
         if soup.find("a") or checks.URL_IN_TEXT.search(text) or checks.EMAIL.search(text):
             return None

@@ -3,11 +3,13 @@
 import re
 from typing import Iterator
 
+from just_os.inline_code import INLINE_CODE
+
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
-REPLY_PREFIX = re.compile(r"or|is|was|are|were|be|been|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
+REPLY_PREFIX = re.compile(r"or|is|was|are|were|be|been|remain(?:s|ed)?|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
 CLOSING_MARK = r"""["'”’“‘»›«‹」』》】）)\]}]"""
 LABEL_BOUNDARY = re.compile(rf"""\s*(?:$|[\[,.;:!?，。；：！？])| [»›]|(?!["'’“‘«‹]\w){CLOSING_MARK}""")
 LABEL_CONNECTOR = re.compile(r"(?:in|on|at|of|for|to|by|from|with|as|under|during|before|after|and|or|is|was|has|had)\b")
@@ -33,7 +35,7 @@ OPERAND = re.compile(rf"(?<!\w){TERM}$")
 PUNCTUATION = r"[,.;:!?。！？：]?"
 CALCULATION = re.compile(rf"{TERM}(?:{BINARY}{TERM})*{PUNCTUATION}(?:\s*{REFERENCE_GROUP.pattern}{PUNCTUATION})?", re.I)
 EXPRESSION_END = re.compile(rf"(?<!\w){TERM}{BINARY}{TERM}\s*$")
-CONTINUATION = re.compile(rf"(?:{BINARY}{TERM})+\s*")
+CONTINUATION = re.compile(rf"(?:{BINARY}{TERM})+{PUNCTUATION}\s*")
 COEFFICIENT = r"[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
 COEFFICIENT_START = re.compile(rf"\s*{COEFFICIENT}")
 VALUE = rf"{COEFFICIENT}\s*%?{PUNCTUATION}"
@@ -48,11 +50,13 @@ CLAIM_END = re.compile(
 )
 TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-INLINE_CODE = re.compile(r"(`+).*?\1")
 CELL_BREAK = re.compile(r"(?<!\\)\|")
 PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
 ABSOLUTE_VALUE = re.compile(
     rf"""(?:^|[\s"'‘“„«‹「『=<>≤≥≠+−:–-]){PAIRED_BARS}(?!\w)"""
+    # A formula can occupy a line after a table. A currency suffix or
+    # a second amount in a compact row (US$|A|$500) still denotes cells.
+    rf"|(?<![\w\\$])(?P<dollars>\${{1,2}})(?:{COEFFICIENT})?{PAIRED_BARS}(?P=dollars)(?![\w$]|[.,]\d)"
     rf"|(?<=\s){COEFFICIENT}{PAIRED_BARS}\s*[=<>≤≥≠]"
     # At line start, require an expression and a scalar comparison. A topic
     # or percentage can occupy a compact table cell (2024|Open data|> 5%).
@@ -154,7 +158,7 @@ def _next_marker(marker: str) -> str:
     return str(int(marker[:-1]) + 1) + marker[-1] if marker[0].isdigit() else marker
 
 
-def _cited_sibling(lines, i: int, indent: int, marker: str, first: str) -> bool:
+def _cited_sibling(lines, i: int, indent: int, marker: str, first: str, prose: list[str]) -> bool:
     """A second cited bullet confirms a list after an intro such as 'Round 2'."""
     if not REFERENCE_MARKER.search(first):
         return False
@@ -166,12 +170,12 @@ def _cited_sibling(lines, i: int, indent: int, marker: str, first: str) -> bool:
         item = LIST_PREFIX.match(line)
         if row or len(raw) - len(line) != indent or not item or item[0].strip() != marker:
             return False
-        tail = INLINE_CODE.sub("code", line[item.end():].strip())
+        tail = line[item.end():].strip()
         if not REFERENCE_MARKER.search(tail):
             return False
         # A numbered heading can introduce equations in either order. After
         # prose such as "The product is 2", a further factor can extend it.
-        return bool(NUMBERED_HEADING.fullmatch(lines[i - 1][0].strip()) or
+        return bool((len(prose) == 1 and NUMBERED_HEADING.fullmatch(prose[0])) or
                     (CITED_NUMBER.fullmatch(first) and
                      (CITED_NUMBER.fullmatch(tail) or not CALCULATION.fullmatch(tail))))
     return False
@@ -210,19 +214,18 @@ def _claim_blocks(answer: str) -> Iterator[str]:
     wrapped = None
     lines = list(_table_lines(answer))
     for i, (raw, row) in enumerate(lines):
-        # Treat inline code as literal content, including pipes inside cells.
-        line = INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), raw)
-        line = " ".join(line.split())
+        line = " ".join(raw.split())
         for emphasis in EMPHASIS:
             line = emphasis.sub(r"\2", line)
         indent = len(raw) - len(raw.lstrip())
         item = None if row else LIST_PREFIX.match(line)
-        # Keep "2 * 3 [0] * 4 = 24 [1]" together. The second operator
-        # belongs to the calculation even after an inline citation.
-        if item and wrapped == (indent, item[0].strip()) and CALCULATION.fullmatch(line[item.end():]):
+        # The next operator may change even when a calculation continues.
+        # An equals sign or terminal punctuation finishes the expression.
+        continuation = (item and wrapped == indent and item[0].strip() in {"*", "+", "-"}
+                        and CALCULATION.fullmatch(line[item.end():]))
+        if continuation:
             item = None
-        else:
-            wrapped = None
+        wrapped = None
         # Rendered list text can consist solely of a value and its source.
         expected = next_items.get(indent)
         if item and item[0].strip() != expected and CITED_NUMBER.fullmatch(line):
@@ -242,12 +245,13 @@ def _claim_blocks(answer: str) -> Iterator[str]:
                 tail = line[item.end():]
                 if (OPERAND.search(prose[-1]) and CALCULATION.fullmatch(tail)
                         and not HEADING.fullmatch(lines[i - 1][0].strip().rstrip(":："))
-                        and not _cited_sibling(lines, i, indent, marker, tail)):
-                    if CITED_NUMBER.fullmatch(tail) and tail.endswith("]"):
-                        wrapped = (indent, marker)
+                        and not _cited_sibling(lines, i, indent, marker, tail, prose)):
+                    continuation = True
                     item = None
                 elif re.match(r"[.,]?\d", tail) and not _numeric_bullet(lines, i, indent, marker):
                     item = None
+        if continuation and "=" not in line and OPERAND.search(REFERENCE_GROUP.sub("", line).rstrip()):
+            wrapped = indent
         # Plain-text lists can lose their bullets when rendered. Separate
         # independently cited lines, but keep a wrapped marker with its claim.
         cited_line = (prose and re.search(r"\[\d+\]$", prose[-1]) and WORD.match(line)
@@ -305,12 +309,15 @@ def _continues_label(label: re.Match, value: str) -> bool:
     # the quote introduces the next word rather than closing a label.
     tail = value[identifier.end():]
     name = label["name"]
-    # "OSF [1] hosts ..." is a cited subject. Preserve standalone letters
-    # and Roman numerals as identifiers even when prose follows a citation.
-    if len(identifier[0]) > 1 and not identifier["code"] and not re.fullmatch(r"[IVXLCDM]+", identifier[0]):
+    # A cited subject can start the next sentence. In "reported: no. ML
+    # [1] failed" the reply ends even though ML is also a Roman numeral.
+    if len(identifier[0]) > 1 and not identifier["code"]:
         cited = REFERENCE_GROUP.match(tail.lstrip())
-        if cited and WORD.match(cited.string[cited.end():].lstrip()):
-            return False
+        reply = number == "no" and not name and label.string[:label.start()].rstrip().endswith((":", "："))
+        if cited and (reply or not re.fullmatch(r"[IVXLCDM]+", identifier[0])):
+            after = cited.string[cited.end():].lstrip()
+            if WORD.match(after) or (reply and after.startswith((",", "("))):
+                return False
     boundary = bool(LABEL_BOUNDARY.match(tail))
     if name and REPLY_PREFIX.fullmatch(name):
         # "The answer is no. OSF [1] ..." starts a separately cited sentence.
@@ -400,8 +407,12 @@ def _cited_clauses(sentence: str) -> Iterator[str]:
         yield sentence[start:]
 
 
-def cited_clauses(answer: str) -> Iterator[str]:
+def cited_clauses(answer: str, *, rendered: bool = False) -> Iterator[str]:
     """Keep markers for downstream consumers, omitting ambiguous multi-claim spans."""
+    # Mask literal indices before splitting lines, since code spans can wrap.
+    # In rendered prose actual code is already gone and remaining ticks are literal.
+    if not rendered:
+        answer = INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), answer)
     for sentence in _answer_sentences(answer):
         for clause in _cited_clauses(sentence):
             # Repeating one source before and after its claim is unambiguous.

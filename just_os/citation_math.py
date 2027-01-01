@@ -1,7 +1,7 @@
 """Distinguish math and other inline literals from prose containing cited prices."""
 
 import re
-from typing import Callable, Iterator
+from typing import Iterator
 
 
 AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
@@ -15,20 +15,24 @@ PRICE = (
     r"[+*_)]*[ \t]*"
 )
 SOURCE = r"\[ *\d{1,3}(?:[ \t]*[,;][ \t]*\d{1,3})* *\]"
-# Only skip a possible closing dollar after a price and a separator. A
-# formula may itself end in punctuation (factorial, prime or absolute value).
+# A cited fee can have a description before the next amount or formula.
+# Require a separator after the description so an operand ending in a
+# variable or a prime still belongs to the current formula.
+SEPARATOR = r"[—–,，、;:：。！？；…「/|.-]"
 PRICE_BREAK = (
-    rf"{PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)[ \t]*)*"
-    r"(?:\|[^$\n]*\||[—–,，、;:：。！？；…「/|.-]|(?<=\s)'|and |or |vs\.? )?"
+    rf"{PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)(?:[^$\n]*(?:[ \t]|{SEPARATOR}))?"
+    rf"|\|[^$\n]*\||{SEPARATOR})?"
+    r"[ \t]*(?:(?<=\s)'|[(（])?[~≈<>≥≤]?[*_]{0,3}"
 )
 SINGLE_CURRENCY = "ABCHJLNRS"
+LITERAL = r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
 INLINE = re.compile(
-    r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
+    LITERAL
     # In compact tables the dollar in a currency cell (US$|...) ends
     # that cell even when there is no space before the next column.
-    r"|(?<![\\$])\$(?!\s)(?!(?<=[A-Za-z]\$)\|)(?=[^$\n]*\w)"
+    + r"|(?<![\\$])\$(?!\s)(?!(?<=[A-Za-z]\$)\|)(?=[^$\n]*\w)"
     # Do not consume the opening dollar of a following formula or amount.
-    rf"(?!{PRICE_BREAK}[ \t]*(?:[*_]{{0,3}}\$(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$"
+    rf"(?!{PRICE_BREAK}(?:\$(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$"
     rf"|(?<![\]\ue003])(?-i:[{SINGLE_CURRENCY}])?\$(?:\d|[.,]\d)))"
     r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"""(?<![\\\s(\[{（“‘"])\$(?!\$)""", re.I | re.S
@@ -40,6 +44,12 @@ DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex",
 
 TABLE_DIVIDER = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?")
 CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
+# Inside a display, HTML literal, absolute value or conditional probability
+# the bars are content. A second price in "$20|A|$30" starts another cell.
+BAR_LITERAL = re.compile(
+    LITERAL + r"|(?<![\\$])\$(?:[\d.]*\|[^$\n]+\||\w*\([^$\n()|]*\|[^$\n()]*\)[^$\n]*)\$(?!\d)",
+    re.I | re.S,
+)
 
 
 def cell_breaks(text: str) -> Iterator[int]:
@@ -48,34 +58,20 @@ def cell_breaks(text: str) -> Iterator[int]:
         return
     # A follow-up can contain just a bordered row. For tables without
     # borders, use the separator row to distinguish pipes from math bars.
-    lines = text.splitlines(keepends=True)
+    lines = BAR_LITERAL.sub(lambda m: m[0].replace("|", " "), text).splitlines(keepends=True)
     offset = 0
     in_table = False
     for i, line in enumerate(lines):
-        row = line.strip()
-        if not row:
+        row = line.lstrip(" \t>").strip()
+        if "|" not in row:
             in_table = False
-        elif "|" in row:
-            if i + 1 < len(lines) and TABLE_DIVIDER.fullmatch(lines[i + 1].strip()):
+        else:
+            if i + 1 < len(lines) and TABLE_DIVIDER.fullmatch(lines[i + 1].lstrip(" \t>").strip()):
                 in_table = True
             if in_table or (row.startswith("|") and row.endswith("|")):
                 for boundary in CELL_BREAK.finditer(line):
                     yield offset + boundary.end() - 1
         offset += len(line)
-
-
-def sub_inline(edit: Callable[[re.Match], str], text: str) -> str:
-    """A currency sign in one Markdown cell cannot close a span in another."""
-    if "$" not in text:
-        return INLINE.sub(edit, text)
-    parts = []
-    start = 0
-    for end in cell_breaks(text):
-        parts.append(INLINE.sub(edit, text[start:end]))
-        parts.append("|")
-        start = end + 1
-    parts.append(INLINE.sub(edit, text[start:]))
-    return "".join(parts)
 
 
 def price_with_source(value: str) -> bool:
