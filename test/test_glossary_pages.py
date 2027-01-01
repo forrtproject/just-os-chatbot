@@ -203,3 +203,21 @@ def test_very_short_followup_uses_language_of_expanded_request(tmp_path):
     typed = "Und Publikationsbias?"
     assert pages._prepare_pages(query, language_text=typed)[2][0]["url"] == german
     assert pages.extra_sources(query, None, language_text=typed)[0]["url"] == german
+
+
+@pytest.mark.parametrize("question,expected", [
+    ("Wo finde ich den FORRT Open Science Glossar-Eintrag zu Publikationsbias?", "german"),
+    ("Wo finde ich den FORRT Open Science Glossar-Eintrag zu Quasarfunkeln?", "index"),
+    ("Wo finde ich den Eintrag zu Publikationsbias im FORRT-Glossar?", "german"),
+    ("请问在哪里可以找到开放科学术语表中的发表偏倚条目？", "chinese"),
+    ("Does FORRT have an open science glossary?", "index"),
+    ("Does FORRT have an entry for publication bias in the glossary?", "english"),
+])
+def test_glossary_subject_does_not_override_the_requested_term(tmp_path, question, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    add_entry(pages.content, "Open Science", "Open Science", "english", "open_science")
+    add_entry(pages.content, "开放科学", "Open Science", "chinese", "open_science")
+    german = add_entry(pages.content, "Publikationsbias", TERM, "german", "publikationsbias")
+    url = {"german": german, "chinese": ZH, "english": EN, "index": INDEX}[expected]
+    assert pages._prepare_pages(question)[2][0]["url"] == url
+    assert pages.extra_sources(question, None)[0]["url"] == url

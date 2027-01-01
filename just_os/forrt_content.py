@@ -17,7 +17,7 @@ import numpy as np
 from llama_index.core import StorageContext
 from llama_index.vector_stores.faiss import FaissVectorStore
 
-from just_os.evidence import glossary_entries, glossary_names, is_glossary_entry, requested_definitions
+from just_os.evidence import GLOSSARY, glossary_entries, glossary_names, is_glossary_entry, requested_definitions
 from just_os.manifest import check_index_dir, embedder_dimension
 from just_os.references import DOI_PATTERN, plain_metadata
 
@@ -107,11 +107,22 @@ class ForrtContent:
         """Resolve a named website entry independently of vector rank, using only indexed URLs."""
         # "Glossary of ..." names the collection, even when its subject also has a definition.
         question = re.sub(r"\bglossary of\b.*?(?=\b(?:entry|definition|page)\b|$)", "glossary ", question, flags=re.I)
-        # A subject before "glossary entry for ..." also describes the collection.
-        target = re.search(r"\bglossary (?:(?:entry|definition|page) (?:in \w+ )?)?(?:for|on|about)\b", question, re.I)
-        if target:
-            question = question[target.start():]
-        matches = requested_definitions(question, self.glossary_pages, language, 1)
+        marker = GLOSSARY.search(question)
+        if not marker:
+            return None
+        # Prefer the term after the glossary name in every supported language. The words
+        # before it may name the collection, even if they are themselves an indexed concept.
+        matches = requested_definitions(question[marker.start():], self.glossary_pages, language, 1)
+        if not matches:
+            # Allow "the X entry in the glossary", but never turn a miss for "glossary
+            # entry for Y" or a question about having a glossary into a hit for its subject.
+            suffix = question[marker.end():]
+            if re.search(r"\b(?:for|on|about|zu|zum|zur|für|über|için|عن)\b|中的|条目", suffix, re.I):
+                return None
+            if (not suffix.strip() and re.search(r"\b(?:have|is there) an?\b", question, re.I)
+                    and not re.search(r"\b(?:entry|definition|in)\b", question, re.I)):
+                return None
+            matches = requested_definitions(question[:marker.end()], self.glossary_pages, language, 1)
         if not matches:
             return None
         meta = plain_metadata(matches[0].metadata)
