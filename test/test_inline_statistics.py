@@ -64,12 +64,23 @@ $P <.05$
     (r"$p < \alpha$, $N=6,344$, $t(59) = -2.70$", "p &lt; α, N = 6,344, t(59) = -2.70"),
     (r"$\chi^2(1)=7.1$", "χ<sup>2</sup>(1) = 7.1"),
     (r"$\eta_p^2 \approx .010$", "η<sub>p</sub><sup>2</sup> ≈ .010"),
+    (r"$ 95\%  $ and $+2.50% $", "95% and +2.50%"),
     (r"$95\%\ CI=[-.20,+.30]$", "95% CI = [-.20,+.30]"),
     (r"$M_{post} - M_{pre} = +2.10 \pm .03$", "M<sub>post</sub> - M<sub>pre</sub> = +2.10 ± .03"),
     (r"$p=2.10 \times 10^{-4}$", "p = 2.10 × 10<sup>-4</sup>"),
     (r"$F(1, 10)=2.0$, $z=-1.20e-03$, $2.50E+04$", "F(1, 10) = 2.0, z = -1.20e-03, 2.50E+04"),
     (r"$0.053$ and $P(H|x)$", "0.053 and P(H|x)"),
     (r"N $ 4,670, and $\Delta R^2 < .001$", "N $ 4,670, and Δ R<sup>2</sup> &lt; .001"),
+    ("$P < .05 $ and $  r=-.20$ and $   t=+2.70  $", "P &lt; .05 and r = -.20 and t = +2.70"),
+    (r"$0<i \le n$ and $j>0$", "0 &lt; i ≤ n and j &gt; 0"),
+    (r"$a<b + c$ and $d>0$", "a &lt; b + c and d &gt; 0"),
+    (r"$2*3 = 6$ and $4*5 = 20$", "2*3 = 6 and 4*5 = 20"),
+    (r"$p < .05*$ and $q < .01*$", "p &lt; .05* and q &lt; .01*"),
+    (r"$(x)_{1} + (y)_{2}$", "(x)<sub>1</sub> + (y)<sub>2</sub>"),
+    (r"$p\!<\!.05$", "p &lt; .05"),
+    (r"$F(1, 20) = 4.5; p = .04$", "F(1, 20) = 4.5; p = .04"),
+    (r"$\text{p-value} < .05$", "p-value &lt; .05"),
+    (r"$CI_{95\%} = [.1, .5]$", "CI<sub>95%</sub> = [.1, .5]"),
     (r"$ x+1 $ and $d \ne 0$", "x+1 and d ≠ 0"),
 ])
 def test_inline_math(source, expected):
@@ -77,6 +88,7 @@ def test_inline_math(source, expected):
 
 
 @pytest.mark.parametrize("source", [
+    r"$p \approx$ and $p \le$ and $p \times$ and $1 + 2 +$",
     r"$5-$10, $5 and $10 or US$99.99. $HOME_DIR$",
     r"\$p=.05\$ and $$p=.05$$ and $\frac{a}{b}$",
     r"$p = \unknown{1}$ and $x^{1+{2}}$",
@@ -106,7 +118,17 @@ def test_rendering_after_retrieval_and_on_cache_hit(tmp_path):
 
 
 def test_currency_next_to_math_and_markup():
-    source = "Pay $10 (20% off) and $5-$7. Fees **$0** or <$1,000. For $p=.010$."
+    source = "Pay $5-$7. Fees **$0** or <$1,000. Pay $10 (20% off) for $  p=.010 $."
     assert BeautifulSoup(render_markdown(source), "html.parser").text == (
-        "Pay $10 (20% off) and $5-$7. Fees $0 or <$1,000. For p = .010."
+        "Pay $5-$7. Fees $0 or <$1,000. Pay $10 (20% off) for p = .010."
     )
+
+
+@pytest.mark.parametrize("prefix", ["$50-100", "$10 (20% off)", "$5/d"])
+def test_price_before_a_comparison(prefix):
+    source = f"Funding of {prefix} ($p < .05$)."
+    assert BeautifulSoup(render_markdown(source), "html.parser").text == f"Funding of {prefix} (p < .05)."
+
+
+def test_price_range_before_unparenthesized_math():
+    assert render_markdown("Cost $ 50-100 and $p < .05$") == "<p>Cost $ 50-100 and p &lt; .05</p>"

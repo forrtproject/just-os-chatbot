@@ -6,7 +6,7 @@ from collections import Counter
 from markdown.blockprocessors import BlockProcessor
 
 _ITEM = re.compile(r" {0,3}([*+-]|[12]\.) +(?=\S)")
-_WRAPPED_YEAR = re.compile(r"^( {0,3}\d{4})\.(?= +\S)", re.MULTILINE)
+_WRAPPED_YEAR = re.compile(r"^ *\d{4}\.(?= +\S)")
 _HEADING = re.compile(r"(\*\*|__|\*|_)(?:(?!\1).)+\1")
 _OPERAND = re.compile(r"(?:\b(?:\d+(?:\.\d+)?|[a-zA-Z])|\([^()]+\))[,.;]?$")
 
@@ -57,12 +57,13 @@ def _list_start(block, lines):
         first = i, marker
     if first is not None:
         start, marker = first
-        intro = lines[start - 1]
+        intro = lines[start - 1].strip()
+        item = lines[start][marker.end():].strip()
         # A single bullet is enough after prose. Keep a wrapped operand
         # or a change of marker in an ambiguous paragraph as written.
-        if (marker[1] in "*+-" and not _ITEM.match(intro)
-                and not _OPERAND.search(intro.strip())
-                and not _OPERAND.fullmatch(lines[start][marker.end():].strip())):
+        if not intro.endswith(".") and _OPERAND.search(intro) and re.match(r"(?:\d|\w\b|\()", item):
+            return None
+        if marker[1] in "*+-" and not _ITEM.match(intro) and not _OPERAND.fullmatch(item):
             return start
     return None
 
@@ -78,10 +79,7 @@ class AnswerListProcessor(BlockProcessor):
         start = _list_start(blocks[0], lines)
         if start is None:
             return False
-        # Hide the year marker until after Markdown parses the list. Unlike
-        # a backslash escape, this also restores the exact text in code spans.
-        items = _WRAPPED_YEAR.sub(lambda m: self.parser.md.htmlStash.store(m[0]), "\n".join(lines[start:]))
-        blocks[:1] = ["\n".join(lines[:start]), items]
+        blocks[:1] = ["\n".join(lines[:start]), "\n".join(lines[start:])]
 
 
 _MARKER = re.compile(r"^( *)(?:[*+-]|\d+\.) +(?=\S)")
@@ -91,7 +89,7 @@ class NestedListProcessor(BlockProcessor):
     """Adapt short child indents to Python-Markdown's four-space list levels."""
 
     def test(self, parent, block):
-        return bool(_MARKER.match(block)) and ("\n  " in block or block.startswith("  ") or "`" in block)
+        return bool(_MARKER.match(block)) and ("\n" in block or block.startswith("  "))
 
     def run(self, parent, blocks):
         lines = blocks[0].split("\n")
@@ -101,8 +99,12 @@ class NestedListProcessor(BlockProcessor):
             return False
         # Prevent the built-in list parser from treating markers inside
         # multiline code spans as either siblings or children.
-        for i in _code_lines(blocks[0], lines):
-            lines[i] = _MARKER.sub(lambda m: self.parser.md.htmlStash.store(m[0]), lines[i])
+        code = set(_code_lines(blocks[0], lines))
+        # A wrapped year is prose, even in an already-spaced or nested list.
+        # Stash the marker so Python-Markdown cannot renumber it.
+        for i in range(1, len(lines)):
+            pattern = _MARKER if i in code else _WRAPPED_YEAR
+            lines[i] = pattern.sub(lambda m: self.parser.md.htmlStash.store(m[0]), lines[i])
         # After a blank line the parent list is already in the document.
         if base >= 2 and previous_list:
             for i, line in enumerate(lines[1:], 1):
@@ -111,7 +113,8 @@ class NestedListProcessor(BlockProcessor):
                     blocks.insert(1, "\n".join(lines[i:]))
                     lines = lines[:i]
                     break
-            blocks[0] = "\n".join(" " * (4 - base) + line for line in lines)
+            padding = " " * (4 - base)
+            blocks[0] = "\n".join(line if i in code else padding + line for i, line in enumerate(lines))
             return base < 4
 
         # Adjust only marker lines. The normal list processors handle the

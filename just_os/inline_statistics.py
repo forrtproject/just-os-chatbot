@@ -4,9 +4,11 @@ import html
 import re
 from html.entities import name2codepoint
 
+from markdown.inlinepatterns import InlineProcessor
+
 # Consider adjacent, unescaped single dollars on the same line. A price
 # cannot close a formula, and neither half of a display delimiter counts.
-_INLINE = re.compile(r"(?<![\\$])\$(?=([ \t]?)(?!\s)([^\n$]{1,512})(?<![\\\s])\1\$(?![\d$]))")
+_INLINE = re.compile(r"(?<![\\$])\$(?=([^\n$]{1,512})(?<!\\)\$(?![\d$]))")
 _SYMBOLS = {name: chr(value) for name, value in name2codepoint.items() if 0x391 <= value <= 0x3FF}
 _SYMBOLS.update({
     "le": "≤", "leq": "≤", "ge": "≥", "geq": "≥", "lt": "<", "gt": ">",
@@ -14,28 +16,38 @@ _SYMBOLS.update({
     "times": "×", "cdot": "·", "div": "÷", "pm": "±", "mp": "∓",
     "infty": "∞", "to": "→", "rightarrow": "→", "in": "∈", "propto": "∝",
     "varepsilon": "ε", "varphi": "φ", "vartheta": "ϑ", "varrho": "ϱ",
-    "%": "%", " ": " ", ",": " ", ";": " ", ":": " ", "!": "",
+    " ": " ", ",": " ", ";": " ", ":": " ", "!": "",
 })
 _COMMAND = re.compile(r"\\([A-Za-z]+|.)")
-_SCRIPT = re.compile(r"(?<=\w|[)}])([_^])(?:\{([+\-−\w., ]+)\}|([^\W_])(?![^\W_]))")
+_SCRIPT = re.compile(r"(?<=\w|[)}])([_^])(?:\{([+\-−\w.,% ]+)\}|([^\W_])(?![^\W_]))")
 _OPERATOR = re.compile(r"[<>=≤≥≠≈∼≡×·÷→∈∝]")
-_NUMBER = re.compile(r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+−-]?\d+)?")
+_NUMBER = re.compile(r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+−-]?\d+)?(?:\s*%)?")
 _ARITHMETIC = re.compile(r"(?:\b[^\W_]|[\d)])\s*[+−*/-]\s*(?:[^\W_]\b|[\d(])")
 
 
 def _formula(source: str) -> str | None:
     # Recognize syntax rather than a vocabulary of statistic names. Reject
     # unsupported commands and groups as a whole. Never parse numbers as floats.
-    value = re.sub(r"\\(?:text|mathrm)\{([\w ]+)\}", r"\1", source)
+    value = re.sub(r"\\(?:text|mathrm)\{([\w %\-]+)\}", r"\1", source.replace(r"\%", "%"))
     value = _COMMAND.sub(lambda m: _SYMBOLS.get(m[1], m[0]), value)
     value = value.replace("<=", "≤").replace(">=", "≥").replace("!=", "≠")
     plain = _SCRIPT.sub("", value)
-    if value.endswith(("<", ">", "=")) or "_" in plain:
+    if not value or _OPERATOR.fullmatch(value[-1]) or value[-1] in "+-−/±∓":
         return None
-    if not re.fullmatch(r"[\w\s.,%()\[\]|+−±∓*/∞<>=≤≥≠≈∼≡×·÷→∈∝-]+", plain):
+    # Asterisks after a number can denote significance.
+    if value.endswith("*") and not re.search(r"\d\*+$", value):
         return None
+    if value.count("(") != value.count(")") or value.count("[") != value.count("]"):
+        return None
+    if "_" in plain:
+        return None
+    if not re.fullmatch(r"[\w\s.,;%()\[\]|+−±∓*/∞<>=≤≥≠≈∼≡×·÷→∈∝-]+", plain):
+        return None
+    # A price range and prose before the next dollar (e.g. "$50-100 and
+    # $p < .05$") must not count as an arithmetic expression.
+    arithmetic = _ARITHMETIC.search(value) and not re.search(r"\b[a-z]{2,}\b", value)
     if not (len(value) == 1 and value.isalpha() or plain != value or _OPERATOR.search(value)
-            or _NUMBER.fullmatch(value) or _ARITHMETIC.search(value) or re.search(r"[|%±∓∞α-ωΑ-Ω]", value)):
+            or _NUMBER.fullmatch(value) or arithmetic or re.search(r"[|±∓∞α-ωΑ-Ω]", value)):
         return None
 
     def script(match):
@@ -47,6 +59,24 @@ def _formula(source: str) -> str | None:
     return _SCRIPT.sub(script, html.escape(" ".join(value.split()), quote=False))
 
 
+class InlineMathProcessor(InlineProcessor):
+    """Protect math from HTML, emphasis and escapes until the sanitizer sees it."""
+
+    def __init__(self):
+        super().__init__(_INLINE.pattern)
+
+    def handleMatch(self, match, data):
+        start, end = match.start(), match.end(1) + 1
+        # Leave raw HTML attributes to Markdown's HTML processor.
+        if re.search(r"<[a-zA-Z][\w-]*\s[^<>]*$", data[:start]):
+            return None, None, None
+        if _formula(html.unescape(match[1]).strip()) is None:
+            return None, None, None
+        # Return literal text. Markdown still escapes it and the sanitizer
+        # decides whether this is prose, code, or part of a link destination.
+        return data[start:end], start, end
+
+
 def render_statistics(text: str) -> str:
     """Escape a decoded text node, allowing only generated sub/sup markup."""
     parts = []
@@ -56,8 +86,8 @@ def render_statistics(text: str) -> str:
         # the opening dollar of the next valid expression.
         if match.start() < end:
             continue
-        rendered = _formula(match[2])
+        rendered = _formula(match[1].strip())
         if rendered is not None:
             parts.extend((html.escape(text[end:match.start()], quote=False), rendered))
-            end = match.end(2) + len(match[1]) + 1
+            end = match.end(1) + 1
     return "".join(parts) + html.escape(text[end:], quote=False)

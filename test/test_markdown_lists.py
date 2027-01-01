@@ -173,12 +173,17 @@ def test_nested_list_in_a_second_paragraph():
 @pytest.mark.parametrize("intro, item", [
     ("*Community teams*", "- A single contact"),
     ("A full sentence.", "- A resource"),
+    ("Visit [FORRT](https://forrt.org/).", "- Join the team"),
+    ("See the glossary (updated 2024)", "- Open science"),
+    ("Introduced in 2024.", "- Read the guidelines"),
     ("Next steps", "* Try sharing an example"),
     ("Next steps", "- **Share** a link"),
     ("These are available  ", "- Follow the guide"),
 ])
 def test_single_bullet(intro, item):
-    assert render_markdown(f"{intro}\n{item}") == render_markdown(f"{intro}\n\n{item}")
+    expected = render_markdown(f"{intro}\n\n{item}")
+    assert len(BeautifulSoup(expected, "html.parser").select("ul > li")) == 1
+    assert render_markdown(f"{intro}\n{item}") == expected
 
 
 @pytest.mark.parametrize("indent", [2, 3, 4])
@@ -189,6 +194,7 @@ def test_nested_items_keep_their_parent(indent, parent, child, separator):
     text = f"Steps:\n{parent} Test{separator}{' ' * indent}{child} subtask\n{last} Repeat"
     soup = BeautifulSoup(render_markdown(text), "html.parser")
     outer = soup.find(["ul", "ol"])
+    assert outer.name == ("ol" if parent == "1." else "ul")
     assert [" ".join(li.stripped_strings) for li in outer.find_all("li", recursive=False)] == ["Test subtask", "Repeat"]
     assert outer.li.find("ol" if child == "1." else "ul").li.text == "subtask"
 
@@ -217,3 +223,18 @@ def test_indented_marker_in_multiline_code_inside_list():
     soup = BeautifulSoup(render_markdown(text), "html.parser")
     assert len(soup.select("li")) == 2
     assert soup.code.text == "first\n  - literal"
+
+
+@pytest.mark.parametrize("indent", [2, 3, 4])
+def test_code_in_a_loose_nested_item(indent):
+    pad = " " * indent
+    text = f"- Parent\n\n{pad}- Use `first\n{pad}- literal` here\n- Next"
+    soup = BeautifulSoup(render_markdown(text), "html.parser")
+    assert soup.code.text == f"first\n{pad}- literal"
+
+
+@pytest.mark.parametrize("lead", ["Reports:\n\n", "Reports:\n- Parent\n  "])
+def test_year_after_a_list_continuation(lead):
+    soup = BeautifulSoup(render_markdown(lead + "- Appeared in\n    2024. Revised later."), "html.parser")
+    assert "2024. Revised later." in soup.li.text
+    assert not soup.ol
