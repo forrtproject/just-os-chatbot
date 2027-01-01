@@ -5,8 +5,8 @@ here returns at once. One Trace per turn records:
   - steps: the pipeline steps that ran (rephrase, topic check, sources, answer, ...) with their start
     and duration, and a few facts per step (the rewritten question, the chosen route, ...)
   - calls: every model call (LLM or decision model) with tokens, cost (as the provider reports it)
-    and the step it belongs to
-  - info: scores the panel shows (router probabilities and thresholds, source scores and cut-offs)
+    and the step it belongs to, plus probabilities for decision questions
+  - info: scores the panel shows (router similarities and thresholds, source scores and cut-offs)
 
 The trace lives in a ContextVar, so code deep in the pipeline records into it without passing it
 around. A thread pool only sees it when the job is submitted with contextvars.copy_context().run.
