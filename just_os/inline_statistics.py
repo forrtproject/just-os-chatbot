@@ -87,9 +87,12 @@ def _render_match(match, *, decode=False) -> str | None:
     return render(source)
 
 
-# Markdown accepts almost any non-space text as a valueless HTML
-# attribute, even a source marker or a parenthesized expression.
-_BARE_TAG = re.compile(r"[a-zA-Z][\w:.-]*(?:\s+[\w:.-]+)*")
+# Markdown accepts almost any non-space text as an attribute name.
+# Check every name, including those after an assignment. Brackets in
+# a URL or a quoted title are values and must stay inside the tag.
+_TAG = re.compile(
+    r"""[a-zA-Z][\w:.-]*(?:\s+[\w:.-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>]+))?)*"""
+)
 
 
 def _comparison(match) -> bool:
@@ -99,13 +102,10 @@ def _comparison(match) -> bool:
     body = match[0][1:-1].rstrip()
     if not re.match(r"[a-zA-Z][\w:.-]*[,;]?\s+", body) or body.endswith("/"):
         return False
-    # Quoted or assigned attributes belong to HTML. An assignment inside
-    # a formula (or following a source marker) is part of the prose.
-    prefix, assignment, _ = body.partition("=")
-    if '"' in body or "'" in body or (assignment and _BARE_TAG.fullmatch(prefix.rstrip())):
-        return False
-    if not _BARE_TAG.fullmatch(body):
+    if not _TAG.fullmatch(body):
         return True
+    if "=" in body:
+        return False
 
     # With only words between the operators, favor HTML unless this
     # looks like x<b and z>0. Preserve pairs even with nested markup.

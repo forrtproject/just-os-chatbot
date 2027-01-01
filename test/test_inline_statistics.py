@@ -256,6 +256,8 @@ def test_formatted_left_operand_keeps_the_citation(operand, visible):
 
 @pytest.mark.parametrize("comparison, visible", [
     ("x <b [0] and t(20)>0", "x <b [1] and t(20)>0"),
+    ("x<b and p = .05 [0] and z>0", "x<b and p = .05 [1] and z>0"),
+    ("x<math and p=.05 [0] and z>0", "x<math and p=.05 [1] and z>0"),
     ("x<a [0] and |z|>0", "x<a [1] and |z|>0"),
     ("x<i [0] and **z**>0", "x<i [1] and z>0"),
     ("x<q [0] and `z`>0", "x<q [1] and z>0"),
@@ -272,6 +274,14 @@ def test_prose_and_citations_cannot_become_tag_attributes(comparison, visible):
     assert soup.text == f"Given {visible} [2]."
     assert [link.text for link in soup.select("a.reference-link")] == ["[1]", "[2]"]
     assert [ref["title"] for ref in final["metadata"]["references"]] == ["Original", "Replication"]
+
+
+def test_attribute_values_can_contain_brackets():
+    source = 'See<a href=https://example.org/a[0] title="p = .05 [1]" hidden>study</a>'
+    link = BeautifulSoup(render_markdown(source), "html.parser").a
+    assert link["href"] == "https://example.org/a[0]"
+    assert link["title"] == "p = .05 [1]"
+    assert link.text == "study"
 
 
 def test_adjacent_html_with_valueless_attributes_stays_markup():
