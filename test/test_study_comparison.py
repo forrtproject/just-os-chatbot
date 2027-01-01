@@ -1413,6 +1413,7 @@ def test_missing_rate_does_not_hide_a_reported_count():
 
 @pytest.mark.parametrize("finding", [
     "Total: 100 studies", "Replication Rate: 36%", "Replication: 36%", "Overall: 36%", "Result: 36%",
+    "The paper reported 36%", "This article reported 36%", "The experiment found 36%", "Their trial recorded 36%",
     "Count: 100", "Approx. 36%", "tested 100 studies and successfully replicated 36%",
     "tested 100 studies and subsequently found 36%", "tested 100 studies and only found 36%",
     "This study found 36%", "Analysis of 100 studies found 36%", "100 psychology studies replicated, showing 36% success",
@@ -1428,6 +1429,7 @@ def test_table_edits_accept_equivalent_count_and_rate_descriptions(finding):
     saved = check_answer(prior, studies, {"0", "1"}, initial=True)
     assert saved and check_answer(table, saved, {"0", "1"})
     assert not check_answer(table.replace(finding, "14%"), saved, {"0", "1"})
+    assert not check_answer(table.replace(finding, "A different paper reported 36%"), saved, {"0", "1"})
 
 
 @pytest.mark.parametrize("metric,value", [

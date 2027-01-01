@@ -394,6 +394,9 @@ SAME_SUBJECT = re.compile(
 COUNTED_SUBJECT = re.compile(
     rf"(?:analysis of\s+)?{NUMBER.pattern}(?:\s+[\w-]+){{0,2}}\s+(?:{COUNT_NOUN})", re.I,
 )
+ROW_SUBJECT = re.compile(
+    r"(?:the|this|their|its) (?:paper|article|experiment|trial|project|survey|review|meta-analysis)", re.I,
+)
 
 
 def _outside_source(text):
@@ -440,6 +443,10 @@ def _outside_source(text):
         if re.search(r"@\s+(?:[A-Z][\w-]+\s+)+\d{1,3}$", subject):
             return True  # a second, numbered project after the requested label
         if not subject or "@" in subject or not re.search(r"[^\W\d_]", subject):
+            continue
+        # A cell can refer to the study named in its row. Don't extend
+        # that assumption to a second subject or a later attribution.
+        if i == 0 and "@" not in text and ROW_SUBJECT.fullmatch(subject):
             continue
         if COUNTED_SUBJECT.fullmatch(subject):
             # "The study with 100 participants found ..." retains its
