@@ -32,7 +32,9 @@ def _prose_lines(block):
     # Only mask code for classification. Keep one placeholder per line so
     # list boundaries still refer to the original, unmodified source.
     def mask(match):
-        return "`code`" + "\n`code`" * match[0].count("\n")
+        # A code span always continues its opening item, even if the
+        # writer omits indentation. Mark its later lines as continuations.
+        return "`code`" + "\n    `code`" * match[0].count("\n")
 
     return INLINE_CODE.sub(mask, block).split("\n")
 
@@ -67,6 +69,19 @@ def _cited_sibling(blocks, lines, i, marker, item):
         return None
     sibling = following.string[following.end():].strip()
     return sibling if _SOURCE_MARKER.search(sibling) else None
+
+
+def _starts_with_number(item, sibling):
+    """Distinguish a pair of cited values from a factor before a list."""
+    if not _CITED_NUMBER.fullmatch(item):
+        return False
+    if not _CALCULATION.fullmatch(sibling):
+        return True
+    # "2\n* 3. [0]" ends a sentence before "* 7 [1]". Matching
+    # punctuation on both values still supports a list.
+    return bool(_CITED_NUMBER.fullmatch(sibling) and (
+        _OPEN_EXPRESSION.fullmatch(item) or not _OPEN_EXPRESSION.fullmatch(sibling)
+    ))
 
 
 def _list_start(blocks):
@@ -118,9 +133,7 @@ def _list_start(blocks):
                 # A sentence wrapped before "is 2" is still prose.
                 if i == 1 and _NUMBERED_HEADING.fullmatch(intro):
                     return i
-                if not continuing and _CITED_NUMBER.fullmatch(item) and (
-                    _CITED_NUMBER.fullmatch(sibling) or not _CALCULATION.fullmatch(sibling)
-                ):
+                if not continuing and _starts_with_number(item, sibling):
                     return i
                 if "=" in item and i + 1 < len(lines):
                     return i + 1
@@ -133,7 +146,7 @@ def _list_start(blocks):
     if first is not None:
         start, marker, signed = first
         # A blank line ends the block, but the list may continue in the next.
-        if (signed or marker[1] == "1.") and _confirms_list(marker, _following_marker(blocks)):
+        if _confirms_list(marker, _following_marker(blocks)):
             return start
         if signed:
             return None

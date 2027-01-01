@@ -266,6 +266,33 @@ def test_finished_calculations_do_not_absorb_short_bullets(intro, items):
     assert [li.text for li in soup.select("ul > li")] == [line[2:] for line in items.splitlines()]
 
 
+@pytest.mark.parametrize("gap", ["\n", "\n\n"])
+@pytest.mark.parametrize("intro, marker", [
+    ("The difference is A\n- B. [0]", "-"),
+    ("The product is 2\n* 3. [0]", "*"),
+    ("The sum is 4\n+ 5 [0]!", "+"),
+    ("The product is 2\n* 3 [0], as reported above.", "-"),
+])
+def test_cited_calculation_before_numeric_bullets(intro, marker, gap):
+    source = f"{intro}\n{marker} 7 [1]{gap}{marker} 8 [2]"
+    papers = [node("Calculation"), node("First"), node("Second")]
+    q = make_qualle(True, papers, papers, source)
+    final, _ = respond(q, "What did the study find?")
+    soup = BeautifulSoup(final["message"], "html.parser")
+    assert soup.p.text == intro.replace("[0]", "[1]")
+    assert [li.text.strip() for li in soup.select("ul > li")] == ["7 [2]", "8 [3]"]
+    assert [json.loads(a["data-reference"])["title"] for a in soup.select("a.reference-link")] == [
+        "Calculation", "First", "Second",
+    ]
+
+
+def test_parallel_cited_numbers_after_prose_stay_in_the_list():
+    source = "The counts were 2\n- 12? [0]\n- 13? [1]"
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert soup.p.text == "The counts were 2"
+    assert [li.text for li in soup.select("ul > li")] == ["12? [0]", "13? [1]"]
+
+
 @pytest.mark.parametrize("terms", [
     "- 12\n- 2 + 2 = 4 [1].",
     "- 12 [0]\n- 2 + 2 = 4.",
@@ -426,6 +453,19 @@ def test_indented_marker_in_multiline_code_inside_list():
     soup = BeautifulSoup(render_markdown(text), "html.parser")
     assert len(soup.select("li")) == 2
     assert soup.code.text == "first\n  - literal"
+
+
+@pytest.mark.parametrize("pad", ["", "  "])
+@pytest.mark.parametrize("next_item", ["\n- 0.50", "\n\n- 0.50", "\n  - Sub"])
+def test_multiline_code_continues_a_numeric_item(pad, next_item):
+    source = f"Estimates:\n- 0.25 (`first\n{pad}second`){next_item}"
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert soup.p.text == "Estimates:"
+    assert soup.ul.li.code.text == f"first\n{pad}second"
+    if "Sub" in next_item:
+        assert soup.select_one("ul > li > ul > li").text == "Sub"
+    else:
+        assert soup.ul.find_all("li", recursive=False)[1].text.strip() == "0.50"
 
 
 @pytest.mark.parametrize("indent", [2, 3, 4])
