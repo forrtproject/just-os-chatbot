@@ -120,3 +120,29 @@ Example:
 
 def test_multiline_inline_code_is_not_a_list():
     assert render_markdown("Use `like this:\n* literal\n* text`") == "<p>Use <code>like this:\n* literal\n* text</code></p>"
+
+
+@pytest.mark.parametrize("text", [
+    "According to the report from:\n2024. The authors argue X.",
+    "Published in\n2020. First study.\n2021. Second study.",
+    "**Alpha** times **beta**\n* 3",
+    "The product is A\n* B\n* C",
+    "The product is 2\n* 3,\n* 4.",
+    "The product is (a + b)\n* (c + d)\n* (e + f)",
+])
+def test_ordinary_line_breaks_preserve_years_and_calculations(text):
+    soup = BeautifulSoup(render_markdown(text), "html.parser")
+    assert soup.p.text == text.replace("**", "")
+
+
+def test_lists_with_literal_backticks_and_backslashes():
+    for intro in ("Note the ` accent. Examples include:", "Use `foo\\` for paths:"):
+        assert render_markdown(intro + "\n* First\n* Second").count("<li>") == 2
+    soup = BeautifulSoup(render_markdown("Use \\\\`like this:\n* literal\n* text`"), "html.parser")
+    assert soup.code.text == "like this:\n* literal\n* text"
+
+
+def test_nested_list_in_a_second_paragraph():
+    html = render_markdown("* First topic\n\n    Sub-examples include:\n    * Sub 1\n    * Sub 2")
+    soup = BeautifulSoup(html, "html.parser")
+    assert [item.text for item in soup.select("li ul > li")] == ["Sub 1", "Sub 2"]
