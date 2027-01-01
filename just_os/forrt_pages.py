@@ -379,14 +379,17 @@ class ForrtPages:
             lookup = glossary_clause(language_text, aliases)
             active = lookup and not background(lookup)
             requested = split_edition(lookup)[1] if active else set()
-            # Multiple explicit editions make the request ambiguous even
-            # though requested_name refuses to choose a single target.
-            if active and (len(requested) > 1 or requested_name(lookup, aliases[1])):
+            if active and requested_name(lookup, aliases[1]):
                 typed = lookup
                 current = requested
             else:
                 parts = request_parts(language_text)
                 current = set().union(*(edition_request(part, target, aliases) for part in parts))
+                # A scoped request takes precedence over a language mentioned
+                # in passing. Keep ambiguity when a named lookup asks for
+                # multiple editions and cannot resolve to a single target.
+                if not current and len(requested) > 1:
+                    current = requested
                 if not lookup and any(not background(part) for part in parts):
                     typed = language_text
             editions = current or editions

@@ -48,9 +48,8 @@ GERMAN_ACTIONS = frozenset("""
     zeigen geben schicken senden verlinken finden heraussuchen nennen aufrufen bereitstellen teilen
 """.split())
 
-EDITION_NOUN = re.compile(
-    r"(?:[- ]language)?(?:\s+(?:version|edition|translation|fassung|ausgabe|übersetzung|sürüm|версия)\b|版本?)", re.I
-)
+EDITION_NAME = r"(?:version|edition|translation|fassung|ausgabe|übersetzung|sürüm|версия)"
+EDITION_NOUN = re.compile(rf"(?:[- ]language)?(?:\s+{EDITION_NAME}\b|版本?)", re.I)
 # "The German term" requests vocabulary. "The German glossary term" and
 # "the German version of the term" explicitly refer to the glossary edition.
 TERM_NOUN = rf"(?:term|{GERMAN_TERM})"
@@ -60,6 +59,9 @@ ENTRY_REFERENCE = rf"(?:{QUALIFIED_ENTRY}|{ENTRY_OBJECT})"
 ENTRY_NOUN = re.compile(
     rf"(?:[- ]language)?\s+(?!{TERM_NOUN}\b){ENTRY_REFERENCE}\b|"
     r"\s*(?:FORRT\s*)?(?:术语表|詞彙表)?(?:条目|词条|詞條)", re.I
+)
+NOUN_BEFORE_LANGUAGE = re.compile(
+    rf"\b(?:(?P<entry>(?!{TERM_NOUN}\b){ENTRY_REFERENCE})|{EDITION_NAME})\s+(?:in|auf|на)\s+$", re.I
 )
 
 # With no edition noun, require a short request referring back to the entry.
@@ -213,7 +215,8 @@ def request_parts(query):
         # Split a fresh request from background, keeping coordinated language
         # names together ("I already have the English and German versions").
         clauses = re.split(
-            r"\b(?:but|aber|sondern)\b|(?:[,;–—]|\b(?:and|und)\b)\s*(?=(?:please|bitte|i|we|ich|wir)\s+\w)",
+            r"\b(?:but|aber|sondern)\b|(?:[,;–—]|\s-\s|\b(?:and|und)\b)\s*"
+            r"(?=(?:please|bitte|i|we|ich|wir)\s+\w|(?:i|we)['’]d\b)",
             sentence, flags=re.I,
         )
         for part in clauses:
@@ -316,9 +319,16 @@ def edition_request(text, clause="", aliases=None):
         right = text[end:]
         link = ENTRY_NOUN.match(right)
         noun = link or EDITION_NOUN.match(right)
-        if noun:
-            end += noun.end()
-            if not refers_to_entry(text[:start], text[end:], link, clause, aliases):
+        # Both "the Chinese entry" and "the entry in Chinese" name the
+        # object explicitly. Apply the same context and complement checks.
+        before = NOUN_BEFORE_LANGUAGE.search(text, 0, start) if start == match.start() else None
+        if noun or before:
+            prefix = text[:before.start() if before else start]
+            if before:
+                link = before["entry"]
+            if noun:
+                end += noun.end()
+            if not refers_to_entry(prefix, text[end:], link, clause, aliases):
                 return set()
             explicit = True
     if explicit:
