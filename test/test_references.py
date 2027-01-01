@@ -676,12 +676,25 @@ def test_unframed_table_uses_header_separator_and_keeps_escaped_pipes():
     assert list(cited_clauses(table)) == ["P(A | B) [0]", "P(B | A) [1]"]
 
 
-@pytest.mark.parametrize("second", ["Blinding reduced bias. [2]", "Blinding reduced bias [2]."])
+@pytest.mark.parametrize("second", [
+    "Blinding reduced bias. [2]", "Blinding reduced bias [2].",
+    "Smith et al. reduced bias. [2]", "A. Smith reduced bias [2].",
+    "The U.S. team reduced bias. [2]", "The effect was 0.25. [2]",
+])
 def test_a_joint_pair_cannot_shift_subsequent_post_sentence_citations(second):
     from just_os.claims import cited_claims
 
     answer = f"Data were shared. [0]; [1] {second} The team replicated the finding. [3]"
     assert [refs for _, refs in cited_claims(answer)] == [[0, 1], [2], [3]]
+
+
+def test_uncited_sentence_after_a_semicolon_pair_still_takes_the_leading_marker():
+    from just_os.claims import cited_claims
+
+    answer = "Data were shared. [0]; [1] Smith et al. reduced bias. The team replicated the finding. [2]"
+    assert list(cited_claims(answer)) == [
+        ("Data were shared.", [0]), ("Smith et al. reduced bias.", [1]), ("The team replicated the finding.", [2]),
+    ]
 
 
 @pytest.mark.parametrize("prefix", ["Nosek et al.<sup>1</sup> showed that", "In the U.S.<sup>1</sup>"])
