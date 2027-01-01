@@ -9,7 +9,7 @@ INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
 REPLY_PREFIX = re.compile(r"or|is|was|are|were|be|been|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
 CLOSING_MARK = r"""["'”’“‘»›«‹」』》】）)\]}]"""
-LABEL_BOUNDARY = re.compile(rf"$|[\[,.;:!?，。；：！？]|(?!['’]\w){CLOSING_MARK}")
+LABEL_BOUNDARY = re.compile(rf"""\s*(?:$|[\[,.;:!?，。；：！？])| [»›]|(?!["'’“‘«‹]\w){CLOSING_MARK}""")
 LABEL_CONNECTOR = re.compile(r"(?:in|on|at|of|for|to|by|from|with|as|under|during|before|after|and|or|is|was|has|had)\b")
 IDENTIFIER = re.compile(r"(?P<code>[A-Za-z]+[-/]?\d\w*)|[A-Z]+\b")
 # Allow "version A. [0]" and "No. A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
@@ -157,7 +157,7 @@ def _cited_sibling(lines, i: int, indent: int, marker: str) -> bool:
         item = LIST_PREFIX.match(line)
         if row or len(raw) - len(line) != indent or not item or item[0].strip() != marker:
             return False
-        tail = line[item.end():].strip()
+        tail = INLINE_CODE.sub("code", line[item.end():].strip())
         # Another operand or equation can continue a wrapped calculation.
         return bool(CITED_NUMBER.fullmatch(tail) or
                     (REFERENCE_MARKER.search(tail) and not CALCULATION.fullmatch(tail)))
@@ -204,13 +204,13 @@ def _claim_blocks(answer: str) -> Iterator[str]:
         indent = len(raw) - len(raw.lstrip())
         item = None if row else LIST_PREFIX.match(line)
         # Rendered list text can consist solely of a value and its source.
-        if item and item[0][0].isdigit() and CITED_NUMBER.fullmatch(line):
+        expected = next_items.get(indent)
+        if item and item[0].strip() != expected and CITED_NUMBER.fullmatch(line):
             item = None
         if item and prose and not prose[-1].endswith((".", "?", "!", "。", "！", "？", "]")):
             # A bullet can start after an unpunctuated introduction. A wrapped
             # number or arithmetic operator can also finish the preceding line.
             marker = item[0].strip()
-            expected = next_items.get(indent)
             if marker[0].isdigit():
                 following = LIST_PREFIX.match(lines[i + 1][0].strip()) if i + 1 < len(lines) else None
                 sequence = (following and following[0].strip() == _next_marker(marker)
@@ -278,16 +278,18 @@ def _continues_label(label: re.Match, value: str) -> bool:
     number = label["label"]
     if number.lower() == "nos" or (number[0].isupper() and identifier["code"]):
         return True
-    # A citation or closing punctuation can complete even a standalone
-    # identifier ("No. IV [0]"), unlike "No. IV estimates changed".
-    tail = value[identifier.end():].lstrip()
-    if LABEL_BOUNDARY.match(tail):
-        return True
+    # Keep spaces before opening quotes: in 'No. A "replication" failed'
+    # the quote introduces the next word rather than closing a label.
+    tail = value[identifier.end():]
     name = label["name"]
-    if not name or REPLY_PREFIX.fullmatch(name):
-        return False
+    boundary = bool(LABEL_BOUNDARY.match(tail))
+    if name and REPLY_PREFIX.fullmatch(name):
+        # "The answer is no. OSF [1] ..." starts a separately cited sentence.
+        return number[0].isupper() and boundary
+    if not name or boundary:
+        return boundary  # "No. IV [0]" versus "No. IV estimates changed".
     # A capitalised first word alone also occurs in "Probably no. A replication ...".
-    return number[0].isupper() or bool(LABEL_CONNECTOR.match(tail))
+    return number[0].isupper() or bool(LABEL_CONNECTOR.match(tail.lstrip()))
 
 
 def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:

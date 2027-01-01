@@ -769,6 +769,9 @@ def test_numbers_in_reference_groups_are_not_claims():
 
     assert list(cited_clauses("[0]\n\n[1] and [2].\n\n([3])")) == []
     assert list(cited_clauses("10. [0]\n\n20. [1]")) == ["10. [0]", "20. [1]"]
+    assert list(cited_clauses("1. First claim [0]\n2. [1]\n3. Third claim [2]")) == [
+        "First claim [0]", "Third claim [2]"
+    ]
 
 
 def test_another_factor_is_not_a_list_sibling():
@@ -776,6 +779,7 @@ def test_another_factor_is_not_a_list_sibling():
 
     text = "The product is 2\n* 3 [0]\n* 4 = 24 [1]."
     assert next(cited_clauses(text)) == "The product is 2 * 3 [0]"
+    assert list(cited_clauses("The sum is 2\n- 3 [0]\n- `arr[1]`")) == ["The sum is 2 - 3 [0]"]
 
 
 @pytest.mark.parametrize("marker,value", [("-", "- 0.35 points"), ("+", "+ .15"), ("*", "* 15"), ("2.", "3.")])
@@ -998,7 +1002,7 @@ def test_an_explicit_number_code_can_follow_a_verb(claim):
 
 @pytest.mark.parametrize("label", [
     "(trial no. A)", "(trial no. A12)", '"study no. A"', "‘study no. A’", "«study no. IV»",
-    "（study no. A）", "「study no. A」", "【study no. A】",
+    "（study no. A）", "「study no. A」", "【study no. A】", "« study no. IV »",
 ])
 def test_delimited_lowercase_number_labels_keep_their_cited_claim(label):
     from just_os.claims import cited_claims, cited_clauses
@@ -1039,6 +1043,8 @@ def test_a_negative_answer_keeps_its_own_source_before_an_article(ending):
     ("It depends on more than a simple yes or no.", "A large study found a difference [0]."),
     ("No.", "A replication failed [0]."),
     ("No.", "IV estimates changed [0]."),
+    ("No.", 'A "replication" failed [0].'),
+    ("Probably no.", "A “replication” failed [0]."),
     ("Probably no.", "A replication failed [0]."),
     ("Still no.", "IV estimates changed [0]."),
     ("Unfortunately no.", "OSF records were checked [0]."),
@@ -1049,6 +1055,23 @@ def test_no_before_an_independent_sentence_ends_the_answer(reply, following):
     from just_os.claims import cited_clauses
 
     assert list(cited_clauses(f"{reply} {following}")) == [following]
+    assert list(cited_clauses(f"Data were shared. [1]; [2] {reply} {following}")) == [
+        "Data were shared. [1]", f"[2] {reply}", following,
+    ]
+
+
+@pytest.mark.parametrize("following", [
+    "OSF [3] hosts the data.", "I, however, found evidence [3].",
+    "COVID-19, however, increased rates [3].", 'A "replication" failed [3].',
+])
+def test_a_citation_or_comma_after_the_next_subject_cannot_extend_a_negative_reply(following):
+    from just_os.claims import cited_clauses
+
+    first = "We found [0] that the answer is no."
+    assert list(cited_clauses(f"{first} {following}")) == [first, following]
+    assert list(cited_clauses(f"Data were shared. [1]; [2] The answer is no. {following}")) == [
+        "Data were shared. [1]", "[2] The answer is no.", following,
+    ]
 
 
 @pytest.mark.parametrize("bullet", ["-", "*", "+"])
