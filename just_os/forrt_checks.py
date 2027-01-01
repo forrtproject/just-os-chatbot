@@ -10,7 +10,7 @@ non-English questions in English, invented forrt.org links and called past event
 
 import re
 from datetime import date
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Collection, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import urlparse
 
 from just_os import messages as msg
@@ -162,10 +162,51 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
 
 # ---------- citations ----------
 
-def clean_citations(text: str, n_pages: int) -> str:
+PAGE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|^~{3,}.*?^~{3,}[ \t]*$", re.S | re.M)
+
+
+def page_prose(text: str, edit: Callable[[str], str]) -> str:
+    """Apply a citation edit outside inline and fenced code, including in the saved Markdown."""
+    parts = []
+    start = 0
+    for code in PAGE_CODE.finditer(text):
+        parts.extend((edit(text[start:code.start()]), code[0]))
+        start = code.end()
+    parts.append(edit(text[start:]))
+    return "".join(parts)
+
+
+def page_markers(text: str, valid_ids: Collection[int]) -> str:
+    return page_prose(text, lambda prose: _page_markers(prose, valid_ids))
+
+
+def _page_markers(text: str, valid_ids: Collection[int]) -> str:
+    """Keep only valid page markers, preserving indentation and Markdown links."""
+    # Numeric Markdown reference IDs and bracketed numbers in a link label aren't citations.
+    # Give them unambiguous Markdown so later edits and source-list requests can tell them apart.
+    definitions = set(re.findall(r"^ {0,3}\[(\d+)\]:", text, re.M))
+    if definitions:
+        text = re.sub(
+            r"(^ {0,3}|\])\[(\d+)\]",
+            lambda m: f"{m[1]}[link-{m[2]}]" if m[2] in definitions else m[0],
+            text, flags=re.M,
+        )
+    text = re.sub(
+        r"\[((?:[^\[\]\n]|\[\d+\])+)\]\(",
+        lambda m: "[" + m[1].replace("[", "&#91;").replace("]", "&#93;") + "](",
+        text,
+    )
     text = re.sub(r"【(\d+)(?:†[^】]*)?】", r"[\1]", text)
-    text = re.sub(r"\s*\[(?:no|without|not)\b[^\]\n]{0,40}\b(?:page|citation|source|number)s?\b[^\]\n]{0,20}\]", "", text, flags=re.I)  # "[no specific page number]"
-    return re.sub(r"\[(\d+)\](?!\()", lambda m: m.group(0) if 1 <= int(m.group(1)) <= n_pages else "", text)
+    text = re.sub(r"\s*\[(?:no|without|not)\b[^\]\n]{0,40}\b(?:page|citation|source|number)s?\b[^\]\n]{0,20}\]", "", text, flags=re.I)
+    return re.sub(
+        r"\[(\d+(?:\s*,\s*\d+)*)\](?!\()",
+        lambda m: "".join(f"[{int(n)}]" for n in m[1].split(",") if int(n) in valid_ids),
+        text,
+    )
+
+
+def clean_citations(text: str, n_pages: int) -> str:
+    return page_markers(text, range(1, n_pages + 1))
 
 
 # ---------- dates ----------

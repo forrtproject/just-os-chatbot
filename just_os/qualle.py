@@ -51,6 +51,7 @@ from just_os.references import (
     publication_year,
     short_authors,
     reference_url,
+    safe_url,
 )
 
 # Load environment variables
@@ -1714,9 +1715,10 @@ class ReferenceProcessor:
         self, markdown_text: str, pages: Dict[int, Dict[str, Any]]
     ) -> Tuple[str, str, List[Dict[str, Any]], str, Dict[str, Any]]:
         """Number cited pages once for the answer, Sources and the next turn's Markdown and snapshot."""
-        clean_md = _normalize_and_filter_citations(markdown_text, set(pages))
+        pages = {n: p for n, p in pages.items() if n > 0 and safe_url(p.get("url"))}
+        clean_md = checks.page_markers(markdown_text, pages)
         soup = BeautifulSoup(render_markdown(clean_md, extensions=MARKDOWN_EXTENSIONS), "html.parser")
-        text_nodes = [t for t in soup.find_all(string=True) if not t.find_parent("a")]
+        text_nodes = [t for t in soup.find_all(string=True) if not t.find_parent(["a", "code", "pre"])]
         remap: Dict[int, int] = {}
         for text in text_nodes:
             for match in re.finditer(r"\[(\d+)\]", text):
@@ -1735,7 +1737,9 @@ class ReferenceProcessor:
             number = remap.get(int(match.group(1)))
             return f"[{number}]" if number else ""
 
-        saved_md = re.sub(r"\[(\d+)\](?!\()(?:\[\1\](?!\())*", renumber, clean_md)
+        saved_md = checks.page_prose(
+            clean_md, lambda prose: re.sub(r"\[(\d+)\](?!\()(?:\[\1\](?!\())*", renumber, prose)
+        )
         retained = [{**pages[old], "n": number} for old, number in remap.items()]
         refs = page_references(retained)
         snapshot = self.build_forrt_snapshot(saved_md, retained)
@@ -2311,20 +2315,17 @@ class Qualle:
                     error = msg.message("generation_error", user_query)
                     yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
                     return
-                if not result["found"]:
-                    remember(result["text"], outcome="no_sources")
-                    yield {"status": "complete", "message": render_markdown(result["text"]), "outcome": "no_sources",
-                           "metadata": {"sources": "", "references": []}}
-                    return
-
                 # Evaluation keeps the writer's original numbers alongside all retrieved excerpts.
                 html, sources, refs, saved_md, snapshot = self.reference_processor.render_forrt_answer(
                     result["text"], {p["n"]: p for p in result["sources"]}
                 )
                 if not refs:
-                    error = msg.message("generation_error", user_query)
-                    turn.update(raw="", answer=error, missing_citations=True)
-                    yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
+                    # No relevant pages or no supported answer after the one rewrite. Never cache the draft.
+                    notice = msg.message("no_sources", user_query)
+                    turn.update(answer=notice, missing_citations=result["found"])
+                    remember(notice, outcome="no_sources")
+                    yield {"status": "complete", "message": render_markdown(notice), "outcome": "no_sources",
+                           "metadata": {"sources": "", "references": []}}
                     return
                 final = {"status": "complete", "message": html, "outcome": "forrt",
                          "metadata": {"sources": sources, "references": refs}}
