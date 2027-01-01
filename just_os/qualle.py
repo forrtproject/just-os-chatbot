@@ -2357,7 +2357,7 @@ class Qualle:
             conversation_history = self.chat_manager.get_history(chat_id)
             if asks_for_prior_sources(user_query, bool(conversation_history)):
                 turn["route"] = "prior_sources"
-                yield from self._source_followup(conversation_history, user_query, remember)
+                yield from self._source_followup(conversation_history, user_query, remember, timings)
                 return
 
             # A first question very close to a recent one gets the stored answer
@@ -2401,8 +2401,10 @@ class Qualle:
                         turn["rewrite"] = query
                     if rephrase_mode in SOURCE_MODES:
                         turn["route"] = rephrase_mode
-                        yield from self._source_followup(conversation_history, user_query, remember,
-                                                         rephrase_mode == "discuss_sources", model)
+                        yield from self._source_followup(
+                            conversation_history, user_query, remember, timings,
+                            discuss=rephrase_mode == "discuss_sources", model=model,
+                        )
                         return
                 if method == "history":
                     history_for_answer = conversation_history[-HISTORY_TURNS:]
@@ -2798,7 +2800,7 @@ class Qualle:
                 "outcome": "error",
             }
 
-    def _source_followup(self, conversation_history, user_query, remember, discuss=False, model=None):
+    def _source_followup(self, conversation_history, user_query, remember, timings, discuss=False, model=None):
         previous = next((m for m in reversed(conversation_history) if m.get("role") == "assistant"), {})
         question = next((m["content"] for m in reversed(conversation_history) if m.get("role") == "user"), "")
         try:
@@ -2817,7 +2819,11 @@ class Qualle:
         outcome = previous.get("outcome") or "answered"
         if discuss:
             yield {"status": "in-progress", "message": "Generating response"}
-            result = self._discuss_sources(user_query, refs, snapshot, model)
+            start = time.monotonic()
+            try:
+                result = self._discuss_sources(user_query, refs, snapshot, model)
+            finally:
+                timings["answer_s"] = time.monotonic() - start
             if not result:
                 error = msg.message("generation_error", user_query)
                 yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}

@@ -42,6 +42,7 @@ def test_sources_keep_document_order_links_and_verification_once(method):
                  stream=True, evidence=evidence)
     assert evidence["route"] == "prior_sources" and "nodes" not in evidence and "rewrite" not in evidence
     assert result["metadata"] == original["metadata"]
+    assert "answer_s" not in result["timings"]
     refs = result["metadata"]["references"]
     assert refs[0]["unverified"]
     assert [s["url"] for s in evidence["inherited_sources"]] == [r["url"] for r in refs]
@@ -200,6 +201,7 @@ def discuss(q, question, reply, method="hybrid"):
     assert evidence["route"] == "discuss_sources" and "nodes" not in evidence
     assert "discuss_sources" in client.calls[0]["tools"][0]["function"]["parameters"]["properties"]["mode"]["enum"]
     record = json.loads(client.calls[1]["messages"][-1]["content"]) if len(client.calls) > 1 else None
+    assert ("answer_s" in result["timings"]) == (record is not None)
     if record:
         assert record["request"] == question
         return result, record["previous"]
