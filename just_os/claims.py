@@ -32,8 +32,13 @@ CELL_BREAK = re.compile(r"(?<!\\)\|")
 # Require a comparison for a prefixed absolute value such as 2|r| > .6.
 ABSOLUTE_VALUE = re.compile(r"(?<!\S)\|(?=[^\s|])[^|]+(?<!\s)\|(?!\w)"
                             r"|(?<!\S)[+−-]?\d*\|[^\s|][^|]*?\|\s*[=<>≤≥≠]")
-STRONG = re.compile(r"(?<![\\*\d])(\*{2,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![\d*])")
-EMPHASIS = re.compile(r"(?<![a-zA-Z0-9_\\*])(\*|_{1,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![a-zA-Z0-9_*])")
+# Asterisks can touch CJK prose. Underscores inside Unicode identifiers
+# are literal, just as they are in the Markdown renderer.
+EMPHASIS = (
+    re.compile(r"(?<![\\*\d])(\*{2,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![\d*])"),
+    re.compile(r"(?<![a-zA-Z0-9_\\*])(\*)(?=[^\s*])(.+?)(?<=[^\s*])\1(?![a-zA-Z0-9_*])"),
+    re.compile(r"(?<![\w\\])(_{1,3})(?=[^\s_])(.+?)(?<=[^\s_])\1(?!\w)"),
+)
 WORD = re.compile(r"[^\W\d_]+")
 CONTRAST = re.compile(r"[,，،]?\s*\b(?:whereas|while|but|although|yet|compared (?:with|to)|versus)\b", re.I)
 COORDINATION = re.compile(r"(?:[,，،]|^)\s*(?:and|or)\b", re.I)
@@ -157,6 +162,8 @@ def _claim_blocks(answer: str) -> Iterator[str]:
         # Treat inline code as literal content, including pipes inside cells.
         line = INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), raw)
         line = " ".join(line.split())
+        for emphasis in EMPHASIS:
+            line = emphasis.sub(r"\2", line)
         indent = len(raw) - len(raw.lstrip())
         item = LIST_PREFIX.match(line)
         if item and prose and not prose[-1].endswith((".", "?", "!", "。", "！", "？", "]")):
@@ -190,7 +197,6 @@ def _claim_blocks(answer: str) -> Iterator[str]:
         if item:
             next_items[indent] = _next_marker(item[0].strip())
             line = line[item.end():]
-        line = EMPHASIS.sub(r"\2", STRONG.sub(r"\2", line))
         if row:
             if not TABLE_RULE.fullmatch(line):
                 yield from _table_claims(line)

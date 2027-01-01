@@ -823,6 +823,17 @@ def test_cited_lines_without_bullets_keep_their_own_sources_and_titles():
 
     lines = ["Prof. Green, education lead [0]", "Dr. Blue, outreach lead [1]", "Training team [0]"]
     assert list(cited_clauses("\n".join(lines))) == lines
+    assert list(cited_clauses("**Prof. Green**, education lead [0]\n__Dr. Blue__, outreach lead [1]")) == lines[:2]
+
+
+@pytest.mark.parametrize("identifier", ["β_value_δ", "α_β + γ_δ", "平均_得分_差", "mean_score"])
+def test_underscores_in_identifiers_survive_next_to_emphasis(identifier):
+    from just_os.claims import cited_clauses
+
+    answer = f"The _estimate_ for {identifier} was __positive__ [1]."
+    visible = BeautifulSoup(qualle.render_markdown(answer), "html.parser").get_text()
+    assert visible == f"The estimate for {identifier} was positive [1]."
+    assert list(cited_clauses(answer)) == [visible]
 
 
 def test_no_at_the_end_of_a_sentence_is_not_a_number_label():
