@@ -28,7 +28,7 @@ from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
                                evidence_routing, is_unigpt_model, origin, routes_for)
 from just_os.evidence import asks_for_definition, mixed_context, requested_definitions, with_definitions
-from just_os.forrt_lookup import ForrtLookup
+from just_os.forrt_lookup import ForrtLookup, plain as plain_title
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
 from just_os.hybrid import retrieve_with_vector, vector_cosine
@@ -247,8 +247,15 @@ PRIOR_SOURCES = re.compile(
 )
 
 
-def asks_for_prior_sources(query: str) -> bool:
-    return PRIOR_SOURCES.fullmatch(" ".join(re.findall(r"\w+", query.casefold()))) is not None
+def asks_for_prior_sources(query: str, has_history: bool) -> bool:
+    text = " ".join(re.findall(r"\w+", query.casefold()))
+    if not PRIOR_SOURCES.fullmatch(text):
+        return False
+    # Even mid-chat, "What are citations?" asks for a definition. Without history,
+    # distinguish a clear reference to an expired answer from a general library question.
+    if text in ("what are citations", "what are references", "what are sources"):
+        return False
+    return has_history or bool(re.search(r"\b(?:use|used|cite|cited|those|these|for|in|from|behind)\b", text))
 
 
 def _normalize_and_filter_citations(text: str, valid_ids: set) -> str:
@@ -311,9 +318,10 @@ def prior_sources(answer: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str, st
         refs = [{**doc["ref"], "number": i} for i, doc in enumerate(docs.values(), 1)]
         sources = "\n".join(f"[{i}] {doc['source_body']}" for i, doc in enumerate(docs.values(), 1))
         snapshot = {k: v for k, v in snapshot.items() if k != "extra_links"}
+        snapshot["chunks"] = {key: snapshot["chunks"][key] for key in markers}
     else:
         raise ValueError("Unknown citation snapshot")
-    markdown = "\n".join(f"- {ref['title']} [{key}]" for ref, key in zip(refs, markers))
+    markdown = "\n".join(f"- {plain_title(ref['title'])} [{key}]" for ref, key in zip(refs, markers))
     return refs, sources, markdown, snapshot
 
 
@@ -2239,8 +2247,8 @@ class Qualle:
             (a failure while building it keeps nothing). Failed answers are never remembered: Try again asks anew.
             outcome and citations (#79) let a later "make it shorter" edit this answer with its sources."""
             turn.setdefault("answer", answer)  # includes edits and notices with no raw generation
-            if evidence is not None and turn.get("route") == "transform_only" and citations:
-                # The editor saw the previous answer. Keep its retained references separate from new passages.
+            if evidence is not None and turn.get("route") in ("transform_only", "prior_sources") and citations:
+                # Keep references inherited from the previous answer separate from new passages.
                 entries = citations.get("pages") or {k: v["tooltip"] for k, v in citations.get("chunks", {}).items()}
                 turn["inherited_sources"] = [
                     {"n": int(n), "title": item.get("title"), "url": item.get("url")} for n, item in entries.items()
@@ -2261,7 +2269,7 @@ class Qualle:
 
             conversation_history = self.chat_manager.get_history(chat_id)
 
-            if asks_for_prior_sources(user_query):
+            if asks_for_prior_sources(user_query, bool(conversation_history)):
                 turn["route"] = "prior_sources"
                 yield self._list_prior_sources(conversation_history, user_query, remember)
                 return

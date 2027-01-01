@@ -93,14 +93,20 @@ def outcome_of(final):
     return "answered"
 
 
+# Follow-ups that use citations from chat history have no fresh retrieval to score.
+INHERITED_ROUTES = {"transform_only": "edit", "prior_sources": "prior sources"}
+
+
 def answer_source(seen, refs):
     """Where the answer came from ("forrt pages", "papers" or "") and whether every [n] in it
     points to one of its sources: forrt.org pages are numbered from 1, while the answer model
     sees the papers numbered 0..len-1."""
     if seen.get("forrt") is not None:
         return "forrt pages", all(1 <= r <= len(seen["forrt"]["sources"]) for r in refs)
-    if seen.get("route") in ("forrt_lookup", "transform_only"):
-        return ("forrt lookup" if seen["route"] == "forrt_lookup" else "edit"), not refs
+    if seen.get("route") in INHERITED_ROUTES:
+        return INHERITED_ROUTES[seen["route"]], not refs
+    if seen.get("route") == "forrt_lookup":
+        return "forrt lookup", not refs
     return ("papers" if seen["ranked"] else ""), all(0 <= r < len(seen["ranked"]) for r in refs)
 
 
@@ -148,8 +154,7 @@ def evidence_columns(q, seen, sources, refs, final):
     for prefix, items in (("", sources), ("cited_", cited)):
         hits = source_hits(q, [s.get("doi") for s in items], [s.get("url") for s in items])
         columns.update({prefix + name: value for name, value in hits.items()})
-    if seen.get("route") == "transform_only":
-        # The edit inherits citations from chat history. No numbered passages were retrieved this turn.
+    if seen.get("route") in INHERITED_ROUTES:
         for key in columns:
             if key.endswith("_hit"):
                 columns[key] = ""
@@ -334,9 +339,9 @@ def run_row(q, final, seen, seconds, config, answer_model, truncate=False):
         "outcome": outcome,
         "answered_from": answered_from if outcome == "answered" else "",
         "correct": int(outcome == bank.expected_outcome(q)),
-        "hit": "" if seen.get("route") == "transform_only" else hit_of(q, ranked_dois, seen["forrt"], seen["ranked"]),
+        "hit": "" if seen.get("route") in INHERITED_ROUTES else hit_of(q, ranked_dois, seen["forrt"], seen["ranked"]),
         "n_citations": len(refs),
-        "citations_valid": int(valid) if refs and seen.get("route") != "transform_only" else "",
+        "citations_valid": int(valid) if refs and seen.get("route") not in INHERITED_ROUTES else "",
         "seconds": round(seconds, 1),
         # the bot's own step times (Qualle.get_response "timings"); empty when a step did not run
         **{k: final.get("timings", {}).get(k, "") for k in ("classify_s", "search_s", "rerank_s", "answer_s")},

@@ -44,6 +44,7 @@ def test_sources_keep_document_order_links_and_verification_once(method):
     assert result["metadata"] == original["metadata"]
     refs = result["metadata"]["references"]
     assert refs[0]["unverified"]
+    assert [s["url"] for s in evidence["inherited_sources"]] == [r["url"] for r in refs]
     assert [r["url"] for r in refs] == ["https://doi.org/10.1126/science.aac4716", "https://example.org/mullen"]
     for question in ("Sources?", "Where are your sources?", "Where were the references for that answer?"):
         assert ask(q, question)["metadata"] == original["metadata"]
@@ -81,6 +82,22 @@ def test_forrt_legacy_and_filtered_pages(content, pages):
         assert result["outcome"] == "forrt"
         assert result["metadata"]["references"] == qualle.page_references([TEAMS, JOIN])
         assert result["metadata"]["sources"] == f"[1] Teams. {TEAMS['url']}\n[2] Join. {JOIN['url']}"
+
+
+def test_bracketed_year_in_page_title_does_not_become_a_citation_on_repeat_or_edit():
+    page = {**TEAMS, "title": "FORRT Report [2024]"}
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "Report?", "See [1].", {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": page}},
+    })
+    for _ in range(2):
+        result = ask(q, "Sources?")
+        assert result["metadata"]["references"] == qualle.page_references([page])
+        assert "[2024]" not in q.chat_manager.messages[-1]["content"]
+    q.query_processor.rephrase_with_mode = lambda query, *a, **k: (query, "transform_only")
+    q.response_generator.client_manager = FakeClient(completion(content="Report [1]."))
+    assert ask(q, "Shorter please")["metadata"] == result["metadata"]
 
 
 def test_classifier_lists_only_sources_retained_by_last_edit():
@@ -124,7 +141,7 @@ def test_missing_or_uncited_answer_never_searches_or_uses_an_older_turn(previous
 
 
 @pytest.mark.parametrize("request_text", [
-    "Find two more recent studies.", "Give me more sources for that, with links.",
+    "Find two more recent studies.", "Give me more sources for that, with links.", "What are citations?",
     "List the sources you used and find two others.", "What are the sources of publication bias?",
 ])
 def test_requests_for_new_evidence_still_search(request_text):
@@ -137,3 +154,12 @@ def test_requests_for_new_evidence_still_search(request_text):
     result = ask(q, request_text, evidence=evidence)
     assert evidence["rewrite"] == "New evidence?" and evidence["nodes"] == nodes
     assert result["metadata"]["references"][0]["title"] == "New study"
+
+
+@pytest.mark.parametrize("question", ["What are citations?", "What are your sources?", "Show me sources", "references"])
+def test_first_turn_without_a_back_reference_uses_normal_routing(question):
+    nodes = [node("Study")]
+    q = make_qualle(True, nodes, nodes, "Evidence [0].")
+    evidence = {}
+    result = ask(q, question, evidence=evidence)
+    assert result["outcome"] == "answered" and evidence["nodes"] == nodes
