@@ -76,8 +76,24 @@ def test_prices_leave_saved_citations_outside_math(price):
 
 
 def test_editor_distinguishes_numeric_formulas_from_prices():
-    text = "Fee $500[1] (x$). Use $2x[1]$, $2 + [1]$, $2 [1] + 3$ and $95% CI [1, 2]$."
+    text = "Fee $500[1] (x$). Use $2x[1]$, $2 + [1]$, $2 [1] - 3$, $2x[1] = CI$ and $95% CI [1, 2]$."
     assert citations.for_editor(text, {1, 2}) == text.replace("$500[1]", "$500[cite:1]")
+
+
+@pytest.mark.parametrize("text", [
+    "$500 [cite:3] - in US$.", "$500 [cite:3] *in US$*.", "$500 [cite:3] _in US$_.",
+    "**$500**[cite:3] (in US$).", "($500)[cite:3] (in US$).", "费用为$500美元[cite:3]（US$）。",
+    "$500 [cite:3]/year (in US$).",
+])
+def test_price_notes_preserve_the_cited_page_on_render_and_edit(text):
+    processor = qualle.ReferenceProcessor()
+    clean = forrt_checks.clean_citations(text, len(PAGES))
+    html, _, refs, saved, snapshot = processor.render_forrt_answer(clean, PAGES)
+    assert [r["title"] for r in refs] == ["Page 3"]
+    assert BeautifulSoup(html, "html.parser").select_one(".reference-link").text == "[1]"
+    edited = citations.for_editor(saved, {1})
+    assert edited == text.replace("[cite:3]", "[cite:1]")
+    assert processor.render_from_snapshot(edited, snapshot)[0] == html
 
 
 def test_unfinished_label_cannot_hide_later_paragraphs_in_stream():
@@ -222,12 +238,27 @@ def test_single_link_across_prose_and_markdown_boundaries():
         for form in ("See [{0}] [1].", "[Nexus: {0}] [1].", "[{0}]: a resource hub [1].",
                      "[Use `cmd` at {0}]({0})", "[<{0}>][1].\n\n[1]: {0}",
                      "See ({0}).", "Link: {0}，谢谢。", "Visit {0}…", "使用（{0}）。", "详情见{0}。",
-                     "「{0}」", "See {0}【1】", "See {0}—a hub.", "See {0}(see note) for details."):
+                     "「{0}」", "See {0}【1】", "See {0}—a hub.", "See {0}(see note) for details.",
+                     "See _{0}_ or read on.", "See __{0}__.", "Fee $500, see {0} (in US$)."):
             text = form.format(url)
             checked, removed = forrt_checks.strip_unsupported_links(text, [{"url": url}], strict=True)
             soup = BeautifulSoup(qualle.render_markdown(forrt_checks.autolink(checked)), "html.parser")
             assert not removed and [a["href"] for a in soup.select("a")] == [url], text
             assert url in soup.a.get_text() and ("谢谢。" not in text or "谢谢。" in soup.get_text())
+
+
+def test_compact_table_keeps_links_citations_and_cell_boundaries():
+    url = PAGES[1]["url"]
+    text = f"|Page|URL|Source|\n|---|---|---|\n|Teams|{url}|[cite:3]|"
+    processor = qualle.ReferenceProcessor()
+    for draft in (text, forrt_checks.autolink(text)):
+        checked, removed = forrt_checks.strip_unsupported_links(draft, list(PAGES.values()), strict=True)
+        assert not removed
+        html, _, refs, saved, snapshot = processor.render_forrt_answer(checked, PAGES)
+        cells = BeautifulSoup(html, "html.parser").select("tbody td")
+        assert [cell.text for cell in cells] == ["Teams", url, "[1]"]
+        assert cells[1].a["href"] == url and refs[0]["title"] == "Page 3"
+        assert processor.render_from_snapshot(saved, snapshot)[0] == html
 
 
 def test_escaped_and_angle_delimited_destinations():

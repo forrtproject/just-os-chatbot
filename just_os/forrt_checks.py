@@ -21,13 +21,13 @@ from just_os.citations import MD_LINK, AUTOLINK, LINK_LABEL, reference_id, edit_
 # Keep Unicode paths, but stop at sentence punctuation even without a following space.
 # A dash may belong to a path, but after a trailing slash or between two
 # addresses it separates the URL from the following prose.
-URL_CHAR = r"""(?:[^\s()\[\]<>"'`，。！？、；：…（）“”‘’《》「」『』【】〈〉〔〕［］—–]|(?<!/)[—–](?!(?:https?://|mailto:)))"""
+URL_CHAR = r"""(?:[^\s()\[\]<>|"'`，。！？、；：…（）“”‘’《》「」『』【】〈〉〔〕［］—–]|(?<!/)[—–](?!(?:https?://|mailto:)))"""
 # Keep a literal unmatched '(' in a path, but leave '(see note)' outside it.
 URL_BODY = rf"(?:{citations.nested(URL_CHAR, '()')}|\((?![^()\s]*\s[^()\n]*\)))+"
 TRAILING = ".,;:!?*'\""
 URL_IN_TEXT = re.compile(rf"(?:(?<=<)https?://[^<>\s]+(?=>)|https?://{URL_BODY})", re.I)
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-BARE = re.compile(rf"(?<!\]\()(?<![<a-z0-9_/])https?://{URL_BODY}", re.I)
+BARE = re.compile(rf"(?<!\]\()(?<![<a-z0-9_/])(_{{0,2}})(https?://{URL_BODY})", re.I)
 # Every URL left after the link passes, whatever precedes it: a Markdown link the patterns above do not
 # parse ([a [b]](url), a quote inside the title...) must not keep a URL outside the allowlist, while
 # preserving balanced parentheses and unmatched '(' in valid URLs.
@@ -101,11 +101,15 @@ def autolink(text: str) -> str:
     "join here: https://join.slack.com/..." and Markdown leaves a bare URL as plain text. Links already
     in [label](url) or <url> are left as they are; a trailing full stop or bracket stays outside."""
     def wrap(match: re.Match) -> str:
-        raw = match[0]
+        emphasis, raw = match.groups()
         # A dash immediately after a domain is prose, not part of the host.
         host = re.match(r"https?://[^/—–?#]+(?=[—–])", raw, re.I)
         address = host[0] if host else raw.rstrip(TRAILING)
-        return f"<{clean_url(address)}>{raw[len(address):]}"
+        if emphasis:
+            if not address.endswith(emphasis):
+                return match[0]
+            address = address[:-len(emphasis)]
+        return f"{emphasis}<{clean_url(address)}>{raw[len(address):]}"
 
     return edit_prose(text, lambda prose: BARE.sub(wrap, prose), links=True)
 

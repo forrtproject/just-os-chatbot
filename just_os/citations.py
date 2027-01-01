@@ -74,16 +74,29 @@ def reference_id(key: str) -> str:
     return re.sub(r"\s+", " ", key.lower())
 
 
-# A price can precede a saved [n] and another dollar on the same line.
-# Look for the saved token, independent of currency spelling. A subscript
-# ($2x[1]$) or operand ($2 + [1]$ or $2 [1] + 3$) stays inside math.
-PRICE_WITH_SOURCE = r"\d[^$\n]*(?<=[\d \t])\[\d{1,3}\](?![ \t]*(?:[$=<>+−/^_-]|\*(?!\*)))"
-
+# URLs and explicit writer tokens are prose even between two dollar signs.
 INLINE = re.compile(
     r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
-    rf"|(?<![\\$])\$(?!\s|{PRICE_WITH_SOURCE})(?:(?!\[ *cite:)[^$\n])+"
+    r"|(?<![\\$])\$(?!\s)(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"(?<![\\\s(\[{])\$(?![\d$])", re.I | re.S
 )
+MATH_ATOM = nested(r"[\w\s.,%\[\]{}+−*/^=<>≤≥±×÷-]", "()")
+
+
+def price_with_source(value: str) -> bool:
+    """A price and a later currency symbol can enclose a whole cited sentence.
+
+    Only mask a numeric span containing a saved [n] if it can be a formula.
+    Indexing and arithmetic can use single variables, but not words of prose.
+    """
+    if not value[0].isdigit() or not re.search(r"\[[0-9]{1,3}\]", value):
+        return False
+    plain = re.sub(r"\\[A-Za-z]+", "0", value)
+    if plain.count("[") != plain.count("]") or not re.fullmatch(rf"{MATH_ATOM}+", plain):
+        return True
+    if re.search(r"\][.,;:]?[ \t]*[^\W\d_]$", plain):
+        return True
+    return "=" not in plain and bool(re.search(r"[^\W\d_]{2,}", plain))
 
 
 def literal_label(label: str) -> str:
@@ -132,7 +145,13 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
             parts.extend((text[start:code.start()], hide(code[0])))
             start = code.end()
     parts.append(text[start:])
-    prose = INLINE.sub(lambda m: hide(m[0]), "".join(parts))
+
+    def inline(m: re.Match) -> str:
+        if m["math"] and price_with_source(m["math"]):
+            return m[0]
+        return hide(m[0])
+
+    prose = INLINE.sub(inline, "".join(parts))
     if links:
         def inline_link(m: re.Match) -> str:
             if valid_ids is None:
