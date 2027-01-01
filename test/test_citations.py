@@ -96,6 +96,7 @@ def test_formula_indices_are_literal_across_operators_and_edits(gap):
 @pytest.mark.parametrize("formula", [
     "$x[1]$foo", r"$\beta[1]$(estimate)", "$2x + coef[1]$2", "$f(x[1])$th term",
     "$0.5*x[1] + beta y$", "$1-x[1] + alpha y$", "$2(x[1]) + beta y$", "$(x, y)[1] + alpha z$",
+    "$2 [1] + | X$", "$2 [1] + | US$", "$2 | x [1] US$", "$x[1]'$—$x[1]$",
     "$2xy[1] US$", "$2.5ab[1] USD$", "$3beta[1] CA$", "$2(x+y)[1] NZ$",
     "$2x + beta [1]$", r"$2x[1] \approx CI$", r"$2x[1] \leq SD$", "$2x[1] ≈ CI$",
     "$2x + x[1] y$", "$2x[1] Y$", r"$2x[1] \cdot \beta$", "$2x[1] (y + z)$",
@@ -122,6 +123,11 @@ def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
 @pytest.mark.parametrize("text", [
     "费用为$500[cite:3]，$α[2]=0$。", "Fee $500 [cite:3]—$-x[2]$.", "Fee $500 [cite:3]—$|x[2]|$.",
     "Fee $500 [cite:3]—$α[2]$.", "Fee $500 [cite:3]-$[2]+x$.",
+    "Fee $500 (2024) [cite:3]—$x[2]=0$.", "Fee $500 a year [cite:3] **$x[2]=0$**.",
+    "Fee $500 + VAT [cite:3]—$x[2]=0$.", "费用为$500（2024）[cite:3]，$x[2]=0$。",
+    "Prices in US$—$x[2]=0$ [cite:3].", "Prices in US$**$x[2]=0$** [cite:3].",
+    "Fee $500 [cite:3] (US$)—$x[2]=0$.", "费用为$500[cite:3]（US$），$x[2]=0$。",
+    "Fee $500 [cite:3]$x[2]=0$.",
     "Fee $500 - 600 [cite:3] - US$.", "Fee $20.50 – 30.50 (tax included) [cite:3] in CA$.",
     "Fee $1,250 — 1,500 per article [cite:3] (in US$).",
     "Fee $500 (tax included) [cite:3] in US$.", "Fee **$500** (incl. 20% VAT) [cite:3] US$.",
@@ -229,7 +235,8 @@ def test_price_displays_and_adjacent_formula_citations():
 
 
 @pytest.mark.parametrize("row", [
-    "| $500 | [3] | APC | US$ |",
+    "| $500 | [3] | APC | US$ |", "| $500 (2024) | Report[3] | APC | US$ |",
+    "|$500|报告[3]|APC|CA$|", "|$500|Report [3]|APC|$600|",
     "$500 | Report [3] | CA$ | 2025",
     "|$2,000 per article|APC [3]|US$|2025|",
     "|US$|APC|Report [3]|**$350**|",
@@ -369,6 +376,33 @@ def test_rejected_reference_after_a_citation_keeps_only_the_visible_label(label,
     assert citations.citation_ids(text, PAGES) == [1]
     html = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)[0]
     assert BeautifulSoup(html, "html.parser").get_text().strip() == f"Claim [1] {label}."
+
+
+def test_dollar_in_bare_url_survives_serialization_and_link_checks():
+    url = "https://forrt.org/df$score"
+    text = f"See {url} [cite:3] (APC in US$)."
+    saved = forrt_checks.clean_citations(text, len(PAGES))
+    assert saved == text.replace("[cite:3]", "[3]")
+    assert citations.for_editor(saved, PAGES) == text
+    checked, removed = forrt_checks.strip_unsupported_links(saved, [{"url": url}], strict=True)
+    assert not removed and checked == saved.replace(url, f"<{url}>")
+    html = qualle.ReferenceProcessor().render_forrt_answer(checked, PAGES)[0]
+    soup = BeautifulSoup(html, "html.parser")
+    assert soup.find("a", href=url).text == url
+    assert len(soup.select(".reference-link")) == 1
+
+
+def test_deep_link_label_fallback_writes_plain_text_into_html():
+    draft = "See [a [b [c [d [e $500 [cite:1] A$]]]]](https://forrt.org/1/) and [cite:2]."
+    html = qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)[0]
+    assert "$500 [1] A$" in BeautifulSoup(html, "html.parser").get_text()
+
+
+def test_rejected_definition_with_extra_spaces_cannot_create_a_citation():
+    text = "See [Guide [1]][my   ref]. Claim [2].\n\n[my   ref]: https://example.org/bad"
+    checked, removed = forrt_checks.strip_unsupported_links(text, [], strict=True)
+    assert removed == ["https://example.org/bad"]
+    assert citations.citation_ids(checked, PAGES) == [2]
 
 
 def test_rejected_shortcut_does_not_cite_the_same_numbered_page():

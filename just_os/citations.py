@@ -23,6 +23,14 @@ def nested(atom: str, delimiters: str) -> str:
     return part
 
 
+# Keep Unicode paths, but stop at sentence punctuation even without a following space.
+# A dash may belong to a path, but after a trailing slash or between two
+# addresses it separates the URL from the following prose.
+URL_CHAR = r"""(?:[^\s()\[\]<>|"'`，。！？、；：…（）“”‘’《》「」『』【】〈〉〔〕［］—–]|(?<!/)[—–](?!(?:https?://|mailto:)))"""
+# Keep a literal unmatched '(' in a path, but leave '(see note)' outside it.
+URL_BODY = rf"(?:{nested(URL_CHAR, '()')}|\((?![^()\s]*\s[^()\n]*\)))+"
+URL_IN_TEXT = re.compile(rf"(?:(?<=<)https?://[^<>\s]+(?=>)|https?://{URL_BODY})", re.I)
+
 DESTINATION = nested(r"(?:\\[^\s]|[^()\s\\])", "()")
 LABEL_CHAR = nested(r"(?:\\.|[^\[\]\\])", "[]")
 MD_LABEL = rf"\[({LABEL_CHAR}+)\]"
@@ -119,6 +127,11 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
 
             prose = protect_references(prose, definitions, hide, valid_ids)
         prose = AUTOLINK.sub(lambda m: hide(m[0]), prose)
+        if "$" in prose:
+            # A bare URL must stay visible to the autolinker, but a dollar
+            # in its path cannot start or end a formula in adjacent prose.
+            dollar = hide("$")
+            prose = URL_IN_TEXT.sub(lambda m: m[0].replace("$", dollar), prose)
     prose = edit(INLINE.sub(inline, prose) if mask_inline else prose)
     # A link label can itself contain protected inline code.
     for i in reversed(range(len(saved))):

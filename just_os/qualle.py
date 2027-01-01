@@ -1509,7 +1509,7 @@ class ReferenceProcessor:
         for text in soup.find_all(string=citations.TAG):
             if text.find_parent(["a", "code", "pre"]):
                 # Markdown can recognize constructs beyond the pre-render scanner.
-                text.replace_with(citations.markdown(str(text)))
+                text.replace_with(citations.TAG.sub(r"[\1]", str(text)))
             else:
                 nodes.append(text)
         return soup, nodes

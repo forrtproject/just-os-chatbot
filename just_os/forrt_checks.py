@@ -16,16 +16,9 @@ from urllib.parse import urlparse
 from markdown.blockprocessors import ReferenceProcessor
 
 from just_os import citations, messages as msg
-from just_os.citations import MD_LINK, AUTOLINK, edit_prose
+from just_os.citations import MD_LINK, AUTOLINK, URL_BODY, URL_IN_TEXT, edit_prose
 
-# Keep Unicode paths, but stop at sentence punctuation even without a following space.
-# A dash may belong to a path, but after a trailing slash or between two
-# addresses it separates the URL from the following prose.
-URL_CHAR = r"""(?:[^\s()\[\]<>|"'`，。！？、；：…（）“”‘’《》「」『』【】〈〉〔〕［］—–]|(?<!/)[—–](?!(?:https?://|mailto:)))"""
-# Keep a literal unmatched '(' in a path, but leave '(see note)' outside it.
-URL_BODY = rf"(?:{citations.nested(URL_CHAR, '()')}|\((?![^()\s]*\s[^()\n]*\)))+"
 TRAILING = ".,;:!?*'\""
-URL_IN_TEXT = re.compile(rf"(?:(?<=<)https?://[^<>\s]+(?=>)|https?://{URL_BODY})", re.I)
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 BARE = re.compile(rf"(?<!\]\()(?<![<a-z0-9_/])([_*]{{0,3}})(https?://{URL_BODY})", re.I)
 OPEN_EMPHASIS = re.compile(r"(?<![\w\\_*])(_{1,3}|\*{1,3})(?![\s_*])(?:(?!\1(?!\w)).)*$")
@@ -177,7 +170,7 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
         url = m[2].strip("<>")
         if not url.lower().startswith(("http://", "https://", "mailto:")) or ok(url):
             return m[0]
-        rejected.add(m[1].strip().lower())
+        rejected.add(citations.reference_id(m[1].strip()))
         removed.append(clean_url(url))
         return ""
 

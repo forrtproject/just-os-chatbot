@@ -9,19 +9,23 @@ AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
 PRICE = (
     rf"{AMOUNT.pattern}(?:[^\S\r\n]*[-–—][^\S\r\n]*{AMOUNT.pattern})?"
     r"(?:[*_)]*"
-    r"(?:[\u3400-\u9fff]+|(?:[;,]?[ \t]+|/)[^\W\d_]{2}[^$\n\[\ue002|=+*\\]*"
-    r"|[ \t]+[(（][\d.,% \t]*[^\W\d_]{2}[^()（）$\n\[\ue002|=+*\\]*[)）]))?"
+    r"(?:[\u3400-\u9fff]+|(?:[;,]?[ \t]+|/)(?:[+][ \t]*|[aA] )?[^\W\d_]{2}[^$\n\[\ue002|=+*\\]*"
+    r"|[ \t]*[(（](?:\d{4}|[\d.,% \t]*[^\W\d_]{2}[^()（）$\n\[\ue002|=+*\\]*)[)）]))?"
     r"[+*_)]*[ \t]*"
 )
-# Only a plausible price can make the second dollar the start of a new
-# expression. A formula can be followed directly by text, digits or a note.
+# When a complete formula follows punctuation, its opening dollar cannot
+# close a previous span. This holds regardless of the preceding fee wording.
 INLINE = re.compile(
     r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
     # In compact tables the dollar in a currency cell (US$|...) ends
     # that cell even when there is no space before the next column.
     r"|(?<![\\$])\$(?!\s)(?!(?<=[A-Za-z]\$)\|)"
-    rf"(?!{PRICE}(?:[\[\ue002|][^$\n]*|[-–—，、「]*)"
-    r"(?<!\w)\$(?!\s)[^$\n]+(?<!\s)\$)"
+    # A citation can touch the next formula, while adjacent formulas can
+    # themselves be separated by only a dash or other punctuation.
+    rf"(?!(?:{PRICE}[\[\ue002][^$\n]*[\]\ue003]|[^$\n]*[^\w\s\])}}′])"
+    r"\$(?!\s)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$)"
+    # Two prices in separate table cells cannot delimit one formula.
+    rf"(?!{PRICE}\|[^$\n]*\|[ \t]*[*_]*\$\d)"
     r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"""(?<![\\\s(\[{（“‘"])\$(?!\$)""", re.I | re.S
 )
@@ -39,17 +43,21 @@ def price_with_source(value: str) -> bool:
     before, note = value[:marker.start()], value[marker.end():]
     # A citation cell can be several columns away from the price. Validate
     # the whole amount cell so coefficients still count as math.
-    amount = before.partition("|")[0] if before.endswith(("|", " ", "\t")) else before
+    amount = before.partition("|")[0] if "|" in note else before
     if not re.fullmatch(PRICE, amount) and not re.match(r"[.,;:!?)]\s|\|", before):
         return False
     label = re.search(r"(?<!\w)[A-Za-z]{1,3}$", note)
     if not label:
         return bool(re.search(r"[€£¥]/$", note))
+    prefix = note[:label.start()].strip()
+    if "|" in prefix:
+        # Column delimiters enclose any intervening cells. A trailing bar
+        # after an operator can instead belong to an absolute value.
+        return prefix.startswith("|") and prefix.endswith("|")
     if label[0] in DOLLAR_PREFIXES:
         return True
     # A parenthetical currency note closes after the dollar. A half-open
     # interval in a formula ends in a bracket instead of a currency label.
-    prefix = note[:label.start()].strip()
     return bool(re.search(r"[(（][^()（）]*$", prefix)
-                or prefix.endswith("|") or prefix in ("–", "—")
+                or prefix in ("–", "—")
                 or re.search(r"(?:^|[\s*_])[^\W\d_]{2,}", prefix))
