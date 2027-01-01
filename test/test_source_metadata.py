@@ -1,0 +1,218 @@
+"""Issue #103. Original titles from FORRT's disciplines list, identifiers checked against the registries."""
+
+import csv
+import json
+from types import SimpleNamespace
+
+import pytest
+from bs4 import BeautifulSoup
+
+from just_os.qualle import ReferenceProcessor
+from just_os.references import plain_metadata
+from scripts import audit_metadata as cli
+from scripts import metadata_registry as reg
+
+DELPHI = "Preregistering Qualitative Research: A Delphi Study"
+HAVEN = ("Haven, T. L., Errington, T. M., Gleditsch, K., van Grootel, L., Jacobs, A. M., Kern, F., … "
+         "Mokkink, L. (2020, July 6). " + DELPHI)
+DOWDY = ("Dowdy, A., Tincani, M., and Schneider, W. J. (2020). Evaluation of publication bias in response "
+         "interruption and redirection: A meta‐analysis. Journal of Applied Behaviour Analysis, 9999, 1-21")
+MULLEN = ("Mullen, L. B. (2019, February 7). Scholarly Communication and Open Access in Psychology: "
+          "Current Considerations for Researchers. PsyArXiv")
+TRACKING = "Tracking and mainstreaming replications in the social, cognitive, and behavioral sciences"
+
+
+def sources():
+    return [
+        {"title": "Preregistering qualitative research", "doi": "10.1080/08989621.2019.1580147",
+         "creators": "Tamarinde L. Haven, Leonie Van Grootel", "pub_year": "2019"},
+        {"title": DELPHI, "doi": "10.1177/1609406920976417", "creators": "Tamarinde L. Haven et al.",
+         "pub_year": "2020", "conditions_of_use": "CC BY"},
+        {"title": {"hash": HAVEN}, "doi": {"hash": "10.31235/osf.io/pz9jr"}},
+        {"title": DOWDY, "link_to_resource": "https://doi.org/10.1002/jaba.724"},
+        {"title": MULLEN, "creators": "Laura Bowering Mullen", "doi": "10.31234/osf.io/2d7um",
+         "link_to_resource": "https://doi.org/10.7282/t3-bz87-c177"},
+        {"title": TRACKING, "material_type": "FORRT document", "link_to_resource": ""},
+    ]
+
+
+def catalog():
+    authors = ["Tamarinde Laura Haven", "Timothy M. Errington", "Kristian Gleditsch", "Leonie van Grootel",
+               "Alan M. Jacobs", "Florian G. Kern", "Rafael Piñeiro Rodríguez", "Fernando Rosenblatt", "Lidwine Mokkink"]
+    mullen = {"title": "Scholarly Communication and Open Access in Psychology: Current Considerations for Researchers",
+              "authors": ["Laura Bowering Mullen"], "year": "2019", "registry": "Crossref",
+              "url": "https://www.psyarxiv.org/preprint/2d7um/v1"}
+    return {"10.1177/1609406920976417": {"title": DELPHI, "authors": authors, "year": "2020",
+                                          "type": "journal-article", "registry": "Crossref",
+                                          "url": "https://journals.sagepub.com/doi/10.1177/1609406920976417"},
+            "10.31235/osf.io/pz9jr": {"title": DELPHI, "authors": authors, "year": "2020", "type": "posted-content",
+                                      "registry": "Crossref", "url": "https://osf.io/pz9jr_v1"},
+            "10.1002/jaba.724": {"registry": "Crossref", "url": "https://onlinelibrary.wiley.com/doi/10.1002/jaba.724",
+                "title": "Evaluation of publication bias in response interruption and redirection: A meta‐analysis",
+                "authors": ["Art Dowdy", "Matt Tincani", "W. Joel Schneider"], "year": "2020"},
+            "10.31234/osf.io/2d7um": mullen,
+            "10.7282/t3-bz87-c177": {**mullen, "title": mullen["title"].lower(), "registry": "DataCite"},
+            reg.PUBLICATIONS: reg.publication_links(
+                f'<div class="pub-title"><a href="https://doi.org/10.31219/osf.io/ad2w6_v5">{TRACKING}</a></div>')}
+
+
+def test_panel_popovers_and_numbers_on_existing_chunks(tmp_path):
+    data = {"docstore/data": {str(i): {"__data__": {"metadata": m, "text": f"Passage {i}"}} for i, m in enumerate(sources())}}
+    original = tmp_path / "docstore.json"
+    original.write_text(json.dumps(data))
+    cache = tmp_path / "records.json"
+    cache.write_text(json.dumps(catalog()))
+    out = tmp_path / "new"
+    args = ["--cache", str(cache), "--index", str(tmp_path), "--out", str(out)]
+    with pytest.raises(SystemExit, match="pending repairs"):
+        cli.main(args + ["--check"])
+    assert json.loads(original.read_text()) == data
+    with pytest.raises(FileExistsError):
+        cli.main(args)
+    cli.main(["--cache", str(cache), "--index", str(out), "--out", str(tmp_path / "again"), "--check"])
+    staged = json.loads((out / "docstore.json").read_text())["docstore/data"]
+    assert set(staged["2"]["__data__"]["excluded_embed_metadata_keys"]) == {"creators", "pub_year", "link_to_resource", "work_doi"}
+    nodes = [SimpleNamespace(**entry["__data__"]) for entry in staged.values()]
+    processor = ReferenceProcessor()
+    html, used = processor.process_markdown_with_references("A [0]. B [1]. C [2]. D [3]. E [4]. F [5].", nodes)
+    links = BeautifulSoup(html, "html.parser").select(".reference-link")
+    assert [link.text for link in links] == ["[1]", "[2]", "[2]", "[3]", "[4]", "[5]"]
+    tips = [json.loads(link["data-reference"]) for link in links]
+    assert tips[1]["text"] == "Passage 1" and tips[2]["text"] == ""
+    assert tips[1]["url"] == "https://doi.org/10.1177/1609406920976417"
+    assert tips[2]["url"] == "https://doi.org/10.31235/osf.io/pz9jr"
+    assert tips[2]["title"] == DELPHI and tips[2]["year"] == "2020"
+    assert tips[2]["authors"].split(", ") == [
+        "Tamarinde Laura Haven", "Timothy M. Errington", "Kristian Gleditsch", "Leonie van Grootel",
+        "Alan M. Jacobs", "Florian G. Kern", "Rafael Piñeiro Rodríguez", "Fernando Rosenblatt", "Lidwine Mokkink"]
+    entries = processor.reference_list(nodes, used)
+    assert [e["number"] for e in entries] == [1, 2, 3, 4, 5]
+    for entry, idx in zip(entries, used):
+        assert all(entry[k] == tips[idx][k] for k in ("title", "authors", "year", "url"))
+    assert entries[2]["authors"] == "Art Dowdy, Matt Tincani, W. Joel Schneider"
+    assert entries[2]["title"] == "Evaluation of publication bias in response interruption and redirection: A meta‐analysis"
+    assert entries[2]["year"] == "2020" and entries[2]["url"] == "https://doi.org/10.1002/jaba.724"
+    assert entries[3]["title"] == "Scholarly Communication and Open Access in Psychology: Current Considerations for Researchers"
+    assert entries[3]["authors"] == "Laura Bowering Mullen" and entries[3]["year"] == "2019"
+    assert entries[3]["url"] == "https://doi.org/10.31234/osf.io/2d7um"
+    assert entries[4]["url"] == "https://osf.io/ad2w6"
+    assert processor.references_from_nodes(nodes, used).count(DELPHI) == 1
+    assert processor.reference_list(nodes)[1]["title"] == DELPHI
+
+
+def test_registry_without_case_specific_rules_and_conflicts(tmp_path, monkeypatch):
+    doi = "10.1234/blue"
+    record = reg.crossref_record({"title": ["New results"], "subtitle": ["Blue skies"],
+                                  "author": [{"given": "Ada", "family": "Smith"}, {"name": "Research Group"}],
+                                  "published": {"date-parts": [[2022]]}, "posted": {"date-parts": [[2021, 1, 2]]},
+                                  "resource": {"primary": {"URL": "https://example.org/blue"}}})
+    cache = {doi: record}
+    row = {"title": "Smith, A. (2021). New results: Blue skies. Journal, 1.", "doi": doi}
+    for change in ({"title": "A real title (2021). New results: Blue skies."}, {"title": row["title"].replace("Smith", "Smithson")},
+                   {"title": row["title"].replace("skies", "skies revisited")}, {"creators": "Other Author"},
+                   {"title": row["title"].replace("Smith, A.", "Smith, B.")},
+                   {"doi": ""}, {"pub_year": "2022"}, {"link_to_resource": "https://doi.org/10.1234/other"}):
+        assert not reg.audit({**row, **change}, cache)[1]
+    assert not reg.audit(row, {doi: {**record, "authors": []}})[1]
+    assert reg.doi_of("https://[bad") is None
+    assert reg.doi_of("https://doi.org/10.1234/BLUE?foo=3") == doi
+    assert reg.audit({"doi": doi, "pub_year": "2021"}, cache) == ("verified year", {})
+    import pandas as pd
+    from scripts import curate
+    monkeypatch.setattr(cli, "load", lambda: cache)
+    file = tmp_path / "input.csv"
+    pd.DataFrame([row]).to_csv(file, index=False)
+    parsed, = curate.read_rows(file)
+    assert parsed["title"] == "New results: Blue skies"
+    assert parsed["creators"] == "Ada Smith, Research Group" and parsed["pub_year"] == "2021"
+    assert reg.audit(parsed, cache) == ("verified", {})
+
+
+def test_raw_sources_before_merge_and_version_guard(monkeypatch, tmp_path):
+    from scripts import forrt_article_list as fal
+
+    meta = plain_metadata(sources()[2])
+    row = {"title": meta["title"], "doi": meta["doi"] + "_v1", "url": "https://osf.io/pz9jr_v1"}
+    unknown = {**row, "doi": meta["doi"] + "_v2"}
+    assert not reg.audit(unknown, catalog())[1]
+    monkeypatch.setattr(fal, "records", lambda: iter([("Source", 18, row.copy()), ("Source", 19, unknown)]))
+    cache = tmp_path / "cache.json"
+    cache.write_text(json.dumps(catalog()))
+    cli.main(["--sources", "--out", str(tmp_path / "audit"), "--cache", str(cache)])
+    with (tmp_path / "audit/clean.csv").open() as stream:
+        first, second = csv.DictReader(stream)
+    assert first["title"] == DELPHI and first["year"] == "2020"
+    assert first["work_doi"] == "10.1177/1609406920976417"
+    assert first["authors"].startswith("Tamarinde Laura Haven, Timothy M. Errington")
+    assert second["title"] == HAVEN
+    cli.prepare([row], catalog(), article=True)
+    assert fal.merge([("Source", 18, row)])["doi:" + meta["doi"]]["title"] == DELPHI
+    mullen = {"title": catalog()["10.31234/osf.io/2d7um"]["title"], "doi": "10.7282/t3-bz87-c177"}
+    assert reg.audit(mullen, catalog())[1]["pub_year"] == "2019"
+
+
+def test_publications_ambiguous_titles_and_unrelated_documents(tmp_path, monkeypatch):
+    from scripts import build_forrt_content as content
+    html = '<div class="pub-title"><a href="https://doi.org/10.1234/osf.io/abc_v2">Same title</a></div>'
+    assert not reg.publication_links(html + html.replace("abc", "xyz"))
+    monkeypatch.setattr(content, "load", catalog)
+    (tmp_path / "doc.md").write_text("# " + TRACKING)
+    (_, meta), = content.own_documents(tmp_path)
+    assert meta["link_to_resource"] == "https://osf.io/ad2w6" and "pub_year" not in meta
+    assert not reg.audit({**meta, "link_to_resource": "", "material_type": "FORRT page"}, catalog())[1]
+
+
+def test_separate_works_with_same_title_and_explicit_versions_with_title_edits():
+    from just_os.references import paper_key
+
+    title = "An introduction to statistical modelling"
+    first = {"title": title, "authors": ["Maria Sol"], "year": "2020", "type": "journal-article",
+             "url": "https://example.org/a", "versions": ["10.1234/earlier"]}
+    second = {**first, "authors": ["Malik Patel"], "versions": []}
+    older = {**first, "title": "A guide to statistical modelling", "type": "posted-content", "versions": []}
+    records = {"10.1234/a": first, "10.1234/b": second, "10.1234/earlier": older}
+    rows = [{"doi": d, "title": r["title"]} for d, r in records.items()]
+    cli.prepare(rows, records)
+    assert paper_key(rows[0]) != paper_key(rows[1])
+    assert paper_key(rows[0]) == paper_key(rows[2])
+    assert rows[2]["doi"] == "10.1234/earlier"
+    assert paper_key({"title": "研究 1"}) != paper_key({"title": "記事 1"})
+    assert paper_key({"title": "Café"}) == paper_key({"title": "Cafe\u0301"})
+    assert not reg.same_byline(["Art Dowdy", "Matt Tincani"], ["Matt Tincani", "Art Dowdy"])
+    records = {"10.1234/a": first, "10.1234/c": {**older, "title": title, "authors": ["Maria G. Sol"]}}
+    assert len(set(reg.work_ids(records).values())) == 1
+
+
+def test_fetch_caches_only_matching_dois_and_respects_datacite(tmp_path, monkeypatch):
+    calls = []
+
+    def request(url):
+        calls.append(url)
+        if url.startswith(reg.CROSSREF):
+            return {"message": {"items": [{"DOI": "10.1234/DATA", "title": ["Data"], "relation": {
+                "is-version-of": [{"id-type": "doi", "id": "10.5678/data"}]}}, {"DOI": "10.1234/unrequested"}]}}
+        assert url == reg.DATACITE + "10.5678/data"
+        return {"data": {"attributes": {"doi": "10.5678/data", "titles": [{"title": "An earlier dataset"}],
+                                         "creators": [{"givenName": "T", "familyName": "Jones"}],
+                                         "publicationYear": 2020, "url": "https://example.org/data"}}}
+
+    monkeypatch.setattr(reg, "request", request)
+    monkeypatch.setattr(reg.time, "sleep", lambda _: None)
+    cache = tmp_path / "records.json"
+    dois = {"10.1234/data", "10.5678/data"}
+    records = reg.fetch(dois, cache)
+    assert records.keys() == dois and reg.fetch(dois, cache) == records
+    assert len(calls) == 2
+    assert records["10.5678/data"]["authors"] == ["T Jones"]
+    assert len(set(reg.work_ids(records).values())) == 1
+
+
+def test_article_merge_preserves_ambiguous_title_and_cited_version():
+    from scripts.forrt_article_list import merge
+
+    title = "The same title on two distinct works"
+    items = merge([("One", 1, {"title": title, "doi": "10.1234/osf.io/abc_v3"}),
+                   ("Two", 2, {"title": title, "doi": "10.1234/other"}),
+                   ("Web", 3, {"title": title, "url": "https://example.org/work"})])
+    assert len(items) == 3
+    assert items["doi:10.1234/osf.io/abc"]["doi"] == "10.1234/osf.io/abc_v3"

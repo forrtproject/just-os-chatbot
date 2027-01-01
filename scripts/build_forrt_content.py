@@ -24,6 +24,8 @@ from config import settings  # noqa: E402
 from just_os.forrt_content import PAGES_FILE  # noqa: E402
 from just_os.forrt_pages import extract, refresh_target  # noqa: E402
 from scripts import build_atlas  # noqa: E402
+from scripts.audit_metadata import prepare  # noqa: E402
+from scripts.metadata_registry import load  # noqa: E402
 from scripts.build_forrt_pages import EXCLUDE_PREFIXES  # noqa: E402
 
 PAGES_LIST = Path("config/forrt_content_pages.txt")
@@ -119,6 +121,7 @@ def own_documents(folder: Path) -> list:
         heading = re.search(r"^#+\s*(.+)$", text, re.M)
         out.append((text, {"title": heading.group(1).strip() if heading else path.stem, "link_to_resource": "",
                            "material_type": "FORRT document", "conditions_of_use": ""}))
+    prepare((meta for _, meta in out), load())
     return out
 
 

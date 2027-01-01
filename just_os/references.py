@@ -5,6 +5,7 @@ No heavy imports, so ingestion scripts can use them too.
 
 import csv
 import re
+import unicodedata
 import urllib.parse
 from pathlib import Path
 from typing import Dict, Optional, Union
@@ -135,11 +136,16 @@ def document_key(metadata: Dict) -> str:
     return f"url:{link}" if link else ""
 
 
+def title_key(title: str) -> str:
+    title = unicodedata.normalize("NFC", str(title or "")).casefold()
+    return "".join(c for c in title if c.isalnum() or unicodedata.category(c).startswith("M"))
+
+
 def paper_key(metadata: Dict) -> str:
-    """One reference number per paper in an answer: the title, so a preprint without DOI
-    and its journal version (same title) share a number; document_key without a title."""
-    title = re.sub(r"[^a-z0-9]", "", str(metadata.get("title") or "").lower())
-    return title or document_key(metadata)
+    """Prefer the audited work identity. Older indexes and DOI-less preprints share a Unicode title key."""
+    if work := normalize_doi(metadata.get("work_doi")):
+        return "work:" + work
+    return title_key(metadata.get("title")) or document_key(metadata)
 
 
 def licence_words(text: Optional[str]) -> str:

@@ -10,6 +10,7 @@ from llama_index.vector_stores.faiss import FaissVectorStore
 
 from config import settings as justos_settings
 from just_os.manifest import write_manifest
+from scripts.audit_metadata import prepare_table
 
 from config.settings import CREDENTIALS_FILE, GDRIVE_FOLDER_ID
 
@@ -44,6 +45,7 @@ if __name__ == "__main__":
         pd.read_csv(justos_settings.URL_JUST_OS_DB).set_index("doi_hash")
     )
 
+    metadata = prepare_table(metadata)
     markdown_files = list(markdown_dir.glob("**/*.md"))
     excluded_metadata_keys = excluded_keys(metadata)
 

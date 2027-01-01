@@ -21,6 +21,7 @@ from config import settings as justos_settings
 from just_os.manifest import check_index_dir, embedder_dimension, index_counts, read_manifest, write_manifest
 from just_os.references import document_key, plain_metadata
 from scripts.build_abstract_cards import CARD_TYPE
+from scripts.audit_metadata import prepare_table
 from scripts.embed import cleanup_markdown, excluded_keys, unique_metadata
 
 
@@ -40,6 +41,7 @@ def indexed_keys(index) -> set:
 
 def new_documents(markdown_dir: Path, metadata: pd.DataFrame, known: set) -> list:
     """Documents for the Markdown files with metadata that are not in the index yet."""
+    metadata = prepare_table(metadata)
     excluded = excluded_keys(metadata)
     documents = []
     for path in sorted(markdown_dir.glob("*.md")):
@@ -100,7 +102,7 @@ if __name__ == "__main__":
     index = load_index(args.index, embed_model)
     check_index(index, args.index, justos_settings.EMBEDDING_MODEL, embed_model)  # never a mixed index
     # doi_hash as text: file names such as 0011 are not numbers
-    metadata = unique_metadata(pd.read_csv(args.metadata_csv, dtype={"doi_hash": str}).set_index("doi_hash"))
+    metadata = unique_metadata(pd.read_csv(args.metadata_csv, dtype={"doi_hash": str, "pub_year": str}).set_index("doi_hash"))
     added = add_documents(index, new_documents(args.markdown_dir, metadata, indexed_keys(index)))
     output = args.output or args.index
     index.storage_context.persist(output)

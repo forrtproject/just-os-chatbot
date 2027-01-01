@@ -37,7 +37,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from just_os.references import normalize_doi
+from just_os.references import normalize_doi, title_key as normalized_title
+from scripts.audit_metadata import prepare
+from scripts.metadata_registry import load
 
 BASE = Path("data/lists/resources/forrt_clusters")
 PDF_DIR = Path("data/pdfs/forrt_clusters")
@@ -69,7 +71,7 @@ FIELDS = ["title", "authors", "year", "doi", "url", "category", "type", "cluster
 
 
 def title_key(title) -> str:
-    return re.sub(r"[^a-z0-9]", "", html.unescape(str(title or "")).lower())
+    return normalized_title(html.unescape(str(title or "")))
 
 
 def url_key(url) -> str:
@@ -126,17 +128,17 @@ def records():
 
 def merge(rows):
     """Rows -> one dict per resource. Keys: DOI; else the title of a resource with a DOI; else link; else title."""
-    by_key, title_of_doi = {}, {}
+    by_key, title_of_doi = {}, defaultdict(set)
     # OSF preprint versions (osf.io/ab12c_v3) are the same preprint
-    rows = [(src, i, {**r, "doi": OSF_VERSION.sub(r"\1", normalize_doi(r.get("doi")) or "")}) for src, i, r in rows]
+    rows = [(src, i, {**r, "doi": normalize_doi(r.get("doi")) or ""}) for src, i, r in rows]
     for src, i, r in sorted(rows, key=lambda x: not x[2]["doi"]):  # DOI rows first, so titles can join them
         tk = title_key(r.get("title"))
         if r["doi"]:
-            key = "doi:" + r["doi"]
+            key = "doi:" + OSF_VERSION.sub(r"\1", r["doi"])
             if len(tk) >= 20:
-                title_of_doi.setdefault(tk, key)
-        elif len(tk) >= 20 and tk in title_of_doi:
-            key = title_of_doi[tk]
+                title_of_doi[tk].add(key)
+        elif len(tk) >= 20 and len(title_of_doi[tk]) == 1:
+            key, = title_of_doi[tk]
         elif url_key(r.get("url")):
             key = "url:" + url_key(r.get("url"))
         elif tk:
@@ -256,7 +258,9 @@ def have():
 
 
 def build():
-    items = merge(records())
+    rows = list(records())
+    prepare((r for _, _, r in rows), load(), article=True)
+    items = merge(rows)
     index, index_titles, kinds, pdfs, files = have()
     tries = last_tries()
     oa = open_access({i["doi"] for i in items.values() if i.get("doi")})
@@ -274,7 +278,7 @@ def build():
         if is_oa is None and re.search(r"\bcc[- ]?(by|0)|public.?domain", licence, re.I):
             is_oa = True
         rows.append({
-            "title": html.unescape(it.get("title", "")), "authors": it.get("authors", ""), "year": year, "doi": doi,
+            "title": html.unescape(it.get("title", "")), "authors": it.get("authors", ""), "year": it.get("year") or year, "doi": doi,
             "url": it.get("url", "") or (f"https://doi.org/{doi}" if doi else ""), "category": category(it),
             "type": it.get("type", ""), "clusters": "; ".join(it["clusters"]), "sub_clusters": "; ".join(it["sub_clusters"]),
             "language": it.get("language", ""), "licence": licence,
