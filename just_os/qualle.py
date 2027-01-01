@@ -1459,6 +1459,16 @@ class ReferenceProcessor:
 
     def __init__(self, pub_years: Optional[Dict[str, str]] = None):
         self.pub_years = pub_years or {}
+        self.snippet_terms: Dict[str, str] = {}
+
+    def set_glossary_terms(self, entries: Dict) -> None:
+        """Index translated names once, without translating or modifying quoted text."""
+        for concept, versions in entries.items():
+            for node in versions.values():
+                title = plain_metadata(node.metadata).get("title") or ""
+                name = re.split(r" \[| \(FORRT Glossary", title)[0].strip().casefold()
+                if name and concept and name != concept.casefold():
+                    self.snippet_terms[name] = self.snippet_terms[concept.casefold()] = concept
 
     def reference_data(self, node, unverified: bool = False) -> Dict[str, Any]:
         """Tooltip data for one cited chunk. The front end inserts it as text, not HTML."""
@@ -1591,8 +1601,7 @@ class ReferenceProcessor:
         return entries
 
     def snippets(self, nodes: List[Any], answer: str) -> Dict[str, str]:
-        """Per document: the sentence of a cited chunk that best matches the first answer
-        sentence citing it. Only for licences that allow showing a passage."""
+        """Use the first citation per document with a matching, licence-permitted excerpt."""
         found: Dict[str, str] = {}
         for sentence in re.split(r"(?<=[.!?])\s+", answer):
             claim = re.sub(r"\[\d+\]", "", sentence).strip()
@@ -1601,8 +1610,8 @@ class ReferenceProcessor:
                     continue
                 meta = plain_metadata(nodes[ref].metadata)
                 key = paper_key(meta)
-                if key not in found and metadata_passage_allowed(meta):
-                    found[key] = best_snippet(claim, nodes[ref].text)
+                if not found.get(key) and metadata_passage_allowed(meta):
+                    found[key] = best_snippet(claim, nodes[ref].text, aliases=self.snippet_terms)
         return found
 
     def references_from_nodes(
@@ -1880,6 +1889,7 @@ class Qualle:
                 docs = index.docstore.docs
             by_concept = config.get("GLOSSARY_BY_CONCEPT", DEFAULT_CONFIG["GLOSSARY_BY_CONCEPT"])
             self.document_retriever.glossary_terms = glossary_entries(docs, by_concept)
+            self.reference_processor.set_glossary_terms(self.document_retriever.glossary_terms)
         except Exception as e:  # no docstore (tests, other retrievers): keep the entry the search found
             logger.warning(f"Glossary terms not loaded ({e})")
         if index is not None:  # here, not in the first question (it reads every chunk)

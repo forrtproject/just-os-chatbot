@@ -182,14 +182,26 @@ def metadata_passage_allowed(meta: Dict) -> bool:
 
 
 SNIPPET_MAX = 300  # characters of the quote under a source
-WORD = re.compile(r"[a-z0-9]{3,}")
+WORD = re.compile(r"[^\W\d_]+")
+HAN = re.compile(r"[\u3400-\u9fff]")
+# Common function words and generic paper vocabulary are weak evidence on their own.
+WEAK = frozenset("""
+    about after also analysis approach before been between both could data different during effects findings first
+    example found from have including into more most much must often only other over paper papers process
+    research researchers results show showed shown shows should some studies study such than that their them there these they
+    this those through using were
+    what when where which will with would your
+    auch dass diese durch eine einen einer für haben nicht oder sind über wird werden
+    como cuando donde entre estos para pero sobre esta avec dans pour sont
+""".split())
 
 
 MIN_LETTER_SHARE = 0.75  # below this a "sentence" is mostly numbers, links or table cells
 SUPERSCRIPT = re.compile(r"<sup(?:>|\s)\s*([+−-]?\d+(?:(?:\s*[,–-]\s*|\s+)\d+)*)\s*</sup\b>?", re.I)
 RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
 # A citation after the full stop belongs to the sentence that precedes it.
-SENTENCE_END = re.compile(r'[.!?]["”’]?(?:[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
+SENTENCE_END = re.compile(r'[。！？؟।]|[.!?]["”’]?(?:[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
+ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 KEYWORDS = re.compile(r"^key\s*words?\b(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}\s*[;·])", re.I)
 KEYWORD_HEADING = re.compile(r"key\s*words?\s*:?", re.I)
 SECTION_HEADING = re.compile(
@@ -197,9 +209,30 @@ SECTION_HEADING = re.compile(
 )
 FRONT_MATTER = re.compile(
     r"^(?:received|accepted|revised|published online|corresponding author|e-?mail|doi)\s*:"
-    r"|^(?:(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]+|(?-i:[a-z]))(?:\s*[,;]\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹a-z]+)*\.?\s*)?"
-    r"(?:department|faculty|school) of\b|^©", re.I
+    r"|^(?:(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]+|[a-z])(?:\s*[,;]\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹a-z]+)*\.?\s*)?"
+    r"(?=(?-i:[A-Z]))(?:department|faculty|school) of\b|^©", re.I
 )
+DISCLOSURE = re.compile(
+    r"^(?:(?:competing|conflicts? of|declaration of) interests?\s*[:.]?\s*)?"
+    r"(?:(?:the )?authors?|we|i)\s+(?:(?:have |has )?(?:declared?|disclosed?|certify)|(?:report|have|has) no)\b[^.!?]{0,100}"
+    r"\b(?:competing interests?|conflicts? of interest|financial (?:ties|interests?|relationships?))\b"
+    r"|^(?:there (?:are|is)|no)\s+(?:no\s+)?(?:competing interests?|conflicts? of interest)\b"
+    r"|^(?:competing|conflicts? of|declaration of) interests?\s*[:.]?\s*(?:none\b|$)"
+    r"|^(?:disclaimer\b|(?:the authors|we) (?:thank|are grateful to)\b)", re.I
+)
+
+
+def _term_list(line: str) -> bool:
+    """A short label followed by parallel terms, irrespective of the language of the label."""
+    parts = re.split(r"[:：]\s*", line, maxsplit=1)
+    if len(parts) != 2 or len(parts[0].split()) > 3:
+        return False
+    items = re.split(r"[,;·،、，；]", parts[1].split(". ", 1)[0])
+    lengths = [len(item.split()) for item in items]
+    # A list of short coordinated clauses can still report findings.
+    if min(lengths) > 1 and re.match(r"^\s*(and|or|und|et|y|e)\s", items[-1], re.I):
+        return False
+    return len(items) >= 3 and 0 < min(lengths) and max(lengths) <= 3
 
 
 def _author_line(line: str) -> bool:
@@ -210,15 +243,19 @@ def _author_line(line: str) -> bool:
 
 
 def _without_title_and_byline(header: str) -> str:
-    """Look back from the abstract for a byline. A summary can precede the title."""
+    """Keep pre-abstract prose even when a title, bylines and publication dates follow it."""
     lines = header.splitlines()
-    content = [i for i, line in enumerate(lines) if line.strip()]
-    for i in range(len(content) - 1, 0, -1):
-        title, author = content[i - 1], content[i]
-        if _author_line(lines[author]):
-            if not lines[title].lstrip().lower().startswith("summary"):
-                lines[title] = ""
-            lines[author] = ""
+    byline = False
+    for i in reversed(range(len(lines))):
+        line = lines[i].strip(" \t#*_")
+        if not line or FRONT_MATTER.match(line):
+            continue
+        if _author_line(line) and ":" not in line.split("http")[0]:
+            byline = True
+            lines[i] = ""
+        elif byline:
+            if not line.endswith((".", "!")) and not line.lower().startswith("summary"):
+                lines[i] = ""
             break
     return "\n".join(lines)
 
@@ -226,6 +263,12 @@ def _without_title_and_byline(header: str) -> str:
 def passage_paragraphs(passage: str) -> Iterator[str]:
     """Keep prose separate from PDF headings and metadata before flattening Markdown."""
     passage = SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), passage)
+    # Line breaks may be flattened in previously saved chunks.
+    passage = re.sub(r"<br\b(?:\s*/?>)?", " ", passage, flags=re.I)
+    passage = re.sub(r"[ \t]+(?=#{1,6} )", "\n", passage)
+    passage = re.sub(r"^#{1,6} +Abstract +", "\nAbstract: ", passage, flags=re.I | re.M)
+    passage = re.sub(r"^#{1,6} +\*\*(?!key\s*words?\b)[^*\n]+\*\* +(?=\S)", "\n", passage, flags=re.I | re.M)
+    passage = re.sub(r" {2,}Abstract +(?=[A-Z])", "\nAbstract: ", passage)
     parts = re.split(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", passage, flags=re.I | re.M)
     if len(parts) > 1:
         parts[0] = _without_title_and_byline(parts[0])
@@ -242,23 +285,31 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
         continuation = previous_terms and not boundary and (
             KEYWORD_HEADING.fullmatch(previous_terms) or previous_terms.endswith((";", ",", "·"))
         )
-        keywords = KEYWORDS.match(label) or continuation
+        keywords = KEYWORDS.match(label) or continuation or _term_list(label)
         if boundary or keywords:
             if paragraph:
                 yield " ".join(paragraph)
                 paragraph = []
             if not label and KEYWORD_HEADING.fullmatch(previous_terms):
                 continue
-            if not keywords:
-                previous_terms = ""
+            previous_terms = ""
+            if keywords:
+                end = re.search(r"(?<!\.\w)\.[*_]*(?:\s+|$)", line)
+                if not end:
+                    previous_terms = label
+                    continue
+            elif line.startswith("#"):
+                # A flattened heading has no reliable boundary until the first full stop.
+                end = SENTENCE_END.search(line)
+                if not end:
+                    continue
+            else:
                 continue
-            # Flattened PDFs can start prose on the same line. Ignore initials like U.S.
-            end = re.search(r"(?<!\.\w)\.[*_]*(?:\s+|$)|\s+#{1,6}\s+\*\*[^*]+\*\*\s+", line)
-            if not end:
-                previous_terms = label
-                continue
-            line = line[end.end():]
+            line = line[end.end():].strip()
         previous_terms = ""
+        if DISCLOSURE.match(line):
+            end = SENTENCE_END.search(line)
+            line = line[end.end():].strip() if end else ""
         if line:
             paragraph.append(line)
     if paragraph:
@@ -277,33 +328,70 @@ def clean_markdown(text: str) -> str:
 def readable(sentence: str) -> bool:
     """A full sentence of words: starts with a capital letter or a digit (not mid-sentence)
     and at least MIN_LETTER_SHARE of its non-space characters are letters."""
-    chars = [c for c in sentence if not c.isspace()]
+    # Parenthetical years and reference numbers are not table cells. Keep them in the quote.
+    prose = re.sub(r"\[[\d, –-]+\]|\([^()]*\b(?:19|20)\d{2}[a-z]?[^()]*\)", "", sentence)
+    chars = [c for c in prose if not c.isspace()]
     first = sentence[:1]
     return (
-        len(sentence) >= 40
+        len(prose) >= (14 if HAN.search(prose) else 40)
         and not re.search(r"</?sup\b", sentence, re.I)
+        and not ("orcid.org/" in sentence.lower() and _author_line(sentence))
+        and not DISCLOSURE.match(sentence)
+        and not _term_list(sentence)
         and (first.isdigit() or (first.isalpha() and not first.islower()))
         and sum(c.isalpha() for c in chars) >= MIN_LETTER_SHARE * len(chars)
     )
 
 
-def best_snippet(claim: str, passage: str) -> str:
-    """The readable sentence of the passage that shares the most words with the claim
-    citing it, cut at SNIPPET_MAX. Empty when no sentence is readable: a broken quote
-    (reference lists, tables, link debris) is withheld rather than shown."""
-    sentences = []
+def _terms(text: str, aliases: Dict[str, str]) -> set:
+    """Content words, including inflections, and shared concepts across glossary editions."""
+    terms = {w.casefold() for w in WORD.findall(text) if (len(w) >= 4 or len(w) == 3 and w.isupper())
+             and w.casefold() not in WEAK}
+    text = text.casefold()
+    # A Chinese clause has no word spaces. Match overlapping character pairs.
+    if HAN.search(text):
+        terms.update(re.findall(r"(?=([\u3400-\u9fff]{2}))", text))
+    for name, concept in aliases.items():
+        if name in text and (HAN.search(name) or re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text)):
+            terms.add("glossary:" + concept)
+    return terms
+
+
+def _overlap(claim: set, sentence: set) -> int:
+    """Prefer exact matches, with weaker credit for inflections and close cognates."""
+    shared = claim & sentence
+    score = 2 * len(shared)
+    remaining = sentence - shared
+    for word in claim - shared:
+        if len(word) < 7 or word.startswith("glossary:"):
+            continue
+        for other in remaining:
+            if word[:7] == other[:7] or (len(word) == len(other) >= 9 and word[:3] == other[:3]
+                                         and sum(a != b for a, b in zip(word, other)) == 1):
+                score += 1
+                break
+    return score
+
+
+def best_snippet(claim: str, passage: str, *, aliases: Optional[Dict[str, str]] = None) -> str:
+    """Rank readable sentences by evidence shared with the claim. Abstain on no match."""
+    words = _terms(claim, aliases or {})
+    if not words:
+        return ""
+    best, score = "", 0
     for paragraph in passage_paragraphs(passage):
         text = clean_markdown(paragraph)
         start = 0
         for end in SENTENCE_END.finditer(text):
+            # Do not strand the rest of a citation or a name as the next candidate.
+            if end.end() < len(text) and ABBREVIATION.search(text, start, end.end()):
+                continue
             sentence = text[start:end.end()].strip()
             if readable(sentence):
-                sentences.append(sentence)
+                overlap = _overlap(words, _terms(sentence, aliases or {}))
+                if overlap > score:
+                    best, score = sentence, overlap
             start = end.end()
-    if not sentences:
-        return ""
-    words = set(WORD.findall(claim.lower()))
-    best = max(sentences, key=lambda s: len(words & set(WORD.findall(s.lower()))))
     return best if len(best) <= SNIPPET_MAX else best[:SNIPPET_MAX].rsplit(" ", 1)[0] + " …"
 
 
