@@ -18,7 +18,7 @@ SOURCE = r"\[ *\d{1,3}(?:[ \t]*[,;][ \t]*\d{1,3})* *\]"
 # formula may itself end in punctuation (factorial, prime or absolute value).
 PRICE_BREAK = (
     rf"{PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)[ \t]*)*"
-    r"(?:\|[^$\n]*\||[—–,，、;:：「/|.-]|(?<=\s)'|and |or |vs\.? )?"
+    r"(?:\|[^$\n]*\||[—–,，、;:：。！？；…「/|.-]|(?<=\s)'|and |or |vs\.? )?"
 )
 SINGLE_CURRENCY = "ABCHJLNRS"
 INLINE = re.compile(
@@ -27,7 +27,7 @@ INLINE = re.compile(
     # that cell even when there is no space before the next column.
     r"|(?<![\\$])\$(?!\s)(?!(?<=[A-Za-z]\$)\|)(?=[^$\n]*\w)"
     # Do not consume the opening dollar of a following formula or amount.
-    rf"(?!{PRICE_BREAK}[ \t]*(?:[*_]{{0,3}}\$(?=[\w\\\[({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$"
+    rf"(?!{PRICE_BREAK}[ \t]*(?:[*_]{{0,3}}\$(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$"
     rf"|(?<![\]\ue003])(?-i:[{SINGLE_CURRENCY}])?\$(?:\d|[.,]\d)))"
     r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"""(?<![\\\s(\[{（“‘"])\$(?!\$)""", re.I | re.S

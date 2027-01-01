@@ -246,6 +246,15 @@ def test_successive_prices_keep_each_source_during_edits(text):
     assert citations.for_editor(text, PAGES) == explicit
 
 
+@pytest.mark.parametrize("separator", ["-", "—", "–", "，", "；", "。", " **", " /", "「"])
+def test_followup_protection_keeps_the_price_citation_on_every_pass(separator):
+    # A follow-up discussion protects indices with full-width brackets before validation.
+    for index in ("[2]", "［2］"):
+        text = f"Fee $500 [1]{separator}${index}+x$."
+        assert citations.citation_ids(text, PAGES) == [1]
+        assert citations.for_editor(text, PAGES) == text.replace("[1]", "[cite:1]")
+
+
 def test_price_displays_and_adjacent_formula_citations():
     price = "Fee $500 [0][1]. Fees are listed in €/$ for authors."
     assert citations.citation_ids(price, range(3)) == [0, 1]
@@ -435,8 +444,13 @@ def test_dollar_in_bare_url_survives_serialization_and_link_checks():
 
 def test_deep_link_label_fallback_writes_plain_text_into_html():
     draft = "See [a [b [c [d [e $500 [cite:1] A$]]]]](https://forrt.org/1/) and [cite:2]."
-    html = qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)[0]
-    assert "$500 [1] A$" in BeautifulSoup(html, "html.parser").get_text()
+    html, _, refs, _, _ = qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)
+    soup = BeautifulSoup(html, "html.parser")
+    label, marker = soup.select("a")
+    assert label["href"] == PAGES[1]["url"] and "$500 [1] A$" in label.text
+    assert not label.find("a")
+    assert soup.select("a.reference-link") == [marker]
+    assert [r["url"] for r in refs] == [json.loads(marker["data-reference"])["url"]] == [PAGES[2]["url"]]
 
 
 def test_rejected_definition_with_extra_spaces_cannot_create_a_citation():
