@@ -224,6 +224,8 @@ def test_article_merge_preserves_ambiguous_title_and_cited_version():
     items = merge([("One", 1, {"title": title, "doi": "10.1234/osf.io/abc_v3"}),
                    ("Two", 2, {"title": title, "doi": "10.1234/other"}),
                    ("Web", 3, {"title": title, "url": "https://example.org/work"})])
+    from scripts.forrt_article_list import unpaywall_key
+    assert unpaywall_key(items["doi:10.1234/osf.io/abc"]["doi"]) == "10.1234/osf.io/abc"
     assert len(items) == 3
     assert items["doi:10.1234/osf.io/abc"]["doi"] == "10.1234/osf.io/abc_v3"
 
@@ -248,6 +250,8 @@ def test_trailing_year_requires_registered_title_and_ordered_authors():
     doi = "10.1234/guide"
     title = "Smith, A., Long, B. et al. A guide to open science. J. Tests 3, 17–20 (2021)"
     assert reg.citation_title(title)
+    abbreviated = title.replace("A., Long, B.", "A.")
+    assert reg.audit({"title": abbreviated, "doi": doi}, {doi: work})[1]["title"] == work["title"]
     assert not reg.citation_title("The annual review (2021)")
     assert reg.audit({"title": title, "doi": doi}, {doi: work})[1]["title"] == work["title"]
     for bad in (title.replace("Long", "Wrong"), title.replace("2021", "2020"), title.replace("A guide", "About a guide")):
@@ -296,3 +300,10 @@ def test_datacite_after_failed_batch_and_article_year(tmp_path, monkeypatch):
     monkeypatch.setattr(reg, "request", request)
     monkeypatch.setattr(reg.time, "sleep", lambda _: None)
     assert reg.fetch(["10.5678/example"], tmp_path / "cache")["10.5678/example"]["registry"] == "DataCite"
+
+
+@pytest.mark.parametrize("relation", ["IsNewVersionOf", "IsPreviousVersionOf"])
+def test_datacite_version_relations(relation):
+    record = reg.datacite_record({"relatedIdentifiers": [{"relationType": relation, "relatedIdentifierType": "DOI",
+                                                         "relatedIdentifier": "10.5678/Related"}]})
+    assert record["versions"] == ["10.5678/related"]

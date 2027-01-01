@@ -22,7 +22,7 @@ directory and leaves the inputs alone.
 
 ```sh
 audit=$(mktemp -d)
-uv run --frozen --with openpyxl python -m scripts.audit_metadata --sources --fetch --out "$audit/sources"
+uv run --frozen --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python -m scripts.audit_metadata --sources --fetch --out "$audit/sources"
 uv run --frozen python -m scripts.audit_metadata --csv data/lists/resources/pub_years.csv --fetch --out "$audit/years"
 ```
 

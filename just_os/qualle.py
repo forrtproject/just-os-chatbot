@@ -1448,15 +1448,23 @@ class OpenAIClientManager:
             raise StreamInterrupted(error, retry_after=wait, sent=sent)
 
 
-def citation_keys(nodes):
+def citation_metadata(nodes):
     """Join a DOI-less copy by title only when all identified copies agree on the work."""
     metadata = [plain_metadata(node.metadata) for node in nodes]
-    keys = [paper_key(meta) for meta in metadata]
     by_title = {}
-    for meta, key in zip(metadata, keys):
-        if key.startswith("work:") and (title := title_key(meta.get("title"))):
-            by_title.setdefault(title, set()).add(key)
-    return [next(iter(by_title[k])) if k in by_title and len(by_title[k]) == 1 else k for k in keys]
+    for meta in metadata:
+        work = normalize_doi(meta.get("work_doi")) or _doi(meta)
+        if work and (title := title_key(meta.get("title"))):
+            by_title.setdefault(title, set()).add(work)
+    for meta in metadata:
+        matches = by_title.get(title_key(meta.get("title")), ())
+        if len(matches) == 1 and not _doi(meta) and not meta.get("work_doi"):
+            meta["work_doi"] = next(iter(matches))
+    return metadata
+
+
+def citation_keys(nodes):
+    return [paper_key(meta) for meta in citation_metadata(nodes)]
 
 
 class ReferenceProcessor:
@@ -1604,14 +1612,14 @@ class ReferenceProcessor:
         """Per document: the sentence of a cited chunk that best matches the first answer
         sentence citing it. Only for licences that allow showing a passage."""
         found: Dict[str, str] = {}
-        keys = citation_keys(nodes)
+        metadata = citation_metadata(nodes)
         for sentence in re.split(r"(?<=[.!?])\s+", answer):
             claim = re.sub(r"\[\d+\]", "", sentence).strip()
             for ref in sorted({int(m) for m in re.findall(r"\[(\d+)\]", sentence)}):
                 if not claim or ref >= len(nodes):
                     continue
-                meta = plain_metadata(nodes[ref].metadata)
-                key = keys[ref]
+                meta = metadata[ref]
+                key = paper_key(meta)
                 if key not in found and metadata_passage_allowed(meta):
                     found[key] = best_snippet(claim, nodes[ref].text)
         return found

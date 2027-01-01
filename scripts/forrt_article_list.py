@@ -126,6 +126,11 @@ def records():
                                         doi=r["Official URL"], type="Website", clusters=r["Topic cluster"])
 
 
+def unpaywall_key(doi):
+    """Unpaywall cache keys for OSF preprints predate version-specific citation links."""
+    return OSF_VERSION.sub(r"\1", doi)
+
+
 def merge(rows):
     """Rows -> one dict per resource. Keys: DOI; else the title of a resource with a DOI; else link; else title."""
     by_key, title_of_doi = {}, defaultdict(set)
@@ -263,7 +268,7 @@ def build():
     items = merge(rows)
     index, index_titles, kinds, pdfs, files = have()
     tries = last_tries()
-    oa = open_access({i["doi"] for i in items.values() if i.get("doi")})
+    oa = open_access({unpaywall_key(i["doi"]) for i in items.values() if i.get("doi")})
     listed, rows = set(), []
     for it in items.values():
         doi, tk = it.get("doi", ""), title_key(it.get("title"))
@@ -273,7 +278,7 @@ def build():
         tried = tries.get(doi) or tries.get(uk) or tries.get(tk) or ("", "", "")
         listed.update({doi or tk, index_titles.get(tk)})
         pdf = pdfs.get(doi) or pdfs.get(tk) or files.get(str(it.get("pdf_file", "")).lower(), "")
-        is_oa, status, oa_url, oa_licence, year = oa.get(doi, (None, "", "", "", ""))
+        is_oa, status, oa_url, oa_licence, year = oa.get(unpaywall_key(doi), (None, "", "", "", ""))
         licence = it.get("licence") or oa_licence
         if is_oa is None and re.search(r"\bcc[- ]?(by|0)|public.?domain", licence, re.I):
             is_oa = True

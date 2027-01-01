@@ -48,7 +48,7 @@ def datacite_record(work):
     authors = [clean(f"{a['givenName']} {a['familyName']}" if a.get("givenName") and a.get("familyName")
                      else a.get("name")) for a in work.get("creators", [])]
     related = [doi for item in work.get("relatedIdentifiers", [])
-               if item.get("relationType") in ("IsVersionOf", "HasVersion", "IsIdenticalTo")
+               if item.get("relationType") in ("IsVersionOf", "HasVersion", "IsIdenticalTo", "IsNewVersionOf", "IsPreviousVersionOf")
                and item.get("relatedIdentifierType") == "DOI" and (doi := normalize_doi(item["relatedIdentifier"]))]
     return {"registry": "DataCite", "versions": related, "title": clean(titles[0].get("title")), "authors": authors,
             "year": str(work.get("publicationYear") or ""), "url": work.get("url", "")}
@@ -163,7 +163,7 @@ def trailing_citation(title, work):
         if not match:
             return False
         rest = rest[match.end():]
-        if i >= 1 and rest.startswith("et al. "):
+        if i + 1 < len(work["authors"]) and rest.startswith("et al. "):
             rest = rest[7:]
             break
     # Require separate, complete title and journal segments, never a quoted substring in arbitrary prose.
