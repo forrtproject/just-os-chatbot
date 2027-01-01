@@ -1051,6 +1051,7 @@ def test_new_assertion_cannot_lend_a_second_result_to_the_cited_study(claim):
     "37% at baseline and 49% at follow-up", "37% at baseline, 41% at 3 months, and 49% after 6 months",
     "37% in control versus 49% in treatment", "37 of 100 participants (37%)",
     "14% versus 20% in treatment and control", "37% at baseline vs. 49% at follow-up",
+    "100 participants, of whom 37% replicated", "100 studies, of which 37% replicated",
 ])
 def test_related_measurements_stay_together_in_prose_and_tables(result):
     from just_os.study_comparison import check_answer
@@ -1146,3 +1147,16 @@ def test_first_measurement_has_a_local_predicate_in_prose_and_table_cells(result
     foreign = "reported no change and a different team " + result
     assert not check_answer(table % foreign, studies, chunks, initial=True)
     assert not check_answer(table % foreign, saved, chunks)
+
+
+@pytest.mark.parametrize("separator", [". ", "; ", ";", "! ", "? "])
+def test_a_second_sentence_cannot_supply_an_unattributed_measurement_in_a_cell(separator):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    table = f"""| Study | Result |
+|---|---|
+| Allen (2020) [0] | 14% |
+| Baker (2021) [1] | 37.5%{separator}89% in another study |"""
+    assert not check_answer(table, studies, {"0", "1"}, initial=True)

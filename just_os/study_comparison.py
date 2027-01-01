@@ -377,9 +377,14 @@ def _first_result(text, label, study):
 
 
 def _linked_values(gap, first, second):
+    # Unlike prose, a table cell reaches this check without sentence
+    # splitting. Keep boundaries visible before extracting words.
+    if SENTENCE_BREAK.search(gap) or ";" in gap:
+        return False
     # A sample can be described before reporting its outcome. Keep the
     # noun phrase separate from an arbitrary assertion by a new subject.
     if first.measure in {"studies", "sample"} and not first.unit:
+        gap = re.sub(r"\bof\s+(?:whom|which)\b", "of", gap, flags=re.I)
         if first.measure == "studies":
             gap = re.sub(r"^\s*(?:(?!and\b)\w+\s+){0,3}?(?:studies|experiments|trials)\b",
                          "studies", gap, flags=re.I)
