@@ -72,6 +72,8 @@ $P <.05$
     (r"$0.053$ and $P(H|x)$", "0.053 and P(H|x)"),
     (r"N $ 4,670, and $\Delta R^2 < .001$", "N $ 4,670, and Δ R<sup>2</sup> &lt; .001"),
     ("$P < .05 $ and $  r=-.20$ and $   t=+2.70  $", "P &lt; .05 and r = -.20 and t = +2.70"),
+    (r"When x<y (N = 50), $2*3 = 6$ and $4*5 = 20$.", "When x&lt;y (N = 50), 2*3 = 6 and 4*5 = 20."),
+    (r"When x<y (N = 50), $0<i a=1$ and $j>0$.", "When x&lt;y (N = 50), 0 &lt; i a = 1 and j &gt; 0."),
     (r"When x<y and $0<i \le n$ and $j>0$.", "When x&lt;y and 0 &lt; i ≤ n and j &gt; 0."),
     (r"$0<i \le n$ and $j>0$", "0 &lt; i ≤ n and j &gt; 0"),
     (r"$a<b + c$ and $d>0$", "a &lt; b + c and d &gt; 0"),
@@ -159,3 +161,16 @@ def test_price_and_sample_size_before_statistics(prefix):
 def test_math_after_prices_preserves_the_price(price, notation, expected):
     output = render_markdown(f"Cost {price} {notation}")
     assert BeautifulSoup(output, "html.parser").text == f"Cost {price} {expected}"
+
+
+def test_math_does_not_change_raw_html_attributes():
+    source = 'See<a href="https://example.org/$a*b$" title="$x_1$">$p=.01$</a>'
+    link = BeautifulSoup(render_markdown(source), "html.parser").a
+    assert link["href"] == "https://example.org/$a*b$"
+    assert link["title"] == "$x_1$"
+    assert link.text == "p = .01"
+
+
+def test_entity_after_price_is_decoded_once():
+    assert render_markdown("Pay $50 $&lt;.05$") == "<p>Pay $50 &lt; .05</p>"
+    assert render_markdown("Pay $50 $&amp;lt;.05$") == "<p>Pay $50 $&amp;lt;.05$</p>"

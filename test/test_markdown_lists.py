@@ -293,3 +293,12 @@ def test_loose_ordered_sibling_after_prose():
     soup = BeautifulSoup(render_markdown("Two stages.\n1. Proposal\n\n2. Results"), "html.parser")
     assert soup.p.text == "Two stages."
     assert [li.text.strip() for li in soup.select("ol > li")] == ["Proposal", "Results"]
+
+
+@pytest.mark.parametrize("literal", ["2. This is code", "* A literal marker", "1. Another example"])
+def test_indented_code_alone_cannot_confirm_a_wrapped_list(literal):
+    intro = "Two stages.\n1. Proposal"
+    soup = BeautifulSoup(render_markdown(f"{intro}\n\n    {literal}"), "html.parser")
+    assert soup.p.text == intro
+    assert soup.pre.code.text.rstrip() == literal
+    assert not soup.li

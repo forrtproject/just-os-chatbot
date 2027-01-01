@@ -4,7 +4,9 @@ import html
 import re
 from html.entities import name2codepoint
 
-from markdown.inlinepatterns import InlineProcessor
+from markdown.inlinepatterns import HTML_RE, InlineProcessor
+
+_HTML = re.compile(HTML_RE, re.DOTALL)
 
 # Consider adjacent, unescaped single dollars on the same line. A price
 # cannot close a formula, and neither half of a display delimiter counts.
@@ -68,15 +70,18 @@ def _formula(source: str) -> str | None:
 
 
 def _render_match(match, *, decode=False) -> str | None:
+    def render(source):
+        return _formula((html.unescape(source) if decode else source).strip())
+
     source = match[1]
     # A price and the following math can share a candidate delimiter.
     # Prefer the complete formula after the space, regardless of its first
     # symbol. Both Markdown and the HTML pass must choose the same pair.
     if source[-1].isspace() and re.match(r"\s*[.\d]", source):
         following = _INLINE.match(match.string, match.end(1))
-        if following and _formula(html.unescape(following[1]).strip()) is not None:
+        if following and (not following[1][-1].isspace() or render(following[1]) is not None):
             return None
-    return _formula((html.unescape(source) if decode else source).strip())
+    return render(source)
 
 
 class InlineMathProcessor(InlineProcessor):
@@ -87,8 +92,11 @@ class InlineMathProcessor(InlineProcessor):
 
     def handleMatch(self, match, data):
         start, end = match.start(), match.end(1) + 1
-        # Leave raw HTML attributes to Markdown's HTML processor.
-        if re.search(r"<[a-zA-Z][\w-]*\s[^<>]*=[^<>]*$", data[:start]):
+        # Let Markdown handle attributes inside a complete HTML tag.
+        # A preceding inequality such as x<y does not open a tag.
+        opening = data.rfind("<", 0, start)
+        tag = _HTML.match(data, opening) if opening >= 0 else None
+        if tag and tag.end() >= end:
             return None, None, None
         if _render_match(match, decode=True) is None:
             return None, None, None

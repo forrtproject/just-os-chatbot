@@ -41,8 +41,18 @@ def _confirms_list(previous, marker):
     return 2 <= extra <= 4
 
 
-def _list_start(block, lines, next_block):
-    code = set(_code_lines(block, lines))
+def _following_marker(blocks):
+    # A new four-space block may be code. Only look past it for an
+    # unindented sibling or a child with less than four leading spaces.
+    for i in range(1, len(blocks)):
+        for line in blocks[i].splitlines():
+            if line.strip() and not line.startswith("    "):
+                return _ITEM.match(line)
+    return None
+
+
+def _list_start(blocks, lines):
+    code = set(_code_lines(blocks[0], lines))
     first = None
     for i in range(1, len(lines)):
         intro = lines[i - 1].strip()
@@ -71,7 +81,7 @@ def _list_start(block, lines, next_block):
     if first is not None:
         start, marker = first
         # A blank line ends the block, but the list may continue in the next.
-        if marker[1] == "1." and _confirms_list(marker, _ITEM.match(next_block)):
+        if marker[1] == "1." and _confirms_list(marker, _following_marker(blocks)):
             return start
         intro = lines[start - 1].strip()
         item = lines[start][marker.end():].strip()
@@ -96,7 +106,7 @@ class AnswerListProcessor(BlockProcessor):
 
     def run(self, parent, blocks):
         lines = blocks[0].split("\n")
-        start = _list_start(blocks[0], lines, blocks[1] if len(blocks) > 1 else "")
+        start = _list_start(blocks, lines)
         if start is None:
             return False
         blocks[:1] = ["\n".join(lines[:start]), "\n".join(lines[start:])]
