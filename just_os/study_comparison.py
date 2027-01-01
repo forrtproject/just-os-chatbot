@@ -69,7 +69,7 @@ def study_instructions(studies, chunks=None):
 
 CITE = re.compile(r"\[(\d+)\](?!\()")
 NUMBER = re.compile(r"[+−-]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?")
-MISSING = re.compile(r"^\s*[-—–]\s*$|\b(?:unavailable|unknown|unclear|ambiguous|missing|uncertain|n/?a|not (?:reported|available)|no (?:data|rate|result)|nicht verfügbar|unklar)\b", re.I)
+MISSING = re.compile(r"(?<!\S)[-—–](?=\s*(?:$|[.,;!?]))|\b(?:unavailable|unknown|unclear|ambiguous|missing|uncertain|n/?a|not (?:reported|available)|no (?:data|rate|result)|nicht verfügbar|unklar)\b", re.I)
 
 
 class Measurement(NamedTuple):
@@ -99,6 +99,9 @@ UNIT_ALIASES = {"seconds": "s", "sec": "s", "minutes": "min", "hours": "h", "hr"
 
 
 def _unit(word):
+    if word == "M":  # APA abbreviation for mean, distinct from lowercase m
+        return ""
+    word = word.casefold()
     word = UNIT_ALIASES.get(word, word)
     return word if word == "%" or all(part in UNITS for part in word.split("/")) else ""
 
@@ -113,7 +116,7 @@ def _measurements(text, header=""):
     header = re.sub(r"\bpercent(?:age)?\b(?!\s+points)", "%", header, flags=re.I)
     # Only an explicit unit annotation or a standalone unit is a scale. A letter
     # in "Cohen's d", "M (ms)" or "Mean/SD" is not a physical unit.
-    units = re.findall(r"[\[(]([^)\]]+)[)\]]", header.casefold())
+    units = re.findall(r"[\[(]([^)\]]+)[)\]]", header)
     header_unit = _unit(units[-1] if units else header.strip()) or ("%" if "%" in header else "")
     measures = [MEASURE[w] for w in re.findall(r"\w+", header.casefold()) if w in MEASURE]
     text = re.sub(r"\bpercent(?:age)?\b(?!\s+points)", "%", text)
@@ -144,13 +147,15 @@ def normalized_label(text):
     return " ".join(text.casefold().split())
 
 
-def _identity(label, study):
-    """Recognize only the saved study and its own date, never an arbitrary year."""
+def _identity(label, study, *, any_year=False):
+    """Match a saved alias. Capture explicit dates separately when checking for substitutions."""
     date = re.search(r" \((\d{4})\)$", label)
     year = date[1] if date else ""
     names = list(study.get("projects", [])) + [label[:date.start()] if date else label]
     aliases = "|".join(re.escape(re.sub(r" et al\.?$", "", n, flags=re.I)) for n in names if n)
     suffix = rf"(?:,?\s+\(?{year}\)?)?" if year else ""
+    if any_year:
+        suffix = rf",?\s+\(?{YEAR.pattern}\)?"
     return re.compile(rf"(?<!\w)(?:{aliases})(?:\s+et al\.?)?{suffix}(?!\w)", re.I)
 
 
@@ -190,7 +195,8 @@ def _claims(prior, studies):
             continue
         markers = list(re.finditer(r"(?:\[\d+\][ \t]*)+", line))
         if not markers:
-            if heading and not any(_identity(k, v).search(line) for k, v in studies.items()):
+            if heading and not any(_identity(k, v).search(line) and heading.isdisjoint(v["ids"])
+                                   for k, v in studies.items()):
                 yield heading, line
             else:
                 heading = set()
@@ -199,7 +205,7 @@ def _claims(prior, studies):
         prefix = line[:markers[0].start()]
         suffix = line[markers[0].end():]
         introductory = not NUMBER.search(YEAR.sub("", _strip_names(prefix, studies)))
-        leading = introductory and not re.match(r"[.;!?]|$", suffix)
+        leading = introductory and not re.match(r"[.;!?]|$|,\s+(?:and|but|while|whereas)\b", suffix, re.I)
         if len(markers) > 1 and not NUMBER.search(_strip_names(CITE.sub("", suffix), studies)):
             leading = False
         heading = set()
@@ -281,6 +287,8 @@ def _check_record(label, refs, fields, studies, chunks, initial):
         return False
     values = [v for header, cell in fields for v in _measurements(_strip_names(cell, {label: study}), header)]
     if study["ambiguous"] or study.get("uncertain") or not allowed:
+        if initial:
+            study["uncertain"] = True
         return not values and any(MISSING.search(CITE.sub("", cell)) for _, cell in fields)
     if initial:
         study["claims"].append(dict(refs=sorted(refs), facts=values))
@@ -302,6 +310,10 @@ def _check_prose(text, studies, chunks, initial, seen):
         named = {label for label, study in studies.items() if _identity(label, study).search(claim)}
         if not named <= owners:
             return False
+        for label in named:
+            if YEAR.search(label) and any(not label.endswith(f"({year})")
+                                          for year in _identity(label, studies[label], any_year=True).findall(claim)):
+                return False
         if owners and not refs <= {i for label in owners for i in studies[label]["ids"] if i in chunks}:
             return False
         body = _strip_names(claim, studies)

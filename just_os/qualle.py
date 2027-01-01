@@ -2577,10 +2577,11 @@ class Qualle:
                 processed_message, turn["removed_links"] = checks.strip_unsupported_links(
                     processed_message, sources, strict=checked
                 )
-                processed_message = _normalize_and_filter_citations(processed_message, valid_ids)
                 # As on the website route, judges must see the checked text and its surviving citations.
                 turn["unchecked_draft"] = response_text
-            turn.update(raw=processed_message if mixed or checked else response_text, answer=processed_message)
+            if mixed or checked or studies:
+                processed_message = _normalize_and_filter_citations(processed_message, valid_ids)
+            turn.update(raw=processed_message if mixed or checked or studies else response_text, answer=processed_message)
             unverified = set()
             if self.config.get("VERIFY_CITATIONS"):
                 yield {"status": "in-progress", "message": "Checking citations"}

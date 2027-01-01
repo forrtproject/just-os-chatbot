@@ -181,6 +181,10 @@ def _group_author(before: str, orgs: List[str]) -> str:
 
 
 QUOTED_TITLE = re.compile(r'''["“]([^"”]+)["”]|(?<!\w)'([^']+)'(?!\w)''')
+# Retain unindexed titles only where the user names a work. A quoted concept
+# after "on" or a numbered section at the start of a question isn't a paper.
+WORK_POSITION = r"(?:\b(?:compare|contrast|with|and|versus|vs\.?|titled|entitled|I mean(?:t)?)|[,&])\s+"
+SERIES = re.compile(r"(?i:" + WORK_POSITION + r")((?:[A-Z][\w-]+\s+){2,5}\d{1,3})\b")
 
 
 def may_compare_studies(question: str) -> bool:
@@ -214,10 +218,11 @@ def _named_works(question, papers):
     for quoted in QUOTED_TITLE.finditer(question):
         title = quoted[1] or quoted[2]
         if not any(label.casefold() in title.casefold() for label in works):
-            works[title] = [p for p in papers if p.title.casefold() == title.casefold()]
+            matches = [p for p in papers if p.title.casefold() == title.casefold()]
+            if matches or re.search(WORK_POSITION + "$", question[:quoted.start()], re.I):
+                works[title] = matches
     # Retain a named but unindexed series as a gap, even without a DOI.
-    for series in re.finditer(r"\b(?:[A-Z][\w-]+\s+){2,5}\d{1,3}\b", question):
-        title = re.sub(r"^(Compare|Contrast|In|Include|Summarize) ", "", series.group())
+    for title in SERIES.findall(question):
         if short_title(title) and not any(label.casefold() in title.casefold() for label in works):
             works[title] = []
     return works
@@ -431,7 +436,8 @@ class ReferenceLookup:
             return {}
         works = _named_works(question, self.papers)
         # A new question about one of the candidates need not discuss the other studies.
-        if not any(question.strip(" .!?\"“”").casefold() == title.casefold() for title in works) and not re.search(
+        subject = re.sub(r"^(?:what|how)\s+about\s+", "", question.strip(), flags=re.I).strip(" .!?\"“”")
+        if not any(subject.casefold() == title.casefold() for title in works) and not re.search(
                 r"\b(?:mean|meant|referring to|instead|clarify)\b", question, re.I):
             return {}
         named = _distinct(p for group in works.values() for p in group)

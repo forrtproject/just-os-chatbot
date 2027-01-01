@@ -536,6 +536,7 @@ def test_ambiguous_candidate_does_not_capture_a_new_methods_question():
     lookup = ReferenceLookup([ALLEN, BAKER], {}, {}, None, None, None)
     assert not lookup.clarify("What methods did Forest Canopy use?", previous)
     assert lookup.clarify("Forest Canopy", previous)["Allen (2020)"] == [ALLEN]
+    assert lookup.clarify("What about Forest Canopy?", previous)["Allen (2020)"] == [ALLEN]
 
 
 def test_standard_headers_and_caveats_keep_signed_values_and_roles():
@@ -592,3 +593,62 @@ def test_uncertainty_and_invalid_citations_in_prose():
     assert check_answer(prior, studies, {"0", "1"}, initial=True)
     assert not check_answer(prior.replace("is ambiguous", "found an increase"), studies, {"0", "1"}, initial=True)
     assert not check_answer(prior.replace("[0]", "[0][9]"), studies, {"0", "1"}, initial=True)
+
+
+def test_concepts_and_numbered_sections_are_not_required_studies():
+    assert not comparison_groups("What did Camerer et al. (2018) mean by 'successful replication'?", CATALOG)
+    assert not comparison_groups('Did Allen (2020) report "p-hacking"?', [ALLEN])
+    for prefix in ("Did Study 2", "For Study 2,", "From Table 1,", "Does Phase 2", "The Experiment 1"):
+        groups = comparison_groups(f'{prefix} compare Allen 2020 and Baker 2021 on "successful replication".',
+                                   [ALLEN, BAKER])
+        assert list(groups) == ["Allen (2020)", "Baker (2021)"]
+
+
+@pytest.mark.parametrize("wrong", ["(Klein et al., 2014)", "Klein 2014", "Klein et al., 2014", "Klein (2014)"])
+def test_wrong_year_cannot_seed_the_measurements_for_a_later_edit(wrong):
+    bad = PRIOR.split("Klein")[0] + f"{wrong} found 86% across 13 studies [2]."
+    retry = PRIOR.split("An earlier")[0].strip().replace("[0]", "【0】")
+    q = conversation(QUESTION, CATALOG, bad, retry)
+    saved = q.chat_manager.messages[-1]
+    assert saved["content"] == retry.replace("【0】", "[0]")
+    assert saved["citations"]["studies"]["Klein et al. (2018)"]["uncertain"]
+
+
+def test_retry_normalizes_grouped_citations_before_study_checks():
+    prior = PRIOR.split("Klein")[0] + "Klein et al. (2018) is ambiguous [2, 3]."
+    q = conversation(QUESTION, [*CATALOG, LABS], "Uncited.", prior)
+    assert q.chat_manager.messages[-1]["content"].endswith("ambiguous [2][3].")
+
+
+def test_cited_heading_can_repeat_its_own_name_and_keep_a_missing_value():
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    prior = "Allen (2020) [0]\nAllen reported 35%.\nBaker (2021) reported — [1]."
+    saved = check_answer(prior, studies, {"0", "1"}, initial=True)
+    assert saved and saved["Baker (2021)"]["uncertain"]
+    assert not saved["Allen (2020)"]["uncertain"]
+    changed = check_answer(prior.replace("Allen reported", "Baker reported"), studies, {"0", "1"}, initial=True)
+    assert not any(c["facts"] for c in changed["Allen (2020)"]["claims"])
+    assert not check_answer(prior.replace("reported —", "found an increase"), saved, {"0", "1"})
+
+
+def test_mean_abbreviation_is_not_a_length_unit():
+    prior = "Allen (2020) reported M = 4.2, SD = 1.1 [0]. Baker (2021) reported M = 5.3, SD = 0.9 [1]."
+    table = """| Study | Mean (M) | SD |
+|---|---|---|
+| Allen (2020) [0] | 4.2 | 1.1 |
+| Baker (2021) [1] | 5.3 | 0.9 |"""
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, table.replace("(M)", "(m)"),
+                     table, modes=[("transform_only", "table")])
+    assert list(q.get_response("Tabulate the results", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+def test_trailing_citation_before_a_conjunction_does_not_claim_the_next_number():
+    prior = "Allen (2020) found a decline [0], while 35% improved in Baker (2021) [1]."
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior)
+    studies = q.chat_manager.messages[-1]["citations"]["studies"]
+    assert not studies["Allen (2020)"]["claims"][0]["facts"]
+    assert studies["Baker (2021)"]["claims"][0]["facts"][0][:2] == ["35", "%"]
