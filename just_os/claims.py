@@ -10,7 +10,7 @@ NUMBER_LABEL = re.compile(r"\bnos?\.$", re.I)
 NUMBER_CODE = re.compile(r"[A-Za-z]+[-/]?\d")
 LETTER_LABEL = re.compile(
     r"\b(?:stud(?:y|ies)|trials?|protocols?|experiments?|reports?|grants?|projects?|"
-    r"registrations?|cases?|items?|issues?|volumes?|figures?|tables?|samples?)\s+nos?\.$", re.I
+    r"registrations?|cases?|items?|issues?|volumes?|figures?|tables?|samples?|records?)\s+no\.$", re.I
 )
 # Allow "version A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s)[A-Z]\.$")
@@ -237,10 +237,10 @@ def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
         if not end["after"] and INLINE_ABBREVIATION.search(block, start, period):
             continue
         if label := NUMBER_LABEL.search(block, start, period):
-            # A bare letter or Roman numeral needs a label noun. A capitalised
-            # "No." can also introduce a code after an unfamiliar label.
+            # Plural "Nos." cannot be a negative reply. For singular "No.",
+            # require a label noun before a bare letter or Roman numeral.
             value = block[period:].lstrip()
-            named = LETTER_LABEL.search(block, start, period)
+            named = label[0].lower() == "nos." or LETTER_LABEL.search(block, start, period)
             if (value[:1].isdigit() or (named and re.match(r"[A-Z]+\b", value))
                     or ((named or label[0][0].isupper()) and NUMBER_CODE.match(value))):
                 continue

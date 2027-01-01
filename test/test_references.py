@@ -861,6 +861,7 @@ def test_no_at_the_end_of_a_sentence_is_not_a_number_label():
 @pytest.mark.parametrize("label", [
     "Protocol No. A12", "Study No. IV", "Trials Nos. A and B", "Grant No. ERC-42",
     "Report no. 12", "Studies Nos. 2 and 3", "Experiment No. B", "Trial no. C15",
+    "Registration No. ISRCTN12345", "Case No. IV", "Record Nos. A and B", "Appendices Nos. C and D",
 ])
 def test_number_labels_keep_their_identifiers_with_the_claim(label):
     from just_os.claims import cited_clauses
