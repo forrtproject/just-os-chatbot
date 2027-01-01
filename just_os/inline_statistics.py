@@ -6,8 +6,6 @@ from html.entities import name2codepoint
 
 from markdown.inlinepatterns import HTML_RE, InlineProcessor
 
-_HTML = re.compile(HTML_RE, re.DOTALL)
-
 # Consider adjacent, unescaped single dollars on the same line. A price
 # cannot close a formula, and neither half of a display delimiter counts.
 # After a space, "$p" or "$\alpha" opens a new expression rather than
@@ -84,48 +82,46 @@ def _render_match(match, *, decode=False) -> str | None:
     return render(source)
 
 
-class ComparisonProcessor(InlineProcessor):
-    """Protect the '<' in x<b [1] and z>0 before Markdown consumes a 'b' tag."""
-
-    def __init__(self):
-        # Match whole tags so a comparison inside a quoted attribute is skipped.
-        super().__init__(HTML_RE)
-
-    def handleMatch(self, match, data):
-        start, end = match.span()
-        body = match[0][1:-1].rstrip()
-        # Only reinterpret a single-letter variable followed by prose and
-        # another operand (or an inline formula). Prefer real HTML when
-        # there are quoted attributes, assignments or a matching end tag.
-        if (not start or not data[start - 1].isalnum()
-                or not re.match(r"[a-zA-Z][,;:]?\s+", body)
-                or not (body.endswith("$") or (len(body.split()) >= 3 and re.search(r"\s\w$", body)))
-                or re.search(r"""["']|\s[\w:-]+\s*=""", body)):
-            return None, None, None
-        tail = data[end:]
-        if not re.match(r"\s*[+−-]?(?:\w|\.\d)", tail) or re.match(rf"[^<]*</{body[0]}\s*>", tail, re.I):
-            return None, None, None
-        return "<", start, start + 1
+def _comparison(match) -> bool:
+    """Distinguish x<b [1] and z>0 from a real tag immediately after prose."""
+    start, end = match.span()
+    data = match.string
+    if match[0] == "<":
+        # A partial comparison can become a tag when a later '<' is
+        # hidden by Markdown, e.g. x<b and y<c and z>0.
+        return True
+    body = match[0][1:-1].rstrip()
+    if not start or not data[start - 1].isalnum() or not re.match(r"[a-zA-Z][,;:]?\s+", body):
+        return False
+    # Attribute syntax before the first dollar belongs to HTML. Inside
+    # formulas an assignment or '>' can be part of the expression itself.
+    prefix, dollar, _ = body.partition("$")
+    if re.search(r"""["']|\s[\w:-]+\s*=""", prefix) or re.match(rf"[^<]*</{body[0]}\s*>", data[end:], re.I):
+        return False
+    return bool(dollar or (len(body.split()) >= 3 and re.search(r"\s\w$", body)
+                           and re.match(r"\s*[+−-]?(?:\w|\.\d)", data[end:])))
 
 
 class InlineMathProcessor(InlineProcessor):
-    """Protect math from HTML, emphasis and escapes until the sanitizer sees it."""
+    """Scan formulas, HTML tags and bare comparisons in source order."""
 
     def __init__(self):
-        super().__init__(_INLINE.pattern)
+        # A match for a whole tag skips its quoted attributes, including
+        # any '<' or '$' inside them. A formula similarly protects its own
+        # operators. Keep group 1 for the formula source in _render_match.
+        super().__init__(_INLINE.pattern + "|" + HTML_RE + r"|(?<=\w)<(?=[a-zA-Z][,;:]?\s)")
 
     def handleMatch(self, match, data):
-        start, end = match.start(), match.end(1) + 1
-        # Let Markdown handle attributes inside a complete HTML tag.
-        # A preceding inequality such as x<y does not open a tag.
-        opening = data.rfind("<", 0, start)
-        tag = _HTML.match(data, opening) if opening >= 0 else None
-        if tag and tag.end() >= end:
+        start = match.start()
+        if match[1] is None:
+            if _comparison(match):
+                return "<", start, start + 1
             return None, None, None
         if _render_match(match, decode=True) is None:
             return None, None, None
-        # Return literal text. Markdown still escapes it and the sanitizer
-        # decides whether this is prose, code, or part of a link destination.
+        # Markdown escapes the protected literal. The sanitizer decides
+        # whether it is prose, code, or part of a link destination.
+        end = match.end(1) + 1
         return data[start:end], start, end
 
 

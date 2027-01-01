@@ -15,7 +15,7 @@ from typing import List, Optional
 
 import markdown
 
-from just_os.inline_statistics import ComparisonProcessor, InlineMathProcessor, render_statistics
+from just_os.inline_statistics import InlineMathProcessor, render_statistics
 from just_os.markdown_lists import AnswerListProcessor, NestedListProcessor
 
 ALLOWED_TAGS = frozenset({
@@ -215,7 +215,6 @@ def render_markdown(text: str, extensions: Optional[list] = None) -> str:
     """Markdown -> sanitized HTML (no citation links: those are added by the reference processor)."""
     md = markdown.Markdown(extensions=["fenced_code", *(extensions or [])])
     # After backtick code (190), before Markdown escapes (180).
-    md.inlinePatterns.register(ComparisonProcessor(), "comparison", 186)
     md.inlinePatterns.register(InlineMathProcessor(), "inline_math", 185)
     md.parser.blockprocessors.register(NestedListProcessor(md.parser), "nested_list", 91)
     # After structured blocks (tables, code, existing lists), just before paragraphs (10).

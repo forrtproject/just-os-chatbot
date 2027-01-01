@@ -75,6 +75,8 @@ $P <.05$
     ("$P < .05 $ and $  r=-.20$ and $   t=+2.70  $", "P &lt; .05 and r = -.20 and t = +2.70"),
     (r"When x<y (N = 50), $2*3 = 6$ and $4*5 = 20$.", "When x&lt;y (N = 50), 2*3 = 6 and 4*5 = 20."),
     (r"x<y, $p_1$ > 0", "x&lt;y, p<sub>1</sub> &gt; 0"),
+    (r"x<y, $p < .05$ > 0", "x&lt;y, p &lt; .05 &gt; 0"),
+    (r"x<y, $a + b = 1$ > 0", "x&lt;y, a + b = 1 &gt; 0"),
     (r"x<y, $p=.05$ and z>0", "x&lt;y, p = .05 and z&gt;0"),
     (r"x<y and $2*3 = 6$ and $4*5 = 20$, unless x>z.", "x&lt;y and 2*3 = 6 and 4*5 = 20, unless x&gt;z."),
     (r"When x<y (N = 50), $0<i a=1$ and $j>0$.", "When x&lt;y (N = 50), 0 &lt; i a = 1 and j &gt; 0."),
@@ -167,11 +169,12 @@ def test_math_after_prices_preserves_the_price(price, notation, expected):
     assert BeautifulSoup(output, "html.parser").text == f"Cost {price} {expected}"
 
 
-def test_math_does_not_change_raw_html_attributes():
-    source = 'See<a href="https://example.org/$a*b$" title="$x_1$">$p=.01$</a>'
+@pytest.mark.parametrize("title", ["$x_1$", "x<y", "a < b and $p_1$", "x<b and $p_1$ > 0"])
+def test_math_does_not_change_raw_html_attributes(title):
+    source = f'See<a title="{title}" href="https://example.org/$a*b$">$p=.01$</a>'
     link = BeautifulSoup(render_markdown(source), "html.parser").a
     assert link["href"] == "https://example.org/$a*b$"
-    assert link["title"] == "$x_1$"
+    assert link["title"] == title
     assert link.text == "p = .01"
 
 
@@ -198,6 +201,23 @@ def test_comparisons_preserve_text_and_citations_for_every_variable(variable):
     assert [json.loads(a["data-reference"])["title"] for a in soup.select("a.reference-link")] == [
         "Original", "Replication",
     ]
+
+
+@pytest.mark.parametrize("middle, expected", [
+    ("y<c", "y<c"),
+    ("$P <.05$", "P < .05"),
+    ("$P >.05$", "P > .05"),
+    ("$M r = 0.197$", "M r = 0.197"),
+    ("$ p = .05$", "p = .05"),
+])
+def test_chained_comparisons_keep_both_cited_sources(middle, expected):
+    papers = [node("Original"), node("Replication")]
+    q = make_qualle(True, papers, papers, f"When x<b [0] and {middle} and z>0 [1].")
+    final = list(q.get_response("What did the study find?", "chat"))[-1]
+    soup = BeautifulSoup(final["message"], "html.parser")
+    assert soup.text == f"When x<b [1] and {expected} and z>0 [2]."
+    assert [a.text for a in soup.select("a.reference-link")] == ["[1]", "[2]"]
+    assert [ref["title"] for ref in final["metadata"]["references"]] == ["Original", "Replication"]
 
 
 def test_comparisons_preserve_adjacent_html_and_code():
