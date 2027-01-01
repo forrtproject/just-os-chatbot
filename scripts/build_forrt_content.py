@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from config import settings  # noqa: E402
 from just_os.forrt_content import PAGES_FILE  # noqa: E402
 from just_os.forrt_pages import extract, refresh_target  # noqa: E402
+from just_os.references import plain_metadata  # noqa: E402
 from scripts import build_atlas  # noqa: E402
 from scripts.build_forrt_pages import EXCLUDE_PREFIXES  # noqa: E402
 
@@ -117,8 +118,9 @@ def own_documents(folder: Path) -> list:
             continue
         text = path.read_text(encoding="utf-8").strip()
         heading = re.search(r"^#+\s*(.+)$", text, re.M)
-        out.append((text, {"title": heading.group(1).strip() if heading else path.stem, "link_to_resource": "",
-                           "material_type": "FORRT document", "conditions_of_use": ""}))
+        meta = {"title": heading.group(1).strip() if heading else path.stem, "link_to_resource": "",
+                "material_type": "FORRT document", "conditions_of_use": ""}
+        out.append((text, plain_metadata(meta)))
     return out
 
 

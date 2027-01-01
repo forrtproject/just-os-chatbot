@@ -14,26 +14,24 @@ import time
 import urllib.parse
 import urllib.request
 
-from just_os.references import normalize_doi
+from just_os.references import normalize_doi, plain_metadata, verified_fields
 
 OPENALEX = "https://api.openalex.org/works"
 BATCH = 50
 
 
-def index_dois(index_dir):
+def index_years(index_dir):
+    """Preserve reviewed dates even when OpenAlex lacks the preprint."""
     nodes = json.load(open(f"{index_dir}/docstore.json", encoding="utf-8"))["docstore/data"]
-    dois = set()
+    dois, reviewed = set(), {}
     for node in nodes.values():
-        meta = node["__data__"]["metadata"]
-        for key in ("doi", "link_to_resource"):
-            value = meta.get(key)
-            # a few documents store each value as a one-item dict (issue Q2)
-            if isinstance(value, dict):
-                value = next(iter(value.values()), None)
-            if doi := normalize_doi(value):
-                dois.add(doi)
-                break
-    return sorted(dois)
+        meta = plain_metadata(node["__data__"]["metadata"])
+        doi = normalize_doi(meta.get("doi")) or normalize_doi(meta.get("link_to_resource"))
+        if doi:
+            dois.add(doi)
+            if "pub_year" in verified_fields(meta):
+                reviewed[doi] = meta["pub_year"]
+    return sorted(dois), reviewed
 
 
 def fetch_works(dois, select):
@@ -58,8 +56,8 @@ def fetch_years(dois):
 if __name__ == "__main__":
     index_dir = sys.argv[1] if len(sys.argv) > 1 else "data/indexes/open_science_papers"
     output = sys.argv[2] if len(sys.argv) > 2 else "data/lists/resources/pub_years.csv"
-    dois = index_dois(index_dir)
-    years = fetch_years(dois)
+    dois, reviewed = index_years(index_dir)
+    years = {**fetch_years([doi for doi in dois if doi not in reviewed]), **reviewed}
     with open(output, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(["doi", "year"])

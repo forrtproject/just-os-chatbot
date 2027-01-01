@@ -21,7 +21,7 @@ from config import settings as justos_settings
 from just_os.manifest import check_index_dir, embedder_dimension, index_counts, read_manifest, write_manifest
 from just_os.references import document_key, plain_metadata
 from scripts.build_abstract_cards import CARD_TYPE
-from scripts.embed import cleanup_markdown, excluded_keys, unique_metadata
+from scripts.embed import cleanup_markdown, unique_metadata
 
 
 def load_index(index_dir: str, embed_model):
@@ -40,15 +40,16 @@ def indexed_keys(index) -> set:
 
 def new_documents(markdown_dir: Path, metadata: pd.DataFrame, known: set) -> list:
     """Documents for the Markdown files with metadata that are not in the index yet."""
-    excluded = excluded_keys(metadata)
     documents = []
     for path in sorted(markdown_dir.glob("*.md")):
         if path.stem not in metadata.index:
             continue
         meta = {k: ("" if pd.isna(v) else v) for k, v in metadata.loc[path.stem].to_dict().items()}
+        meta = plain_metadata(meta)
         if document_key(meta) in known:
             continue
         known.add(document_key(meta))
+        excluded = sorted(set(meta) - {"title"})
         documents.append(Document(
             text=cleanup_markdown(path.read_text(encoding="utf-8")),
             metadata=meta,

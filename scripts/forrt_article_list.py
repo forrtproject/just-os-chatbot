@@ -37,7 +37,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from just_os.references import normalize_doi
+from just_os.references import normalize_doi, plain_metadata, verified_fields
 
 BASE = Path("data/lists/resources/forrt_clusters")
 PDF_DIR = Path("data/pdfs/forrt_clusters")
@@ -124,9 +124,19 @@ def records():
                                         doi=r["Official URL"], type="Website", clusters=r["Topic cluster"])
 
 
+def corrected_row(row):
+    """Repair the list before deduplication, card text generation and PDF curation."""
+    fields = verified_fields({"title": row.get("title"), "doi": row.get("doi"), "link_to_resource": row.get("url")})
+    if fields:
+        return {**row, "title": fields["title"], "authors": fields["creators"], "year": fields["pub_year"],
+                "doi": fields["doi"], "url": fields["link_to_resource"]}
+    return row
+
+
 def merge(rows):
     """Rows -> one dict per resource. Keys: DOI; else the title of a resource with a DOI; else link; else title."""
     by_key, title_of_doi = {}, {}
+    rows = ((src, i, corrected_row(r)) for src, i, r in rows)
     # OSF preprint versions (osf.io/ab12c_v3) are the same preprint
     rows = [(src, i, {**r, "doi": OSF_VERSION.sub(r"\1", normalize_doi(r.get("doi")) or "")}) for src, i, r in rows]
     for src, i, r in sorted(rows, key=lambda x: not x[2]["doi"]):  # DOI rows first, so titles can join them
@@ -231,7 +241,7 @@ def have():
     nodes = json.loads((Path(settings.VECTOR_STORE) / "docstore.json").read_text(encoding="utf-8"))["docstore/data"]
     index, kinds = {}, {}
     for v in nodes.values():
-        m = {k: (next(iter(x.values()), "") if isinstance(x, dict) else x) for k, x in v["__data__"]["metadata"].items()}
+        m = plain_metadata(v["__data__"]["metadata"])
         if m.get("material_type") == "FORRT Glossary":
             continue
         key = normalize_doi(m.get("doi")) or normalize_doi(m.get("link_to_resource")) or title_key(m.get("title"))
@@ -274,7 +284,7 @@ def build():
         if is_oa is None and re.search(r"\bcc[- ]?(by|0)|public.?domain", licence, re.I):
             is_oa = True
         rows.append({
-            "title": html.unescape(it.get("title", "")), "authors": it.get("authors", ""), "year": year, "doi": doi,
+            "title": html.unescape(it.get("title", "")), "authors": it.get("authors", ""), "year": it.get("year") or year, "doi": doi,
             "url": it.get("url", "") or (f"https://doi.org/{doi}" if doi else ""), "category": category(it),
             "type": it.get("type", ""), "clusters": "; ".join(it["clusters"]), "sub_clusters": "; ".join(it["sub_clusters"]),
             "language": it.get("language", ""), "licence": licence,

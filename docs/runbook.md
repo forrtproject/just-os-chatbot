@@ -38,6 +38,37 @@ Embedding is slow on one CPU core, and the web service sets `OMP_NUM_THREADS=1` 
 
 A document whose text turns out to be another work: add its DOI to `exclude` in `config/index_corrections.json` and deploy (no index change needed).
 
+### Check source metadata before release
+
+The bot applies the reviewed `citations` and `forrt_document_links` in [index_corrections.json](../config/index_corrections.json) when reading existing chunks. Restart after changing this file. Its hash is part of the answer cache key. Existing saved answers keep their original citations.
+
+To persist the repairs, run these commands at the repository root on the build host with the source indexes mounted read-only. The commands create fresh copies and never promote them.
+
+```bash
+mkdir -p data/indexes_other
+stage=$(mktemp -d data/indexes_other/metadata.XXXXXX) &&
+cp -r data/indexes/open_science_papers data/indexes/forrt_content "$stage/" &&
+python3 -m scripts.fix_index_titles --check "$stage/open_science_papers" "$stage/forrt_content"
+```
+
+Exit 1 indicates pending changes. Inspect the reported titles, including any older cluster PDF rules. Other citation-like titles marked `Review (unchanged)` are leads only. Check their identifiers and versions against the original source before adding rules. In the same shell, apply the reviewed changes to the copies and check again.
+
+```bash
+python3 -m scripts.fix_index_titles "$stage/open_science_papers" "$stage/forrt_content" &&
+python3 -m scripts.fix_index_titles --check "$stage/open_science_papers" "$stage/forrt_content"
+```
+
+Expect zero pending changes. The script backs up each changed docstore once per day and leaves chunk text and vectors intact. Repeat the check after a rebuild, including a conversion with `build_open_science` that copies stored chunks. Follow the release fingerprint and evaluation steps above before promotion.
+
+#### Evidence for [#103](https://github.com/forrtproject/just-os-chatbot/issues/103)
+
+The [FORRT disciplines list](https://github.com/forrtproject/forrtproject.github.io/blob/8fdaf1a5452aa319b822c74a74786e5e000d045e/data/disciplines.json) supplies the three exact citation strings. The corrections use the ordered creators, titles and dates from Crossref. Conflicting DOIs prevent a match. The article list applies them before building abstract cards, `add_to_index` also handles older CSVs, and `get_pub_years` preserves the reviewed years.
+
+- The 2020 [SocArXiv preprint](https://api.crossref.org/works/10.31235/osf.io/pz9jr) and [journal article](https://journals.sagepub.com/doi/10.1177/1609406920976417) have the same Delphi study title and nine authors in the same order. Their name forms and DOIs differ. They share a citation number while each popover links to the cited version. The [2019 two-author paper](https://doi.org/10.1080/08989621.2019.1580147) stays separate.
+- [Dowdy, Tincani and Schneider](https://pubmed.ncbi.nlm.nih.gov/32407557/) published the meta-analysis in 2020. The [Crossref record](https://api.crossref.org/works/10.1002/jaba.724) confirms the DOI and title.
+- [Rutgers](https://scholarship.libraries.rutgers.edu/esploro/outputs/book/991031550227704646) identifies its copy as Mullen’s [2019 PsyArXiv preprint](https://api.crossref.org/works/10.31234/osf.io/2d7um). Its repository DOI is an accepted alternate. Keep the preprint separate from the revised monograph.
+- The local FORRT Markdown importer has only the heading. [FORRT lists version 1](https://forrt.org/publications/) from 2025. [Version 5](https://api.crossref.org/works/10.31222/osf.io/ad2w6_v5) is from 2026 and has a different author order. For this exact unlinked FORRT document, use the [OSF work link](https://osf.io/ad2w6) without assigning a version, author list or year to the local copy.
+
 ## Roll back
 
 - **Code:** set the previous image tag in the Deployment and apply.

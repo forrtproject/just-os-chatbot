@@ -8,6 +8,30 @@
     "10.47205/jdss.2021(2-iv)74": "Paper on water governance and law in Pakistan",
     "10.5962/p.351332": "Historical address to the Royal Society of Queensland"
   },
+  "citations": {
+    "Haven, T. L., Errington, T. M., Gleditsch, K., van Grootel, L., Jacobs, A. M., Kern, F., … Mokkink, L. (2020, July 6). Preregistering Qualitative Research: A Delphi Study": {
+      "title": "Preregistering Qualitative Research: A Delphi Study",
+      "doi": "10.31235/osf.io/pz9jr",
+      "creators": "Tamarinde Laura Haven, Timothy M. Errington, Kristian Gleditsch, Leonie van Grootel, Alan M. Jacobs, Florian G. Kern, Rafael Piñeiro Rodríguez, Fernando Rosenblatt, Lidwine Mokkink",
+      "pub_year": "2020"
+    },
+    "Dowdy, A., Tincani, M., and Schneider, W. J. (2020). Evaluation of publication bias in response interruption and redirection: A meta‐analysis. Journal of Applied Behaviour Analysis, 9999, 1-21": {
+      "title": "Evaluation of publication bias in response interruption and redirection: A meta‐analysis",
+      "doi": "10.1002/jaba.724",
+      "creators": "Art Dowdy, Matt Tincani, W. Joel Schneider",
+      "pub_year": "2020"
+    },
+    "Mullen, L. B. (2019, February 7). Scholarly Communication and Open Access in Psychology: Current Considerations for Researchers. PsyArXiv": {
+      "title": "Scholarly Communication and Open Access in Psychology: Current Considerations for Researchers",
+      "doi": "10.31234/osf.io/2d7um",
+      "creators": "Laura Bowering Mullen",
+      "pub_year": "2019",
+      "alternate_doi": "10.7282/t3-bz87-c177"
+    }
+  },
+  "forrt_document_links": {
+    "Tracking and mainstreaming replications in the social, cognitive, and behavioral sciences": "https://osf.io/ad2w6"
+  },
   "titles": {
     "The content I just read": {"title": "Getting involved in research as an undergraduate: Nuts and bolts", "creators": "John C. Norcross"},
     "Hogrefe OpenMind License": {"title": "Registered Reports: A Method to Increase the Credibility of Published Results", "doi": "10.1027/1864-9335/a000192", "creators": "Brian A. Nosek, Daniël Lakens"},

@@ -4,10 +4,14 @@ No heavy imports, so ingestion scripts can use them too.
 """
 
 import csv
+import json
 import re
 import urllib.parse
+from functools import cache
 from pathlib import Path
 from typing import Dict, Optional, Union
+
+from config import settings
 
 # A DOI is "10.<registrant>/<suffix>"; the suffix may contain almost anything
 DOI_PATTERN = re.compile(r"10\.\d{4,9}/[^\s\"'<>]+", re.IGNORECASE)
@@ -47,13 +51,51 @@ def is_reference_chunk(text: str) -> bool:
     return citation_density(text) > CITATIONS_PER_100_WORDS or len(text.split()) < MIN_WORDS
 
 
-def plain_metadata(metadata: Dict) -> Dict:
+def unwrap_metadata(metadata: Dict) -> Dict:
     """Unwrap {"<doi_hash>": value} values: 10 documents of the current index were stored
     that way (issue #24, fixed in scripts/embed.py for new builds)."""
     return {
         key: next(iter(value.values()), None) if isinstance(value, dict) else value
         for key, value in metadata.items()
     }
+
+
+@cache
+def _source_corrections(path):
+    if not path or not Path(path).is_file():
+        return {}, {}
+    rules = json.loads(Path(path).read_text(encoding="utf-8"))
+    citations = rules.get("citations", {})
+    # A clean title can still lack creators or a date. Require its DOI too in that case.
+    lookup = {**{r["title"]: r for r in citations.values()}, **citations}
+    return lookup, rules.get("forrt_document_links", {})
+
+
+def verified_fields(meta: Dict) -> Dict:
+    """Only reviewed records (#103). Never infer metadata from a citation-like pattern."""
+    citations, links = _source_corrections(settings.INDEX_CORRECTIONS_FILE)
+    title = str(meta.get("title") or "").strip()
+    link = meta.get("link_to_resource")
+    if meta.get("material_type") == "FORRT document":
+        if title in links and not link and not meta.get("doi"):
+            return {"link_to_resource": links[title]}
+        return {}
+    record = citations.get(title)
+    if not record or meta.get("material_type") in FORRT_TEXTS:
+        return {}
+    doi = record["doi"]
+    identifiers = {normalize_doi(meta.get("doi")), normalize_doi(link)} - {None}
+    if identifiers - {doi, record.get("alternate_doi")} or (title == record["title"] and doi not in identifiers):
+        return {}
+    return {"title": record["title"], "creators": record["creators"], "pub_year": record["pub_year"],
+            "doi": doi, "link_to_resource": f"https://doi.org/{doi}"}
+
+
+def plain_metadata(metadata: Dict) -> Dict:
+    """Read old chunks with the same corrections as new builds, leaving stored nodes untouched."""
+    meta = unwrap_metadata(metadata)
+    meta.update(verified_fields(meta))
+    return meta
 
 
 def short_authors(creators: Optional[str]) -> str:

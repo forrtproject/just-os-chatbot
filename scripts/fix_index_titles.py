@@ -1,53 +1,79 @@
-"""Write the corrected titles of config/index_corrections.json into an index's metadata (no re-embedding).
+"""Apply config/index_corrections.json to a copy of an index, without re-embedding.
 
-    python -m scripts.fix_index_titles [INDEX_DIR ...]     # default: VECTOR_STORE
+    python -m scripts.fix_index_titles [--check] [INDEX_DIR ...]     # default: VECTOR_STORE
 
-For every chunk whose title starts with a key of "titles", sets title, and doi / creators when given (link_to_resource
-then becomes https://doi.org/<doi>). Keeps a copy of the docstore first (docstore.json.bak-<YYMMDD>, once a day).
-Only metadata changes: the vectors were made from the chunk text, which is right. Run again after a rebuild.
+--check reports pending repairs (exit 1) and other possible citations to review. Only the
+reviewed rules change metadata. The write mode keeps a daily backup before the first change.
 """
 
+import argparse
 import json
+import re
 import shutil
-import sys
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
 from config import settings
+from just_os.references import unwrap_metadata, verified_fields
+
+# A review queue only. A date in a title is never a source of bibliographic metadata.
+CITATION_TITLE = re.compile(r"^.{2,300}\b[A-Z]\. .*?\((?:19|20)\d{2}[a-z]?(?:, [^)]*)?\)\.\s+\S")
 
 
 def fix(nodes: dict, titles: dict) -> int:
-    """Fix the matching chunks in place; returns how many changed."""
-    changed = 0
+    """Fix matching chunks in memory and report each changed title once."""
+    changes = Counter()
+    review = set()
     for node in nodes.values():
         meta = node["__data__"]["metadata"]
-        title = meta.get("title")
-        title = next(iter(title.values()), "") if isinstance(title, dict) else str(title or "")
-        right = next((v for k, v in titles.items() if title.startswith(k)), None)
-        if right is None or title == right["title"]:
-            continue
-        meta["title"] = right["title"]
-        if right.get("doi"):
-            meta["doi"] = right["doi"]
-            meta["link_to_resource"] = f"https://doi.org/{right['doi']}"
-        if right.get("creators"):
-            meta["creators"] = right["creators"]
-        changed += 1
-    return changed
+        fields = unwrap_metadata(meta)
+        title = str(fields.get("title") or "")
+        patch = verified_fields(fields)
+        if not patch and fields.get("material_type") != "FORRT document":
+            # Older cluster PDF rules match the beginning of a bad title.
+            right = next((v for k, v in titles.items() if title.startswith(k)), None)
+            if right and right["title"] != title:
+                patch = dict(right)
+                if right.get("doi"):
+                    patch["link_to_resource"] = f"https://doi.org/{right['doi']}"
+            elif CITATION_TITLE.search(title):
+                review.add(title)
+        if any(meta.get(k) != v for k, v in patch.items()):
+            meta.update(patch)
+            changes[title, patch.get("title", title)] += 1
+    for (old, new), count in changes.items():
+        print(f"{count} × {old} -> {new}")
+    for title in sorted(review):
+        print(f"Review (unchanged): {title}")
+    return sum(changes.values())
 
 
-def main(dirs):
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("dirs", nargs="*", type=Path)
+    args = parser.parse_args(argv)
     titles = json.loads(Path(settings.INDEX_CORRECTIONS_FILE).read_text(encoding="utf-8"))["titles"]
-    for d in dirs:
-        path = Path(d) / "docstore.json"
-        backup = path.with_name(f"docstore.json.bak-{date.today():%y%m%d}")
-        if not backup.exists():
-            shutil.copyfile(path, backup)
-        data = json.loads(path.read_text(encoding="utf-8"))
+    pending = 0
+    for directory in args.dirs or [Path(settings.VECTOR_STORE)]:
+        path = directory / "docstore.json"
+        with path.open(encoding="utf-8") as f:
+            data = json.load(f)
         changed = fix(data["docstore/data"], titles)
-        path.write_text(json.dumps(data), encoding="utf-8")
-        print(f"{d}: {changed} chunks retitled (backup {backup.name})")
+        print(f"{directory}: {changed} chunks need corrections")
+        if args.check:
+            pending += changed
+        elif changed:
+            backup = path.with_name(f"docstore.json.bak-{date.today():%y%m%d}")
+            if not backup.exists():
+                shutil.copyfile(path, backup)
+            with path.open("w", encoding="utf-8") as f:
+                json.dump(data, f)
+            print(f"Updated {path} (backup {backup.name})")
+        del data
+    return int(pending > 0)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:] or [settings.VECTOR_STORE])
+    raise SystemExit(main())
