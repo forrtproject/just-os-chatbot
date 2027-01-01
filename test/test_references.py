@@ -630,6 +630,60 @@ def test_trailing_reference_can_wrap_but_cannot_cross_a_paragraph():
     assert list(cited_claims(claim + "\r\n \r\n[0]")) == []
 
 
+@pytest.mark.parametrize("first,second,space", [
+    ("« Les enseignants ont participé. »", "« Les écoles ont été invitées. »", " "),
+    ("«Participaron los docentes.»", "«Se invitó a las escuelas.»", " "),
+    ("„Lehrkräfte nahmen teil.“", "„Schulen wurden eingeladen.“", " "),
+    ("'Teachers took part.'", "'Schools were invited.'", " "),
+    ("「志愿者报名了。」", "「访谈开始了。」", ""),
+    ("『参加者を募集した。』", "『学校に連絡した。』", " "),
+    ("Teachers took part.", "“Schools were invited.”", " "),
+])
+def test_closing_quotes_stay_with_the_cited_sentence(first, second, space):
+    from just_os.claims import cited_clauses
+
+    a, b = first + space + "[0]", second + space + "[1]"
+    assert list(cited_clauses(a + space + b)) == [a, b]
+
+
+@pytest.mark.parametrize("expression", [
+    "2 * 35", "4*16", "a * b * c", "mean_score + std_dev", "|r| > .3", "P(A | B) = .7",
+])
+def test_inline_operators_are_neither_table_cells_nor_emphasis(expression):
+    from just_os.claims import cited_clauses
+
+    answer = f"The result was {expression} [0]. The second result differed [1]."
+    assert list(cited_clauses(answer)) == [f"The result was {expression} [0].", "The second result differed [1]."]
+
+
+def test_wrapped_values_and_operators_retain_their_context():
+    from just_os.claims import cited_clauses
+
+    answer = "The median was\n25. [0] The mean was\n20. [1]\n\nThe total was 3\n* 15 [2]."
+    assert list(cited_clauses(answer)) == ["The median was 25. [0]", "The mean was 20. [1]", "The total was 3 * 15 [2]."]
+    items = "Results:\n1. [0] The first measurement\n2. [1] The second measurement"
+    assert list(cited_clauses(items)) == ["[0] The first measurement", "[1] The second measurement"]
+    assert list(cited_clauses("- The mean was\n25. [0]\n- The median was\n22. [1]")) == [
+        "The mean was 25. [0]", "The median was 22. [1]"
+    ]
+    assert list(cited_clauses("- The mean was 25. | [0] |")) == ["The mean was 25. [0]"]
+
+
+def test_unframed_table_uses_header_separator_and_keeps_escaped_pipes():
+    from just_os.claims import cited_clauses
+
+    table = "First | Second\n:--- | ---:\n" + r"P(A \| B) [0] | P(B \| A) [1]"
+    assert list(cited_clauses(table)) == ["P(A | B) [0]", "P(B | A) [1]"]
+
+
+@pytest.mark.parametrize("second", ["Blinding reduced bias. [2]", "Blinding reduced bias [2]."])
+def test_a_joint_pair_cannot_shift_subsequent_post_sentence_citations(second):
+    from just_os.claims import cited_claims
+
+    answer = f"Data were shared. [0]; [1] {second} The team replicated the finding. [3]"
+    assert [refs for _, refs in cited_claims(answer)] == [[0, 1], [2], [3]]
+
+
 @pytest.mark.parametrize("prefix", ["Nosek et al.<sup>1</sup> showed that", "In the U.S.<sup>1</sup>"])
 def test_superscript_after_abbreviation_does_not_end_the_quote(prefix):
     from just_os.references import best_snippet
@@ -788,11 +842,12 @@ def test_sentence_final_labels_are_distinct_from_initials():
     assert list(cited_claims("A. [0] B. [1]")) == [("A.", [0]), ("B.", [1])]
 
 
-def test_only_line_initial_list_markers_are_removed():
+@pytest.mark.parametrize("prefix", ["", "- ", "1. "])
+def test_only_line_initial_list_markers_are_removed(prefix):
     from just_os.claims import cited_clauses
 
     answer = "**Open data** became mandatory in 2020. [0] Blinding reduces observer bias (version 2) [1]."
-    assert list(cited_clauses(answer)) == [
+    assert list(cited_clauses(prefix + answer)) == [
         "Open data became mandatory in 2020. [0]", "Blinding reduces observer bias (version 2) [1]."
     ]
 
