@@ -316,7 +316,7 @@ SIDE = """| Change (%) | Study | Participants |
 | −12.5 | Allen (2020) [0] | 120 |"""
 
 
-def conversation(question, catalog, *answers, modes=()):
+def conversation(question, catalog, *answers, modes=(), evidence=None):
     """Use real matching, routing, rewriting, snapshot and rendering. Supply only model outputs and search hits."""
     q = make_qualle(True, [], [], "")
     q.config = {**q.config, "CONTEXT_METHOD": "hybrid", "ROUTER": "llm", "EVIDENCE_ROUTING": False}
@@ -340,7 +340,7 @@ def conversation(question, catalog, *answers, modes=()):
             responses.append(classify)
     q.query_processor = QueryProcessor(FakeClient(*responses), q.config, q.chat_manager)
     q.response_generator.client_manager = FakeClient(*map(completion, answers))
-    first = list(q.get_response(question, "chat", stream=True))
+    first = list(q.get_response(question, "chat", stream=True, evidence=evidence))
     assert not any(part["status"] == "partial" for part in first)
     assert first[-1]["outcome"] == "answered"
     # Round trip the saved claims through JSON as Redis does.
@@ -414,9 +414,13 @@ def test_clarification_restores_studies_even_when_rewrite_omits_them():
 
 
 def test_absent_named_works_are_gaps():
-    for title in ('"Hidden Valley"', "10.1234/absent", "New Survey 3"):
+    for title in ('"Hidden Valley"', 'the paper "Hidden Valley"', 'the article “Hidden Valley”',
+                  "10.1234/absent", "New Survey 3"):
         groups = comparison_groups(f"Compare Allen 2020 with {title}", [ALLEN, BAKER])
         assert list(groups.values()) == [[ALLEN], []]
+    for command in ("Summarize", "Include"):
+        groups = comparison_groups(f"{command} Many Labs 2 and Allen 2020.", [ALLEN])
+        assert groups == {"Allen (2020)": [ALLEN], "Many Labs 2": []}
     assert comparison_groups(QUESTION + " By Klein I mean Many Labs 2.", CATALOG)["Klein et al. (2018)"] == []
 
 
@@ -616,7 +620,10 @@ def test_wrong_year_cannot_seed_the_measurements_for_a_later_edit(wrong):
 
 def test_retry_normalizes_grouped_citations_before_study_checks():
     prior = PRIOR.split("Klein")[0] + "Klein et al. (2018) is ambiguous [2, 3]."
-    q = conversation(QUESTION, [*CATALOG, LABS], "Uncited.", prior)
+    evidence = {}
+    q = conversation(QUESTION, [*CATALOG, LABS], "Uncited.", prior, evidence=evidence)
+    assert evidence["raw"] == prior
+    assert evidence["answer"] == q.chat_manager.messages[-1]["content"]
     assert q.chat_manager.messages[-1]["content"].endswith("ambiguous [2][3].")
 
 
@@ -630,6 +637,7 @@ def test_cited_heading_can_repeat_its_own_name_and_keep_a_missing_value():
     assert saved and saved["Baker (2021)"]["uncertain"]
     assert not saved["Allen (2020)"]["uncertain"]
     changed = check_answer(prior.replace("Allen reported", "Baker reported"), studies, {"0", "1"}, initial=True)
+    assert changed and changed["Baker (2021)"]["claims"][0]["facts"][0][:2] == ("35", "%")
     assert not any(c["facts"] for c in changed["Allen (2020)"]["claims"])
     assert not check_answer(prior.replace("reported —", "found an increase"), saved, {"0", "1"})
 

@@ -58,8 +58,8 @@ into over under after before between their there these those than then them they
 its via why""".split())
 # a short title is often a topic term too ("Registered report: a survey ..."): it names a paper only when the question
 # refers to a work (or names one of its authors, or quotes)
-WORK = re.compile(r"\b(paper|papers|article|study|publication|preprint|book|chapter|titled|entitled|et al)\b|[\"“”]",
-                  re.I)
+WORK_CUE = r"paper|papers|article|study|publication|preprint|book|chapter|titled|entitled"
+WORK = re.compile(rf"\b({WORK_CUE}|et al)\b|[\"“”]", re.I)
 
 
 def words(text: str) -> set:
@@ -183,14 +183,14 @@ def _group_author(before: str, orgs: List[str]) -> str:
 QUOTED_TITLE = re.compile(r'''["“]([^"”]+)["”]|(?<!\w)'([^']+)'(?!\w)''')
 # Retain unindexed titles only where the user names a work. A quoted concept
 # after "on" or a numbered section at the start of a question isn't a paper.
-WORK_POSITION = r"(?:\b(?:compare|contrast|with|and|versus|vs\.?|titled|entitled|I mean(?:t)?)|[,&])\s+"
+WORK_POSITION = rf"(?:\b(?:compare|contrast|summari[sz]e|include|with|and|versus|vs\.?|{WORK_CUE}|I mean(?:t)?)|[,&])\s+"
 SERIES = re.compile(r"(?i:" + WORK_POSITION + r")((?:[A-Z][\w-]+\s+){2,5}\d{1,3})\b")
 
 
 def may_compare_studies(question: str) -> bool:
     """Avoid a semantic cache hit on a different pair of named works."""
     return (len(YEAR.findall(question)) >= 2 or bool(DOI_PATTERN.search(question))
-            or bool(QUOTED_TITLE.search(question))
+            or bool(QUOTED_TITLE.search(question) or SERIES.search(question))
             or bool(re.search(r"\b(compar\w*|contrast\w*|versus|vs|differ\w*)\b", question, re.I)))
 
 
