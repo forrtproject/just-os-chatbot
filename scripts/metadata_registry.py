@@ -19,6 +19,8 @@ CACHE = Path("data/cache/bibliography.json")
 PUBLICATIONS = "https://forrt.org/publications/"
 DATE = re.compile(r"\(((?:19|20)\d{2})[a-z]?(?:, [^)]*)?\)(?:\s*\.\s*|\s+)(?=\S)")
 INITIAL = re.compile(r"\b[A-Z]\.")
+ENDING = re.compile(r"\(((?:19|20)\d{2})\)\.?\s*$")
+BYLINE = re.compile(r"^[^,.;]+,?\s+[A-Z](?:\.|[A-Z]*,)")
 
 
 def clean(text):
@@ -113,7 +115,7 @@ def fetch(dois, cache: Path):
 
 
 def load(cache=CACHE):
-    return json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() else {}
+    return json.loads(cache.read_text(encoding="utf-8")) if cache.is_file() and cache.stat().st_size else {}
 
 
 def doi_of(value):
@@ -141,7 +143,33 @@ def key(text):
 def citation_title(title):
     """Flag for verification only. No bibliographic fields come from this pattern."""
     match = DATE.search(title)
-    return bool(match and INITIAL.search(title[:match.start()]))
+    if match and INITIAL.search(title[:match.start()]):
+        return True
+    return bool(ENDING.search(title) and BYLINE.match(title))
+
+
+def trailing_citation(title, work):
+    """Match a journal citation ending in (year), including ordered surnames and initials before the title."""
+    end = ENDING.search(title)
+    if not end or end[1] != work["year"]:
+        return False
+    rest = title[:end.start()]
+    for i, name in enumerate(work["authors"]):
+        pieces = name.split()
+        if len(pieces) < 2:
+            return False
+        # Accept omitted middle initials, but require the given initial at each position.
+        match = re.match(rf"{re.escape(pieces[-1])},?\s+{re.escape(name[0])}\.?(?:[A-Z]\.?)*[, ]*",
+                         rest)
+        if not match:
+            return False
+        rest = rest[match.end():]
+        if i >= 1 and rest.startswith("et al. "):
+            rest = rest[7:]
+            break
+    # Require separate, complete title and journal segments, never a quoted substring in arbitrary prose.
+    parts = re.split(r"(?<=[.?!])\s+", rest)
+    return any(key(" ".join(parts[:i])) == key(work["title"]) for i in range(1, len(parts)))
 
 
 def publication_links(html_text):
@@ -227,17 +255,22 @@ def audit(meta, records):
         # Require the complete registered title at the start of the cited work, not a
         # substring in a reference list, a shared topic, or a fuzzy title match.
         date = DATE.search(title)
-        if not date or date[1] != year or len(key(canonical)) < 15:
+        if len(key(canonical)) < 15:
             return "review: title mismatch", {}
-        prefix = title[:date.start()]
-        surname = re.escape(authors[0].split()[-1])
-        initial = re.escape(authors[0][0])
-        if not re.match(rf"^[^,]*?\b{surname}\b[.,\s]+{initial}", prefix, re.I):
-            return "review: first author mismatch", {}
-        parts = re.split(r"(?<=[.?!])\s+", title[date.end():])
-        if not any(key(" ".join(parts[:i])) == key(canonical) for i in range(1, len(parts) + 1)):
+        if not date and trailing_citation(title, work):
+            patch["title"] = canonical
+        elif not date or date[1] != year:
             return "review: title mismatch", {}
-        patch["title"] = canonical
+        else:
+            prefix = title[:date.start()]
+            surname = re.escape(authors[0].split()[-1])
+            initial = re.escape(authors[0][0])
+            if not re.match(rf"^[^,]*?\b{surname}\b[.,\s]+{initial}", prefix, re.I):
+                return "review: first author mismatch", {}
+            parts = re.split(r"(?<=[.?!])\s+", title[date.end():])
+            if not any(key(" ".join(parts[:i])) == key(canonical) for i in range(1, len(parts) + 1)):
+                return "review: title mismatch", {}
+            patch["title"] = canonical
     if not meta.get("creators"):
         patch["creators"] = creators
     if not meta.get("pub_year"):

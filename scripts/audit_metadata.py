@@ -30,6 +30,9 @@ def prepare(rows, records, article=False):
     """Offline build path. Keep unresolved rows visible and report counts even without a cache."""
     identities = work_ids(records)
     counts = Counter()
+    if not records:
+        print(f"Bibliography cache missing or empty ({CACHE}). No registry verification. "
+              "Run python -m scripts.audit_metadata with --fetch to populate it.")
     for row in rows:
         decision, patch = assess(metadata(row), records, identities)
         apply(row, patch, article)
@@ -117,7 +120,7 @@ def report(rows, records, out):
                                   r["same title, different DOIs"] or r["decision"] == "no DOI"])
     columns = list(dict.fromkeys(column for c in counts.values() for column in c))
     write_csv(out / "summary.csv", [{"source": s, **{k: c[k] for k in columns}} for s, c in counts.items()])
-    return sum(c["remaining citation titles"] for c in counts.values())
+    return sum(counts.values(), Counter())
 
 
 def main(argv=None):
@@ -129,7 +132,7 @@ def main(argv=None):
     parser.add_argument("--out", type=Path, required=True, help="new directory for private reports and candidate copy")
     parser.add_argument("--cache", type=Path, default=CACHE)
     parser.add_argument("--fetch", action="store_true", help="query public registries for uncached DOIs")
-    parser.add_argument("--check", action="store_true", help="fail if input contains citation titles or pending repairs")
+    parser.add_argument("--check", action="store_true", help="fail for pending repairs, citation titles or unresolved registry checks")
     args = parser.parse_args(argv)
     if args.fetch and (args.index or args.csv):
         original = args.index / "docstore.json" if args.index else args.csv
@@ -153,17 +156,22 @@ def main(argv=None):
     catalog = load(args.cache)
     if args.fetch:
         catalog = fetch({d for row, _ in rows for d in lookups(metadata(row))}, args.cache)
-    remaining = report(rows, catalog, args.out)
+    totals = report(rows, catalog, args.out)
     if args.index:
         with (args.out / "docstore.json").open("x", encoding="utf-8") as stream:
             json.dump(data, stream, ensure_ascii=False)
     else:
         write_csv(args.out / "clean.csv", [row for row, _ in rows])
-    print(f"{len(rows)} records, {remaining} possible citation titles remain. See {args.out / 'summary.csv'}")
-    if args.check:
-        with (args.out / "audit.csv").open() as f:
-            if remaining or any(r["patch"] != "{}" for r in csv.DictReader(f)):
-                raise SystemExit("Review pending repairs or unresolved citation titles in audit.csv")
+    remaining = totals["remaining citation titles"]
+    unresolved = sum(n for decision, n in totals.items() if decision.startswith("review:"))
+    print(f"{len(rows)} records, {totals['registry hits']} primary DOI matches, "
+          f"{totals['missing DOI']} without DOI, {unresolved} unresolved checks, "
+          f"{remaining} possible citation titles remain. See {args.out / 'summary.csv'}")
+    if not catalog:
+        print(f"Bibliography cache missing or empty ({args.cache}). No registry verification. "
+              "Use --fetch to populate the cache.")
+    if args.check and (remaining or totals["rows changed"] or unresolved):
+        raise SystemExit("Review pending repairs or unresolved metadata checks in audit.csv")
 
 
 if __name__ == "__main__":

@@ -76,14 +76,18 @@ Metadata-only staging leaves old embeddings and abstract card text in place. Reb
 evaluation when titles or text changed. After reviewing the candidates, validate the staged copy offline.
 
 ```sh
-for name in open_science_papers forrt_content; do
-  cp "$audit/$name/docstore.json" "$stage/indexes/$name/docstore.json"
-  uv run --frozen python -m scripts.audit_metadata --index "$stage/indexes/$name" --check --out "$audit/check-$name" || break
-done
+(
+  set -e
+  for name in open_science_papers forrt_content; do
+    cp "$audit/$name/docstore.json" "$stage/indexes/$name/docstore.json"
+    uv run --frozen python -m scripts.audit_metadata --index "$stage/indexes/$name" --check --out "$audit/check-$name"
+  done
+)
 ```
 
-`--check` exits nonzero for pending changes or remaining citation-like titles. Resolve those records
-and review the other discrepancies before freezing the release. Run
+`--check` exits nonzero for pending changes, remaining citation-like titles or any `review:` decision.
+A DOI absent from the cache fails this check, even for a clean title. A web page without a DOI can
+pass. Check the number of registry matches and review records without DOIs separately. Run
 `python3 -m scripts.release_data --data "$stage" > "$audit/release-data.json"` before evaluation.
 Restart with a fresh answer cache for evaluation. The cache fingerprint reads the paper docstore's
 size and modification time at startup and does not track every FORRT-only change.

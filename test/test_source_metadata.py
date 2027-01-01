@@ -42,7 +42,10 @@ def catalog():
     mullen = {"title": "Scholarly Communication and Open Access in Psychology: Current Considerations for Researchers",
               "authors": ["Laura Bowering Mullen"], "year": "2019", "registry": "Crossref",
               "url": "https://www.psyarxiv.org/preprint/2d7um/v1"}
-    return {"10.1177/1609406920976417": {"title": DELPHI, "authors": authors, "year": "2020",
+    return {"10.1080/08989621.2019.1580147": {"title": "Preregistering qualitative research",
+            "authors": ["Tamarinde L. Haven", "Leonie Van Grootel"], "year": "2019",
+            "registry": "Crossref", "url": "https://doi.org/10.1080/08989621.2019.1580147"},
+            "10.1177/1609406920976417": {"title": DELPHI, "authors": authors, "year": "2020",
                                           "type": "journal-article", "registry": "Crossref",
                                           "url": "https://journals.sagepub.com/doi/10.1177/1609406920976417"},
             "10.31235/osf.io/pz9jr": {"title": DELPHI, "authors": authors, "year": "2020", "type": "posted-content",
@@ -58,6 +61,7 @@ def catalog():
 
 def test_panel_popovers_and_numbers_on_existing_chunks(tmp_path):
     data = {"docstore/data": {str(i): {"__data__": {"metadata": m, "text": f"Passage {i}"}} for i, m in enumerate(sources())}}
+    data["docstore/data"]["1"]["__data__"]["metadata"]["creators"] = ", ".join(catalog()["10.1177/1609406920976417"]["authors"])
     original = tmp_path / "docstore.json"
     original.write_text(json.dumps(data))
     cache = tmp_path / "records.json"
@@ -216,3 +220,30 @@ def test_article_merge_preserves_ambiguous_title_and_cited_version():
                    ("Web", 3, {"title": title, "url": "https://example.org/work"})])
     assert len(items) == 3
     assert items["doi:10.1234/osf.io/abc"]["doi"] == "10.1234/osf.io/abc_v3"
+
+
+@pytest.mark.parametrize("contents", [None, "", "{}", '{"10.1234/unrelated":{"title":"Different"}}'])
+def test_check_requires_registry_coverage_without_fetching(tmp_path, monkeypatch, capsys, contents):
+    monkeypatch.setattr(reg, "request", lambda url: pytest.fail("unexpected network request"))
+    cache = tmp_path / "cache.json"
+    if contents is not None:
+        cache.write_text(contents)
+    file = tmp_path / "papers.csv"
+    file.write_text("title,doi\nA clean title,10.1234/example\n")
+    with pytest.raises(SystemExit, match="unresolved metadata"):
+        cli.main(["--csv", str(file), "--cache", str(cache), "--out", str(tmp_path / "reports"), "--check"])
+    assert "0 primary DOI matches" in capsys.readouterr().out
+    assert "review: DOI not found" in (tmp_path / "reports/review.csv").read_text()
+
+
+def test_trailing_year_requires_registered_title_and_ordered_authors():
+    work = {"authors": ["Ana Smith", "Brian Long", "Cleo Young"], "title": "A guide to open science",
+            "year": "2021", "url": "https://example.org/guide"}
+    doi = "10.1234/guide"
+    title = "Smith, A., Long, B. et al. A guide to open science. J. Tests 3, 17–20 (2021)"
+    assert reg.citation_title(title)
+    assert not reg.citation_title("The annual review (2021)")
+    assert reg.audit({"title": title, "doi": doi}, {doi: work})[1]["title"] == work["title"]
+    for bad in (title.replace("Long", "Wrong"), title.replace("2021", "2020"), title.replace("A guide", "About a guide")):
+        assert reg.citation_title(bad)
+        assert not reg.audit({"title": bad, "doi": doi}, {doi: work})[1]
