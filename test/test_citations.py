@@ -494,6 +494,32 @@ def test_numeric_shortcuts_and_nested_labels_do_not_create_extra_anchors():
         assert len(soup.select(".reference-link")) == 1
 
 
+@pytest.mark.parametrize("boundary", ["## Title", "> Quoted claim", "---\nNext paragraph"])
+def test_unmatched_backtick_before_a_block_does_not_hide_its_source(boundary):
+    text = f"An unmatched `tick\n{boundary} [3]\nThe `other [2]` paragraph [1]."
+    assert citations.citation_ids(text, range(4)) == [3, 1]
+    processor = qualle.ReferenceProcessor()
+    html, _, refs, saved, snapshot = processor.render_forrt_answer(text, PAGES)
+    assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (3, 1)]
+    assert BeautifulSoup(html, "html.parser").select_one("code").text == "other [2]"
+    edited = citations.for_editor(saved, {1, 2})
+    assert edited == f"An unmatched `tick\n{boundary} [cite:1]\nThe `other [2]` paragraph [cite:2]."
+    assert processor.render_from_snapshot(edited, snapshot)[0] == html
+
+
+@pytest.mark.parametrize("start", ["Start", "- Start", "1. Start"])
+def test_multiline_code_follows_actual_list_item_boundaries(start):
+    text = f"{start} `example\n- Hidden [3] example` end [1]."
+    tree = BeautifulSoup(qualle.citation_code.render_answer(text), "html.parser")
+    # A marker-looking line inside one code span stays literal. A separate
+    # list item has a visible citation even if the previous tick never closed.
+    expected = [1] if tree.select_one("code") else [3, 1]
+    if start == "Start":
+        assert expected == [1]
+    assert citations.citation_ids(text, range(4)) == expected
+    assert citations.for_editor(text, PAGES).count("[cite:") == len(expected)
+
+
 @pytest.mark.parametrize("fence", ["~~~", "   ~~~", "```"])
 def test_crlf_code_keeps_literal_indices_in_saved_markdown(fence):
     code = f"{fence}python\r\nx = data[1]\r\n\r\ny = data[2]\r\n{fence}\r\n\r\n"
