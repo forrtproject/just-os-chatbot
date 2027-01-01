@@ -176,6 +176,7 @@ VALUE_CUE = re.compile(
     r"(?:\[[^]\n]*\]\s*(?:,|and|or|to|vs\.?)\s*)*$", re.I
 )
 SOURCE_CUE = re.compile(r"\b(?:see|cf\.?|sources?|references?|pages?)\s*:?\s*$", re.I)
+EMPHASIS = re.compile(r"(?<![\w\\*_])(\*{1,3}|_{1,3})(?!\s)([^*_\n]+?)(?<!\s)\1(?![\w*_])")
 
 
 def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> bool:
@@ -183,7 +184,7 @@ def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> boo
     claims or links, while the same digits in a formula or interval are data.
     """
     before = m.string[m.string.rfind("\n", 0, m.start()) + 1:m.start()]
-    before = re.sub(r"(?<!\w)_+|_+(?!\w)", "", before)
+    before = EMPHASIS.sub(r"\2", before)
     if not all(i in valid_ids for i in ids) or VALUE_CUE.search(before) or before.rstrip().endswith("="):
         return False
     if len(ids) != 2 or ids[0] > ids[1] or ";" in m[0] or SOURCE_CUE.search(before):
@@ -192,7 +193,7 @@ def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> boo
         return True
     # A protected link ends in the placeholder delimiter. A pair on its own
     # or following a value/operator has no evidence of being a citation.
-    return bool(re.search(r"(?:[^\W\d_]\*?|\*\*|\))\s+$|[\ue001\u3040-\u30ff\u3400-\u9fff]\s*$", before))
+    return bool(re.search(r"(?:[^\W\d_]|\))\s+$|[\ue001\u3040-\u30ff\u3400-\u9fff]\s*$", before))
 
 
 def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:

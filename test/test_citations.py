@@ -346,19 +346,25 @@ def test_formula_bars_after_a_table_do_not_reopen_it(gap):
     table = "A | B | C\n--- | --- | ---\nStudy | A | Data [2]\n"
     for expression in ("|x[1]|", "2|r[1]|", "P(A | B)[1]", "P(A|B)[1]",
                        "|x[1]| = 1", "2|r[1]| > .6", "|x[1]|^2", "|x[1]| + 1",
-                       "x[1] = |y|", "x + |y[1]| + 2", r"|x[1]| \leq 1"):
+                       "x[1] = |y|", "x + |y[1]| + 2", r"|x[1]| \leq 1",
+                       "r[1] = P(A|B)", "E[X[1] | Y]", "2|r[1]| + X", "2|r[1]| = CI",
+                       "2x[1] | Y"):
         text = table + gap + f"See ${expression}$ [3]."
         assert list(cell_breaks(text)) == list(cell_breaks(table))
         assert citations.citation_ids(text, PAGES) == [2, 3]
+    fee = table + gap + "Fee $500 [3]—$E[X[1]|B]$ [4]."
+    assert citations.citation_ids(fee, PAGES) == [2, 3, 4]
     if gap:
         assert list(cell_breaks(table + gap + "One | two")) == list(cell_breaks(table))
 
 
-@pytest.mark.parametrize("row", ["US$|A|$500", "$20|A|$30", "$20|A|$.50", "$500|[1]|Paid in US$"])
+@pytest.mark.parametrize("row", ["US$|A|$500", "$20|A|$30", "$20|A|$.50", "$500|[1]|Paid in US$",
+                                 "|$|A [1]|$|"])
 def test_compact_price_columns_are_not_absolute_values(row):
     table = "Price|Plan|Note\n---|---|---\n" + row
     assert list(cell_breaks(table)) == [i for i, char in enumerate(table) if char == "|"]
     assert citations.citation_ids(table, PAGES) == ([1] if "[1]" in row else [])
+    assert citations.for_editor(table, PAGES) == table.replace("[1]", "[cite:1]")
 
 
 def test_quoted_price_table_preserves_the_source():
@@ -535,9 +541,10 @@ def test_unchecked_link_label_with_an_autolink_renders_once():
 
 
 def test_legacy_group_after_an_italic_claim_keeps_its_interval_literal():
-    for mark in ("*", "_"):
+    for mark in ("*", "_", "**", "__", "***", "___"):
         text = f"See {mark}Teams{mark} [1, 2]. {mark}CI{mark} [2, 3]."
         assert citations.citation_ids(text, PAGES) == [1, 2]
+        assert citations.citation_ids(f"Conjugate x{mark} [1, 2].", PAGES) == []
 
 
 def test_dollar_in_bare_url_survives_serialization_and_link_checks():

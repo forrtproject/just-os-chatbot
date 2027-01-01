@@ -3,6 +3,8 @@
 import re
 from typing import Iterator
 
+from just_os.inline_math import mask_math_bars
+
 
 AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
 # Require a complete amount, optionally a range, a rate or a prose description.
@@ -44,15 +46,7 @@ DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex",
 
 TABLE_DIVIDER = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?")
 CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
-# Inside a display, HTML literal, absolute value or conditional probability
-# the bars are content. A second price in "$20|A|$30" starts another cell.
-OPERATOR = r"[=<>≤≥≠≈±+−×÷*/^_\\-]"
-BAR_LITERAL = re.compile(
-    LITERAL + r"|(?<![\\$])\$(?:"
-    rf"(?:[^$\n|]*{OPERATOR}[ \t]*)?[\d.]*\|[^$\n]+\|(?:[ \t]*{OPERATOR}[^$\n|]*)?"
-    r"|\w*\([^$\n()|]*\|[^$\n()]*\)[^$\n]*)\$(?!\d|[.,]\d)",
-    re.I | re.S,
-)
+BAR_LITERAL = re.compile(LITERAL, re.I | re.S)
 
 
 def cell_breaks(text: str) -> Iterator[int]:
@@ -61,7 +55,8 @@ def cell_breaks(text: str) -> Iterator[int]:
         return
     # A follow-up can contain just a bordered row. For tables without
     # borders, use the separator row to distinguish pipes from math bars.
-    lines = BAR_LITERAL.sub(lambda m: m[0].replace("|", " "), text).splitlines(keepends=True)
+    masked = BAR_LITERAL.sub(lambda m: m[0].replace("|", " "), text)
+    lines = mask_math_bars(masked).splitlines(keepends=True)
     offset = 0
     in_table = False
     for i, line in enumerate(lines):
