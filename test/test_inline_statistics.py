@@ -220,6 +220,23 @@ def test_chained_comparisons_keep_both_cited_sources(middle, expected):
     assert [ref["title"] for ref in final["metadata"]["references"]] == ["Original", "Replication"]
 
 
+@pytest.mark.parametrize("operand, visible", [("**x**", "x"), ("(x)", "(x)"), ("*x*", "x")])
+def test_formatted_left_operand_keeps_the_citation(operand, visible):
+    papers = [node("Original")]
+    q = make_qualle(True, papers, papers, f"When {operand}<b [0] and z>0.")
+    final = list(q.get_response("What did the study find?", "chat"))[-1]
+    soup = BeautifulSoup(final["message"], "html.parser")
+    assert soup.text == f"When {visible}<b [1] and z>0."
+    assert soup.select_one("a.reference-link").text == "[1]"
+
+
+def test_adjacent_html_with_valueless_attributes_stays_markup():
+    soup = BeautifulSoup(render_markdown("x<b x y>z <i>nested</i></b>"), "html.parser")
+    assert soup.b.text == "z nested"
+    assert soup.b.i.text == "nested"
+    assert render_markdown("Intro<p x y>Paragraph") == render_markdown("Intro<p>Paragraph")
+
+
 def test_comparisons_preserve_adjacent_html_and_code():
     source = ('When a<b and b>c, see<b hidden disabled>bold</b> and '
               'see<a title="x<b and b>c" href="https://example.org">details</a>. '

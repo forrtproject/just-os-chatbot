@@ -5,6 +5,7 @@ import re
 from html.entities import name2codepoint
 
 from markdown.inlinepatterns import HTML_RE, InlineProcessor
+from markdown.util import ETX
 
 # Consider adjacent, unescaped single dollars on the same line. A price
 # cannot close a formula, and neither half of a display delimiter counts.
@@ -82,6 +83,11 @@ def _render_match(match, *, decode=False) -> str | None:
     return render(source)
 
 
+# A left operand can end in emphasis, a closing bracket, a closing tag,
+# or a Markdown placeholder (e.g. an inline code span).
+_OPERAND_END = rf"[\w*)\]}}>{ETX}]"
+
+
 def _comparison(match) -> bool:
     """Distinguish x<b [1] and z>0 from a real tag immediately after prose."""
     start, end = match.span()
@@ -91,15 +97,28 @@ def _comparison(match) -> bool:
         # hidden by Markdown, e.g. x<b and y<c and z>0.
         return True
     body = match[0][1:-1].rstrip()
-    if not start or not data[start - 1].isalnum() or not re.match(r"[a-zA-Z][,;:]?\s+", body):
+    if not start or not re.match(_OPERAND_END, data[start - 1]) or not re.match(r"[a-zA-Z][,;:]?\s+", body):
         return False
     # Attribute syntax before the first dollar belongs to HTML. Inside
     # formulas an assignment or '>' can be part of the expression itself.
     prefix, dollar, _ = body.partition("$")
-    if re.search(r"""["']|\s[\w:-]+\s*=""", prefix) or re.match(rf"[^<]*</{body[0]}\s*>", data[end:], re.I):
+    if re.search(r"""["']|\s[\w:-]+\s*=""", prefix):
         return False
-    return bool(dollar or (len(body.split()) >= 3 and re.search(r"\s\w$", body)
-                           and re.match(r"\s*[+−-]?(?:\w|\.\d)", data[end:])))
+    if dollar:
+        return True
+    tail = data[end:]
+    if len(body.split()) < 3 or not re.search(r"\s\w+$", body) or not re.match(r"\s*[+−-]?(?:\w|\.\d)", tail):
+        return False
+    # With only words between the operators, this might be HTML with
+    # valueless attributes. Require a short operand on each side and
+    # prefer a paired tag even if it contains nested formatting.
+    if re.fullmatch(r"[\w\s-]+", body):
+        if (start > 1 and data[start - 2:start].isalpha()) or re.match(r"\s*[a-zA-Z]{2}", tail):
+            return False
+        following = re.search(rf"<(/?){body[0]}(?=[\s>])", tail, re.I)
+        if following and following[1]:
+            return False
+    return True
 
 
 class InlineMathProcessor(InlineProcessor):
@@ -109,7 +128,7 @@ class InlineMathProcessor(InlineProcessor):
         # A match for a whole tag skips its quoted attributes, including
         # any '<' or '$' inside them. A formula similarly protects its own
         # operators. Keep group 1 for the formula source in _render_match.
-        super().__init__(_INLINE.pattern + "|" + HTML_RE + r"|(?<=\w)<(?=[a-zA-Z][,;:]?\s)")
+        super().__init__(_INLINE.pattern + "|" + HTML_RE + rf"|(?<={_OPERAND_END})<(?=[a-zA-Z][,;:]?\s)")
 
     def handleMatch(self, match, data):
         start = match.start()
