@@ -35,7 +35,8 @@ from just_os import forrt_checks as checks
 from just_os import messages as msg
 from just_os.decisions import DecisionClient
 from just_os.evidence import is_glossary_entry
-from just_os.glossary import GLOSSARY, GLOSSARY_LANGUAGES, edition_request, glossary_clause, split_edition, split_questions
+from just_os.glossary import (GLOSSARY, GLOSSARY_LANGUAGES, background, edition_request, glossary_clause,
+                              request_parts, requested_name, split_edition)
 from just_os.manifest import check_manifest, embedder_dimension, read_manifest
 from just_os import trace
 
@@ -370,16 +371,20 @@ class ForrtPages:
             return chosen
         aliases, _ = self.content.glossary_pages
         clause = glossary_clause(question, aliases)
-        # In follow-ups, the latest request can override an edition carried over by the rewrite.
-        typed = clause if language_text == question else glossary_clause(language_text, aliases) or language_text
-        # History retrieval concatenates turns. Remove edition modifiers from
-        # the search text and let the current turn replace any previous choice.
+        # History concatenates turns. Only a request in the current turn can
+        # replace a previous choice, whether or not it repeats "glossary".
         target, editions = split_edition(clause)
-        if typed != clause:
-            if GLOSSARY.search(typed):
-                current = split_edition(typed)[1]
+        typed = clause
+        if language_text != question:
+            lookup = glossary_clause(language_text, aliases)
+            if lookup and not background(lookup) and requested_name(lookup, aliases[1]):
+                typed = lookup
+                current = split_edition(lookup)[1]
             else:
-                current = set().union(*(edition_request(part, target, aliases) for part in split_questions(typed)))
+                parts = request_parts(language_text)
+                current = set().union(*(edition_request(part, target, aliases) for part in parts))
+                if not lookup and any(not background(part) for part in parts):
+                    typed = language_text
             editions = current or editions
         language = next(iter(editions)) if len(editions) == 1 else None
         if not language:

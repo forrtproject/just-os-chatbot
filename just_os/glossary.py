@@ -5,10 +5,16 @@ import unicodedata
 from functools import cache
 
 
+# Leave the noun in German compounds for the same checks as hyphenated names.
+GERMAN_TERM = r"begriff(?:s|es|e|en)?"
+GERMAN_ENTRY = rf"(?:eintr[aä]g(?:s|es|e|en)?|seiten?|{GERMAN_TERM})"
+ENTRY_NAME = rf"(?:entry|page|term|{GERMAN_ENTRY})"
+
 # Name the glossary in each language. The marker also helps on short queries
 # where a foreign title accounts for most of the text.
 GLOSSARY = re.compile(
-    r"(?P<english>(?<![^\W\u4e00-\u9fff])glossary(?![^\W\u4e00-\u9fff]))|(?P<german>\bglossar(?:eintrag|seite)?\b)|(?P<chinese>术语表|詞彙表)|"
+    r"(?P<english>(?<![^\W\u4e00-\u9fff])glossary(?![^\W\u4e00-\u9fff]))|"
+    rf"(?P<german>\bglossar(?={GERMAN_ENTRY}?\b))|(?P<chinese>术语表|詞彙表)|"
     r"(?P<turkish>\bsözlü[kğ]\w*\b)|(?P<arabic>\b(?:ال)?مسرد\b)|(?P<bulgarian>\bречник(?:а|ът)?\b)",
     re.I,
 )
@@ -47,10 +53,10 @@ EDITION_NOUN = re.compile(
 )
 # "The German term" requests vocabulary. "The German glossary term" and
 # "the German version of the term" explicitly refer to the glossary edition.
-TERM_NOUN = r"(?:term|begriff(?:s|es|e|en)?)"
+TERM_NOUN = rf"(?:term|{GERMAN_TERM})"
 ENTRY_REFERENCE = (
     r"(?:(?:forrt[- ]+)?(?:glossary[- ]+|glossar[- ]?))?"
-    rf"(?:url|link|permalink|entry|page|eintr[aä]g(?:s|es|e|en)?|seiten?|{TERM_NOUN})"
+    rf"(?:url|link|permalink|{ENTRY_NAME})"
 )
 ENTRY_NOUN = re.compile(
     rf"(?:[- ]language)?\s+(?!{TERM_NOUN}\b){ENTRY_REFERENCE}\b|"
@@ -161,7 +167,7 @@ def split_edition(text, *, standalone=False):
 def split_questions(query):
     """Separate research and navigation, keeping commas and semicolons inside titles."""
     return re.split(
-        r"[?!؟。！？]|(?<!\b\w\w)\.(?:\s|$)|(?:\b(?:and|und|и|ve)\s+|[,;，；\n]\s*)"
+        r"[?!؟。！？]|(?<!\b\w\w)\.(?:\s|$)|(?:\b(?:and|und|и|ve)\s+|[.,;，；\n]\s*)"
         r"(?=(?:where|what|which|how|can|does|is|show|give|find|tell|also|wo|was|wie|къде|nerede)\b)",
         query,
         flags=re.I,
@@ -176,6 +182,55 @@ REQUEST_CONTEXT = re.compile(
     r"^(?:(?:(?:what|which|how|where) )?(?:is|are)|(?:wie|wo|was|welche) (?:ist|sind)|"
     r"does (?:it|this|that) have|gibt es|am besten|what about|send|show|give|use|would)\b|^(?:请|我需要)"
 )
+# An edition mentioned as background is neither a new lookup nor a switch.
+# Check both sides of the noun: German negation and possession can follow it.
+NON_REQUEST = re.compile(
+    r"\b(?:not|no|never|\w+n t|nicht|kein\w*|nie)\b|"
+    r"^(?:i|we) (?:(?:already|still|just|previously) )?(?:(?!need\b)\w+ed|read|saw|use|found|have(?! a question)|ve|own|know)\b|"
+    r"^(?:ich|wir) (?:(?:schon|bereits) )?(?:habe|haben|hatte|hatten|kenne|kennen|besitze|besitzen)\b|"
+    r"\b(?:habe|haben|kenne|kennen|besitze|besitzen) (?:ich|wir)\b|"
+    rf"^(?:the|this|that|der|die|das) .*\b{ENTRY_REFERENCE} (?:was|were|war|ist|is(?! preferred))\b"
+)
+
+
+def background(part):
+    # Preserve accents in predicates (German "hätte" requests, "hatte" reports).
+    words = " ".join(re.findall(r"\w+", part.casefold()))
+    # An unsuccessful search still requests the named page.
+    if re.search(r"\b(?:not|\w+n t|cannot) (?:find|locate|access|found|located)\b", words):
+        return False
+    return bool(NON_REQUEST.search(words))
+
+
+def request_parts(query):
+    """Separate competing editions before deciding which one is requested."""
+    parts = []
+    for sentence in split_questions(query):
+        if not background(sentence):
+            parts.append(sentence)
+            continue
+        # A contrast can introduce a new request even without repeating a noun.
+        for part in re.split(r"\b(?:but|aber|sondern)\b|[,;]\s*(?=(?:please|bitte)\s+\w)", sentence, flags=re.I):
+            labels = list(edition_pattern()[0].finditer(part))
+            start = 0
+            for first, second in zip(labels, labels[1:]):
+                # Negation before a second edition rejects that edition. With
+                # no second language, a trailing "nicht" still rejects the first.
+                gap = part[first.end():second.start()]
+                rejected = re.search(r"\b(?:not|no|nicht|kein\w*)\b", gap, re.I)
+                if rejected:
+                    cut = first.end() + rejected.start()
+                else:
+                    # In the reverse order require a fresh phrase. "I don't
+                    # need German or Chinese" rejects both alternatives.
+                    restart = re.search(r"[,;–—]\s*(?=(?:the|die|den|das|i|we|ich|wir)\b)", gap, re.I)
+                    if not restart or not background(part[start:first.start()]):
+                        continue
+                    cut = first.end() + restart.end()
+                parts.append(part[start:cut].rstrip(" ,;–—-"))
+                start = cut
+            parts.append(part[start:])
+    return [part.strip() for part in parts if part.strip()]
 
 
 def entry_object(text):
@@ -188,7 +243,7 @@ def entry_object(text):
 def refers_to_entry(left, right, link, clause, aliases):
     """Check the request and any explicit object of 'version of ...' or 'link to ...'."""
     prefix = normalize(left)
-    if re.search(r"\b(?:not|don t|no|nicht|kein\w*|your|deine\w*)\b", prefix):
+    if re.search(r"\b(?:your|deine\w*)\b", prefix):
         return False
     if re.search(r"\b(?:reply|answer|response|antwort\w*)\b", normalize(right)):
         return False
@@ -198,8 +253,6 @@ def refers_to_entry(left, right, link, clause, aliases):
     if re.search(r"\b(?:has|have)(?: an?| the)?$", prefix) and not re.search(
         r"\b(?:i|we|you|it|this|that|entry|page|term) (?:please )?(?:has|have)(?: an?| the)?$", prefix
     ):
-        return False
-    if re.match(r"(?:i|we) (?:(?!need\b)\w+ed|read|saw|use|found|have)\b", prefix):
         return False
     # Allow courtesies and unfamiliar request verbs but not a third-party
     # subject or a research question that merely mentions an edition.
@@ -235,6 +288,8 @@ def refers_to_entry(left, right, link, clause, aliases):
 
 def edition_request(text, clause="", aliases=None):
     """Only collect coordinated languages attached to the requested edition."""
+    if background(text):
+        return set()
     pattern, names = edition_pattern()
     group = set()
     start = end = 0
@@ -271,20 +326,41 @@ def edition_request(text, clause="", aliases=None):
     return editions if BARE_REQUEST_WORDS.issuperset(normalize(rest).split()) else set()
 
 
+def generic_reference(part):
+    """A bare collection or entry reference has no target on either side."""
+    text, _ = split_edition(part)
+    marker = GLOSSARY.search(text)
+    if not marker:
+        return False
+    before, after = normalize(text[:marker.start()]), normalize(text[marker.end():])
+    if before and not re.search(r"(?:^| )(?:the|a|this|that|no|das|den|der|die|k?ein(?:e|en)?)(?: forrt)?$", before):
+        return False
+    return not after or bool(re.fullmatch(ENTRY_REFERENCE, after))
+
+
 def glossary_clause(query, aliases=None):
-    parts = [part.strip() for part in split_questions(query) if part.strip()]
+    parts = request_parts(query)
     matches = [i for i, part in enumerate(parts) if GLOSSARY.search(part)]
     if not matches:
         return ""
     i = matches[-1]
-    # A second edition instruction can itself say "the glossary entry".
-    # Keep a genuine lookup such as "Where is the X glossary entry?".
-    if len(matches) > 1 and not (aliases and requested_name(parts[i], aliases[1])):
-        previous = matches[-2]
-        if edition_request(parts[i], parts[previous], aliases):
+    # A generic reference to the collection carries no new target, regardless
+    # of whether it requests an edition. Keep explicit unknown/ambiguous
+    # targets so they can abstain instead of inheriting the previous page.
+    for previous in reversed(matches[:-1]):
+        if background(parts[i]):
             i = previous
+            continue
+        if aliases and requested_name(parts[i], aliases[1]):
+            break
+        if not generic_reference(parts[i]) and not edition_request(parts[i], parts[previous], aliases):
+            break
+        i = previous
     clause = parts[i]
-    for j in (i - 1, i + 1):
+    for step in (-1, 1):
+        j = i + step
+        while 0 <= j < len(parts) and background(parts[j]):
+            j += step
         if 0 <= j < len(parts):
             editions = edition_request(parts[j], parts[i], aliases)
             if editions:
@@ -315,9 +391,9 @@ MEMBERSHIP = re.compile(
 # Only accept one attached to a lookup cue or directly after the marker.
 ENTRY = re.compile(
     r"(?:^(?:for|on|about|to|zu|zum|zur|fur|uber)|"
-    r"\b(?:entry|definition|explanation|page|url|meaning|link|permalink|looking|searching|read|say|point me|"
-    r"eintrag|seite|erklarung|begriff) (?:for|on|about|of|to|zu|zum|zur|fur|uber|von)|"
-    r"^(?:page|entry) \w+ to|\b(?:entry|page|term|link|covering|eintrag))"
+    rf"\b(?:{ENTRY_NAME}|definition|explanation|url|meaning|link|permalink|looking|searching|read|say|point me|"
+    r"erklarung) (?:for|on|about|of|to|zu|zum|zur|fur|uber|von)|"
+    rf"^(?:page|entry) \w+ to|\b(?:{ENTRY_NAME}|link|covering))"
     r"(?: the)?$|\b(?:مدخل|تعريف|عن|за|запис|icin)$|[的中里于有]$"
 )
 ENDING = re.compile(
@@ -365,7 +441,7 @@ def requested_name(clause, pattern):
             left, right = part[: match.start()].strip(), part[match.end() :].strip()
             named = match[0] in quoted or ENTRY.search(left)
             # An explicit target cannot start halfway through a longer name.
-            if re.search(r"\b(?:entry|definition|page|eintrag) (?:for|of|on|about|fur|zu) (?!the$).+", left):
+            if re.search(rf"\b(?:{ENTRY_NAME}|definition) (?:for|of|on|about|fur|zu) (?!the$).+", left):
                 continue
             if first:
                 # Preceding words can describe the collection. Require evidence of
