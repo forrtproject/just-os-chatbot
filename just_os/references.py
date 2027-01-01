@@ -270,7 +270,9 @@ def _sentence_ends(text: str) -> Iterator[re.Match]:
 def _answer_sentences(answer: str) -> Iterator[str]:
     """Keep trailing citation groups with their sentence, including after closing quotes."""
     # A list item, table row or paragraph can end without punctuation.
-    for block in re.split(r"\n[ \t]*(?=\n|\||(?:[-*+]|\d+\.)\s)", answer):
+    for block in re.split(r"\r?\n[ \t]*(?=\r?\n|\||(?:[-*+]|\d+\.)\s)", answer):
+        # Within a block, a soft line break can precede a trailing [n].
+        block = " ".join(block.split())
         start = 0
         for end in CLAIM_END.finditer(block):
             if ABBREVIATION.search(block, start, end.start() + 1):

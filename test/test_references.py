@@ -582,13 +582,22 @@ def test_each_source_matches_its_own_claim(answer, evidence):
     assert [entry["snippet"] for entry in refs] == [evidence, ""]
 
 
-def test_citation_group_after_punctuation_stays_with_preceding_claim():
+@pytest.mark.parametrize("gap", [" ", "\n", "\r\n  "])
+def test_citation_group_after_punctuation_stays_with_preceding_claim(gap):
     evidence = "开放数据允许其他研究人员独立验证研究结果。"
     second = "预注册研究设计有助于减少选择性报告的风险。"
     nodes = [chunk(str(i), f"10.1234/{i}", text) for i, text in enumerate([evidence, evidence, second])]
-    answer = "开放数据提高独立验证。 [0][1]预注册减少选择性报告！[2]"
+    answer = f"开放数据提高独立验证。{gap}[0][1]预注册减少选择性报告！[2]"
     refs = qualle.ReferenceProcessor().reference_list(nodes, answer=answer)
     assert [entry["snippet"] for entry in refs] == [evidence, evidence, second]
+
+
+def test_trailing_reference_can_wrap_but_cannot_cross_a_paragraph():
+    from just_os.references import cited_claims
+
+    claim = "Open data supports independent verification."
+    assert list(cited_claims(claim + "\n[0]")) == [(claim, [0])]
+    assert list(cited_claims(claim + "\r\n \r\n[0]")) == []
 
 
 def test_ambiguous_shortened_glossary_name_is_not_evidence():
