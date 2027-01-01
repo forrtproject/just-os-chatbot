@@ -311,11 +311,13 @@ def source_prose(content: str) -> str:
         tag.decompose()
     for link in soup.select("a"):
         link.replace_with(CITATION_GROUP.sub("", link.get_text()))
-    # Distinguish soft wraps from block boundaries before flattening the markup.
+    # A Markdown line break can come between a claim and its citation.
+    for br in soup.select("br"):
+        br.replace_with(" ")
     for row in soup.select("tr"):
         cells = [cell.get_text().strip().replace("|", r"\|") for cell in row.select("th, td")]
         row.replace_with("| " + " | ".join(cells) + " |\n\n")
-    for block in soup.select("p, li, h1, h2, h3, h4, h5, h6, br"):
+    for block in soup.select("p, li, h1, h2, h3, h4, h5, h6"):
         block.append("\n\n")
     return soup.get_text().strip()
 

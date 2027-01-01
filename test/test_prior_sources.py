@@ -371,6 +371,10 @@ def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_wo
 @pytest.mark.parametrize("answer,first,second", [
     ("Volunteers enrolled. [0] Interviews began. [1]", "Volunteers", "Interviews"),
     ("Volunteers enrolled.\n[0] Interviews began.\n[1]", "Volunteers", "Interviews"),
+    ("Volunteers enrolled.  \n[0] Interviews began.  \n[1]", "Volunteers", "Interviews"),
+    ("Students used version A. [0] Teachers used version B. [1]", "Students", "Teachers"),
+    ("Students volunteered [0], teachers were recruited [1].", "Students", "teachers"),
+    ("Students volunteered [0], [1] teachers were recruited.", "Students", "teachers"),
     ("Lee et al. wrote “Volunteers enrolled.” [0] Interviews began [1].", "Volunteers", "Interviews"),
     ("志愿者报名了。[0]访谈开始了。[1]", "志愿者", "访谈"),
     ("Volunteers enrolled [0]; interviews began [1].", "Volunteers", "interviews"),
