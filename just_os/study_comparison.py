@@ -68,6 +68,7 @@ def study_instructions(studies, chunks=None):
 
 
 CITE = re.compile(r"\[(\d+)\](?!\()")
+CITE_GROUP = re.compile(rf"(?:{CITE.pattern}[ \t]*)+")
 NUMBER = re.compile(r"[+−-]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?")
 MISSING = re.compile(r"(?<!\S)[-—–](?=\s*(?:$|[.,;!?]))|\b(?:unavailable|unknown|unclear|ambiguous|missing|uncertain|n/?a|not (?:reported|available)|no (?:data|rate|result)|nicht verfügbar|unklar)\b", re.I)
 
@@ -156,15 +157,20 @@ def _identity(label, study, *, any_year=False):
     year = date[1] if date else ""
     names = list(study.get("projects", [])) + [label[:date.start()] if date else label]
     aliases = "|".join(re.escape(re.sub(r" et al\.?$", "", n, flags=re.I)) for n in names if n)
+    # An undated name is an alias, but a different explicit year
+    # identifies a different study, even for the same author.
+    guard = rf"(?!(?:\s+et al\.?)?,?\s+\(?(?!{year}\b){YEAR.pattern})" if year and not any_year else ""
     suffix = rf"(?:,?\s+\(?{year}\)?)?" if year else ""
     if any_year:
         suffix = rf",?\s+\(?{YEAR.pattern}\)?"
-    return re.compile(rf"(?<!\w)(?:{aliases})(?:\s+et al\.?)?{suffix}(?!\w)", re.I)
+    return re.compile(rf"(?<!\w)(?:{aliases}){guard}(?:\s+et al\.?)?{suffix}(?!\w)", re.I)
 
 
 def _strip_names(text, studies):
     for label, study in studies.items():
         text = _identity(label, study).sub("", text)
+        for project in study.get("caveat_projects", ()):
+            text = re.sub(rf"\b{re.escape(project)}\b(?!\s*%|[.,]\d)", "", text, flags=re.I)
     return text
 
 
@@ -180,15 +186,43 @@ def selected_studies(instruction, studies):
     return studies
 
 
-def _claim_lines(prior):
-    for line in prior.splitlines():
+def _claim_lines(prior, studies):
+    def needs_source(claim, trailing):
+        # A general introduction or an already cited result should leave
+        # a leading reference on the next sentence.
+        if CITE.search(claim):
+            return False
+        if NUMBER.search(_strip_names(claim, studies)):
+            return True
+        named = [v for k, v in studies.items() if _identity(k, v).search(claim)]
+        return len(named) == 1 and set(CITE.findall(trailing.group())).issubset(named[0]["ids"])
+
+    lines = prior.splitlines()
+    for i, line in enumerate(lines):
         line = re.sub(r"^\s*(?:#+\s*)?\d+[.)]\s+", "", line)
         start = 0
-        for boundary in re.finditer(r"(?<!\bal)[.!?;]\s+", line):
-            if CITE.search(line, boundary.end()):
-                yield line[start:boundary.end()]
-                start = boundary.end()
-        yield line[start:]
+        for boundary in re.finditer(r"(?<!\bal)[.!?;](?=\s|\[)[ \t]*", line):
+            stop = boundary.end()
+            if not CITE.search(line, stop):
+                continue
+            # "A. [0] B. [1]" closes A with [0]. In "[0] A. [1] B."
+            # A already has a source, so [1] introduces B.
+            trailing = CITE_GROUP.match(line, stop)
+            if trailing and needs_source(line[start:stop], trailing):
+                stop = trailing.end()
+            if stop < len(line):
+                yield line[start:stop]
+                start = stop
+        # A soft wrap can precede the citation. Move only the group,
+        # leaving the rest of the next line (and paragraph breaks) intact.
+        last = line[start:]
+        if i + 1 < len(lines):
+            following = lines[i + 1].lstrip()
+            trailing = CITE_GROUP.match(following)
+            if trailing and needs_source(last, trailing):
+                last += " " + trailing.group()
+                lines[i + 1] = following[trailing.end():]
+        yield last
 
 
 def _claim_boundary(before, between, after, next_refs, studies):
@@ -198,7 +232,11 @@ def _claim_boundary(before, between, after, next_refs, studies):
     # predicate before it ("Participation declined in A"). A short
     # attribution like "According to A" alone isn't a finding.
     end = max((m.end() for k, v in studies.items() for m in _identity(k, v).finditer(before)), default=0)
-    if NUMBER.search(previous) or MISSING.search(previous) or re.search(r"\w", before[end:]):
+
+    def content(text):
+        return [w for w in re.findall(r"\w{3,}", text.casefold()) if w not in STOP and w not in MEASURE]
+
+    if NUMBER.search(previous) or MISSING.search(previous) or content(before[end:]) or len(content(previous)) >= 2:
         return 0
     # The next study name stays with its citation. The result can come
     # before that name ("35% in B [1]") or after it ("B [1] found 35%").
@@ -206,23 +244,22 @@ def _claim_boundary(before, between, after, next_refs, studies):
                 if next_refs.intersection(v["ids"]) and (m := _identity(k, v).search(between))),
                default=len(between))
     middle = between[:name]
-    first = NUMBER.search(_strip_names(middle, studies))
-    if not first:
+    signals = [*NUMBER.finditer(middle), *MISSING.finditer(middle)]
+    if not signals:
         return name
 
-    # A second explicit finding after the next label anchors a pair of
-    # leading citations. Otherwise look for two clauses between markers.
+    # A second assertion after the next label anchors two leading
+    # citations. A conjunction or a trailing adverb alone cannot do so.
     following = _strip_names(between[name:] + " " + after, studies)
-    if re.search(r"\w", following):
+    if NUMBER.search(following) or MISSING.search(following) or len(re.findall(r"\w{3,}", following)) >= 2:
         return name
-    breaks = [m.end() for m in re.finditer(r"[,—–]\s+", middle) if m.start() >= first.end()]
+    breaks = [m for m in re.finditer(r"[,—–]\s+", middle) if middle[:m.start()].strip()]
     if len(breaks) == 1:
-        return breaks[0]
-    # Only treat a preposed phrase as a completed finding when it has
-    # content beyond a measure name and the words introducing the study.
-    content = [w for w in re.findall(r"\w{3,}", previous.casefold()) if w not in STOP and w not in MEASURE]
-    if not breaks and len(content) >= 2:
-        return 0
+        boundary = breaks[0].end()
+        # Don't divide a list of measurements on its internal comma.
+        if sum(m.start() >= boundary for m in signals) > 1:
+            return None
+        return boundary
     return None
 
 
@@ -230,12 +267,12 @@ def _claims(prior, studies):
     """Keep claim text together with its own citation, before display renumbering."""
     pending = []
     heading = set()
-    for line in _claim_lines(prior):
+    for line in _claim_lines(prior, studies):
         if not line.strip():
             pending.clear()
             heading = set()
             continue
-        markers = list(re.finditer(r"(?:\[\d+\][ \t]*)+", line))
+        markers = list(CITE_GROUP.finditer(line))
         if not markers:
             if heading and not any(_identity(k, v).search(line) and heading.isdisjoint(v["ids"])
                                    for k, v in studies.items()):
@@ -245,6 +282,13 @@ def _claims(prior, studies):
                 # A heading can supply context to a following cited bullet,
                 # but an introduction or a separate caveat has no such owner.
                 named = [k for k, v in studies.items() if _identity(k, v).search(line)]
+                # Only carry a number forward as part of a headed list.
+                # A separate uncited result must not acquire the next source.
+                bullet = re.match(r"\s*[-*+]\s", line) and any(
+                    _identity(k, v).search(" ".join(pending)) for k, v in studies.items())
+                if NUMBER.search(_strip_names(line, studies)) and not bullet:
+                    yield set(), line
+                    return
                 if len(named) < 2 and not MISSING.search(line):
                     pending.append(line)
             continue
@@ -362,7 +406,7 @@ def _check_prose(text, studies, chunks, initial, seen):
         named = {label for label, study in studies.items() if _identity(label, study).search(claim)}
         if not named <= owners:
             return False
-        for label in named:
+        for label in owners:
             if YEAR.search(label) and any(not label.endswith(f"({year})")
                                           for year in _identity(label, studies[label], any_year=True).findall(claim)):
                 return False
@@ -373,11 +417,6 @@ def _check_prose(text, studies, chunks, initial, seen):
             return False  # an unknown author or the wrong year
         values = list(_measurements(body))
         assigned.update(v.value for v in values)
-        if initial and MISSING.search(claim):
-            # A caveat may name a numbered project absent from the catalog.
-            # Its identifier cannot become evidence for a later result.
-            body = re.sub(r"\b(?:[A-Z][\w-]+\s+){2,6}\d{1,3}\b(?!\s*%|[.,]\d)", "", body)
-            values = list(_measurements(body))
         if len(owners) != 1:
             if values:
                 return False
@@ -385,6 +424,13 @@ def _check_prose(text, studies, chunks, initial, seen):
             continue
         label = next(iter(owners))
         study = studies[label]
+        if initial and MISSING.search(claim):
+            # Remember the exact absent title so edits can repeat the
+            # caveat without treating its identifier as a result.
+            projects = re.findall(r"\b(?:[A-Z][\w-]+\s+){2,6}\d{1,3}\b(?!\s*%|[.,]\d)", body)
+            if projects:
+                study.setdefault("caveat_projects", []).extend(projects)
+                values = list(_measurements(_strip_names(body, {label: study})))
         if values and (study["ambiguous"] or (not initial and study.get("uncertain"))):
             return False
         if values and not initial and not named and label not in seen:
@@ -400,7 +446,7 @@ def _check_prose(text, studies, chunks, initial, seen):
                 study["uncertain"] = True
         elif not _supported(values, study, refs):
             return False
-    plain = _strip_names(" ".join(_claim_lines(text)), studies)
+    plain = _strip_names(" ".join(_claim_lines(text, studies)), studies)
     expected = Counter(v.value for v in _measurements(plain))
     if expected - assigned:
         return False  # uncited figures, including a postscript to a table

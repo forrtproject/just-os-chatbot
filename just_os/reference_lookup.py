@@ -290,6 +290,12 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     clarified = set()
     seen = set()
     explicit = {p.key for candidates in works.values() for p in candidates}
+    # A parenthetical title can narrow an author citation even if that
+    # title isn't indexed. It needn't be a separate comparison row.
+    possible_titles = works.copy()
+    for _, title in _title_candidates(question):
+        if short_title(title):
+            possible_titles.setdefault(title, [])
     for ym in YEAR.finditer(citations):
         year = ym.group()
         before = citations[:ym.start()].rstrip(" (,")
@@ -328,7 +334,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
             # The titles below are the identities. The common surname/year
             # cannot distinguish the rows, including when repeated verbatim.
             continue
-        for title, candidates in works.items():
+        for title, candidates in possible_titles.items():
             # A title next to a citation can supply missing creator metadata.
             actor = rf"\b{re.escape(name)}(?:\s+et al\.?)?"
             work = rf"""["“‘']?{re.escape(title)}\b["”’']?"""

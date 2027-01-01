@@ -706,7 +706,9 @@ def test_cited_heading_can_repeat_its_own_name_and_keep_a_missing_value():
     saved = check_answer(prior, studies, {"0", "1"}, initial=True)
     assert saved and saved["Baker (2021)"]["uncertain"]
     assert not saved["Allen (2020)"]["uncertain"]
-    changed = check_answer(prior.replace("Allen reported", "Baker reported"), studies, {"0", "1"}, initial=True)
+    switched = prior.replace("Allen reported", "Baker reported")
+    assert not check_answer(switched, studies, {"0", "1"}, initial=True)
+    changed = check_answer(switched.replace("35%.", "35% [1]."), studies, {"0", "1"}, initial=True)
     assert changed and changed["Baker (2021)"]["claims"][0]["facts"][0][:2] == ("35", "%")
     assert not any(c["facts"] for c in changed["Allen (2020)"]["claims"])
     assert not check_answer(prior.replace("reported —", "found an increase"), saved, {"0", "1"})
@@ -753,6 +755,16 @@ def test_polite_reordering_keeps_all_rows_and_their_own_measurements():
     ("The rate in Allen (2020) [0] was 14%, while Baker (2021) [1] reported 35%.", "14%", "35%"),
     ("The replication rate in Baker (2021) [1] was 35%, while Allen (2020) [0] reported no change.", "No change", "35%"),
     ("Allen (2020) [0] reported 14% and Baker (2021) [1] reported 35%.", "14%", "35%"),
+    ("Participation declined in Allen (2020) [0] while 35% improved in Baker (2021) [1] overall.", "Decline", "35%"),
+    ("Participation declined in Allen (2020) [0], while 35% improved, as reported in Baker (2021) [1].", "Decline", "35%"),
+    ("The Allen (2020) study [0] found 14%, while 35% improved in Baker (2021) [1].", "14%", "35%"),
+    ("Allen (2020) [0] found a decline, while no rate was reported in Baker (2021) [1].", "Decline", "Unavailable"),
+    ("Allen (2020) found 14%. [0] Baker (2021) found 35%. [1]", "14%", "35%"),
+    ("Baker (2021) found 35%.\n[1] Allen (2020) found 14%.\n[0]", "14%", "35%"),
+    ("Allen (2020) found 14%\n[0] Baker (2021) found 35%\n[1]", "14%", "35%"),
+    ("Summary. [0] Allen (2020) found 14%. [1] Baker (2021) found 35%.", "14%", "35%"),
+    ("[0] Allen (2020) found 14%. [1] Baker (2021) found 35%.", "14%", "35%"),
+    ("[1] Baker (2021) found 35%.\n[0] Allen (2020) found 14%.", "14%", "35%"),
 ])
 def test_cited_clause_owns_measurement_in_saved_table(prior, a, b, correct_first):
     def table(x, y):
@@ -769,8 +781,12 @@ def test_cited_clause_owns_measurement_in_saved_table(prior, a, b, correct_first
 
 
 @pytest.mark.parametrize("prior", [
+    "Allen (2020) [0] tested 100 studies, 36% while 62% replicated in Baker (2021) [1].",
+    "Allen (2020) found 35% [0]. An earlier project reported 86%. Baker (2021) found 62% [1].",
     "Allen (2020) [0] 14% versus 35% Baker (2021) [1].",
     "According to Allen (2020) [0], 14% improved whereas there was no change in Baker (2021) [1].",
+    "Allen (2020) found 14%. [1] Baker (2021) found 35%. [0]",
+    "Allen (2020) found 14%.\n\n[0] Baker (2021) found 35%. [1]",
 ])
 def test_ambiguous_measurement_between_labels_requires_retry(prior):
     q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, CHANGE)
@@ -779,7 +795,7 @@ def test_ambiguous_measurement_between_labels_requires_retry(prior):
 
 def test_first_uncited_caveat_and_comparison_introduction_are_separate_from_evidence():
     for separator in ("\n", " "):
-        prior = f"Many Labs 2 is unavailable.{separator}Allen (2020) found 35% [0]."
+        prior = f"Many Labs 2 is unavailable.{separator}[0] Allen (2020) found 35%."
         q = conversation("Compare Many Labs 2 and Allen 2020", [ALLEN], prior)
         studies = q.chat_manager.messages[-1]["citations"]["studies"]
         assert studies["Many Labs 2"]["uncertain"] and studies["Many Labs 2"]["claims"] == []
@@ -789,18 +805,27 @@ def test_first_uncited_caveat_and_comparison_introduction_are_separate_from_evid
 
 
 def test_missing_project_number_in_caveat_cannot_supply_a_count():
+    from just_os.study_comparison import check_answer
+
     prior = PRIOR.split("Klein")[0] + ("Klein et al. (2018) is ambiguous: the retrieved paper is a practical "
                                        "guide to transparency [2], not Many Labs 2, and reports no rate.")
     q = comparison(prior=prior)
-    study = q.chat_manager.messages[-1]["citations"]["studies"]["Klein et al. (2018)"]
+    snapshot = q.chat_manager.messages[-1]["citations"]
+    study = snapshot["studies"]["Klein et al. (2018)"]
     assert study["uncertain"] and not any(c["facts"] for c in study["claims"])
-    q.response_generator.client_manager = FakeClient(completion(GOOD.replace("Unavailable", "2")), completion(GOOD))
+    table = GOOD.replace("Ambiguous, no rate in the guide", "Retrieved guide, not Many Labs 2; no rate")
+    bullets = PRIOR.split("Klein")[0] + "- Klein et al. (2018): Ambiguous (guide, not Many Labs 2; no rate) [2]"
+    for edit in (prior, bullets, table):
+        assert check_answer(edit, snapshot["studies"], snapshot["chunks"])
+        assert not check_answer(edit.replace("Many Labs 2", "Many Labs 3"), snapshot["studies"], snapshot["chunks"])
+    q.response_generator.client_manager = FakeClient(completion(table.replace("Unavailable", "2")), completion(table))
     assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
-    assert q.chat_manager.messages[-1]["content"] == GOOD
+    assert q.chat_manager.messages[-1]["content"] == table
 
 
-def test_study_counts_and_copied_year_range_are_preserved():
-    prior = ("Open Science Collaboration (2015) replicated 100 psychology studies and found 36% [0].\n"
+@pytest.mark.parametrize("noun", ["studies", "psychology studies"])
+def test_study_counts_and_copied_year_range_are_preserved(noun):
+    prior = (f"Open Science Collaboration (2015) replicated 100 {noun} and found 36% [0].\n"
              "Camerer et al. (2018) replicated 21 social science experiments in Nature and Science (2010–2015) "
              "and found 62% [1].")
     table = """| Project | Studies | Rate | Scope |
@@ -822,9 +847,11 @@ def test_distinct_dois_override_a_shared_title_without_a_work_identifier():
         assert list(groups.values()) == [[first], [second]]
 
 
-def test_quoted_clarification_excludes_the_guide_even_without_project_authors():
+def test_title_clarification_excludes_the_guide_even_without_project_authors():
     indexed = paper("indexed", LABS.title, LABS.doi, "2018")
-    for question in (QUESTION.replace("Klein et al. (2018)", 'the paper "Many Labs 2" (Klein et al., 2018)'),
+    for question in (QUESTION.replace("Klein et al. (2018)", "Many Labs 2 (Klein et al., 2018)"),
+                     QUESTION.replace("Klein et al. (2018)", "Klein et al. (2018) (Many Labs 2)"),
+                     QUESTION.replace("Klein et al. (2018)", 'the paper "Many Labs 2" (Klein et al., 2018)'),
                      QUESTION + " By Klein I mean 'Many Labs 2'."):
         for projects in ([], [indexed]):
             groups = comparison_groups(question, CATALOG + projects)
@@ -837,3 +864,32 @@ def test_instructions_and_sentence_openers_do_not_change_study_names():
     for opener in ("Does", "Between", "In"):
         groups = comparison_groups(f"{opener} Open Science Collaboration (2015) and Allen (2020)", [ALLEN])
         assert groups == {"Open Science Collaboration (2015)": [], "Allen (2020)": [ALLEN]}
+
+
+def test_same_author_different_years_keep_separate_evidence():
+    question = "Compare Klein et al. (2014) and Klein et al. (2018)"
+    prior = ("Klein et al. (2014) found 86% across 13 studies [0].\n"
+             "Klein et al. (2018) found 54% across 28 studies [1].")
+    table = """| Study | Rate |
+|---|---|
+| Klein et al. (2018) [1] | 54% |
+| Klein et al. (2014) [0] | 86% |"""
+    q = conversation(question, [EARLIER, LABS], prior, table.replace("54%", "86%"), table,
+                     modes=[("transform_only", "table")])
+    assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+def test_third_study_does_not_shift_a_result_to_the_first():
+    prior = ("Participation declined in Allen (2020) [0], while 35% improved in Baker (2021) [1], "
+             "and Camerer (2018) [2] found 62%.")
+    table = """| Study | Result |
+|---|---|
+| Allen (2020) [0] | Decline |
+| Baker (2021) [1] | 35% |
+| Camerer (2018) [2] | 62% |"""
+    swapped = table.replace("35%", "Decline").replace("[0] | Decline", "[0] | 35%")
+    q = conversation("Compare Allen 2020, Baker 2021 and Camerer 2018", [ALLEN, BAKER, CAM], prior, swapped, table,
+                     modes=[("transform_only", "table")])
+    assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
