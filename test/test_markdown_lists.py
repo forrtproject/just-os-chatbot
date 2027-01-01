@@ -150,6 +150,13 @@ def test_wrapped_year_inside_a_list_item():
     assert [item.text for item in soup.select("li")] == ["A appeared in\n2024. It was revised.", "B followed."]
 
 
+def test_wrapped_year_in_inline_code_stays_literal():
+    text = "Reports:\n* Use `Date\n2024. Result` here\n* Next"
+    soup = BeautifulSoup(render_markdown(text), "html.parser")
+    assert len(soup.select("li")) == 2
+    assert soup.code.text == "Date\n2024. Result"
+
+
 def test_lists_with_literal_backticks_and_backslashes():
     for intro in ("Note the ` accent. Examples include:", "Use `foo\\` for paths:"):
         assert render_markdown(intro + "\n* First\n* Second").count("<li>") == 2

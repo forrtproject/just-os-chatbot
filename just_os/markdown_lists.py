@@ -61,7 +61,7 @@ class AnswerListProcessor(BlockProcessor):
         start = _list_start(blocks[0], lines)
         if start is None:
             return False
-        # Python-Markdown treats even "2024." as another item inside a list,
-        # discarding the year. Escape its period only in the new list block.
-        items = _WRAPPED_YEAR.sub(r"\1\\.", "\n".join(lines[start:]))
+        # Hide the year marker until after Markdown parses the list. Unlike
+        # a backslash escape, this also restores the exact text in code spans.
+        items = _WRAPPED_YEAR.sub(lambda m: self.parser.md.htmlStash.store(m[0]), "\n".join(lines[start:]))
         blocks[:1] = ["\n".join(lines[:start]), items]
