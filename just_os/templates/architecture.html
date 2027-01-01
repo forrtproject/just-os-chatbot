@@ -79,7 +79,7 @@
         <nav class="toc" id="arch-toc" aria-label="Steps"></nav>
 
         <h2 id="flow-question">Flow 1: a question's journey</h2>
-        <p class="flowline">request → small talk? → answer cache? → follow-up rewritten → names a library paper? → topic check →
+        <p class="flowline">request → small talk? → previous sources? → answer cache? → follow-up rewritten → names a library paper? → topic check →
             (refuse | FORRT pages | papers) → search → filter and cut → answer model → citations and Sources box → stored in the chat memory</p>
 
         {% call step("q-request", "1. The request: what the page or widget sends to POST /chat", "both") %}
@@ -125,9 +125,13 @@
         {{ cfg(["ANSWER_CACHE_TTL", "ANSWER_CACHE_MIN_SIMILARITY", "ANSWER_CACHE_MAX_ITEMS"]) }}
         {% endcall %}
 
-        {% call step("q-follow-up", "4. Follow-up questions: rewritten into a stand-alone question", "both") %}
-        <p>The chat memory (Redis, see <a href="#q-redis">Redis</a>) holds the earlier turns. The first question of a chat is used
-            as typed. For a follow-up, <code>CONTEXT_METHOD</code> decides (this server: <b>{{ s.value('CONTEXT_METHOD') }}</b>):</p>
+        {% call step("q-follow-up", "4. Follow-up questions and requests for sources", "both") %}
+        <p>The bot checks for direct requests like “Which sources did you use?” before checking the answer cache.
+            It lists the last answer’s saved citations from <a href="#q-redis">Redis</a> in order, with each work linked
+            once, or explains why it cannot list them. The rewrite model can also select <code>prior_sources</code>
+            for other phrasings. Asking for more evidence starts a new search.</p>
+        <p>For follow-ups that need a search, <code>CONTEXT_METHOD</code> controls how the bot uses the conversation
+            (this server runs <b>{{ s.value('CONTEXT_METHOD') }}</b>).</p>
         <ul>
             <li><b>rephrase</b>: one call to <code>GENERAL_MODEL</code> (<b>{{ s.value('GENERAL_MODEL') }}</b>) rewrites the follow-up
                 into one question that makes sense alone; everything after uses the rewrite.</li>

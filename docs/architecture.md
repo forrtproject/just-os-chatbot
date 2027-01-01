@@ -41,7 +41,7 @@ just-os-chatbot/
 | File | What it does | Used by |
 |---|---|---|
 | `settings.py` | One dict `DEFAULT_CONFIG` with every setting (models, index path, Redis, rate limit, arena, OpenScholar server). An environment variable with the same name overrides each key (the type follows the default: bool, int, float, str). `get_config()` returns a copy | Everything |
-| `refusals.csv` | The fixed refusal and error texts, one row per language (ISO 639-1 code, then `off_topic`, `no_sources`, `model_unavailable`, `generation_error`, `unexpected_error`, `about`: the self-introduction for greetings and "who are you?", and `no_transform_target`: notice when a reword/translate follow-up has no eligible sourced answer); see 2.1 | `just_os/messages.py`, `eval/run.py` |
+| `refusals.csv` | Fixed messages for each language, including refusals, errors, greetings and follow-ups. Source requests use `prior_sources`, `no_prior_citations` or `sources_unavailable`. See 2.1 | `just_os/messages.py`, `eval/run.py` |
 | `gunicorn.py` | Gunicorn settings from env (`WEB_CONCURRENCY`, `WEB_TIMEOUT`, `WEB_RELOAD`). `post_worker_init` loads the models and index when a worker starts, so the first request does not time out | Gunicorn (`CMD` in the Dockerfile) |
 
 ### `just_os/` (the web app)
@@ -68,14 +68,14 @@ just-os-chatbot/
 | `questions.py` | The eval question bank `eval/questions.jsonl` (#61): `read("main,forrt")` (sets of the bank or `.jsonl` files, each question once), `load(tags, tests, use, reviewed)` (`use` `tune` questions only when asked), `by_id` (with earlier IDs, `aliases`); the `tests` vocabulary is `config/question_tests.json` | `eval/*`, `eval_report` |
 | `references.py` | Pure helpers (no heavy imports): `normalize_doi`, `reference_url` (`https://doi.org/<doi>`, else an http(s) link), `document_key` (one key per paper), `passage_allowed` (licence gate), `publication_year` + `load_publication_years` (`PUB_YEARS_FILE`), `best_snippet` (the quote under a source: Markdown and PDF-converter debris cleaned by `clean_markdown`; only `readable` sentences, which start a sentence and are at least 75% letters, else no quote) | `qualle`, `ingest/helpers`, `scripts/get_pub_years` |
 | `openscholar.py` | The OpenScholar system prompt and answer template (keep the Apache-2.0 header) | `qualle` |
-| `chat_manager.py` | `ChatManager`: chat history in the Redis list `chat:{chat_id}`, TTL `MESSAGE_TTL` (1 h), the newest `MAX_HISTORY_MESSAGES` (20) kept (one transaction: `LPUSH`, `LTRIM`, `EXPIRE`). `add_turn` keeps a question and its answer together; the answer's message also holds its `outcome` and `citations` snapshot (`transform_only` follow-ups edit it with its sources); failed answers are not kept | `database` |
+| `chat_manager.py` | `ChatManager`: chat history in the Redis list `chat:{chat_id}`, TTL `MESSAGE_TTL` (1 h), the newest `MAX_HISTORY_MESSAGES` (20) kept (one transaction: `LPUSH`, `LTRIM`, `EXPIRE`). `add_turn` keeps a question and its answer together; the answer's message also holds its `outcome` and `citations` snapshot for edits (`transform_only`) and citation lists (`prior_sources`); failed answers are not kept | `database` |
 | `database.py` | `get_redis_client()`: one Redis connection per process | `chat_manager` |
 | `extensions.py` | `flask_static_digest` instance (fingerprinted static files) | `app` |
 | `templates/index.html` | Built-in chat page | `public/js/app.js`, `public/css/app.css` |
 | `templates/arena.html` | Arena page: model picker, one card per answer, 1-5 ratings, leaderboard | `public/js/arena.js` |
 
 ### 2.1 Adding a language for refusals and errors
-1. Open `config/refusals.csv` in a spreadsheet and add a row: the ISO 639-1 code in `language` (for example `pt`), then the seven required texts (`off_topic`, `no_sources`, `model_unavailable`, `generation_error`, `unexpected_error`, `about`, `no_transform_target`). Save as **CSV UTF-8**; other encodings break non-Latin scripts. The spreadsheet quotes texts that contain commas.
+1. Add a row to `config/refusals.csv` in a spreadsheet. Enter the ISO 639-1 code in `language` (for example `pt`) and fill every remaining column with the translated message. The required columns match `MESSAGE_KEYS` in `just_os/messages.py`. Save as **CSV UTF-8** to preserve non-Latin scripts. The spreadsheet quotes texts that contain commas.
 2. Run `uv run pytest test/test_messages.py`: it fails on a row with an unknown code, an empty text or too many fields, which an unquoted comma causes. The app itself logs such a row and skips it.
 3. Open a PR. The row takes effect when the web container restarts (dev) or the image is rebuilt (production).
 

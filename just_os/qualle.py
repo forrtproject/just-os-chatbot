@@ -239,11 +239,11 @@ def small_talk(text: str) -> bool:
 PRIOR_SOURCES = re.compile(
     r"(?:(?:can|could|would) you )?(?:please )?"
     r"(?:(?:list|show|give|send|provide|share)(?: me)? |(?:what|where) (?:are|were) |which |what )?"
-    r"(?:links? to )?(?:(?:the|your|those|these) )?(?:cited )?(?:sources?|references?|citations?)"
+    r"(?:(?:the )?links? to )?(?:(?:the|your|those|these) )?(?:cited )?(?:sources?|references?|citations?)"
     r"(?: (?:did you (?:use|cite)|you (?:used|cited)|were (?:used|cited)))?"
     r"(?: (?:for|in|from|behind) (?:that|this|it|the|your)(?: (?:last|previous|above))?(?: (?:answer|response|reply))?)?"
     r"(?: (?:please )?(?:list|link|show|include|give)(?: me)? (?:them|links?))?"
-    r"(?: (?:with|including) (?:links?|urls?|dois?))?(?: please)?"
+    r"(?: (?:with|including|and) (?:links?|urls?|dois?))?(?: please)?"
 )
 
 
@@ -253,7 +253,7 @@ def asks_for_prior_sources(query: str, has_history: bool) -> bool:
         return False
     # Even mid-chat, "What are citations?" asks for a definition. Without history,
     # distinguish a clear reference to an expired answer from a general library question.
-    if text in ("what are citations", "what are references", "what are sources"):
+    if re.fullmatch(r"what are (?:cited )?(?:sources|references|citations)(?: please)?", text):
         return False
     return has_history or bool(re.search(r"\b(?:use|used|cite|cited|those|these|for|in|from|behind)\b", text))
 
@@ -285,6 +285,13 @@ def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[st
 CITATION_GROUP = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\](?!\()")
 
 
+def citation_groups(content: str) -> List[str]:
+    """Find markers in visible prose, excluding code and Markdown links and their definitions."""
+    soup = BeautifulSoup(render_markdown(content, extensions=MARKDOWN_EXTENSIONS), "html.parser")
+    return [group for text in soup.find_all(string=True) if not text.find_parent(["a", "code", "pre"])
+            for group in CITATION_GROUP.findall(text)]
+
+
 def prior_sources(answer: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str, str, Dict[str, Any]]:
     """Return display entries, widget text, history Markdown and citations for a source list.
     Keep the history markers in sync with the snapshot for subsequent edits and repeat requests.
@@ -295,7 +302,7 @@ def prior_sources(answer: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str, st
         pages = snapshot["pages"]
         content = answer["content"]
         cited = {}
-        for group in CITATION_GROUP.findall(content):
+        for group in citation_groups(content):
             for marker in group.split(","):
                 page = pages[marker.strip()]
                 cited.setdefault(page["url"], page)
@@ -312,8 +319,8 @@ def prior_sources(answer: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], str, st
         markers_by_doc = {}
         for key, chunk in snapshot["chunks"].items():
             markers_by_doc.setdefault(chunk["doc_key"], key)
-        if markers_by_doc.keys() != docs.keys():
-            raise ValueError("Incomplete paper snapshot")
+        # A numeric Markdown link ID can add a chunk without a visible citation.
+        # Require a marker for each displayed document and ignore any extra chunks.
         markers = [markers_by_doc[key] for key in docs]
         refs = [{**doc["ref"], "number": i} for i, doc in enumerate(docs.values(), 1)]
         sources = "\n".join(f"[{i}] {doc['source_body']}" for i, doc in enumerate(docs.values(), 1))
@@ -2723,8 +2730,7 @@ class Qualle:
                 "metadata": {"references": refs, "sources": sources},
             }
         content = previous.get("content") or ""
-        has_markers = CITATION_GROUP.search(content)
-        notice = "sources_unavailable" if not content or has_markers else "no_prior_citations"
+        notice = "sources_unavailable" if not content or citation_groups(content) else "no_prior_citations"
         text = msg.message(notice, user_query)
         remember(text, outcome="no_sources")
         return {"status": "complete", "outcome": "no_sources", "message": render_markdown(text)}

@@ -46,8 +46,21 @@ def test_sources_keep_document_order_links_and_verification_once(method):
     assert refs[0]["unverified"]
     assert [s["url"] for s in evidence["inherited_sources"]] == [r["url"] for r in refs]
     assert [r["url"] for r in refs] == ["https://doi.org/10.1126/science.aac4716", "https://example.org/mullen"]
-    for question in ("Sources?", "Where are your sources?", "Where were the references for that answer?"):
+    for question in ("Sources?", "Where are your sources?", "Where were the references for that answer?",
+                     "Give me the links to the sources.", "Can you give me the sources and links?"):
         assert ask(q, question)["metadata"] == original["metadata"]
+
+
+def test_paper_snapshot_may_also_contain_a_markdown_link_id():
+    nodes = [node("Linked"), node("Cited")]
+    q = make_qualle(True, nodes, nodes, "See [Paper A][0] and the findings [1].\n\n[0]: https://example.org/a")
+    q.chat_manager = MemoryChatManager()
+    original = ask(q, "What did the replication find?")
+    assert [r["title"] for r in original["metadata"]["references"]] == ["Cited"]
+    assert set(q.chat_manager.messages[-1]["citations"]["chunks"]) == {"0", "1"}
+    forbid_search(q)
+    assert ask(q, "Sources?")["metadata"] == original["metadata"]
+    assert set(q.chat_manager.messages[-1]["citations"]["chunks"]) == {"1"}
 
 
 def test_mixed_sources_keep_cited_pages_but_not_legacy_suggestions(tmp_path):
@@ -71,6 +84,7 @@ JOIN = {"title": "Join", "url": "https://forrt.org/about/get-involved/"}
     ("See [3, 1] and [3][4]. [2](https://example.org/)",
      {"1": JOIN, "2": {"title": "Other", "url": "https://forrt.org/"}, "3": TEAMS, "4": TEAMS}),
     ("See [1][2] and [1].", {"1": TEAMS, "2": JOIN}),
+    ("Use `data[7]` or [help][3]. See [1][2].\n\n[3]: https://example.org/", {"1": TEAMS, "2": JOIN}),
 ])
 def test_forrt_legacy_and_filtered_pages(content, pages):
     q = make_qualle(True, [], [], "unused")
@@ -156,7 +170,8 @@ def test_requests_for_new_evidence_still_search(request_text):
     assert result["metadata"]["references"][0]["title"] == "New study"
 
 
-@pytest.mark.parametrize("question", ["What are citations?", "What are your sources?", "Show me sources", "references"])
+@pytest.mark.parametrize("question", ["What are citations?", "What are cited sources?", "What are your sources?",
+                                      "Show me sources", "references"])
 def test_first_turn_without_a_back_reference_uses_normal_routing(question):
     nodes = [node("Study")]
     q = make_qualle(True, nodes, nodes, "Evidence [0].")
