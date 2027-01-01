@@ -32,8 +32,10 @@ def _list_start(block, lines):
         # Without an explicit introduction, wait for a second top-level
         # item. The first may include continuation lines or a nested list.
         if first is not None:
-            start, followers = first
-            if marker[1] in followers:
+            start, previous = first
+            if marker.start(1) > previous.start(1):
+                continue
+            if marker[1] == previous[1] or (previous[1] == "1." and marker[1] == "2."):
                 return start
             first = None
         # Only 1. can start an ordered list inside a paragraph.
@@ -44,7 +46,7 @@ def _list_start(block, lines):
         # A wrapped calculation has operands on both sides of the operator.
         if marker[1] in "*+-" and _OPERAND.search(intro) and _OPERAND.fullmatch(lines[i][marker.end():].strip()):
             continue
-        first = i, ("1.", "2.") if marker[1] == "1." else ("*", "+", "-")
+        first = i, marker
     return None
 
 
