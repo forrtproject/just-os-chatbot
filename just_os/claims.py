@@ -8,9 +8,9 @@ ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
 REPLY_PREFIX = re.compile(r"or|is|was|are|were|be|been|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
-LABEL_CONTINUATION = re.compile(
-    r"$|[\[,.;:!?，。；：！？]|(?:in|on|at|of|for|to|by|from|with|as|under|during|before|after|and|or|is|was|has|had)\b"
-)
+CLOSING_MARK = r"""["'”’“‘»›«‹」』》】）)\]}]"""
+LABEL_BOUNDARY = re.compile(rf"$|[\[,.;:!?，。；：！？]|(?!['’]\w){CLOSING_MARK}")
+LABEL_CONNECTOR = re.compile(r"(?:in|on|at|of|for|to|by|from|with|as|under|during|before|after|and|or|is|was|has|had)\b")
 IDENTIFIER = re.compile(r"(?P<code>[A-Za-z]+[-/]?\d\w*)|[A-Z]+\b")
 # Allow "version A. [0]" and "No. A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s|\b(?i:nos?)\.\s+)[A-Z]\.$")
@@ -31,9 +31,11 @@ TERM = rf"(?:{SCALAR}|\({SCALAR}(?:{BINARY}{SCALAR})*\))"
 OPERAND = re.compile(rf"(?<!\w){TERM}$")
 PUNCTUATION = r"[,.;:!?。！？：]?"
 CALCULATION = re.compile(rf"{TERM}(?:{BINARY}{TERM})*{PUNCTUATION}(?:\s*{REFERENCE_GROUP.pattern}{PUNCTUATION})?", re.I)
+COEFFICIENT = r"[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
+CITED_NUMBER = re.compile(rf"{COEFFICIENT}\s*%?{PUNCTUATION}\s*{REFERENCE_GROUP.pattern}{PUNCTUATION}", re.I)
 # Only a closing guillemet conventionally has a space before it. A space
 # before an opening quote belongs to the next sentence.
-CLOSERS = r"""(?:["'”’“‘»›«‹」』》】）)]| [»›])*"""
+CLOSERS = rf"(?:{CLOSING_MARK}| [»›])*"
 CLAIM_END = re.compile(
     rf"(?:[。！？؟।]|[.!?](?={CLOSERS}(?:\s|\[|$))){CLOSERS}(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
@@ -42,7 +44,6 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"(`+).*?\1")
 CELL_BREAK = re.compile(r"(?<!\\)\|")
 PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
-COEFFICIENT = r"[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
 ABSOLUTE_VALUE = re.compile(
     rf"""(?:^|[\s"'‘“„«‹「『=<>≤≥≠+−:–-]){PAIRED_BARS}(?!\w)"""
     rf"|(?<=\s){COEFFICIENT}{PAIRED_BARS}\s*[=<>≤≥≠]"
@@ -146,6 +147,23 @@ def _next_marker(marker: str) -> str:
     return str(int(marker[:-1]) + 1) + marker[-1] if marker[0].isdigit() else marker
 
 
+def _cited_sibling(lines, i: int, indent: int, marker: str) -> bool:
+    """A second cited bullet confirms a list after an intro such as 'Round 2'."""
+    for j in range(i + 1, len(lines)):
+        raw, row = lines[j]
+        if not raw.strip():
+            continue
+        line = raw.lstrip()
+        item = LIST_PREFIX.match(line)
+        if row or len(raw) - len(line) != indent or not item or item[0].strip() != marker:
+            return False
+        tail = line[item.end():].strip()
+        # Another operand or equation can continue a wrapped calculation.
+        return bool(CITED_NUMBER.fullmatch(tail) or
+                    (REFERENCE_MARKER.search(tail) and not CALCULATION.fullmatch(tail)))
+    return False
+
+
 def _numeric_bullet(lines, i: int, indent: int, marker: str) -> bool:
     """A heading, sibling or child distinguishes a bullet from a wrapped sign."""
     intro = lines[i - 1][0].strip()
@@ -185,6 +203,9 @@ def _claim_blocks(answer: str) -> Iterator[str]:
             line = emphasis.sub(r"\2", line)
         indent = len(raw) - len(raw.lstrip())
         item = None if row else LIST_PREFIX.match(line)
+        # Rendered list text can consist solely of a value and its source.
+        if item and item[0][0].isdigit() and CITED_NUMBER.fullmatch(line):
+            item = None
         if item and prose and not prose[-1].endswith((".", "?", "!", "。", "！", "？", "]")):
             # A bullet can start after an unpunctuated introduction. A wrapped
             # number or arithmetic operator can also finish the preceding line.
@@ -200,7 +221,8 @@ def _claim_blocks(answer: str) -> Iterator[str]:
             elif marker != expected:
                 tail = line[item.end():]
                 if (OPERAND.search(prose[-1]) and CALCULATION.fullmatch(tail)
-                        and not HEADING.fullmatch(lines[i - 1][0].strip().rstrip(":："))):
+                        and not HEADING.fullmatch(lines[i - 1][0].strip().rstrip(":："))
+                        and not (CITED_NUMBER.fullmatch(tail) and _cited_sibling(lines, i, indent, marker))):
                     item = None
                 elif re.match(r"[.,]?\d", tail) and not _numeric_bullet(lines, i, indent, marker):
                     item = None
@@ -256,13 +278,16 @@ def _continues_label(label: re.Match, value: str) -> bool:
     number = label["label"]
     if number.lower() == "nos" or (number[0].isupper() and identifier["code"]):
         return True
+    # A citation or closing punctuation can complete even a standalone
+    # identifier ("No. IV [0]"), unlike "No. IV estimates changed".
+    tail = value[identifier.end():].lstrip()
+    if LABEL_BOUNDARY.match(tail):
+        return True
     name = label["name"]
     if not name or REPLY_PREFIX.fullmatch(name):
         return False
-    # In lowercase prose look for a boundary or connector after the identifier.
-    # This distinguishes "study no. A in ..." from "probably no. A replication ...".
-    return bool(name[0].isupper() or number[0].isupper()
-                or LABEL_CONTINUATION.match(value[identifier.end():].lstrip()))
+    # A capitalised first word alone also occurs in "Probably no. A replication ...".
+    return number[0].isupper() or bool(LABEL_CONNECTOR.match(tail))
 
 
 def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
@@ -350,8 +375,9 @@ def cited_clauses(answer: str) -> Iterator[str]:
             # Repeating one source before and after its claim is unambiguous.
             if len(REFERENCE_GROUP.findall(clause)) > 1 and len(set(REFERENCE_MARKER.findall(clause))) > 1:
                 continue
-            if WORD.search(clause):
-                yield clause.strip()
+            clause = clause.strip()
+            if WORD.search(REFERENCE_GROUP.sub("", clause)) or CITED_NUMBER.fullmatch(clause):
+                yield clause
 
 
 def cited_claims(answer: str) -> Iterator[tuple[str, list[int]]]:

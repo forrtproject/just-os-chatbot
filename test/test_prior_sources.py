@@ -390,6 +390,10 @@ def test_price_note_does_not_hide_the_cited_paper(note):
     "The fee was $500 [1][2] – US$.",
     'The fee was $500 [1][2] "in USD$".',
     "Fee **$500** (incl. 20% VAT) [1][2] US$.",
+    "The fee was $500 - 600 [1][2] - US$.",
+    "Fees were $500 [1]–$600 [2].",
+    "A$500 [1], A$600 [2].",
+    "|First|Second|\n|---|---|\n|$500 [1]|$600 [2]|",
     "| Fee | Year | Currency |\n| --- | --- | --- |\n| $500 [1] | 2024 | US$ [2] |",
     "| Fee | Sources | Note | Currency |\n| --- | --- | --- | --- |\n| $500 | [1][2] | APC | US$ |",
     "Fee $500 [1][2]. Fees are listed in €/$ for authors.",
@@ -429,6 +433,37 @@ def test_discussion_normalizes_citation_groups_only_in_prose(example):
     assert soup.code.get_text().strip() == "df[1, 2]"
     assert [a.text for a in soup.select("a.reference-link")] == ["[1]", "[2]"]
     assert q.chat_manager.messages[-1]["content"] == f"{example}\n\nUse both [1][2]."
+
+
+def test_indented_fence_and_list_formula_do_not_create_citations():
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    content = "- First [1].\n\n    - Formula $x[2]$ and CI [0, 1] [1]."
+    q.chat_manager.add_turn("chat", "Details?", content,
+                            {"outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
+    assert [r["url"] for r in ask(q, "Sources?")["metadata"]["references"]] == [JOIN["url"]]
+    reply = "  ```r\n  x <- 1\n\n  df[1, 2]\n  ```\n\nUse this [1]."
+    result, _ = discuss(q, "Show the calculation.", reply)
+    soup = qualle.BeautifulSoup(result["message"], "html.parser")
+    assert soup.pre.code.get_text().strip() == "x <- 1\n\n  df[1, 2]"
+    assert [a.text for a in soup.select("a.reference-link")] == ["[1]"]
+
+
+@pytest.mark.parametrize("child", ["- Child", "1. Child", "A second paragraph"])
+def test_indented_list_content_uses_display_numbers_but_code_stays_literal(child):
+    nodes = [node("First"), node("Second")]
+    q = make_qualle(True, nodes, nodes, "unused")
+    q.chat_manager = MemoryChatManager()
+    content = f"- Parent [0].\n\n    {child} [1].\n\n            df[0]\n"
+    snapshot = q.reference_processor.build_paper_snapshot(content, nodes, [0, 1], frozenset(), [])
+    q.chat_manager.add_turn("chat", "Details?", content, {"outcome": "answered", "citations": snapshot})
+    prompt = qualle.classifier_text(q.chat_manager.messages[-1])
+    assert prompt == f"- Parent [1]. {child} [2]. df[0]"
+    reply = f"- Parent [1].\n\n    {child} [1, 2].\n\n            df[1, 2]"
+    result, _ = discuss(q, "Which papers support the second point?", reply)
+    soup = qualle.BeautifulSoup(result["message"], "html.parser")
+    assert soup.code.get_text().strip() == "df[1, 2]"
+    assert [a.text for a in soup.select("a.reference-link")] == ["[1]", "[1]", "[2]"]
 
 
 def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_work():
@@ -540,6 +575,7 @@ def test_abbreviation_in_next_claim_does_not_break_a_joint_citation(subject):
 
 @pytest.mark.parametrize("answer,number,claim", [
     ("Background only\n- Enrollment [0]\n- Interviews [1]", 1, "Enrollment [1]"),
+    ("Round 2\n- 10? [0]\n- 20! [1]", 2, "20! [2]"),
     ("The answer remains no. A replication failed [0]. The grant was No. ERC-42 [1].",
      2, "The grant was No. ERC-42 [2]."),
     ("Study | Result\n--- | ---\nA | Enrollment [0]\nThe model used P(A | B) [1].",
@@ -555,7 +591,7 @@ def test_abbreviation_in_next_claim_does_not_break_a_joint_citation(subject):
     ("Study | Group | N | Result\n--- | --- | --- | ---\nA | B | 25 | Enrollment [0]\nThe test used |r| > .3 [1].",
      2, "The test used |r| > .3 [2]."),
 ])
-def test_prose_boundary_after_table_or_before_first_bullet(answer, number, claim):
+def test_selected_source_retains_only_its_original_claim(answer, number, claim):
     nodes = [node("Plan"), node("Report")]
     q = make_qualle(True, nodes, nodes, answer)
     q.chat_manager = MemoryChatManager()

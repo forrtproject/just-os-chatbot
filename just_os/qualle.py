@@ -24,6 +24,7 @@ from config.settings import DEFAULT_CONFIG
 from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
+from just_os.citation_code import code_spans, render_answer
 from just_os.citation_math import INLINE, price_with_source
 from just_os.claims import REFERENCE_GROUP, REFERENCE_MARKER, cited_clauses, separate_tables
 from just_os.clusters import ClusterBoost, document_clusters
@@ -299,10 +300,7 @@ INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
 # Dollars in separate R examples, code fences or link destinations are
 # independent of the intervening prose, even before Markdown is rendered.
 PROSE_BOUNDARY = re.compile(
-    r"^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n(?s:.*?)^ {0,3}(?P=fence)[ \t]*\r?$|^[ \t]*\r?\n"
-    r"|(?<![\\`])(?P<ticks>`+)(?!`)(?:[^\n]|\n(?!\s*\n))*?(?<!`)(?P=ticks)(?!`)"
-    r"|(?is:<(?P<html>a|code|pre)\b[^>]*>.*?</(?P=html)>)"
-    r"|(?:\A|(?<=\n\n)|(?<=\r\n\r\n))(?:(?: {4}|\t)[^\n]*(?:\n|$))+"
+    r"^[ \t]*\r?\n|(?is:<(?P<html>a|code|pre)\b[^>]*>.*?</(?P=html)>)"
     rf"|{checks.MD_LINK.pattern}|{checks.URL_IN_TEXT.pattern}", re.M
 )
 
@@ -326,7 +324,11 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None) ->
         return edit(text) if edit else text
 
     parts, start = [], 0
-    for literal in PROSE_BOUNDARY.finditer(content):
+    # A URL or inline example may itself be inside a larger code block.
+    boundaries = [*code_spans(content), *PROSE_BOUNDARY.finditer(content)]
+    for literal in sorted(boundaries, key=lambda m: (m.start(), -m.end())):
+        if literal.start() < start:
+            continue
         parts.extend((prose(content[start:literal.start()]), literal[0]))
         start = literal.end()
     parts.append(prose(content[start:]))
@@ -336,8 +338,6 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None) ->
 def source_prose(content: str) -> str:
     """Keep link labels and prose but exclude markers inside links, definitions and code."""
     content = protect_values(content)
-    # Python-Markdown needs fences at column zero, even when the saved example is indented.
-    content = re.sub(r"^ {1,3}(?=`{3,}|~{3,})", "", content, flags=re.M)
     prose = _rendered_prose(content)
     if "|" in content:
         separated = separate_tables(content)
@@ -351,7 +351,7 @@ def source_prose(content: str) -> str:
 
 
 def _rendered_prose(content: str) -> str:
-    soup = BeautifulSoup(render_markdown(content, extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"]), "html.parser")
+    soup = BeautifulSoup(render_answer(content), "html.parser")
     for tag in soup.select("pre, code"):
         tag.decompose()
     for link in soup.select("a"):
@@ -3038,7 +3038,7 @@ class Qualle:
             return CITATION_GROUP.sub(lambda m: "".join(f"[{n.strip()}]" for n in m[1].split(",")), prose)
 
         text = separate_tables(protect_values(text, normalize))
-        soup = BeautifulSoup(render_markdown(text, extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"]), "html.parser")
+        soup = BeautifulSoup(render_answer(text), "html.parser")
         if soup.find("a") or checks.URL_IN_TEXT.search(text) or checks.EMAIL.search(text):
             return None
         nodes = [t for t in soup.find_all(string=True) if not t.find_parent(["code", "pre"])]
