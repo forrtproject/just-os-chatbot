@@ -351,6 +351,35 @@ def test_discussion_labels_intervals_and_escaped_numbers_are_not_citations():
     assert [a.text for a in links] == ["[3]", "[1]"]
 
 
+@pytest.mark.parametrize("formula", ["$x[0]$", "$2x + beta [1]$", "$$x[2] = 3$$"])
+def test_math_indices_stay_literal_when_listing_and_discussing_a_saved_page(formula):
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    content = f"The result was {formula} [1]."
+    q.chat_manager.add_turn("chat", "Which result?", content,
+                            {"outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
+    assert [r["url"] for r in ask(q, "Sources?")["metadata"]["references"]] == [JOIN["url"]]
+    result, record = discuss(q, "What was the result?", content)
+    expected = formula.replace("[", "［").replace("]", "］")
+    assert record["answer"] == f"The result was {expected} [1]."
+    soup = qualle.BeautifulSoup(result["message"], "html.parser")
+    assert expected in soup.get_text()
+    assert [a.text for a in soup.select("a.reference-link")] == ["[1]"]
+
+
+@pytest.mark.parametrize("note", ["(in US$).", "in 2024 US$.", "– US$."])
+def test_price_note_does_not_hide_the_cited_paper(note):
+    nodes = [node("Fees")]
+    q = make_qualle(True, nodes, nodes, "unused")
+    q.chat_manager = MemoryChatManager()
+    content = f"The fee was $500 [0] {note}"
+    snapshot = q.reference_processor.build_paper_snapshot(content, nodes, [0], frozenset(), [])
+    q.chat_manager.add_turn("chat", "What did it cost?", content, {"outcome": "answered", "citations": snapshot})
+    assert ask(q, "Sources?")["metadata"]["references"][0]["title"] == "Fees"
+    _, record = discuss(q, "How much was it?", f"The fee was $500 [1] {note}")
+    assert record["answer"] == f"The fee was $500 [1] {note}"
+
+
 def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_work():
     nodes = [node("Survey"), node("Field study")]
     q = make_qualle(True, nodes, nodes, "Surveyed students [0]. Observed teachers [1].")

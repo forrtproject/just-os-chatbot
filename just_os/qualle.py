@@ -24,6 +24,7 @@ from config.settings import DEFAULT_CONFIG
 from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
+from just_os.citation_math import INLINE, price_with_source
 from just_os.claims import REFERENCE_GROUP, REFERENCE_MARKER, cited_clauses, separate_tables
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
@@ -299,6 +300,15 @@ INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
 
 def protect_values(content: str) -> str:
     """Fullwidth square brackets preserve closed endpoints without creating citation markers."""
+    def protect_formula(match):
+        # Saved formulas keep their array indices. A second currency sign
+        # can also close a dollar span, as in "$500 [1] (in US$)".
+        if not match[0].startswith("$") or (match["math"] and price_with_source(match["math"])):
+            return match[0]
+        return literal_numbers(match[0])
+
+    if "$" in content:
+        content = INLINE.sub(protect_formula, content)
     content = content.replace(r"\[", "［").replace(r"\]", "］")
     return re.sub(r"(?i)((?:\b(?:CI|CrI|HDI|confidence interval|scale|range)\s*[:：]?|=)\s*)"
                   r"\[([0-9, ]+,[0-9, ]+)\]", r"\1［\2］", content)
