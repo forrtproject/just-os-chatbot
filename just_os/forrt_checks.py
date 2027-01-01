@@ -29,7 +29,7 @@ AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^>\s]+)>")
 # Match whole links before looking for bare URLs. A URL can be the label of a Markdown link.
 # Keep ]( protected even when the label has nested brackets that MD_LINK cannot parse.
 LINK_OR_BARE = re.compile(
-    rf"{MD_LINK.pattern}|{AUTOLINK.pattern}|<a\b[^>]*>[^<]*</a>|"
+    rf"{MD_LINK.pattern}|{AUTOLINK.pattern}|<a\b[^>]*>(?s:.*?)</a>|"
     rf"(?P<bare>(?<!\]\()(?<![<\w/]){URL_IN_TEXT.pattern})",
     re.I,
 )

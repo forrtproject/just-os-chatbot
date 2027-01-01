@@ -300,7 +300,7 @@ def test_parenthesized_addresses_and_link_labels_stay_single_links():
     nexus = "https://forrt.org/nexus/"
     wiki = "https://en.wikipedia.org/wiki/Replication_(statistics)"
     text = (f"See ({nexus}), ({wiki}). [Nexus]({nexus}), [{nexus}]({nexus}), "
-            f'<{wiki}>, [<{nexus}>]({nexus}) and <a href="{wiki}">{wiki}</a>.')
+            f'<{wiki}>, [<{nexus}>]({nexus}) and <a href="{wiki}"><strong>{wiki}</strong></a>.')
     pages = [{"url": nexus, "excerpt": wiki}]
     for source in (text, forrt_checks.autolink(text)):
         checked, removed = forrt_checks.strip_unsupported_links(source, pages, strict=True)
@@ -308,6 +308,7 @@ def test_parenthesized_addresses_and_link_labels_stay_single_links():
         soup = BeautifulSoup(qualle.render_markdown(checked), "html.parser")
         assert soup.get_text() == f"See ({nexus}), ({wiki}). Nexus, {nexus}, {wiki}, {nexus} and {wiki}."
         assert [link["href"] for link in soup.select("a")] == [nexus, wiki, nexus, nexus, wiki, nexus, wiki]
+        assert soup.select_one("a > strong").text == wiki
         assert not soup.select("a a") and all(link.get_text(strip=True) for link in soup.select("a"))
 
 
