@@ -66,13 +66,18 @@ def test_currency_and_streamed_groups():
         assert qualle.ReferenceProcessor().render_from_snapshot(saved, snapshot)[0] == html
 
 
-@pytest.mark.parametrize("price", ["**$500**", "($500)", "$500/year", "$500; see details", "$500+"])
+@pytest.mark.parametrize("price", ["$500", "**$500**", "($500)", "$500/year", "$500; see details", "$500+"])
 def test_prices_leave_saved_citations_outside_math(price):
-    for suffix in ("(in CAD$)", "($p < .05$)"):
-        text = f"Fee {price} [cite:2] {suffix}."
+    for suffix in (" (in CAD$)", " (x$)", " (in R$)", " ($p < .05$)", "; symbol “$”", " — prices in NZ$"):
+        text = f"Fee {price} [cite:2]{suffix}."
         clean = forrt_checks.clean_citations(text, len(PAGES))
         assert citations.citation_ids(clean, PAGES) == [2]
         assert citations.for_editor(clean, PAGES) == text
+
+
+def test_editor_distinguishes_numeric_formulas_from_prices():
+    text = "Fee $500[1] (x$). Use $2x[1]$, $2 + [1]$, $2 [1] + 3$ and $95% CI [1, 2]$."
+    assert citations.for_editor(text, {1, 2}) == text.replace("$500[1]", "$500[cite:1]")
 
 
 def test_unfinished_label_cannot_hide_later_paragraphs_in_stream():

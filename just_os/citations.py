@@ -74,14 +74,15 @@ def reference_id(key: str) -> str:
     return re.sub(r"\s+", " ", key.lower())
 
 
-# Protect complete constructs before scanning for numbers or URLs. Keeping an inline
-# code span in place lets Markdown labels and line anchors work across the span.
+# A price can precede a saved [n] and another dollar on the same line.
+# Look for the saved token, independent of currency spelling. A subscript
+# ($2x[1]$) or operand ($2 + [1]$ or $2 [1] + 3$) stays inside math.
+PRICE_WITH_SOURCE = r"\d[^$\n]*(?<=[\d \t])\[\d{1,3}\](?![ \t]*(?:[$=<>+−/^_-]|\*(?!\*)))"
+
 INLINE = re.compile(
     r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
-    # A dollar after an opening parenthesis or a currency prefix (US$, CAD$)
-    # cannot close math. Otherwise a price can swallow a whole cited claim.
-    r"|(?<![\\$])\$(?!\s)(?:(?!\[ *cite:)[^$\n])+"
-    r"(?<![\\\s(\[{])(?<!(?-i:\b[A-Z]{2}))(?<!(?-i:\b[A-Z]{3}))\$(?![\d$])", re.I | re.S
+    rf"|(?<![\\$])\$(?!\s|{PRICE_WITH_SOURCE})(?:(?!\[ *cite:)[^$\n])+"
+    r"(?<![\\\s(\[{])\$(?![\d$])", re.I | re.S
 )
 
 
