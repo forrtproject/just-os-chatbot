@@ -13,9 +13,10 @@ import shutil
 from collections import Counter
 from datetime import date
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from config import settings
-from just_os.references import unwrap_metadata, verified_fields
+from just_os.references import FORRT_TEXTS, unwrap_metadata, verified_fields
 
 # A review queue only. A date in a title is never a source of bibliographic metadata.
 CITATION_TITLE = re.compile(r"^.{2,300}\b[A-Z]\. .*?\((?:19|20)\d{2}[a-z]?(?:, [^)]*)?\)\.\s+\S")
@@ -26,11 +27,12 @@ def fix(nodes: dict, titles: dict) -> int:
     changes = Counter()
     review = set()
     for node in nodes.values():
-        meta = node["__data__"]["metadata"]
+        data = node["__data__"]
+        meta = data["metadata"]
         fields = unwrap_metadata(meta)
         title = str(fields.get("title") or "")
         patch = verified_fields(fields)
-        if not patch and fields.get("material_type") != "FORRT document":
+        if not patch and fields.get("material_type") not in (*FORRT_TEXTS, "FORRT document"):
             # Older cluster PDF rules match the beginning of a bad title.
             right = next((v for k, v in titles.items() if title.startswith(k)), None)
             if right and right["title"] != title:
@@ -40,10 +42,15 @@ def fix(nodes: dict, titles: dict) -> int:
             elif CITATION_TITLE.search(title):
                 review.add(title)
         if any(meta.get(k) != v for k, v in patch.items()):
+            # Preserve which metadata fields contributed to the stored vector and prompt.
+            added = patch.keys() - meta.keys() - {"title"}
+            for key in ("excluded_embed_metadata_keys", "excluded_llm_metadata_keys"):
+                if key in data:
+                    data[key].extend(sorted(added.difference(data[key])))
             meta.update(patch)
-            changes[title, patch.get("title", title)] += 1
-    for (old, new), count in changes.items():
-        print(f"{count} × {old} -> {new}")
+            changes[title, patch.get("title", title), patch.get("link_to_resource", "")] += 1
+    for (old, new, link), count in changes.items():
+        print(f"{count} × {old} -> {new} {link}".rstrip())
     for title in sorted(review):
         print(f"Review (unchanged): {title}")
     return sum(changes.values())
@@ -68,8 +75,12 @@ def main(argv=None):
             backup = path.with_name(f"docstore.json.bak-{date.today():%y%m%d}")
             if not backup.exists():
                 shutil.copyfile(path, backup)
-            with path.open("w", encoding="utf-8") as f:
-                json.dump(data, f)
+            with TemporaryDirectory(dir=directory) as tmp:
+                updated = Path(tmp) / path.name
+                with updated.open("w", encoding="utf-8") as f:
+                    json.dump(data, f)
+                shutil.copymode(path, updated)
+                updated.replace(path)
             print(f"Updated {path} (backup {backup.name})")
         del data
     return int(pending > 0)

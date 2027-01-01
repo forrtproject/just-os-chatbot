@@ -5,6 +5,7 @@ No heavy imports, so ingestion scripts can use them too.
 
 import csv
 import json
+import logging
 import re
 import urllib.parse
 from functools import cache
@@ -62,12 +63,22 @@ def unwrap_metadata(metadata: Dict) -> Dict:
 
 @cache
 def _source_corrections(path):
-    if not path or not Path(path).is_file():
+    if not path:
+        return {}, {}
+    if not Path(path).is_file():
+        logging.getLogger(__name__).warning("Source corrections unavailable: %s", path)
         return {}, {}
     rules = json.loads(Path(path).read_text(encoding="utf-8"))
-    citations = rules.get("citations", {})
-    # A clean title can still lack creators or a date. Require its DOI too in that case.
-    lookup = {**{r["title"]: r for r in citations.values()}, **citations}
+    lookup = {}
+    for citation, record in rules.get("citations", {}).items():
+        for key in ("doi", "alternate_doi"):
+            if key in record:
+                record[key] = normalize_doi(record[key])
+                if not record[key]:
+                    raise ValueError(f"Invalid {key} for {citation}")
+        # Several versions may share the same clean title. Keep all candidates.
+        for title in {citation, record["title"]}:
+            lookup.setdefault(title, []).append(record)
     return lookup, rules.get("forrt_document_links", {})
 
 
@@ -80,15 +91,16 @@ def verified_fields(meta: Dict) -> Dict:
         if title in links and not link and not meta.get("doi"):
             return {"link_to_resource": links[title]}
         return {}
-    record = citations.get(title)
-    if not record or meta.get("material_type") in FORRT_TEXTS:
+    if title not in citations or meta.get("material_type") in FORRT_TEXTS:
         return {}
-    doi = record["doi"]
     identifiers = {normalize_doi(meta.get("doi")), normalize_doi(link)} - {None}
-    if identifiers - {doi, record.get("alternate_doi")} or (title == record["title"] and not identifiers):
-        return {}
-    return {"title": record["title"], "creators": record["creators"], "pub_year": record["pub_year"],
-            "doi": doi, "link_to_resource": f"https://doi.org/{doi}"}
+    for record in citations[title]:
+        doi = record["doi"]
+        if identifiers - {doi, record.get("alternate_doi")} or (title == record["title"] and not identifiers):
+            continue
+        return {"title": record["title"], "creators": record["creators"], "pub_year": record["pub_year"],
+                "doi": doi, "link_to_resource": f"https://doi.org/{doi}"}
+    return {}
 
 
 def plain_metadata(metadata: Dict) -> Dict:

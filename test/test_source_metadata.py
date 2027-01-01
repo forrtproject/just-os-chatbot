@@ -84,6 +84,7 @@ def test_check_and_repair_copy_are_repeatable(tmp_path, capsys):
     assert reviewed == {"10.31235/osf.io/pz9jr": "2020", "10.1002/jaba.724": "2020", "10.31234/osf.io/2d7um": "2019"}
     assert main(["--check", str(tmp_path)]) == 1
     report = capsys.readouterr().out
+    assert "https://osf.io/ad2w6" in report
     assert "5 chunks need corrections" in report and f"Review (unchanged): {unknown}" in report
     assert path.read_bytes() == original and list(tmp_path.iterdir()) == [path]
     assert main([str(tmp_path)]) == 0
@@ -142,3 +143,34 @@ def test_list_checks_versioned_osf_identifiers_in_both_columns_before_merging():
         assert item["url"] == "https://doi.org/" + doi
     conflict = {"title": HAVEN, "doi": doi, "url": "https://doi.org/10.31235/osf.io/other_v1"}
     assert merge([("ORxD", 1, conflict)])["doi:" + doi]["title"] == HAVEN
+
+
+def test_repair_excludes_added_fields_and_skips_forrt_pages():
+    from scripts.fix_index_titles import fix
+
+    data = {"metadata": {"title": DOWDY, "licence": "closed"}, "excluded_embed_metadata_keys": ["licence"],
+            "excluded_llm_metadata_keys": ["licence", "creators"]}
+    page = {"title": "Page header", "material_type": "FORRT page"}
+    nodes = {"paper": {"__data__": data}, "page": {"__data__": {"metadata": page}}}
+    rules = {"Page header": {"title": "Paper"}}
+    assert fix(nodes, rules) == 1
+    assert page["title"] == "Page header"
+    for key in ("excluded_embed_metadata_keys", "excluded_llm_metadata_keys"):
+        assert set(data["metadata"]) - set(data[key]) == {"title"}
+        assert data[key].count("creators") == 1
+    assert fix(nodes, rules) == 0
+
+
+def test_reviewed_versions_with_the_same_clean_title_match_by_doi(tmp_path, monkeypatch):
+    from config import settings
+
+    corrections = tmp_path / "rules.json"
+    citations = {
+        "Preprint citation": {"title": "Same title", "doi": "10.1234/P", "creators": "A", "pub_year": "2019"},
+        "Journal citation": {"title": "Same title", "doi": "10.1234/J", "creators": "B", "pub_year": "2020"},
+    }
+    corrections.write_text(json.dumps({"citations": citations}))
+    monkeypatch.setattr(settings, "INDEX_CORRECTIONS_FILE", str(corrections))
+    assert plain_metadata({"title": "Same title", "doi": "10.1234/p"})["creators"] == "A"
+    assert plain_metadata({"title": "Same title", "doi": "10.1234/j"})["creators"] == "B"
+    assert plain_metadata({"title": "Same title"}) == {"title": "Same title"}

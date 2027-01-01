@@ -40,7 +40,7 @@ A document whose text turns out to be another work: add its DOI to `exclude` in 
 
 ### Check source metadata before release
 
-The bot applies the reviewed `citations` and `forrt_document_links` in [index_corrections.json](../config/index_corrections.json) when reading existing chunks. Restart after changing this file. Its hash is part of the answer cache key. Existing saved answers keep their original citations.
+The bot applies the reviewed `citations` and `forrt_document_links` in [index_corrections.json](../config/index_corrections.json) when reading existing chunks. Set `INDEX_CORRECTIONS_FILE` in the process environment before startup to use a different file. Restart after changes. Its hash is part of the answer cache key. Existing saved answers keep their original citations.
 
 To persist the repairs, run these commands at the repository root on the build host with the source indexes mounted read-only. The commands create fresh copies and never promote them.
 
@@ -58,7 +58,24 @@ python3 -m scripts.fix_index_titles "$stage/open_science_papers" "$stage/forrt_c
 python3 -m scripts.fix_index_titles --check "$stage/open_science_papers" "$stage/forrt_content"
 ```
 
-Expect zero pending changes. The script backs up each changed docstore once per day and leaves chunk text and vectors intact. Repeat the check after a rebuild, including a conversion with `build_open_science` that copies stored chunks. Follow the release fingerprint and evaluation steps above before promotion.
+Expect zero pending changes. The script backs up each changed docstore once per day and leaves chunk text and vectors intact. Repeat the check after a rebuild, including a conversion with `build_open_science` that copies stored chunks.
+
+Move all backups outside the two index directories before fingerprinting. The release check hashes every file directly inside each index directory, including old backups copied from the source.
+
+```bash
+(
+    set -e
+    backups=$(mktemp -d "${stage:?}/backups.XXXXXX")
+    for name in open_science_papers forrt_content; do
+        mkdir "$backups/$name"
+        for file in "$stage/$name"/docstore.json.bak-*; do
+            if [ -f "$file" ]; then mv "$file" "$backups/$name/"; fi
+        done
+    done
+)
+```
+
+Keep the backups private. Place the two checked index directories alongside the other required inputs in the staged release data directory. Follow the fingerprint and evaluation steps above on that complete copy before promotion.
 
 #### Evidence for [#103](https://github.com/forrtproject/just-os-chatbot/issues/103)
 
