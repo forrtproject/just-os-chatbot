@@ -15,7 +15,8 @@ _OPERAND = re.compile(rf"(?<!\w){_TERM}[,.;]?$")
 # Only classify the line here. Keep the writer's markers, saved numbers and
 # temporary citation tags intact for the reference processor.
 _SOURCE = r"(?:\[(?:cite: *)?\d+(?:[,;] *(?:cite: *)?\d+)*\]|\ue002\d+\ue003)"
-_CALCULATION = re.compile(rf"{_TERM}(?:{_BINARY}{_TERM})*[,.;]?(?:\s*{_SOURCE}[,.;]?)*(?:[,;]\s.*)?")
+_PUNCTUATION = r"[,.;:!?。！？：]?"
+_CALCULATION = re.compile(rf"{_TERM}(?:{_BINARY}{_TERM})*{_PUNCTUATION}(?:\s*{_SOURCE}{_PUNCTUATION})*(?:[,;]\s.*)?")
 _VALUE = re.compile(r"[.,]?\d")
 
 
@@ -95,9 +96,8 @@ def _list_start(blocks, lines):
         # Exclude wrapped calculations before a later bullet can confirm
         # the operator as a list marker. Allow a prose aside after a comma
         # or semicolon, but keep the comma in a number like 1,000.
-        if marker[1] in "*+-" and _OPERAND.search(intro):
-            if _OPERAND.fullmatch(item) or (not intro.endswith(".") and _CALCULATION.fullmatch(item)):
-                continue
+        if marker[1] in "*+-" and not intro.endswith(".") and _OPERAND.search(intro) and _CALCULATION.fullmatch(item):
+            continue
         first = i, marker, signed
     if first is not None:
         start, marker, signed = first

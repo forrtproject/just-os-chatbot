@@ -123,10 +123,12 @@ def _comparison(match) -> bool:
           or (len(tag[1]) > 1 and not re.search(r"\s\w$", body))):
         return False
 
-    # Require a right operand and preserve pairs even with nested markup.
+    # Markdown stops at '>' even for '>='. The operand can itself start
+    # with Markdown or math, so don't require a letter or number here.
     tail = data[end:]
-    if not re.match(r"\s*[+−-]?(?:\w|\.\d|\$|\()", tail):
+    if not re.match(r"=?\s*[^\s<>=]", tail):
         return False
+    # Preserve paired tags even with nested markup.
     following = re.search(rf"<(/?){re.escape(tag[1])}(?=[\s>])", tail, re.I)
     return not (following and following[1])
 

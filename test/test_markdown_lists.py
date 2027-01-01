@@ -85,6 +85,8 @@ def test_lookup_and_arena():
     ("The difference is A\n- B, as shown below:", "* First\n* Second"),
     ("The difference is A\n- B, as shown below:", "- First\n- Second"),
     ("The product is 2\n* 3 = 6.\n**Key takeaways:**", "* First\n* Second"),
+    ("The product is 2\n* 3 = 6 [0]:", "* First\n* Second"),
+    ("The threshold is 0.05.", "* A\n* B"),
     ("Possible values", "* 1\n* 2"),
     ("Possible labels", "* a\n* b"),
     ("Two options", "1. Collect\n2. Analyse"),
