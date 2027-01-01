@@ -1521,13 +1521,57 @@ def test_named_values_keep_their_labels_in_cells_or_headers(metric, value):
     prior = f"Allen (2020) found 14% [0]. Baker (2021) [1] {finding}."
     table = f"| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | {finding} |"
     bare = table.replace(finding, value)
+    split = (f"| Study | Result | {metric} |\n|---|---|---|\n"
+             f"| Allen (2020) [0] | 14% | — |\n| Baker (2021) [1] | — | {value} |")
     for draft in (prior, table):
         saved = check_answer(draft, studies, {"0", "1"}, initial=True)
         assert saved and check_answer(table, saved, {"0", "1"})
-        assert check_answer(bare.replace("Result", metric), saved, {"0", "1"})
+        assert check_answer(split, saved, {"0", "1"})
+        # A shared heading would also relabel Allen's unrelated 14%.
+        assert not check_answer(bare.replace("Result", metric), saved, {"0", "1"})
         assert not check_answer(bare, saved, {"0", "1"})
         assert not check_answer(table.replace(metric, "Other"), saved, {"0", "1"})
         assert not check_answer(prior.replace(finding, value), saved, {"0", "1"})
+
+
+@pytest.mark.parametrize("header", ["Key findings", "Main results", "Primary outcome", "Evidence", "Counts and rates"])
+def test_overview_column_splits_into_count_and_rate(header):
+    prior = (f"| Project | {header} | Source |\n|---|---|---|\n"
+             "| Open Science Collaboration (2015) | 100 studies, 36% replicated | [0] |\n"
+             "| Camerer et al. (2018) | 21 studies, 62% replicated | [1] |\n"
+             "| Klein et al. (2018) | Ambiguous, no rate | [2] |")
+    q = conversation(QUESTION, CATALOG, prior, GOOD.replace("Studies", "RMSE"), GOOD,
+                     modes=[("transform_only", "table")])
+    assert q.chat_manager.messages[-1]["content"] == prior
+    assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == GOOD
+
+
+@pytest.mark.parametrize("description", ["Correlation: 0.37", "estimated a correlation of 0.37"])
+def test_each_measurement_uses_its_own_role_when_splitting_a_claim(description):
+    prior = (f"Allen (2020) [0] {description.replace('0.37', '0.14')} and 14% replicated. "
+             f"Baker (2021) [1] {description} and 36% replicated.")
+    table = ("| Study | Correlation | Replication rate |\n|---|---|---|\n"
+             "| Allen (2020) [0] | 0.14 | 14% |\n| Baker (2021) [1] | 0.37 | 36% |")
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior,
+                     table.replace("Correlation", "Variance"), table, modes=[("transform_only", "table")])
+    assert list(q.get_response("Tabulate the results", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("metric", ["RMSE", "Signal delay (ms)", "Effect size", "Correlation"])
+def test_caveat_applies_to_its_own_column(metric):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    table = (f"| Study | Rate | {metric} | Notes |\n|---|---|---|---|\n"
+             "| Allen (2020) [0] | 14% | 0.2 | — |\n| Baker (2021) [1] | 36% | Not reported | — |")
+    assert check_answer(table, studies, {"0", "1"}, initial=True)
+    for verb in ("was not", "wasn't", "wasn’t"):
+        note = f"The {metric.split(' (')[0]} {verb} reported"
+        assert not check_answer(table.replace("Not reported | —", f"0.37 | {note}"), studies, {"0", "1"}, initial=True)
+        assert check_answer(table.replace("Not reported | —", f"N/A | {note}"), studies, {"0", "1"}, initial=True)
 
 
 @pytest.mark.parametrize("initial_table", [False, True])

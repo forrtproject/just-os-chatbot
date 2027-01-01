@@ -116,10 +116,10 @@ class Measurement(NamedTuple):
 # Keep counts, statistical measures and physical units distinct. A header can carry
 # the unit for a whole column, just as a suffix can carry it for one value.
 MEASURES = {
-    "studies": "studies study experiments experiment trials replications",
-    "sample": "participants people subjects respondents patients sample samples n",
-    "change": "change difference delta",
-    "rate": "rate replicated",
+    "studies": "studies study experiments experiment trials replications studien",
+    "sample": "participants people subjects respondents patients sample samples n teilnehmer teilnehmern teilnehmende",
+    "change": "change difference delta änderung",
+    "rate": "rate rates replicated replikationsrate replikationsraten",
     "mean": "mean average m",
     "sd": "sd",
     "baseline": "baseline pre",
@@ -135,7 +135,11 @@ PRECISION = re.compile(r"\b(?:(?P<interval>(?:confidence|credible|prediction) in
 SUMMARY_LABEL = re.compile(
     r"\b(?:total|overall|results?|counts?|replication|success|significant|percentage|findings?|following)\b", re.I,
 )
-GENERIC_COLUMN = re.compile(r"(?:results?|findings?|outcomes?|values?|measures?|metrics?|notes?|details?|summary|scope)")
+GENERIC_COLUMN = re.compile(
+    r"(?:(?:key|main|primary|overall|reported|principal|study)\s+)*"
+    r"(?:results?|findings?|outcomes?|values?|measures?|metrics?|notes?|details?|summary|scope|evidence|"
+    r"ergebnis(?:se)?|statistically significant|replication success|counts? and rates?)", re.I,
+)
 APPROX = re.compile(r"(?:[~≈]|(?:about|roughly|approx(?:\.|imately)?)\s*)$", re.I)
 UNITS = set("ms s sec min h hr days months years hours minutes seconds kg g mg μg µg km m cm mm ml l hz bpm points pp".split())
 UNIT_ALIASES = {"seconds": "s", "sec": "s", "minutes": "min", "hours": "h", "hr": "h", "percent": "%"}
@@ -171,51 +175,53 @@ def _statistic(text):
             bool(re.search(r"(?:ity|ion|ance|ence|ness|acy|estimate|power|size|ratio|score|value)$", text, re.I)))
 
 
-def _measurements(text, header="", saved_labels=None):
-    text = _number_text(text).casefold()
+def _specific_label(text):
+    """Use the same definition for the original table, edits and missing cells."""
+    key = _metric(text)
+    if not key or _unit(key) or GENERIC_COLUMN.fullmatch(key) or SUMMARY_LABEL.fullmatch(key):
+        return ""
+    if _measure(key) or (REPORT.search(key) and not _statistic(text)):
+        return ""
+    return "label:" + key
+
+
+def _measurements(text, header=""):
+    text = _number_text(text)
     header = re.sub(r"\bpercent(?:age)?\b(?!\s+points)", "%", header, flags=re.I)
     # Only an explicit unit annotation or a standalone unit is a scale. A letter
     # in "Cohen's d", "M (ms)" or "Mean/SD" is not a physical unit.
     units = re.findall(r"[\[(]([^)\]]+)[)\]]", header)
     header_unit = _unit(units[-1] if units else header.strip()) or ("%" if "%" in header else "")
     measures = [MEASURE[w] for w in re.findall(r"\w+", header.casefold()) if w in MEASURE]
-    text = re.sub(r"\bpercent(?:age)?\b(?!\s+points)", "%", text)
+    text = re.sub(r"\bpercent(?:age)?\b(?!\s+points)", "%", text, flags=re.I)
     matches = list(NUMBER.finditer(text))
-    key = _metric(header)
-    # A colon attribution has to survive an edit. Descriptive words in
-    # prose or a column header can identify it without copying the colon.
-    label = ""
-    if saved_labels is None:
-        # Capture even an unseen heading. A layout heading or a unit
-        # alone does not give the value a new measurement identity.
-        if key and not (measures or _unit(key) or GENERIC_COLUMN.fullmatch(key) or SUMMARY_LABEL.fullmatch(key)):
-            label = "label:" + key
-    elif "label:" + key in saved_labels:
-        label = "label:" + key
-    elif key in saved_labels:
-        label = key
+    header_label = _specific_label(header)
+    if GENERIC_COLUMN.fullmatch(_metric(header)):
+        measures = []
     for i, match in enumerate(matches):
+        label = header_label
         before = text[matches[i - 1].end() if i else 0:match.start()]
-        after = text[match.end():matches[i + 1].start() if i + 1 < len(matches) else None]
+        after = text[match.end():matches[i + 1].start() if i + 1 < len(matches) else None].casefold()
         suffix = re.match(r"\s*(%|[a-zµμ]+(?:/[a-zµμ]+)?)", after)
         word = suffix[1] if suffix else ""
         unit = _unit(word)
         if header_unit and unit and header_unit != unit:
             unit = "conflict"
-        context = re.split(r"[,;.(]|\band\b", before)[-1].replace("*", "").replace("_", "")
+        context = re.split(r"[,;.(]|\band\b", before, flags=re.I)[-1].replace("*", "").replace("_", "")
         # Keep unfamiliar named measures attached to their values. Even if
         # a label could be a name, an edit cannot turn it into a bare result.
         prefix = APPROX.sub("", context.rstrip()).rstrip()
         if prefix.endswith(":"):
-            key = _metric(prefix[:-1].split(":")[-1])
-            label = ""
-            if key and key != "%" and not (_measure(key) or SUMMARY_LABEL.search(key) or REPORT.search(key) and not _statistic(key)):
-                label = "label:" + key
-        elif named := re.search(r"\b([\w-]+) (?:of|was|is)\s*$", prefix):
-            if _statistic(named[1]) and not _measure(named[1]) and not SUMMARY_LABEL.search(named[1]):
-                label = named[1]
+            key = prefix[:-1].split(":")[-1].strip(" -–—\n")
+            if not SUMMARY_LABEL.search(key):
+                label = _specific_label(key) or label
+        elif named := re.search(r"\b([\w-]+) (?:of|was|is)$", prefix, re.I):
+            if _statistic(named[1]) and _specific_label(named[1]):
+                label = named[1].casefold()
+        elif re.search(r"\bd\s*=$", prefix):
+            label = "label:cohen's d"
         role = measures[i] if len(measures) == len(matches) else measures[0] if len(measures) == 1 else ""
-        measure = (MEASURE.get(word) if not unit else "") or role or _measure(context)
+        measure = (MEASURE.get(word) if not unit else "") or role or _measure(context.casefold())
         if not unit and not header_unit and measure == "rate" and re.match(
                 r"(?:\s+\w+){1,3}\s+(?:studies|experiments|trials)\b", after):
             measure = "studies"  # e.g. "replicated 21 social science experiments"
@@ -454,7 +460,7 @@ def _outside_source(text):
     # statistical nouns have the form of a measure instead.
     for match in re.finditer(r"\b([A-Z][\w-]+)\s*:[^:;]*?(?:%|percent\b)", text):
         word = match[1]
-        if word.istitle() and word.casefold() not in MEASURE and not SUMMARY_LABEL.search(word) and not _statistic(word):
+        if word.istitle() and _specific_label(word) and not _statistic(word):
             return True
     if re.search(r"\b[A-Z][\w-]+['’]s\s+(?:study|trial|project|paper)\b", text):
         return True
@@ -555,11 +561,15 @@ def _contradicts(values, caveat, header=""):
     if not role:
         # Missing values for a specific additional metric say nothing
         # about the other columns in this row.
-        key = _metric(header)
-        if metric := re.match(r"^(.+?)\s+(?:(?:is|was|were)\s+)?(?:not|unavailable|missing)\b", terms.strip()):
-            if _statistic(metric[1]):
-                key = _metric(metric[1])
-        if _statistic(key) or re.search(r"\b\w+['’]s \w$", key):
+        key = _specific_label(header).removeprefix("label:")
+        if missing := MISSING.search(caveat):
+            # MISSING includes contracted auxiliaries ("wasn't"). Strip
+            # the equivalent separate auxiliary and article as well.
+            subject = re.sub(r"\b(?:is|was|are|were|has been|have been)\s*$", "", caveat[:missing.start()], flags=re.I)
+            subject = re.sub(r"^(?:the|an?)\s+", "", subject.strip(" :.,-*"), flags=re.I).strip()
+            if subject and not SAME_SUBJECT.fullmatch(subject) and not re.fullmatch(r"paper|article|authors?", subject, re.I):
+                key = _specific_label(subject).removeprefix("label:") or key
+        if key:
             return any(v.measure.removeprefix("label:") == key for v in values)
         if header and re.fullmatch(r"n/?a", caveat.strip(), re.I):
             return any(v.measure not in {"studies", "sample"} for v in values)
@@ -792,12 +802,11 @@ def _check_record(label, refs, fields, studies, chunks, initial):
     if initial and MISSING.search(text):
         for _, cell in fields:
             _remember_caveat_titles(study, _strip_names(cell, {label: study}))
-    labels = {fact.measure for fact in _facts(study, refs)} if not initial else None
     values = []
     caveats = []
     for header, cell in fields:
         body = _strip_names(cell, {label: study})
-        measures = list(_measurements(body, header, labels))
+        measures = list(_measurements(body, header))
         if measures and _extra_result(body, cell, label, study):
             return False
         if not measures and MISSING.search(body):
@@ -815,7 +824,7 @@ def _check_record(label, refs, fields, studies, chunks, initial):
         return True
     for header, cell in fields:
         if local := set(CITE.findall(cell)):
-            if not _supported(_measurements(_strip_names(cell, {label: study}), header, labels), study, local):
+            if not _supported(_measurements(_strip_names(cell, {label: study}), header), study, local):
                 return False
     return _supported(values, study, refs)
 
