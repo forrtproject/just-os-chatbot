@@ -15,6 +15,7 @@ from typing import List, Optional
 
 import markdown
 
+from just_os.inline_statistics import format_statistics
 from just_os.markdown_lists import AnswerListProcessor
 
 ALLOWED_TAGS = frozenset({
@@ -89,9 +90,10 @@ def valid_reference_data(value: Optional[str]) -> bool:
 
 
 class _Sanitizer(HTMLParser):
-    def __init__(self, allow_references: bool):
+    def __init__(self, allow_references: bool, *, render_statistics: bool):
         super().__init__(convert_charrefs=True)
         self.allow_references = allow_references
+        self.render_statistics = render_statistics
         self.out: List[str] = []
         self.stack: List[str] = []  # open allowed tags, so the output is balanced
         self.drop_depth = 0  # inside script/style/...: drop everything
@@ -174,6 +176,9 @@ class _Sanitizer(HTMLParser):
     # -- text ---------------------------------------------------------------
     def handle_data(self, data):
         if not self.drop_depth:
+            # Work on decoded prose only, before escaping the result (including "<").
+            if self.render_statistics and "$" in data and "code" not in self.stack and "pre" not in self.stack:
+                data = format_statistics(data)
             self.out.append(html.escape(data, quote=False))
 
     # Comments, <!DOCTYPE>, <?pi?> and CDATA are dropped
@@ -196,11 +201,11 @@ class _Sanitizer(HTMLParser):
         return "".join(self.out)
 
 
-def sanitize_html(text: str, allow_references: bool = False) -> str:
+def sanitize_html(text: str, allow_references: bool = False, *, render_statistics: bool = False) -> str:
     """Keep only allowlisted tags and attributes. With allow_references, <a class="reference-link"
     href="#" data-reference="..."> (the citation links the server builds) keep their attributes when
     data-reference is valid tooltip JSON (valid_reference_data); without it, such links lose them."""
-    parser = _Sanitizer(allow_references)
+    parser = _Sanitizer(allow_references, render_statistics=render_statistics)
     parser.feed(text or "")
     return parser.result()
 
@@ -210,4 +215,4 @@ def render_markdown(text: str, extensions: Optional[list] = None) -> str:
     md = markdown.Markdown(extensions=["fenced_code", *(extensions or [])])
     # After structured blocks (tables, code, existing lists), just before paragraphs (10).
     md.parser.blockprocessors.register(AnswerListProcessor(md.parser), "answer_list", 11)
-    return sanitize_html(md.convert(text or ""))
+    return sanitize_html(md.convert(text or ""), render_statistics=True)

@@ -88,7 +88,7 @@ NAMESPACE_KEYS = (
 
 
 # Raised when stored answers change outside the settings above. Version 3 keeps
-# cached HTML with collapsed Markdown lists from being served again.
+# old HTML with collapsed lists or raw statistical notation out of replies.
 CACHE_VERSION = 3
 
 
