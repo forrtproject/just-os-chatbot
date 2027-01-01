@@ -958,6 +958,14 @@ def test_numbered_caption_does_not_claim_the_next_study_citation(heading):
 
 
 @pytest.mark.parametrize("bad_last", [
+    "Klein et al. (2018) [2] is a practical guide to transparency (an earlier project found 86%).",
+    "Klein et al. (2018) [2] reports no change and other researchers observe 86%.",
+    "Klein et al. (2018) [2] reported no change, with 86% reported by an earlier project.",
+    "Klein et al. (2018) found no change (others found 86%) [2].",
+    "No rate was reported for Klein et al. (2018) [2] (86% in an earlier project).",
+    "Klein et al. (2018) [2] according to an unrelated registry, 86%.",
+    "Klein et al. (2018) [2] berichteten keine Änderung und andere Forscher berichteten 86%.",
+    "Klein et al. (2018) [2] no informaron cambios y otros investigadores observaron 86%.",
     "Klein et al. (2018) is a guide with no rate; another project reported 86% [2].",
     "Klein et al. (2018) is ambiguous. An earlier project reported 86% [2].",
     "Klein et al. (2018) is a guide with no rate [2]. An earlier project reported 86% [2].",
@@ -1051,7 +1059,11 @@ def test_new_assertion_cannot_lend_a_second_result_to_the_cited_study(claim):
     "37% at baseline and 49% at follow-up", "37% at baseline, 41% at 3 months, and 49% after 6 months",
     "37% in control versus 49% in treatment", "37 of 100 participants (37%)",
     "14% versus 20% in treatment and control", "37% at baseline vs. 49% at follow-up",
-    "100 participants, of whom 37% replicated", "100 studies, of which 37% replicated",
+    "reported a 28% improvement (n = 320)", "found 24% adherence at baseline and 58% at follow-up",
+    "found 38% in Study 1 and 44% in Study 2", "found 51% in Experiment 1 and 56% in Experiment 2",
+    "untersuchte 120 Teilnehmende und fand eine Rate von 28%", "a évalué 120 participants et a trouvé 28%",
+    "analizó 120 participantes y encontró un 28%", "beoordeelde 120 deelnemers en vond 28%",
+    "avaliou 120 participantes e encontrou 28%", "100 participants, of whom 37% replicated", "100 studies, of which 37% replicated",
 ])
 def test_related_measurements_stay_together_in_prose_and_tables(result):
     from just_os.study_comparison import check_answer
@@ -1162,25 +1174,26 @@ def test_a_second_sentence_cannot_supply_an_unattributed_measurement_in_a_cell(s
     assert not check_answer(table, studies, {"0", "1"}, initial=True)
 
 
-@pytest.mark.parametrize("statement,value", [
-    ("reported a successful replication in 37% of cases", "37%"),
-    ("estimated a correlation of 0.37", "0.37"),
-    ("collected data from 120 participants", "120"),
-    ("obtained a pooled prevalence estimate of 45%", "45%"),
-    ("described an unexpected disparity (g = 0.45)", "0.45"),
-    ("conducted preregistered interviews with 172 students", "172"),
-    ("described recruitment and retention among 172 women", "172"),
-    ("estimated the effect using 37 trials", "37"),
-    ("reported that the participants' scores increased 37%", "37%"),
-    ("observed treatment success approaching 37%", "37%"),
-    ("reported a response rate exceeding 37%", "37%"),
-    ("beobachtete einen Rückgang um 45%", "45%"),
-    ("analizó información de 172 sujetos", "172"),
-    ("a identifié une amélioration chez 45% des patients", "45%"),
-    ("observou efeitos em 45% dos casos", "45%"),
+@pytest.mark.parametrize("statement,number,unit,role", [
+    ("reported a successful replication in 37% of cases", "37", "%", ""),
+    ("estimated a correlation of 0.37", "0.37", "", ""),
+    ("collected data from 120 participants", "120", "", "sample"),
+    ("obtained a pooled prevalence estimate of 45%", "45", "%", ""),
+    ("described an unexpected disparity (g = 0.45)", "0.45", "", ""),
+    ("conducted preregistered interviews with 172 students", "172", "", ""),
+    ("described recruitment and retention among 172 women", "172", "", ""),
+    ("estimated the effect using 37 trials", "37", "", "studies"),
+    ("reported that the participants' scores increased 37%", "37", "%", ""),
+    ("observed treatment success approaching 37%", "37", "%", "treatment"),
+    ("reported a response rate exceeding 37%", "37", "%", "rate"),
+    ("beobachtete einen Rückgang um 45%", "45", "%", ""),
+    ("analizó información de 172 sujetos", "172", "", ""),
+    ("a identifié une amélioration chez 45% des patients", "45", "%", ""),
+    ("observou efeitos em 45% dos casos", "45", "%", ""),
 ])
 @pytest.mark.parametrize("form", ["[1] Baker (2021) {}", "Baker (2021) [1] {}", "Baker (2021) {} [1]"])
-def test_single_cited_result_survives_unfamiliar_wording_and_edits(statement, value, form):
+def test_single_cited_result_survives_unfamiliar_wording_and_edits(statement, number, unit, role, form):
+    value = number + unit + {"sample": " participants", "studies": " trials"}.get(role, "")
     prior = "Allen (2020) found 14% [0]. " + form.format(statement) + "."
     table = f"""| Study | Result |
 |---|---|
@@ -1191,6 +1204,125 @@ def test_single_cited_result_survives_unfamiliar_wording_and_edits(statement, va
     saved = q.chat_manager.messages[-1]
     assert saved["content"] == prior
     claim, = saved["citations"]["studies"]["Baker (2021)"]["claims"]
-    assert claim["refs"] == ["1"] and claim["facts"][0][0] == value.rstrip("%")
+    assert claim == {"refs": ["1"], "facts": [[number, unit, role]]}
+    from just_os.study_comparison import check_answer
+    snapshot = saved["citations"]
+    assert not check_answer(table.replace(value, number + " ms"), snapshot["studies"], snapshot["chunks"])
     assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
     assert q.chat_manager.messages[-1]["content"] == table
+
+
+def test_possessive_citations_and_multi_measurement_results_keep_the_original_rows():
+    question = "Compare Open Science Collaboration's (2015), Camerer et al.’s (2018) and Klein et al.'s (2018) findings."
+    assert match(question, CATALOG) == ([OSC, CAM, GUIDE], "authors")
+    for first in ("replicated 100 psychology studies and found a 36% replication rate",
+                  "attempted 100 replications and found 36% succeeded"):
+        prior = (f"Open Science Collaboration (2015) [0] {first}.\n"
+                 "**Camerer et al. (2018)** [1]\n- Number of studies: 21\n- Replication rate: 62%\n"
+                 "Klein et al. (2018) [2] is ambiguous.")
+        table = "Table 1 compares the three studies:\n\n" + GOOD
+        q = conversation(question, CATALOG, prior, table.replace("62%", "36%"), table,
+                         modes=[("transform_only", "table")])
+        assert q.chat_manager.messages[-1]["content"] == prior
+        assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+        assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("phrase", [
+    "reported that, after controlling for age, scores improved by 37%",
+    "evaluated open science and data sharing across 37% of labs",
+    "reported that, in the preregistered sample, 37% improved",
+    "reported a meta-analytic replication rate exceeding 37%",
+    "recorded a steady drop in heart rate during 37 seconds",
+    "reported a 37% gain, though subgroup effect sizes were not reported",
+    "described findings, which showed 37%",
+    "reported outcomes for patients who showed a 37% improvement",
+])
+def test_modifiers_do_not_create_another_source(phrase):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    prior = f"Allen (2020) found 14% [0]. Baker (2021) [1] {phrase}."
+    table = f"| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | {phrase} |"
+    saved = check_answer(prior, studies, {"0", "1"}, initial=True)
+    assert saved and check_answer(table, saved, {"0", "1"})
+    for wrong in ["According to an unrelated registry, 89%", "A practical guide (an earlier project found 86%)"]:
+        assert not check_answer(table.replace(phrase, wrong), studies, {"0", "1"}, initial=True)
+
+
+@pytest.mark.parametrize("opener,join", [
+    ("In 2020", "although"), ("By 2022", "yet"), ("March 2019", "however"),
+    ("Im Jahr 2019", "während"), ("En 2019", "tandis que"), ("Among 2020 students", "mientras que"),
+    ("Em 2022", "enquanto"), ("In 2021", "terwijl"),
+])
+def test_background_dates_and_comparison_connectors_preserve_attribution(opener, join):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    prior = f"{opener}, Allen (2020) [0] found 14%, {join} Baker (2021) [1] found 37%."
+    table = "| Study | Rate |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | 37% |"
+    saved = check_answer(prior, studies, {"0", "1"}, initial=True)
+    assert saved and check_answer(table, saved, {"0", "1"})
+    assert not check_answer(table.replace("37%", "14%"), saved, {"0", "1"})
+
+
+@pytest.mark.parametrize("subject", ["Martinez", "Jones et al.", "Chang and colleagues", "the replication consortium",
+                                     "a national audit", "an outside panel", "Delgado and Wu"])
+@pytest.mark.parametrize("finding", ["no change", "a 37% improvement"])
+def test_new_reporting_subject_cannot_supply_a_table_value(subject, finding):
+    first = "Allen (2020) reported 14% [0]."
+    wrong = f"{first} Baker (2021) [1] reported {finding} and {subject} observed 89%."
+    good = f"- {first}\n- Baker (2021) reported {finding} [1]."
+    table = f"| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | {finding} |"
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], wrong, good,
+                     table.replace(finding, "89%"), table, modes=[("transform_only", "table")])
+    saved = q.chat_manager.messages[-1]
+    assert saved["content"] == good
+    retry = q.response_generator.client_manager.calls[1]["messages"][-1]["content"]
+    assert "- Allen (2020) | River Delta | [0]" in retry
+    assert "- Baker (2021) | Forest Canopy | [1]" in retry
+    assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("clause", [
+    "replicated 100 earlier studies and found a 37% success rate",
+    "reanalysed data from 100 previous studies",
+    "analysed 100 independent samples",
+    "used data from 100 independent labs",
+    "recruited 100 participants and observed a 37% response rate",
+    "estimated a mean of 4.2 and a standard deviation of 1.5",
+])
+def test_counted_objects_do_not_change_the_reporting_subject(clause):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    table = f"| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | {clause} |"
+    for line in (f"Baker (2021) {clause} [1].", f"Baker (2021) [1] {clause}."):
+        prior = "According to the original article by Allen (2020) [0], 14% improved. " + line
+        saved = check_answer(prior, studies, {"0", "1"}, initial=True)
+        assert saved and check_answer(table, saved, {"0", "1"})
+
+
+def test_secondary_caveat_does_not_discard_a_separately_cited_primary_result():
+    prior = ("Allen (2020) did not report a subgroup rate [0]. Allen (2020) reported an overall rate of 14% [0].\n"
+             "Baker (2021) subgroup results were not reported [1]. Baker (2021) reported an overall rate of 37% [1].")
+    table = "| Study | Rate |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | 37% |"
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, table,
+                     modes=[("transform_only", "table")])
+    assert q.chat_manager.messages[-1]["content"] == prior
+    assert list(q.get_response("Tabulate the rates", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+def test_repeating_a_name_cannot_erase_an_unavailable_primary_result():
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    prior = ("Allen (2020) reported 14% [0]. Baker (2021) reported no rate [1]. "
+             "Baker (2021) reported 89% [1].")
+    assert not check_answer(prior, studies, {"0", "1"}, initial=True)

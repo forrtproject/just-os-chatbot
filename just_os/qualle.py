@@ -2545,7 +2545,7 @@ class Qualle:
                 visible = _normalize_and_filter_citations(visible, valid_ids)
             study_chunks = {str(i) for i in valid_ids}
             if studies and not study_comparison.check_answer(visible, studies, study_chunks, initial=True):
-                retry_note += " Check each study's label, year and citation. Mark uncertain findings unavailable."
+                retry_note += study_comparison.comparison_retry(studies)
             if mixed and visible:
                 lang = checks.question_language(user_query)
                 if checks.wrong_language(visible, lang):

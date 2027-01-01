@@ -303,7 +303,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
                 citations = citations[:candidate.start()] + " " * len(candidate.group()) + citations[candidate.end():]
     for ym in YEAR.finditer(citations):
         year = ym.group()
-        before = citations[:ym.start()].rstrip(" (,;")
+        before = re.sub(r"['’]s$", "", citations[:ym.start()].rstrip(" (,;"), flags=re.I)
         org = _group_author(before, orgs)
         if org:
             label = org
