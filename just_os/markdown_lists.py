@@ -8,6 +8,7 @@ from markdown.blockprocessors import BlockProcessor
 _ITEM = re.compile(r" *([*+-]|[12]\.) +(?=\S)")
 _WRAPPED_YEAR = re.compile(r"^ *\d{4}\.(?= +\S)")
 _HEADING = re.compile(r"(\*\*|__|\*|_)(?:(?!\1).)+\1")
+_NUMBERED_HEADING = re.compile(r"[^\W\d_]+\s+\d+")
 _NUMBER = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)"
 _SCALAR = rf"(?:{_NUMBER}|[+−-]?[a-zA-Z])"
 _BINARY = r"\s*[-+*/=−]\s*"
@@ -61,13 +62,27 @@ def _following_marker(blocks, *, skip_code=True):
     return None
 
 
-def _cited_sibling(blocks, lines, i, marker) -> bool:
-    """A second cited value or description distinguishes a list from arithmetic."""
+def _has_source(text):
+    # A bracketed number in a code example is literal.
+    return _SOURCE_MARKER.search(re.sub(r"(`+).*?\1", "code", text))
+
+
+def _cited_pair(blocks, lines, i, marker, intro, item) -> bool:
+    """Two independently cited items can distinguish a list from arithmetic."""
+    if not _has_source(item):
+        return False
     following = _ITEM.match(lines[i + 1]) if i + 1 < len(lines) else _following_marker(blocks, skip_code=False)
     if not following or following[1] != marker[1] or following.start(1) != marker.start(1):
         return False
-    item = following.string[following.end():].strip()
-    return bool(_CITED_NUMBER.fullmatch(item) or (_SOURCE_MARKER.search(item) and not _CALCULATION.fullmatch(item)))
+    sibling = following.string[following.end():].strip()
+    if not _has_source(sibling):
+        return False
+    # Under "Round 2" either item can be an equation. After prose such
+    # as "The product is 2", keep arithmetic operators in the paragraph.
+    if _NUMBERED_HEADING.fullmatch(intro):
+        return True
+    return bool(_CITED_NUMBER.fullmatch(item)
+                and (_CITED_NUMBER.fullmatch(sibling) or not _CALCULATION.fullmatch(sibling)))
 
 
 def _list_start(blocks, lines):
@@ -111,8 +126,7 @@ def _list_start(blocks, lines):
         # the operator as a list marker. Allow a prose aside after a comma
         # or semicolon, but keep the comma in a number like 1,000.
         if marker[1] in "*+-" and not intro.endswith(".") and _OPERAND.search(intro) and _CALCULATION.fullmatch(item):
-            # A heading like "Round 2" can also end in an operand.
-            if _CITED_NUMBER.fullmatch(item) and _cited_sibling(blocks, lines, i, marker):
+            if _cited_pair(blocks, lines, i, marker, intro, item):
                 return i
             continue
         first = i, marker, signed

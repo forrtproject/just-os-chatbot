@@ -188,14 +188,21 @@ def test_wrapped_calculation_keeps_links_before_a_list():
 
 @pytest.mark.parametrize("marker", ["-", "+", "*"])
 @pytest.mark.parametrize("gap", ["\n", "\n\n"])
-def test_cited_numbers_after_a_numeric_intro_keep_both_links(marker, gap):
-    answer = f"Round 2\n{marker} 10? [0]{gap}{marker} 20! [1]"
+@pytest.mark.parametrize("intro, first, second", [
+    ("Round 2", "10? [0]", "20! [1]"),
+    ("Round 2", "12 [0]", "2 + 2 = 4 [1]."),
+    ("Group 1", "2 + 2 = 4 [0].", "12 [1]"),
+])
+def test_cited_numbers_after_a_numeric_intro_keep_both_links(marker, gap, intro, first, second):
+    answer = f"{intro}\n{marker} {first}{gap}{marker} {second}"
     papers = [node("Original"), node("Replication")]
     q = make_qualle(True, papers, papers, answer)
     final = list(q.get_response("What did the study find?", "chat"))[-1]
     soup = BeautifulSoup(final["message"], "html.parser")
-    assert soup.p.text == "Round 2"
-    assert [li.text.strip() for li in soup.select("ul > li")] == ["10? [1]", "20! [2]"]
+    assert soup.p.text == intro
+    assert [li.text.strip() for li in soup.select("ul > li")] == [
+        first.replace("[0]", "[1]"), second.replace("[1]", "[2]"),
+    ]
     assert [json.loads(a["data-reference"])["title"] for a in soup.select("li a.reference-link")] == [
         "Original", "Replication",
     ]
@@ -230,6 +237,25 @@ def test_cited_numeric_siblings_use_the_same_list_as_a_blank_line(items):
 def test_wrapped_arithmetic_is_not_a_pair_of_cited_list_items(terms):
     source = f"The product is 2\n{terms}"
     assert render_markdown(source) == f"<p>{source}</p>"
+
+
+@pytest.mark.parametrize("terms", [
+    "- 12\n- 2 + 2 = 4 [1].",
+    "- 12 [0]\n- 2 + 2 = 4.",
+    "- 12 [0]\n  - 2 + 2 = 4 [1].",
+    "- 12 [0]\n* 2 + 2 = 4 [1].",
+])
+def test_numbered_heading_alone_does_not_turn_arithmetic_into_a_list(terms):
+    source = f"Round 2\n{terms}"
+    assert render_markdown(source) == f"<p>{source}</p>"
+
+
+@pytest.mark.parametrize("literal", ["`[1]`", r"\[1]", "[1](https://forrt.org/)"])
+def test_literal_numbers_are_not_independent_sources(literal):
+    source = f"Round 2\n- 12 [0]\n- 2 + 2 = 4 {literal}"
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert not soup.li
+    assert soup.p.text.startswith("Round 2\n- 12 [0]\n- 2 + 2 = 4 ")
 
 
 @pytest.mark.parametrize("intro, value", [
