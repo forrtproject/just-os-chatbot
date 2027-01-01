@@ -142,7 +142,13 @@ MARKER = re.compile(
     rf"(?<!\\)(?:\[ *(?P<cite>cite: *)?(?P<plain>{NUMBERS}) *\](?!\()|"
     rf"【 *(?P<wide>{NUMBERS}) *(?:†[^】]*)?】)", re.I
 )
-INTERVAL = re.compile(r"\b(?:CI|CrI|HDI|intervals?|ranges?|bounds?|limits?|scale|vector|array)\b", re.I)
+# A label or unfinished predicate introduces a value or sequence of values.
+# A mention of a scale earlier in a claim does not govern the citation after it.
+VALUE_CUE = re.compile(
+    r"\b(?:(?:CIs?|CrIs?|HDIs?|intervals?|ranges?|bounds?|limits?|scale|vector|array)"
+    r"(?:\s+(?:of|from))?|is|are|was|were|equals?|approximately|about)\b[\s*:=]*"
+    r"(?:\[[^]\n]*\]\s*(?:,|and|or|to|vs\.?)\s*)*$", re.I
+)
 SOURCE_CUE = re.compile(r"\b(?:see|cf\.?|sources?|references?|pages?)\s*:?\s*$", re.I)
 
 
@@ -150,17 +156,14 @@ def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> boo
     """Accept complete groups only. Older writers put ascending pairs after
     claims or links, while the same digits in a formula or interval are data.
     """
-    # One interval label can govern multiple pairs in the same sentence.
-    before = re.split(r"(?<=[.!?])\s+|\n", m.string[:m.start()])[-1]
-    after = m.string[m.end():].lstrip()
-    if not all(i in valid_ids for i in ids) or INTERVAL.search(before):
+    before = m.string[m.string.rfind("\n", 0, m.start()) + 1:m.start()]
+    if not all(i in valid_ids for i in ids) or VALUE_CUE.search(before):
         return False
     if len(ids) != 2 or ids[0] > ids[1] or ";" in m[0] or SOURCE_CUE.search(before):
         return True
     # A protected link ends in the placeholder delimiter. A pair on its own
     # or following a value/operator has no evidence of being a citation.
-    claim = re.search(r"(?:[^\W\d_]|\ue001|\*\*|\))\s+$", before)
-    return bool(claim and (not after or after[0] in ".,;:!?*।。！？"))
+    return bool(re.search(r"(?:[^\W\d_]|\ue001|\*\*|\))\s+$", before))
 
 
 def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:

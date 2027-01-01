@@ -77,6 +77,15 @@ def test_legacy_groups_after_claims_and_links_keep_only_supported_ids():
     assert citations.citation_ids("An unsupported group [1, 9].", PAGES) == []
 
 
+def test_legacy_groups_follow_claims_even_when_the_sentence_continues():
+    text = ("The scale has high reliability [2, 3] and predicts outcomes [1, 3]. "
+            "The vector and array methods agree [1, 2]. "
+            "The 95% CIs were [1, 2] and [2, 3] for both groups [3, 4].")
+    assert citations.citation_ids(text, PAGES) == [2, 3, 1, 3, 1, 2, 3, 4]
+    assert not citations.citation_ids("Use the vector [1, 2] on a scale of [1, 4].", PAGES)
+    assert not citations.citation_ids("The CI for the effect was [1, 4].", PAGES)
+
+
 def test_validated_source_discussion_numbers_keep_their_display_order():
     soup = BeautifulSoup("<p>Second [2] and first [1].</p>", "html.parser")
     qualle.ReferenceProcessor._link_citations(soup, soup.find_all(string=True), {1: 1, 2: 2}, PAGES.get)
