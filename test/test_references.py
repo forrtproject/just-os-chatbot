@@ -704,6 +704,26 @@ def test_an_equation_can_introduce_a_list(expression, ending):
     assert list(cited_clauses(text)) == [expression.replace("\n", " ") + ending, "First [2]", "Second [3]"]
 
 
+@pytest.mark.parametrize("equation", ["The difference is A\n- B", "The product is 2\n* 3", "The sum is 4\n+ 5"])
+@pytest.mark.parametrize("ending", [
+    ". [0]", " [0].", " [0]!", " [0]?", ", as shown below [0]:", " [0], as reported above.", "; see the appendix [0].",
+])
+def test_completed_calculation_keeps_its_first_operand_before_a_numeric_list(equation, ending):
+    from just_os.claims import cited_clauses
+
+    for marker in ("-", "*", "+"):
+        for gap in ("\n", "\n\n"):
+            text = f"{equation}{ending}\n{marker} 7 [1]{gap}{marker} 8 [2]"
+            assert list(cited_clauses(text)) == [equation.replace("\n", " ") + ending, "7 [1]", "8 [2]"]
+
+
+def test_qualified_values_under_a_numbered_heading_are_separate_items():
+    from just_os.claims import cited_clauses
+
+    text = "Round 2\n- 12, as reported above [0]\n- 7, as recorded below [1]"
+    assert list(cited_clauses(text)) == ["12, as reported above [0]", "7, as recorded below [1]"]
+
+
 @pytest.mark.parametrize("heading", ["## Model 1", "**Group A**"])
 def test_a_heading_ending_with_a_scalar_is_separate_from_an_equation(heading):
     from just_os.claims import cited_clauses
@@ -921,21 +941,29 @@ def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
     assert list(cited_clauses(table + "\n" + prose)) == ["A B (pilot) Enrollment [0]", prose]
 
 
-@pytest.mark.parametrize("formula", ["$|x[1]|$", "$2|r[1]|$", "$|x[1] - y|$", "$$|x[1]|$$"])
+@pytest.mark.parametrize("formula", [
+    "$|x[1]|$", "$2|r[1]|$", "$|x[1] - y|$", "$$|x[1]|$$", "$E[X[1] | Y]$", "$r[1] = P(A|B)$",
+    "$|x[1]| = 1$", "$2|r[1]| > .6$", "$|x[1]|^2$", "$|x[1]| + 1$", "$$|x[1]| = 1$$",
+    "$|x[1]| - |y[1]|$", "$P(A|B) = P(B|A)P(A[1])/P(B)$",
+])
 @pytest.mark.parametrize("bridge", ["", "The results follow.\n"])
 def test_inline_math_after_a_table_keeps_bars_and_a_separate_source(formula, bridge):
     from just_os.claims import cited_clauses, separate_tables
 
-    table = "Study|Group|Data\n---|---|---\nA|B|Values [2]"
+    # Match the number of bars in the formula to the table's separators.
+    count = formula.count("|")
+    table = "Study|" + "Group|" * (count - 1) + "Data\n" + "---|" * count + "---\n" + "A|" * count + "Values [2]"
     prose = f"See {formula} [3]."
     answer = f"{table}\n{bridge}{prose}"
     separated = f"{table}\n\n{bridge}{prose}"
     assert separate_tables(answer) == separate_tables(separated) == separated
     rendered = qualle.render_markdown(separated, extensions=qualle.MARKDOWN_EXTENSIONS)
-    assert BeautifulSoup(rendered, "html.parser").p.get_text().endswith(prose)
+    # The inline statistics renderer can remove paired dollar delimiters.
+    visible = BeautifulSoup(rendered, "html.parser").p.get_text()
+    assert visible in (bridge + prose, bridge + prose.replace(formula, formula.strip("$")))
     # Saved answers shield literal indices before extracting the cited prose.
     saved = answer.replace("[1]", "［1］")
-    assert list(cited_clauses(saved, rendered=True)) == ["A B Values [2]", prose.replace("[1]", "［1］")]
+    assert list(cited_clauses(saved, rendered=True)) == ["A " * count + "Values [2]", prose.replace("[1]", "［1］")]
 
 
 @pytest.mark.parametrize("value", ["2|r| > .6", "-3|x|≥0.6", "0.5|y| < 1", "2|x - y| = 1"])
@@ -972,6 +1000,13 @@ def test_framed_and_compact_rows_remain_in_the_table(table):
     assert [refs for _, refs in cited_claims(table)] == [[0], [1]]
     rendered = qualle.render_markdown(separate_tables(table), extensions=qualle.MARKDOWN_EXTENSIONS)
     assert len(BeautifulSoup(rendered, "html.parser").select("tbody tr")) == 2
+
+
+def test_rendered_table_delimiters_between_literal_backticks_still_separate_sources():
+    from just_os.claims import cited_clauses
+
+    table = "Col1|Col2|Col3\n---|---|---\nA `x [0]|y` B [1]|10 [2]"
+    assert list(cited_clauses(table, rendered=True)) == ["A `x [0]", "y` B [1]", "10 [2]"]
 
 
 def test_first_table_cell_does_not_start_a_markdown_list():
@@ -1182,11 +1217,12 @@ def test_a_citation_or_comma_after_the_next_subject_cannot_extend_a_negative_rep
 
 @pytest.mark.parametrize("reply", [
     "The answer remains no.", "Short answer: no.",
-    "The study [0] found the answer remains no.", "The study [0] reported: no.",
+    "The study [0] found the answer remains no.", "The study [0] reported: no.", "The study [0] reported no.",
 ])
 @pytest.mark.parametrize("following", [
     "OSF [1] hosts the data.", "LLM [1] failed.", "ML [1] failed.", "CI [1] was wide.",
     "OSF is a repository [1].", "OSF [1], however, hosts the data.", "WHO [1] (2024) reports gains.",
+    "OSF, however, hosts the data [1].", "I, however, found evidence [1].", "COVID-19, however, increased rates [1].",
 ])
 def test_a_cited_acronym_can_start_a_sentence_after_a_negative_reply(reply, following):
     from just_os.claims import cited_clauses
