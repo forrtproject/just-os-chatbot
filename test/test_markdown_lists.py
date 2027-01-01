@@ -82,6 +82,8 @@ def test_lookup_and_arena():
     ("Options", "* First\n    * nested\n* Last"),
     ("Possible values", "* 1\n* 2"),
     ("Possible labels", "* a\n* b"),
+    ("Two options", "1. Collect\n2. Analyse"),
+    ("Two options", "1. Collect\n1. Analyse"),
     ("One step:", "* Share"),
 ])
 def test_same_as_a_blank_line_before_the_list(intro, items):
@@ -125,6 +127,9 @@ def test_multiline_inline_code_is_not_a_list():
 @pytest.mark.parametrize("text", [
     "According to the report from:\n2024. The authors argue X.",
     "Published in\n2020. First study.\n2021. Second study.",
+    "The difference is A\n- B, as reported in\n2024. The authors conclude.",
+    "The authors note\n1. First point\n2024. Another sentence.",
+    "The authors note\n1. First point\n- a qualification.",
     "**Alpha** times **beta**\n* 3",
     "The product is A\n* B\n* C",
     "The product is 2\n* 3,\n* 4.",
@@ -133,6 +138,12 @@ def test_multiline_inline_code_is_not_a_list():
 def test_ordinary_line_breaks_preserve_years_and_calculations(text):
     soup = BeautifulSoup(render_markdown(text), "html.parser")
     assert soup.p.text == text.replace("**", "")
+
+
+def test_wrapped_year_inside_a_list_item():
+    text = "Reports:\n* A appeared in\n2024. It was revised.\n* B followed."
+    soup = BeautifulSoup(render_markdown(text), "html.parser")
+    assert [item.text for item in soup.select("li")] == ["A appeared in\n2024. It was revised.", "B followed."]
 
 
 def test_lists_with_literal_backticks_and_backslashes():

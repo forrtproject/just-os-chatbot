@@ -5,7 +5,8 @@ from collections import Counter
 
 from markdown.blockprocessors import BlockProcessor
 
-_ITEM = re.compile(r" {0,3}([*+-]|\d+\.) +(?=\S)")
+_ITEM = re.compile(r" {0,3}([*+-]|[12]\.) +(?=\S)")
+_WRAPPED_YEAR = re.compile(r"^( {0,3}\d{4})\.(?= +\S)", re.MULTILINE)
 _BOLD = re.compile(r"(\*\*|__)(?:(?!\1).)+\1")
 _OPERAND = re.compile(r"(?:\b(?:\d+(?:\.\d+)?|[a-zA-Z])|\([^()]+\))[,.;]?$")
 
@@ -31,16 +32,19 @@ def _list_start(block, lines):
         # Without an explicit introduction, wait for a second top-level
         # item. The first may include continuation lines or a nested list.
         if first is not None:
-            return first
-        # Only 1. can interrupt a paragraph. Keep years such as "2024." intact.
-        if marker[1].endswith(".") and marker[1] != "1.":
+            start, followers = first
+            if marker[1] in followers:
+                return start
+            first = None
+        # Only 1. can start an ordered list inside a paragraph.
+        if marker[1] == "2.":
             continue
         if intro.endswith((":", "：")) or _BOLD.fullmatch(intro):
             return i
         # A wrapped calculation has operands on both sides of the operator.
         if marker[1] in "*+-" and _OPERAND.search(intro) and _OPERAND.fullmatch(lines[i][marker.end():].strip()):
             continue
-        first = i
+        first = i, ("1.", "2.") if marker[1] == "1." else ("*", "+", "-")
     return None
 
 
@@ -55,4 +59,7 @@ class AnswerListProcessor(BlockProcessor):
         start = _list_start(blocks[0], lines)
         if start is None:
             return False
-        blocks[:1] = ["\n".join(lines[:start]), "\n".join(lines[start:])]
+        # Python-Markdown treats even "2024." as another item inside a list,
+        # discarding the year. Escape its period only in the new list block.
+        items = _WRAPPED_YEAR.sub(r"\1\\.", "\n".join(lines[start:]))
+        blocks[:1] = ["\n".join(lines[:start]), items]
