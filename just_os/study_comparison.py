@@ -231,25 +231,22 @@ def _claim_lines(prior, studies):
 CONTRAST = r"\b(?:and|but|while|whereas|versus|vs|unlike|compared (?:with|to)|in contrast to)\b\.?"
 
 
-def _claim_boundary(before, between, after, next_refs, studies):
-    """Split the interval in A [0] ... B [1]. None means the owner is unclear."""
-    previous = _strip_names(before, studies)
-    if NUMBER.search(previous) or MISSING.search(previous):
-        return 0
+def _claim_boundary(between, next_refs, studies):
+    """Split the interval in A [0] ... B [1]. None means the owner is unclear.
+
+    Use only the interval. A count or caveat before [0] can introduce
+    the same study's rate, and an outcome after [1] can do the same.
+    """
     # The next study name stays with its citation. The result can come
     # before that name ("35% in B [1]") or after it ("B [1] found 35%").
     name = min((m.start() for k, v in studies.items()
                 if next_refs.intersection(v["ids"]) and (m := _identity(k, v).search(between))),
                default=len(between))
     middle = between[:name]
-    signals = [*NUMBER.finditer(middle), *MISSING.finditer(middle)]
-    if not signals:
+    if not (NUMBER.search(middle) or MISSING.search(middle)):
         return name
 
-    # The length of a description before A says nothing about whether
-    # [0] opens or closes its claim. Look for the next clause instead.
-    following = _strip_names(between[name:] + " " + after, studies)
-    if re.search(rf"(?:[,—–]|{CONTRAST})\s*$", middle, re.I) and re.search(r"\w", following):
+    if re.search(rf"(?:[,—–]|{CONTRAST})\s*$", middle, re.I):
         return name
 
     # A plain comma can be internal to a list of measurements. Only
@@ -257,12 +254,29 @@ def _claim_boundary(before, between, after, next_refs, studies):
     breaks = [m for m in re.finditer(rf",\s+{CONTRAST}|[—–]\s+", middle, re.I)
               if middle[:m.start()].strip()]
     if breaks:
-        if len(breaks) != 1 or sum(m.start() >= breaks[0].end() for m in signals) > 1:
-            return None
-        return breaks[0].end()
+        return breaks[0].end() if len(breaks) == 1 else None
     if re.match(rf"[\s,—–]*{CONTRAST}|\s*,\s*with\b", middle, re.I):
         return 0
+    # Parallel trailing attributions, e.g. "14% in A [0], 35% in B [1]".
+    if name < len(between) and re.fullmatch(
+            rf"\s*,\s*{NUMBER.pattern}\s*%?\s+(?:in|for|from|by)\s+", middle, re.I):
+        return 0
     return None
+
+
+def _continues_claim(left, right, refs, studies):
+    """A citation beside a study label can join a sample size and its outcome."""
+    if not right or re.match(rf"[.;!?]|[\s,—–]*{CONTRAST}", right, re.I):
+        return False
+    if right.lstrip().startswith("(") or not NUMBER.search(_strip_names(left, studies)):
+        return True
+    left = left.rstrip(" *_")
+    for label, study in studies.items():
+        if refs.intersection(study["ids"]):
+            name = _identity(label, study)
+            if name.match(right.lstrip(" *_")) or any(m.end() == len(left) for m in name.finditer(left)):
+                return True
+    return False
 
 
 def _claims(prior, studies):
@@ -306,19 +320,15 @@ def _claims(prior, studies):
 
         for i in range(len(markers) - 1):
             between = parts[i + 1]
-            # In a run of trailing citations the next interval is already
-            # the third study's claim, not evidence for the second one.
-            after = parts[i + 2] if i + 2 < len(parts) and re.search(r"\w", tail) else tail
-            boundary = _claim_boundary(parts[i], between, after, refs[i + 1], studies)
+            boundary = _claim_boundary(between, refs[i + 1], studies)
             if boundary is None:
                 yield set(), between  # An unowned measurement requires a retry.
                 return
             parts[i] += " " + between[:boundary]
             parts[i + 1] = between[boundary:]
 
-        # The final citation can also introduce a result. Don't absorb
-        # uncited figures in a separate sentence or after a completed result.
-        if not NUMBER.search(_strip_names(parts[-1], studies)) and not re.match(r"[.;!?]", tail):
+        # Any unassigned figures fail the final count check.
+        if _continues_claim(parts[-1], tail, refs[-1], studies):
             parts[-1] += " " + re.split(r"[.!?;]\s+(?=[^.!?;]*" + YEAR.pattern + ")", tail, 1)[0]
         for citations, text in zip(refs, parts):
             yield citations, " ".join(pending + [text])

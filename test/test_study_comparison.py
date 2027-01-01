@@ -750,6 +750,10 @@ def test_polite_reordering_keeps_all_rows_and_their_own_measurements():
     ("Participation declined in Allen (2020) [0] while 35% improved in Baker (2021) [1].", "Decline", "35%"),
     ("Baker (2021) found a decline [1] — compared with 14% in Allen (2020) [0].", "14%", "Decline"),
     ("35% improved in Baker (2021) [1] versus 14% in Allen (2020) [0].", "14%", "35%"),
+    ("Among 240 participants in Allen (2020) [0], 14% improved, whereas Baker (2021) [1] reported no change.",
+     "14%", "No change"),
+    ("Despite missing baseline data in Baker (2021) [1], 35% improved, while Allen (2020) [0] found a decline.",
+     "Decline", "35%"),
     ("In the large replication by Allen (2020) [0], 14% improved, whereas Baker (2021) [1] reported no change.",
      "14%", "No change"),
     ("Among younger adults in Baker (2021) [1], 35% improved, while there was no change in Allen (2020) [0].",
@@ -787,6 +791,8 @@ def test_cited_clause_owns_measurement_in_saved_table(prior, a, b, correct_first
 
 
 @pytest.mark.parametrize("prior", [
+    "Among 240 participants in Allen (2020) [0], 14% improved whereas no change was seen in Baker (2021) [1].",
+    "Allen (2020) reported 14% [0]. Baker (2021) reported 35% [1], whereas another study reported 86%.",
     "Allen (2020) [0] tested 100 studies, 36% while 62% replicated in Baker (2021) [1].",
     "Allen (2020) found 35% [0]. An earlier project reported 86%. Baker (2021) found 62% [1].",
     "Allen (2020) [0] 14% versus 35% Baker (2021) [1].",
@@ -898,4 +904,22 @@ def test_third_study_does_not_shift_a_result_to_the_first():
     q = conversation("Compare Allen 2020, Baker 2021 and Camerer 2018", [ALLEN, BAKER, CAM], prior, swapped, table,
                      modes=[("transform_only", "table")])
     assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("prior", [
+    "Among 240 people in Allen (2020) [0], 14% improved, whereas among 120 in Baker (2021) [1], 35% improved.",
+    "Among 120 people in [1] Baker (2021), 35% improved, while among 240 in [0] Allen (2020), 14% improved.",
+    "Allen (2020) found 14% in 240 people [0], while Baker (2021) found 35% in 120 people [1].",
+    "Among 120 people in Baker (2021) [1], 35% improved, compared with 14% in Allen (2020) [0] (240 people).",
+])
+def test_sample_and_outcome_stay_together_in_reordered_rows(prior):
+    table = """| Study | Participants | Outcome |
+|---|---|---|
+| Baker (2021) [1] | 120 | 35% |
+| Allen (2020) [0] | 240 | 14% |"""
+    swapped = table.replace("14%", "35%").replace("120 | 35%", "120 | 14%")
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, swapped, table,
+                     modes=[("transform_only", "table")])
+    assert list(q.get_response("Put Baker first in the table", "chat"))[-1]["outcome"] == "answered"
     assert q.chat_manager.messages[-1]["content"] == table
