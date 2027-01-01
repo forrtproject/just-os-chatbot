@@ -824,6 +824,8 @@ def test_line_initial_absolute_value_comparison_ends_a_table(value):
     "Year|Group|Outcome\n---|---|---\n2024|A| Retained [0]\n2025|B| Enrolled [1]",
     "Year|Topic|Change\n---|---|---\n2024|Open data|<= 5% [0]\n2025|Blinding|> 10% [1]",
     "Year|Group|Change\n---|---|---\n2024|A|<= 5% [0]\n2025|B|> 10% [1]",
+    "Year|Group|Delta|Note\n---|---|---|---\n2024|A|= 1|Stable [0]\n2025|B|> 2|Growing [1]",
+    "N|Metric|Threshold|Outcome\n---|---|---|---\n100|p|< 0.05|Significant [0]\n200|p|< 0.01|Highly significant [1]",
     "N|Metric|Threshold\n---|---|---\n100|p | < 0.05 [0]\n200|p | < 0.01 [1]",
 ])
 def test_framed_and_compact_rows_remain_in_the_table(table):
@@ -946,12 +948,39 @@ def test_plural_label_can_open_a_sentence_without_a_name():
     assert list(cited_clauses(claim)) == [claim]
 
 
+@pytest.mark.parametrize("claim", [
+    "The grant was No. ERC-42 [0].", "The protocol is No. A12 [0].",
+    "They said No. A12 was excluded [0].", "The record was No. OSF/25 [0].",
+])
+def test_an_explicit_number_code_can_follow_a_verb(claim):
+    from just_os.claims import cited_clauses
+
+    assert list(cited_clauses(claim)) == [claim]
+
+
+@pytest.mark.parametrize("ending", ["would be", "has been", "remains", "is probably", "is still"])
+def test_a_negative_answer_keeps_its_own_source_before_an_article(ending):
+    from just_os.claims import cited_clauses
+
+    first = f"We found [0] that the answer {ending} no."
+    next_claim = "A replication failed [3]."
+    assert list(cited_clauses(f"{first} {next_claim}")) == [first, next_claim]
+    reply = f"[2] The answer {ending} no."
+    assert list(cited_clauses(f"Data were shared. [1]; {reply} {next_claim}")) == [
+        "Data were shared. [1]", reply, next_claim,
+    ]
+
+
 @pytest.mark.parametrize("reply,following", [
     ("The answer was no.", "Replication failed [0]."),
     ("The answer was no.", "IV estimates changed [0]."),
     ("The answer was no.", "COVID-19 studies varied [0]."),
     ("The answer was no.", "CO2 emissions increased [0]."),
     ("They said no.", "IV (instrumental variable) estimates changed [0]."),
+    ("They voted no.", "OSF records were updated [0]."),
+    ("The answer is probably no.", "CO2 emissions increased [0]."),
+    ("The answer remains no.", "COVID-19 studies varied [0]."),
+    ("Well, no.", "COVID-19 studies varied [0]."),
     ("They replied no.", "A new team replicated the finding [0]."),
     ("It depends on more than a simple yes or no.", "A large study found a difference [0]."),
     ("No.", "A replication failed [0]."),
