@@ -15,7 +15,8 @@ from test_transform_followup import MemoryChatManager
 PAGES = {n: {"title": f"Page {n}", "url": f"https://forrt.org/{n}/"} for n in range(1, 5)}
 
 
-@pytest.mark.parametrize("marker", ["[3][1]", "[ 3, 1 ]", "[3; 1]", "【3, 1】", "【3†source】[1]", "[cite:3][cite:1]"])
+@pytest.mark.parametrize("marker", ["[3][1]", "[ 3, 1 ]", "[3; 1]", "【3, 1】", "【3†source】[1]",
+                                    "[cite:3][cite:1]", "[cite:3, cite:1]", "[cite: 3; cite: 1]"])
 def test_markers_survive_two_edits_without_reinterpreting_intervals(marker):
     processor = qualle.ReferenceProcessor()
     literals = r"95% CI [0, 1]. Bounds [10, 13] and [1, 4]. Literal \[1\]. Use `x[2]`."
@@ -35,6 +36,7 @@ def test_markers_survive_two_edits_without_reinterpreting_intervals(marker):
 @pytest.mark.parametrize("literal", [
     "95% CI [0, 1]", "99% CrI [2; 4]", "Range [2, 3]", "limits [10, 13]", "[1, 4]",
     r"\[2\]", "&#91;3&#93;", "$CI=[1,2]$", "[2](https://forrt.org/)",
+    "$$a[1] = 0$$", "$$\nx \\in [1, 2]\n$$", "Vector x = [1, 2, 3]",
     '> Quote\n>\n>     data[1] = 0', '<a href="https://forrt.org/">See [1]</a>',
 ])
 def test_literal_numbers_cannot_supply_evidence(literal):
@@ -51,6 +53,40 @@ def test_explicit_markers_keep_other_brackets_literal():
     assert BeautifulSoup(html, "html.parser").get_text().startswith("Labels [2] and [3, 1] are examples [1].")
     assert [r["title"] for r in refs] == ["Page 4"] and "99" not in saved
     assert qualle.ReferenceProcessor().render_from_snapshot(saved, snap)[0] == html
+
+
+def test_currency_and_streamed_groups():
+    text = "The fee is $500 [cite: 1, cite:2] (in US$). More [cite:3]."
+    assert citations.citation_ids(text, PAGES) == [1, 2, 3]
+    assert citations.preview(text + " [cite:1,") == "The fee is $500 [1][2] (in US$). More [3]. "
+
+
+@pytest.mark.parametrize("link", [
+    '[outer [inner [1]]](https://forrt.org/1/)',
+    r'[Label [1]](https://forrt.org/1/ "a \"test\"")',
+    '[1][]\n\n[1]: https://forrt.org/1/',
+])
+def test_link_label_numbers_stay_inside_the_link(link):
+    processor = qualle.ReferenceProcessor()
+    for text in (link, forrt_checks.strip_unsupported_links(link, list(PAGES.values()), strict=True)[0]):
+        html, _, refs, saved, snapshot = processor.render_forrt_answer("Claim [3]. See " + text, PAGES)
+        assert [r["title"] for r in refs] == ["Page 3"]
+        for rendered in (html, processor.render_from_snapshot(saved, snapshot)[0]):
+            soup = BeautifulSoup(rendered, "html.parser")
+            assert "1" in soup.find("a", href=PAGES[1]["url"]).get_text()
+            assert "\ue002" not in rendered and len(soup.select("a.reference-link")) == 1
+
+
+def test_rejected_reference_label_cannot_create_a_paper_citation(tmp_path):
+    draft = "See [Guide [1]][9] and claim [cite:2].\n\n[9]: https://evil.example/fake"
+    q = full_turn_qualle(tmp_path, CountingEmbed(), draft)
+    q.config.update(EVIDENCE_ROUTING=True, CHECK_LIBRARY_ANSWERS=True, FORRT_IN_PAPERS=False)
+    q.chat_manager = MemoryChatManager()
+    result = list(q.get_response("How do FORRT teams teach open science?", "chat"))[-1]
+    soup = BeautifulSoup(result["message"], "html.parser")
+    assert "Guide [1]" in soup.get_text() and "evil.example" not in result["message"]
+    assert len(soup.select("a.reference-link")) == 1
+    assert list(q.chat_manager.messages[-1]["citations"]["chunks"]) == ["2"]
 
 
 def test_editor_uses_only_stored_ids_and_keeps_literal_numbers():
@@ -75,6 +111,7 @@ def test_legacy_groups_after_claims_and_links_keep_only_supported_ids():
     assert citations.citation_ids("Result [3]. The confidence interval was [1, 4].", PAGES) == [3]
     assert citations.citation_ids("The value was 2 [1, 4].", PAGES) == []
     assert citations.citation_ids("An unsupported group [1, 9].", PAGES) == []
+    assert citations.citation_ids("开放科学促进透明度[1, 2]。 See [Teams](https://forrt.org/)[3, 4].", PAGES) == [1, 2, 3, 4]
 
 
 def test_legacy_groups_follow_claims_even_when_the_sentence_continues():
@@ -111,12 +148,22 @@ def test_single_link_across_prose_and_markdown_boundaries():
     for url in ["https://forrt.org/a_(b_(c))", "https://forrt.org/你好/", "https://osf.io/th254/?a=1&b=2#part"]:
         for form in ("See [{0}] [1].", "[Nexus: {0}] [1].", "[{0}]: a resource hub [1].",
                      "[Use `cmd` at {0}]({0})", "[<{0}>][1].\n\n[1]: {0}",
-                     "See ({0}).", "Link: {0}，谢谢。", "Visit {0}…", "使用（{0}）。"):
+                     "See ({0}).", "Link: {0}，谢谢。", "Visit {0}…", "使用（{0}）。", "详情见{0}。",
+                     "「{0}」", "See {0}【1】", "See {0}—a hub.", "See {0}(see note) for details."):
             text = form.format(url)
             checked, removed = forrt_checks.strip_unsupported_links(text, [{"url": url}], strict=True)
             soup = BeautifulSoup(qualle.render_markdown(forrt_checks.autolink(checked)), "html.parser")
             assert not removed and [a["href"] for a in soup.select("a")] == [url], text
             assert url in soup.a.get_text() and ("谢谢。" not in text or "谢谢。" in soup.get_text())
+
+
+def test_escaped_and_angle_delimited_destinations():
+    pages = [{"url": "https://forrt.org/a_b"}, {"url": "https://forrt.org/a)b"}]
+    text = r"See https://forrt.org/a\_b. Also [link](<https://forrt.org/a)b>)."
+    checked, removed = forrt_checks.strip_unsupported_links(text, pages, strict=True)
+    soup = BeautifulSoup(qualle.render_markdown(checked), "html.parser")
+    assert not removed and [a["href"] for a in soup.select("a")] == [p["url"] for p in pages]
+    assert soup.get_text() == "See https://forrt.org/a_b. Also link."
 
 
 @pytest.mark.parametrize("route", ["forrt", "open_science", "both"])
@@ -153,11 +200,14 @@ def test_real_routing_validation_cache_and_two_edits(tmp_path, route):
 
     mode = completion(tool_arguments=json.dumps({"mode": "transform_only", "reformulated_query": "Shorter"}))
     q.query_processor = qualle.QueryProcessor(FakeClient(mode, mode), q.config, q.chat_manager)
-    editor = FakeClient(completion(content=revised), completion(content=revised))
+    editor = FakeClient(completion(content="Citation dropped."), completion(content=revised), completion(content=revised))
     q.response_generator.client_manager = editor
     for question in ["Make it shorter", "Put that into a bullet"]:
         result = list(q.get_response(question, "second"))[-1]
-        assert f"[cite:{source}]" in editor.calls[-1]["messages"][-1]["content"]
+        prompt = editor.calls[-1]["messages"][-1]["content"]
+        assert f"[cite:{source}]" in prompt and r"Example \[0\]" in prompt
+        if question == "Make it shorter":
+            assert len(editor.calls) == 2 and "preserve the original citation tokens" in prompt
         soup = BeautifulSoup(result["message"], "html.parser")
         assert soup.get_text() == "95% CI [0, 1]. Example [0]. Answer [1]."
         assert [json.loads(a["data-reference"])["url"] for a in soup.select("a.reference-link")] == [url]

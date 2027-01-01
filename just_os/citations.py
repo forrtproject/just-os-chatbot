@@ -12,21 +12,23 @@ from markdown.blockprocessors import ReferenceProcessor
 from markdown.inlinepatterns import ReferenceInlineProcessor
 
 
-def with_parentheses(atom: str) -> str:
-    """Match URL characters and balanced groups without eating a surrounding ')'."""
+def nested(atom: str, delimiters: str) -> str:
+    """Match a character or bounded, balanced groups in a label or destination."""
+    left, right = map(re.escape, delimiters)
     part = atom
     for _ in range(4):
-        part = rf"(?:{atom}|\({part}*\))"
+        part = rf"(?:{atom}|{left}{part}*{right})"
     return part
 
 
-DESTINATION = with_parentheses(r"[^()\s]")
-MD_LABEL = r"\[((?:[^\[\]]|\[[^\[\]]*\])+)\]"
+DESTINATION = nested(r"[^()\s]", "()")
+LABEL_CHAR = nested(r"[^\[\]]", "[]")
+MD_LABEL = rf"\[({LABEL_CHAR}+)\]"
 LINK_LABEL = re.compile(rf"{MD_LABEL}(\(|\s?\[([^\]]*)\])")
 MD_LINK = re.compile(
     rf"{MD_LABEL}\(\s*"
     rf"(?:<([^<>\n]*)>|({DESTINATION}+))"
-    r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
+    r"""(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?\s*\)"""
 )
 AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^>\s]+)>")
 
@@ -68,8 +70,14 @@ def reference_id(key: str) -> str:
 # Protect complete constructs before scanning for numbers or URLs. Keeping an inline
 # code span in place lets Markdown labels and line anchors work across the span.
 INLINE = re.compile(
-    r"<(a|code|pre)\b[^>]*>.*?</\1>|(?<![\\$])\$(?!\s)[^$\n]+(?<![\\\s])\$(?![\d$])", re.I | re.S
+    r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
+    r"|(?<![\\$])\$(?!\s)(?:(?!\[ *cite:)[^$\n])+(?<![\\\s])\$(?![\d$])", re.I | re.S
 )
+
+
+def literal_label(label: str) -> str:
+    """Keep brackets in link labels literal even if the destination is removed."""
+    return label.replace("[", "&#91;").replace("]", "&#93;")
 
 
 def protect_references(prose, definitions, hide, valid_ids):
@@ -117,7 +125,7 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
     if links:
         def inline_link(m: re.Match) -> str:
             # Prevent a shortcut reference from creating a nested anchor inside a label.
-            label = m[1].replace("[", "&#91;").replace("]", "&#93;")
+            label = literal_label(m[1])
             return hide(f"[{label}]" + m[0][m.end(1) - m.start() + 1:])
 
         prose = MD_LINK.sub(inline_link, prose)
@@ -138,8 +146,9 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
 # escaped brackets and character entities, never become citations in the HTML pass.
 TAG = re.compile("\ue002([0-9]+)\ue003")
 NUMBERS = r"[0-9]{1,3}(?:[ \t]*[,;][ \t]*[0-9]{1,3})*"
+EXPLICIT = r"cite: *[0-9]{1,3}(?:[ \t]*[,;][ \t]*(?:cite: *)?[0-9]{1,3})*"
 MARKER = re.compile(
-    rf"(?<!\\)(?:\[ *(?P<cite>cite: *)?(?P<plain>{NUMBERS}) *\](?!\()|"
+    rf"(?<!\\)(?:\[ *(?:(?P<cite>{EXPLICIT})|(?P<plain>{NUMBERS})) *\](?!\()|"
     rf"【 *(?P<wide>{NUMBERS}) *(?:†[^】]*)?】)", re.I
 )
 # A label or unfinished predicate introduces a value or sequence of values.
@@ -157,13 +166,13 @@ def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> boo
     claims or links, while the same digits in a formula or interval are data.
     """
     before = m.string[m.string.rfind("\n", 0, m.start()) + 1:m.start()]
-    if not all(i in valid_ids for i in ids) or VALUE_CUE.search(before):
+    if not all(i in valid_ids for i in ids) or VALUE_CUE.search(before) or before.rstrip().endswith("="):
         return False
     if len(ids) != 2 or ids[0] > ids[1] or ";" in m[0] or SOURCE_CUE.search(before):
         return True
     # A protected link ends in the placeholder delimiter. A pair on its own
     # or following a value/operator has no evidence of being a citation.
-    return bool(re.search(r"(?:[^\W\d_]|\ue001|\*\*|\))\s+$", before))
+    return bool(re.search(r"(?:[^\W\d_]|\*\*|\))\s+$|[\ue001\u3040-\u30ff\u3400-\u9fff]\s*$", before))
 
 
 def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
@@ -173,9 +182,9 @@ def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
         explicit = any(m["cite"] for m in MARKER.finditer(prose))
 
         def marker(m: re.Match) -> str:
-            key = m["plain"] or m["wide"]
-            ids = [int(n) for n in re.split("[,;]", key)]
-            if m["plain"] and not m["cite"]:
+            key = m["cite"] or m["plain"] or m["wide"]
+            ids = [int(n) for n in re.findall("[0-9]+", key)]
+            if m["plain"]:
                 if explicit or (history and not all(i in valid_ids for i in ids)) or (
                         len(ids) > 1 and not legacy_group(m, ids, valid_ids)):
                     return r"\[" + m[0][1:-1] + r"\]"
@@ -208,4 +217,10 @@ def preview(raw: str) -> str:
     cut = raw.rfind("[")
     if cut != -1 and "]" not in raw[cut:]:
         raw = raw[:cut]
-    return re.sub(r"\[cite:(\d+)\]", r"[\1]", raw, flags=re.I)
+
+    def display(m: re.Match) -> str:
+        if not m["cite"]:
+            return m[0]
+        return "".join(f"[{n}]" for n in re.findall("[0-9]+", m["cite"]))
+
+    return MARKER.sub(display, raw)

@@ -1506,7 +1506,14 @@ class ReferenceProcessor:
     def _citation_nodes(tagged):
         html = render_markdown(citations.flush_left_fences(tagged), extensions=[*MARKDOWN_EXTENSIONS, "fenced_code"])
         soup = BeautifulSoup(html, "html.parser")
-        return soup, [t for t in soup.find_all(string=citations.TAG) if not t.find_parent(["a", "code", "pre"])]
+        nodes = []
+        for text in soup.find_all(string=citations.TAG):
+            if text.find_parent(["a", "code", "pre"]):
+                # Markdown can recognize constructs beyond the pre-render scanner.
+                text.replace_with(citations.markdown(str(text)))
+            else:
+                nodes.append(text)
+        return soup, nodes
 
     @staticmethod
     def _link_citations(soup, text_nodes, ref_mapping, tooltip, *, pattern=re.compile(r"\[(\d+)\]")):
@@ -2495,7 +2502,8 @@ class Qualle:
             checked = self.config.get("CHECK_LIBRARY_ANSWERS", False)
             valid_ids = set(range(len(ranked_nodes)))
             retry_note = ""
-            visible = self.response_generator.post_process_response(response_text) if response_text else ""
+            draft = self.response_generator.post_process_response(response_text) if response_text else ""
+            visible = draft
             if checked:
                 visible = _normalize_and_filter_citations(visible, valid_ids)
             if mixed and visible:
@@ -2513,7 +2521,7 @@ class Qualle:
                 response_text = self.response_generator.generate_response(
                     answer_query, context + retry_note, model, history=history_for_answer, deadline=deadline
                 ) or response_text
-                visible = self.response_generator.post_process_response(response_text)
+                draft = self.response_generator.post_process_response(response_text)
                 timings["answer_s"] = time.time() - start  # with the retry
             if not response_text:
                 logger.error("Failed to generate response")
@@ -2522,7 +2530,8 @@ class Qualle:
                 yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
                 return
 
-            processed_message = visible
+            # Keep explicit citation tokens until rejected links have been unwrapped.
+            processed_message = draft
             if mixed or checked:
                 sources = [{"url": reference_url(plain_metadata(n.metadata)) or "", "excerpt": n.text}
                            for n in ranked_nodes]
@@ -2671,7 +2680,7 @@ class Qualle:
                 logger.info("Transform dropped all citations, retrying once with explicit reminder")
                 retry_instruction = (
                     f"{user_query}\n"
-                    "(Important: preserve the original [n] citation numbers from the previous answer on every retained claim.)"
+                    "(Important: preserve the original citation tokens from the previous answer on every retained claim.)"
                 )
                 edited_retry = self._run_transform_step(
                     str(last_assistant["content"]), retry_instruction, model, prior_outcome, kind, inherited, deadline
