@@ -50,7 +50,7 @@ ENTRY_NOUN = re.compile(r"(?:[- ]language)?\s+(?:url|link|permalink|entry|page|e
 # With no edition noun, require a short request referring back to the entry.
 # A separate predicate or object ("teach", "answer", "studies") changes scope.
 BARE_REQUEST_WORDS = GERMAN_ACTIONS | frozenset("""
-    a an the it that this one its link to for entry page version edition instead please just
+    a an the it that this one its link to for entry page version edition instead please just now same thanks thank danke
     i we me us you d am m can could may would will like need want prefer have get use send give show
     provide share find include looking receive
     der die das den eine einen es ihn sie mir uns du ihr ich wir bitte lieber stattdessen
@@ -158,56 +158,112 @@ def split_questions(query):
     )
 
 
-def refers_to_entry(left, right, link):
-    """An edition may belong to another object, before or after the language phrase."""
-    # An explicit possessor, e.g. "the paper's" or "does the paper have a ...".
-    if re.search(r"(?:['’]s|\b(?:the|this|my|your|our)\s+(?:\w+\s+){1,4}(?:has|have)(?: an?| the)?)\s+$", left, re.I):
+# An adjacent language mention only changes the lookup if it requests an
+# edition of this entry. A paper can have its own translation in the same turn.
+ENTRY_REFERENCE = re.compile(
+    r"(?:(?:the|this|that|den|dem|diesem|dieses) )?(?:(?:forrt )?glossary )?"
+    r"(?:entry|page|term|eintrag\w*|seite|begriff\w*)|it|this|that"
+)
+REQUEST_CONTEXT = re.compile(
+    r"\b(?:please|bitte|i|we|us|me|you|ich|wir|du|mir|mich|entry|page|term|eintrag|link|url)\b|"
+    r"^(?:is|does (?:it|this|that) have|gibt es|am besten|what about|where is|send|show|give|use|would)\b|^请"
+)
+
+
+def refers_to_entry(left, right, link, clause, aliases):
+    """Check the request and any explicit object of 'version of ...' or 'link to ...'."""
+    prefix = normalize(left)
+    if re.search(r"\b(?:not|don t|no|nicht|kein\w*|your|deine\w*)\b", prefix):
         return False
-    # "Version of X" identifies the object. "Version for X" can give a
-    # purpose, while "link for X" identifies a link target.
-    qualifier = r"of|von|des|der|eines|einer"
+    if re.search(r"\b(?:reply|answer|response|antwort\w*)\b", normalize(right)):
+        return False
+    if re.search(r"['’]s\s+$", left) and not re.search(r"\b(?:entry|page|term) s$", prefix):
+        return False
+    # A question addressed to "you" may still ask about someone else's version.
+    if re.search(r"\b(?:has|have)(?: an?| the)?$", prefix) and not re.search(
+        r"\b(?:i|we|you|it|this|that|entry|page|term) (?:has|have)(?: an?| the)?$", prefix
+    ):
+        return False
+    if re.match(r"(?:i|we) (?:(?!need\b)\w+ed|read|saw|use|found|have)\b", prefix):
+        return False
+    # Allow courtesies and unfamiliar request verbs but not a third-party
+    # subject or a research question that merely mentions an edition.
+    if prefix not in {"", "a", "an", "the", "its", "die", "der", "eine", "ein"}:
+        if not REQUEST_CONTEXT.search(prefix) or re.search(r"\b(?:research|paper|studies|study|studie|artikel)\b", prefix):
+            return False
+    elif re.match(r"\s+(?:studies|research|was|were|has|had|is(?! preferred)|ist|war)\b", right, re.I):
+        return False
+
+    qualifier = r"of|von|vom|des|der|eines|einer"
     if link:
         qualifier += r"|zum|zur|für|to|for"
+    # A purpose is not generally the object ("version for my seminar").
+    if re.match(r"\s+(?:for|für)\s+(?:the|die|den|das)\s+", right, re.I):
+        qualifier += r"|for|für"
     complement = re.match(rf"\s+(?:{qualifier})\s+(.+)", right, re.I)
-    return not complement or bool(re.match(
-        r"(?:(?:the|this|den|dem|diesem|dieses)\s+)?(?:entry|page|term|eintrag\w*|seite|begriff\w*)\b",
-        complement[1], re.I,
-    ))
+    if not complement:
+        return True
+    obj = re.sub(rf"\s+(?:{COURTESY})$", "", normalize(re.split(r"[,;]", complement[1])[0]))
+    if ENTRY_REFERENCE.fullmatch(obj):
+        return True
+    if aliases and clause:
+        names, pattern = aliases
+        concept = names.get(requested_name(clause, pattern))
+        return bool(concept and names.get(obj) == concept)
+    return False
 
 
-def edition_request(text):
-    """Resolve explicit edition phrases independently of surrounding verbs and courtesies."""
-    for language in edition_pattern()[0].finditer(text):
-        right = text[language.end():]
+def edition_request(text, clause="", aliases=None):
+    """Only collect coordinated languages attached to the requested edition."""
+    pattern, names = edition_pattern()
+    group = set()
+    start = end = 0
+    explicit = False
+    for match in pattern.finditer(text):
+        label = (match["cjk"] or match["label"]).lower().replace("\u0307", "")
+        if label not in names:
+            continue
+        between = re.sub(r"\b(?:an?|the|eine?)\s+$", "", text[end:match.start()], flags=re.I)
+        if not group or not EDITION_SEPARATOR.fullmatch(between):
+            if explicit:
+                break
+            group.clear()
+            start = match.start()
+        group.add(names[label])
+        end = match.end()
+        right = text[end:]
         link = ENTRY_NOUN.match(right)
         noun = link or EDITION_NOUN.match(right)
         if noun:
-            if not refers_to_entry(text[:language.start()], right[noun.end():], link):
+            end += noun.end()
+            if not refers_to_entry(text[:start], text[end:], link, clause, aliases):
                 return set()
-            # Only modifiers and coordinated alternatives count. A language
-            # elsewhere in this sentence might describe a class or a study.
-            return split_edition(text)[1]
+            explicit = True
+    if explicit:
+        return group
 
     # Bare names need a stronger check on the surrounding sentence.
     rest, editions = split_edition(text, standalone=True)
     if not editions:
         return set()
-    if len(editions) > 1:
-        rest = re.sub(rf"\b(?:either|entweder|in|auf|на)\b|{EDITION_JOINER}", "", rest, flags=re.I)
+    rest = re.sub(rf"\b(?:either|entweder|in|auf|на)\b|{EDITION_JOINER}", " ", rest, flags=re.I)
+    rest = re.sub(r"^(?:what about|how about|wie wäre es mit)\b", "", rest.strip(), flags=re.I)
     return editions if BARE_REQUEST_WORDS.issuperset(normalize(rest).split()) else set()
 
 
-def glossary_clause(query):
-    parts = split_questions(query)
+def glossary_clause(query, aliases=None):
+    parts = [part.strip() for part in split_questions(query) if part.strip()]
     matches = [i for i, part in enumerate(parts) if GLOSSARY.search(part)]
     if not matches:
         return ""
-    i = matches[-1]
+    # "the Chinese version of the glossary entry" refers back to the named
+    # lookup. Do not let this second glossary marker replace the target.
+    named = [i for i in matches if not re.search(r"\bglossary\s+(?:entry|page)$", parts[i], re.I)]
+    i = (named or matches)[-1]
     clause = parts[i]
-    # An adjacent sentence can specify only the edition, in either order.
     for j in (i - 1, i + 1):
         if 0 <= j < len(parts):
-            editions = edition_request(parts[j])
+            editions = edition_request(parts[j], parts[i], aliases)
             if editions:
                 clause += " in " + " or ".join(sorted(editions))
     return " ".join(clause.split())
@@ -298,7 +354,7 @@ def requested_name(clause, pattern):
                 if not (MEMBERSHIP.fullmatch(right) or (not right and re.match(r"(?:entry|definition)\b", after))):
                     continue
             else:
-                if right and not ENDING.search(right) and not (marker["german"] and right in GERMAN_ACTIONS):
+                if right and not ENDING.search(right) and right not in GERMAN_ACTIONS:
                     continue
                 if left == "的" and right == "是什么":
                     continue

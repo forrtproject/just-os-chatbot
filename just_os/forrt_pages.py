@@ -35,7 +35,7 @@ from just_os import forrt_checks as checks
 from just_os import messages as msg
 from just_os.decisions import DecisionClient
 from just_os.evidence import is_glossary_entry
-from just_os.glossary import GLOSSARY, GLOSSARY_LANGUAGES, edition_request, glossary_clause, split_edition
+from just_os.glossary import GLOSSARY, GLOSSARY_LANGUAGES, edition_request, glossary_clause, split_edition, split_questions
 from just_os.manifest import check_manifest, embedder_dimension, read_manifest
 from just_os import trace
 
@@ -366,16 +366,20 @@ class ForrtPages:
 
     def _prefer_glossary_entry(self, chosen, question, language_text, language_code=None):
         """Use the requested edition in place of glossary indexes and semantic neighbours on either route."""
-        clause = glossary_clause(question)
-        if self.content is None or not clause:
+        if self.content is None or not GLOSSARY.search(question):
             return chosen
+        aliases, _ = self.content.glossary_pages
+        clause = glossary_clause(question, aliases)
         # In follow-ups, the latest request can override an edition carried over by the rewrite.
-        typed = clause if language_text == question else glossary_clause(language_text) or language_text
+        typed = clause if language_text == question else glossary_clause(language_text, aliases) or language_text
         # History retrieval concatenates turns. Remove edition modifiers from
         # the search text and let the current turn replace any previous choice.
         target, editions = split_edition(clause)
         if typed != clause:
-            current = split_edition(typed)[1] if GLOSSARY.search(typed) else edition_request(typed)
+            if GLOSSARY.search(typed):
+                current = split_edition(typed)[1]
+            else:
+                current = set().union(*(edition_request(part, target, aliases) for part in split_questions(typed)))
             editions = current or editions
         language = next(iter(editions)) if len(editions) == 1 else None
         if not language:
