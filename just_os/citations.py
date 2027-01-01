@@ -80,13 +80,8 @@ INLINE = re.compile(
     r"|(?<![\\$])\$(?!\s)(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"(?<![\\\s(\[{])\$(?![\d$])", re.I | re.S
 )
-# Match from the last prose word before a currency prefix. Years and amounts
-# can intervene ("in 2024 US$", "was 1,250.50 R$"). Exclude TeX commands.
-PRICE_NOTE = re.compile(
-    r"(?:^|[\s*_])[^\W\d_]{2,}[*_]*"
-    r"(?:\s+[*_]*\d+(?:[.,–-]\d+)*[*_]*)*"
-    r"\s+[*_]*[A-Z]{1,3}$"
-)
+# An amount may carry a unit or rate, e.g. $500美元 or $20/year.
+AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)(?:/\w+|\s*[^\W\d_]{2,})?[+*_)]*\s*")
 
 
 def price_with_source(value: str) -> bool:
@@ -103,10 +98,20 @@ def price_with_source(value: str) -> bool:
     # "Fee $500 [1] (in US$)." The first dollar may itself end a label (US$).
     if re.search(r"""(?:\s["'“‘]|[(（][^()（）]*)$""", note):
         return True
-    if PRICE_NOTE.search(note):
+    # A cited price can be followed by a whole sentence before the next
+    # currency symbol. Its wording, number format and language are arbitrary.
+    before = value[:marker.start()]
+    amount = AMOUNT.fullmatch(before)
+    if amount and re.match(r"\s*[.,;:!?。！？；，]", note) and re.search(r"[^\W\d_]{2,}", note):
         return True
-    # A bare currency label needs an amount and a prose separator ("$500 [1] - US$").
-    return bool(re.fullmatch(r"[\d.,]+\s*\[\d+\]\s*[-–—]\s*[A-Z]{1,3}", value))
+    label = re.search(r"(?<!\w)[A-Z]{1,3}$", note)
+    if not label or (not amount and not re.search(r"[.,;:!?)]\s|\|", before)):
+        return False
+    # Require prose or a dash between the source and the currency label.
+    # Neither a TeX command nor a factor in x[1] y is a prose word.
+    prefix = note[:label.start()]
+    return bool((amount and re.fullmatch(r"\s*[-–—]\s*", prefix))
+                or re.search(r"(?:^|[\s*_])[^\W\d_]{2,}", prefix))
 
 
 def literal_label(label: str) -> str:

@@ -95,7 +95,7 @@ def test_formula_indices_are_literal_across_operators_and_edits(gap):
 @pytest.mark.parametrize("formula", [
     "$2x + beta [1]$", r"$2x[1] \approx CI$", r"$2x[1] \leq SD$", "$2x[1] ≈ CI$",
     "$2x + x[1] y$", "$2x[1] Y$", r"$2x[1] \cdot \beta$", "$2x[1] (y + z)$",
-    "$2 [1] Y$", "$2x[1]'$", r"$2x[1] \approx 2 CI$",
+    "$2 [1] Y$", "$2x[1]'$", r"$2x[1] \approx 2 CI$", "$2x[1] + beta CI$",
 ])
 def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
     processor = qualle.ReferenceProcessor()
@@ -121,6 +121,7 @@ def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
     "Fee $500 [cite:3]. Prices are in 2024 US$.",
     "Fee $500 [cite:3], expressed in constant **2020** NZ$.",
     "Fee $500 [cite:3]. The comparison price was 1,250.50 R$.",
+    "费用为$500美元[cite:3]，以 2024 US$ 计。",
 ])
 def test_price_notes_preserve_the_cited_page_on_render_and_edit(text):
     processor = qualle.ReferenceProcessor()
@@ -131,6 +132,26 @@ def test_price_notes_preserve_the_cited_page_on_render_and_edit(text):
     edited = citations.for_editor(saved, {1})
     assert edited == text.replace("[cite:3]", "[cite:1]")
     assert processor.render_from_snapshot(edited, snapshot)[0] == html
+
+
+@pytest.mark.parametrize("note", ["Amounts in 2020/21 US$.", "Currency: 2025 R$.",
+                                  "Montants en T1 2024 NZ$.", "Prices in 2023 (constant) US$."])
+@pytest.mark.parametrize("price_first", [True, False])
+def test_price_and_formula_keep_distinct_sources_through_two_edits(note, price_first):
+    price = f"Fee **$1,200** [cite:3]. {note}"
+    formula = r"Estimate $2x[1] \approx CI$ [cite:2]."
+    text = f"{price} {formula}" if price_first else f"{formula} {price}"
+    order = (3, 2) if price_first else (2, 3)
+    expected = text.replace(f"[cite:{order[0]}]", "[cite:1]").replace(f"[cite:{order[1]}]", "[cite:2]")
+    processor = qualle.ReferenceProcessor()
+    result = processor.render_forrt_answer(forrt_checks.clean_citations(text, len(PAGES)), PAGES)
+    for _ in range(3):
+        html, _, refs, saved, snapshot = result
+        assert [r["title"] for r in refs] == [PAGES[n]["title"] for n in order]
+        assert len(BeautifulSoup(html, "html.parser").select(".reference-link")) == 2
+        edited = citations.for_editor(saved, {1, 2})
+        assert edited == expected
+        result = processor.render_from_snapshot(edited, snapshot)
 
 
 def test_unfinished_label_cannot_hide_later_paragraphs_in_stream():
