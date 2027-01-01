@@ -205,6 +205,27 @@ def test_price_displays_and_adjacent_formula_citations():
     assert citations.for_editor("$x[1]$[2].", PAGES) == "$x[1]$[cite:2]."
 
 
+@pytest.mark.parametrize("row", [
+    "| $500 | [3] | APC | US$ |",
+    "$500 | Report [3] | CA$ | 2025",
+    "|$2,000 per article|APC [3]|US$|2025|",
+    "|US$|APC|Report [3]|**$350**|",
+    "|$500|[3]|APC|$x[2]$|",
+])
+def test_table_price_and_source_in_different_columns(row):
+    text = "| A | B | C | D |\n| --- | --- | --- | --- |\n" + row
+    assert citations.citation_ids(text, PAGES) == [3]
+    assert citations.for_editor(text, PAGES) == text.replace("[3]", "[cite:3]")
+    processor = qualle.ReferenceProcessor()
+    html, _, refs, saved, snapshot = processor.render_forrt_answer(text, PAGES)
+    assert [ref["title"] for ref in refs] == ["Page 3"]
+    soup = BeautifulSoup(html, "html.parser")
+    assert len(soup.select("tbody td")) == 4
+    assert [a.text for a in soup.select("td .reference-link")] == ["[1]"]
+    assert saved == text.replace("[3]", "[1]")
+    assert processor.render_from_snapshot(citations.for_editor(saved, {1}), snapshot)[0] == html
+
+
 def test_legacy_price_groups_and_table_cells_survive_edits():
     text = "Fee $500 [1, 2] (in US$).\n\n| Plan | $500 [0] | US$ |"
     assert citations.citation_ids(text, {0, 1, 2}) == [1, 2, 0]
