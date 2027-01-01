@@ -22,7 +22,9 @@ def metadata(row):
 
 def apply(row, patch, article=False):
     for name, value in patch.items():
-        dest = ARTICLE.get(name, name) if article else name
+        # Mixed exports such as forrt_need_pdf.csv use creators and link_to_resource but year.
+        alias = ARTICLE.get(name)
+        dest = alias if alias and name not in row and (article or alias in row) else name
         row[dest] = value
 
 
@@ -44,6 +46,8 @@ def prepare_table(table):
     """Run before calculating metadata exclusions and embedding documents."""
     import pandas as pd
 
+    # Index writers consume canonical field names even when there is no repair to apply.
+    table = table.rename(columns={alias: name for name, alias in ARTICLE.items() if name not in table})
     rows = table.fillna("").to_dict("records")
     prepare(rows, load())
     return pd.DataFrame(rows, index=table.index).fillna("") if rows else table

@@ -39,7 +39,7 @@ def crossref_record(work):
     related = [doi for kind, items in (work.get("relation") or {}).items()
                if kind in ("is-preprint-of", "has-preprint", "is-version-of", "has-version", "is-identical-to")
                for item in items if item.get("id-type") == "doi" and (doi := normalize_doi(item["id"]))]
-    return {"registry": "Crossref", "versions": related, "type": work.get("type"), "title": title, "authors": authors, "year": str(year[0]) if year else "",
+    return {"registry": "Crossref", "versions": related, "type": work.get("type"), "title": title, "authors": authors, "year": str(year[0]) if year and year[0] is not None else "",
             "url": work.get("resource", {}).get("primary", {}).get("URL", "")}
 
 

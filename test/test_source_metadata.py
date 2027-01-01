@@ -291,6 +291,7 @@ def test_sources_fetch_publication_cards_for_own_documents(tmp_path, monkeypatch
 def test_datacite_after_failed_batch_and_article_year(tmp_path, monkeypatch):
     article = {"type": "journal-article", "published": {"date-parts": [[2022]]}, "posted": {"date-parts": [[2021]]}}
     assert reg.crossref_record(article)["year"] == "2022"
+    assert reg.crossref_record({"published": {"date-parts": [[None]]}})["year"] == ""
 
     def request(url):
         if url.startswith(reg.CROSSREF):
@@ -345,3 +346,20 @@ def test_registered_title_takes_precedence_over_citation_warning(tmp_path):
     cli.write_csv(path, [{"title": title, "doi": doi, "creators": "Ana Smith", "pub_year": "2020",
                           "link_to_resource": f"https://doi.org/{doi}"}])
     cli.main(["--csv", str(path), "--cache", str(cache), "--out", str(tmp_path / "reports"), "--check"])
+
+
+def test_mixed_need_pdf_export_preserves_year_on_repair_and_on_verified_rows(tmp_path, monkeypatch):
+    from scripts import curate
+
+    doi = "10.1002/jaba.724"
+    work = catalog()[doi]
+    row = {"title": work["title"], "doi": doi, "creators": ", ".join(work["authors"]),
+           "link_to_resource": f"https://doi.org/{doi}", "year": "2020"}
+    path = tmp_path / "forrt_need_pdf.csv"
+    cli.write_csv(path, [row, {**row, "year": ""}])
+    monkeypatch.setattr(cli, "load", lambda *args: catalog())
+    prepared, = curate.read_rows(path)
+    assert prepared["pub_year"] == "2020"
+    cli.main(["--csv", str(path), "--out", str(tmp_path / "audit")])
+    with (tmp_path / "audit/clean.csv").open() as stream:
+        assert list(csv.DictReader(stream)) == [row, row]
