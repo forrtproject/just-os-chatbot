@@ -174,7 +174,7 @@ def split_questions(query):
     for sentence in re.split(r"[?!؟。！？]|(?<!\b(?:dt|dr|mr|vs))\.(?:\s|$)", query, flags=re.I):
         # Keep adjacent instructions together so “and give me the German
         # answer” cannot hide a request for a Chinese edition in the same sentence.
-        if not GLOSSARY.search(sentence):
+        if not GLOSSARY.search(sentence) and not background(sentence):
             parts.append(sentence)
             continue
         parts.extend(re.split(
@@ -191,7 +191,8 @@ DETERMINER = re.compile(r"^(?:the|this|that|a|an|der|die|das|den|dem|des|diesem|
 REQUEST_PREDICATE = re.compile(
     r"\b(?:please|bitte|i|we|us|me|you|ich|wir|du|mir|mich)\b|"
     r"^(?:(?:(?:what|which|how|where) )?(?:is|are)|(?:wie|wo|was|welche) (?:ist|sind)|"
-    r"does (?:it|this|that) have|gibt es|am besten|what about|send|show|give|share|use|would)\b|^(?:请|我需要)"
+    r"does (?:it|this|that) have|gibt es|am besten|what about|send|show|give|share|use|would|"
+    r"need|prefer|want|brauche|bevorzuge|mochte)\b|^(?:请|我需要)"
 )
 # An edition mentioned as background is neither a new lookup nor a switch.
 # Check both sides of the noun: German negation and possession can follow it.
@@ -348,7 +349,8 @@ def language_groups(text):
 # Split separate requests only between language groups. A comma or "and"
 # inside an indexed title alone is not a reason to split the request.
 REQUEST_JOIN = re.compile(
-    rf"\s*(?:[,;]\s*)?(?:{EDITION_JOINER}|[,;]|\bas well as\b)\s*(?:(?:perhaps|maybe|vielleicht)\s+)?", re.I
+    rf"\s*(?:[,;]\s*)?(?:{EDITION_JOINER}|[,;]|\b(?:but|aber|sondern|as well as)\b)"
+    r"\s*(?:(?:perhaps|maybe|vielleicht)\s+)?", re.I
 )
 
 
@@ -434,15 +436,21 @@ def phrase_editions(text, left, right, groups, clause, aliases):
     rest = re.sub(r"^(?:what about|how about|wie wäre es mit)\b", "", rest.strip(), flags=re.I)
     if BARE_REQUEST_WORDS.issuperset(normalize(rest).split()):
         return EditionTarget.IMPLICIT, editions
-    # A named object ("the French questionnaire" or "the questionnaire
-    # in French") can qualify a sibling. A reply instruction cannot.
+    # A directly requested object ("send the French questionnaire" or
+    # "the questionnaire in French") can qualify a sibling. A statement
+    # about teaching a class or reading a study cannot.
     start, end, _ = groups[0]
     prefix = text[left:start]
     obj = re.search(r"\b(?:the|an?|this|that|die|der|das|den|eine?)\s+"
                     r"(?:(?P<name>\w+(?:\s+\w+)*)\s+(?:in|auf|на)\s+)?$", prefix, re.I)
     if obj:
-        name = obj["name"] or text[end:right].strip()
-        if name and request_context(prefix[:obj.start()], name):
+        lead = normalize(prefix[:obj.start()]).split()
+        name = normalize(obj["name"] or text[end:right])
+        # With an omitted predicate, only accept a bare noun. A subject
+        # followed by a predicate ("the French study was ...") is context.
+        if (not lead and " " in name) or "for" in lead or not BARE_REQUEST_WORDS.issuperset(lead):
+            return EditionTarget.IGNORE, set()
+        if name and not re.match(rf"{TERM_NOUN}\b", name) and request_context(prefix[:obj.start()], name):
             return EditionTarget.OTHER, set()
     return EditionTarget.IGNORE, set()
 
