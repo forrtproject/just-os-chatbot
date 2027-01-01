@@ -975,6 +975,17 @@ def test_plural_label_can_open_a_sentence_without_a_name():
     assert list(cited_clauses(claim)) == [claim]
 
 
+@pytest.mark.parametrize("prefix", ["No.", "Nos."])
+@pytest.mark.parametrize("identifier", ["A", "IV", "II", "C15", "42"])
+def test_standalone_number_labels_before_punctuation_or_citations(prefix, identifier):
+    from just_os.claims import cited_clauses
+
+    for ending in (" [0].", ". [0]", ", as reported [0]."):
+        claim = f"{prefix} {identifier}{ending}"
+        assert list(cited_clauses(claim)) == [claim]
+        assert list(cited_clauses(f"Data were shared. [1]; [2] {claim}")) == ["Data were shared. [1]; [2]", claim]
+
+
 @pytest.mark.parametrize("claim", [
     "The grant was No. ERC-42 [0].", "The protocol is No. A12 [0].",
     "They said No. A12 was excluded [0].", "The record was No. OSF/25 [0].",
@@ -1027,6 +1038,10 @@ def test_a_negative_answer_keeps_its_own_source_before_an_article(ending):
     ("They replied no.", "A new team replicated the finding [0]."),
     ("It depends on more than a simple yes or no.", "A large study found a difference [0]."),
     ("No.", "A replication failed [0]."),
+    ("No.", "IV estimates changed [0]."),
+    ("Probably no.", "A replication failed [0]."),
+    ("Still no.", "IV estimates changed [0]."),
+    ("Unfortunately no.", "OSF records were checked [0]."),
     ("Their answer was No.", "I found conflicting evidence [0]."),
     ("The response was No.", "IV estimates changed [0]."),
 ])

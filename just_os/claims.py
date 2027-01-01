@@ -9,10 +9,8 @@ INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
 REPLY_PREFIX = re.compile(r"or|is|was|are|were|be|been|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
 CLOSING_MARK = r"""["'”’“‘»›«‹」』》】）)\]}]"""
-LABEL_CONTINUATION = re.compile(
-    rf"$|[\[,.;:!?，。；：！？]|(?!['’]\w){CLOSING_MARK}"
-    r"|(?:in|on|at|of|for|to|by|from|with|as|under|during|before|after|and|or|is|was|has|had)\b"
-)
+LABEL_BOUNDARY = re.compile(rf"$|[\[,.;:!?，。；：！？]|(?!['’]\w){CLOSING_MARK}")
+LABEL_CONNECTOR = re.compile(r"(?:in|on|at|of|for|to|by|from|with|as|under|during|before|after|and|or|is|was|has|had)\b")
 IDENTIFIER = re.compile(r"(?P<code>[A-Za-z]+[-/]?\d\w*)|[A-Z]+\b")
 # Allow "version A. [0]" and "No. A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s|\b(?i:nos?)\.\s+)[A-Z]\.$")
@@ -280,13 +278,16 @@ def _continues_label(label: re.Match, value: str) -> bool:
     number = label["label"]
     if number.lower() == "nos" or (number[0].isupper() and identifier["code"]):
         return True
+    # A citation or closing punctuation can complete even a standalone
+    # identifier ("No. IV [0]"), unlike "No. IV estimates changed".
+    tail = value[identifier.end():].lstrip()
+    if LABEL_BOUNDARY.match(tail):
+        return True
     name = label["name"]
     if not name or REPLY_PREFIX.fullmatch(name):
         return False
-    # In lowercase prose look for a boundary or connector after the identifier.
-    # This distinguishes "study no. A in ..." from "probably no. A replication ...".
-    return bool(name[0].isupper() or number[0].isupper()
-                or LABEL_CONTINUATION.match(value[identifier.end():].lstrip()))
+    # A capitalised first word alone also occurs in "Probably no. A replication ...".
+    return number[0].isupper() or bool(LABEL_CONNECTOR.match(tail))
 
 
 def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
