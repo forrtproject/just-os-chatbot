@@ -174,7 +174,7 @@ def split_questions(query):
     for sentence in re.split(r"[?!؟。！？]|(?<!\b(?:dt|dr|mr|vs))\.(?:\s|$)", query, flags=re.I):
         # Keep adjacent instructions together so “and give me the German
         # answer” cannot hide a request for a Chinese edition in the same sentence.
-        if not GLOSSARY.search(sentence) and not background(sentence):
+        if not GLOSSARY.search(sentence):
             parts.append(sentence)
             continue
         parts.extend(re.split(
@@ -188,11 +188,12 @@ def split_questions(query):
 # An adjacent language mention only changes the lookup if it requests an
 # edition of this entry. A paper can have its own translation in the same turn.
 DETERMINER = re.compile(r"^(?:the|this|that|a|an|der|die|das|den|dem|des|diesem|dieses) ")
+SHARED_PREFERENCE = r"(?:need|prefer|want|brauche|bevorzuge|mochte)"
 REQUEST_PREDICATE = re.compile(
     r"\b(?:please|bitte|i|we|us|me|you|ich|wir|du|mir|mich)\b|"
     r"^(?:(?:(?:what|which|how|where) )?(?:is|are)|(?:wie|wo|was|welche) (?:ist|sind)|"
     r"does (?:it|this|that) have|gibt es|am besten|what about|send|show|give|share|use|would|"
-    r"need|prefer|want|brauche|bevorzuge|mochte)\b|^(?:请|我需要)"
+    rf"{SHARED_PREFERENCE})\b|^(?:请|我需要)"
 )
 # An edition mentioned as background is neither a new lookup nor a switch.
 # Check both sides of the noun: German negation and possession can follow it.
@@ -224,13 +225,20 @@ def request_parts(query):
             continue
         # Split a fresh request from background, keeping coordinated language
         # names together ("I already have the English and German versions").
+        # A relative clause ("which is ...") still describes the background.
         clauses = re.split(
-            r"\b(?:but|aber|sondern)\b|(?:[,;–—]|\s-\s|\b(?:and|und)\b)\s*"
+            r"\b(?:but|aber|sondern)\b|(?:[,;–—，；\n]|\s-\s|\b(?:and|und)\b)\s*"
             r"(?:(?:so|also|deshalb)\s+)?"
-            r"(?=(?:please|bitte|i|we|ich|wir|could|would|may|send|show|give|share|könntest|würdest)\s+\w|(?:i|we)['’]d\b)",
+            r"(?=(?:please|bitte|i|we|ich|wir|can|could|would|may|send|show|give|share|könntest|würdest|"
+            r"where|what|how|does|is there|wo|was|wie)\s+\w|(?:i|we)['’]d\b)",
             sentence, flags=re.I,
         )
-        for part in clauses:
+        for i, part in enumerate(clauses):
+            # "The authors ... but prefer ..." keeps its third-party subject.
+            if i and re.match(rf"{SHARED_PREFERENCE}\b", normalize(part)) and not re.match(
+                r"(?:i|we|ich|wir)\b", normalize(clauses[i - 1])
+            ):
+                continue
             labels = list(edition_pattern()[0].finditer(part))
             start = 0
             for first, second in zip(labels, labels[1:]):
@@ -379,6 +387,8 @@ def edition_request(text, clause="", aliases=None):
         first = groups[0][0]
         before = NOUN_BEFORE_LANGUAGE.search(text, left, first)
         prefix = text[left:before.start() if before else first]
+        if left and not active and re.match(rf"{SHARED_PREFERENCE}\b", normalize(prefix)):
+            continue
         # A bare "entry in German" inherits "the paper compared ...".
         # Only a new predicate can turn it into a separate request.
         if not left or REQUEST_PREDICATE.search(normalize(prefix)):
@@ -446,10 +456,12 @@ def phrase_editions(text, left, right, groups, clause, aliases):
     if obj:
         # “I also need” introduces the same object as “I need”.
         lead = set(normalize(prefix[:obj.start()]).split()) - {"also", "auch"}
-        name = normalize(obj["name"] or text[end:right])
-        # With an omitted predicate, only accept a bare noun. A subject
-        # followed by a predicate ("the French study was ...") is context.
-        if (not lead and " " in name) or "for" in lead or not BARE_REQUEST_WORDS.issuperset(lead):
+        name = entry_object(obj["name"] or text[end:right])
+        # A shared request predicate can govern a multi-word object ("and
+        # the German rating scale"). An initial declaration has no such verb.
+        if not lead and not left and (" " in name or (obj["name"] and normalize(text[end:right]))):
+            return EditionTarget.IGNORE, set()
+        if "for" in lead or not BARE_REQUEST_WORDS.issuperset(lead):
             return EditionTarget.IGNORE, set()
         if name and not re.match(rf"{TERM_NOUN}\b", name) and request_context(prefix[:obj.start()], name):
             return EditionTarget.OTHER, set()
