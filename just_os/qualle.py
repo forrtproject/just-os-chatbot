@@ -1747,7 +1747,7 @@ class ReferenceProcessor:
             pages = snapshot.get("pages") or {}
             allowed_urls = snapshot.get("allowed_urls") or []
             safe_text, _ = checks.strip_unsupported_links(
-                markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(allowed_urls)}]
+                markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(f"<{u}>" for u in allowed_urls)}]
             )
             return self.render_forrt_answer(safe_text, {int(k): p for k, p in pages.items() if str(k).isdigit()})
 
@@ -1762,7 +1762,7 @@ class ReferenceProcessor:
             ))
         valid_ids = {int(k) for k in chunks if str(k).isdigit()}
         safe_text, _ = checks.strip_unsupported_links(
-            markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(allowed_urls)}]
+            markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(f"<{u}>" for u in allowed_urls)}]
         )
         tagged = citations.tag(safe_text, valid_ids)
         clean_md = citations.markdown(tagged)

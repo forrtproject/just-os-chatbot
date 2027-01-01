@@ -21,8 +21,8 @@ def nested(atom: str, delimiters: str) -> str:
     return part
 
 
-DESTINATION = nested(r"[^()\s]", "()")
-LABEL_CHAR = nested(r"[^\[\]]", "[]")
+DESTINATION = nested(r"(?:\\[^\s]|[^()\s\\])", "()")
+LABEL_CHAR = nested(r"(?:\\.|[^\[\]\\])", "[]")
 MD_LABEL = rf"\[({LABEL_CHAR}+)\]"
 LINK_LABEL = re.compile(rf"{MD_LABEL}(\(|\s?\[([^\]]*)\])")
 MD_LINK = re.compile(
@@ -35,7 +35,7 @@ AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^>\s]+)>")
 # Fences can contain multiple paragraphs. Inline code ends at a paragraph boundary.
 PAGE_CODE = re.compile(
     r"^ {0,3}(?P<fence>`{3,}|~{3,})(?P<body>[^\n]*\n(?s:.*?))^ {0,3}(?P=fence)[ \t]*$"
-    r"|(?<![\\`])(?P<ticks>`+)(?!`)(?:[^\n]|\n(?!\s*\n))*?(?<!`)(?P=ticks)(?!`)",
+    r"|(?<![\\`])(?:\\\\)*(?P<ticks>`+)(?!`)(?:[^\n]|\n(?!\s*\n))*?(?<!`)(?P=ticks)(?!`)",
     re.M,
 )
 
@@ -71,13 +71,16 @@ def reference_id(key: str) -> str:
 # code span in place lets Markdown labels and line anchors work across the span.
 INLINE = re.compile(
     r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
-    r"|(?<![\\$])\$(?!\s)(?:(?!\[ *cite:)[^$\n])+(?<![\\\s])\$(?![\d$])", re.I | re.S
+    # A price followed by prose or a citation cannot open inline math, even
+    # after history has converted [cite:n] to [n].
+    r"|(?<![\\$])\$(?!\s)(?!\d[\d,.]*(?:\[|\s+[\w(\[]))"
+    r"(?:(?!\[ *cite:)[^$\n])+(?<![\\\s])\$(?![\d$])", re.I | re.S
 )
 
 
 def literal_label(label: str) -> str:
     """Keep brackets in link labels literal even if the destination is removed."""
-    return label.replace("[", "&#91;").replace("]", "&#93;")
+    return re.sub(r"\\?([\[\]])", lambda m: f"&#{ord(m[1])};", label)
 
 
 def protect_references(prose, definitions, hide, valid_ids):
@@ -124,6 +127,8 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
     prose = INLINE.sub(lambda m: hide(m[0]), "".join(parts))
     if links:
         def inline_link(m: re.Match) -> str:
+            if valid_ids is None:
+                return hide(m[0])
             # Prevent a shortcut reference from creating a nested anchor inside a label.
             label = literal_label(m[1])
             return hide(f"[{label}]" + m[0][m.end(1) - m.start() + 1:])
@@ -218,9 +223,27 @@ def preview(raw: str) -> str:
     if cut != -1 and "]" not in raw[cut:]:
         raw = raw[:cut]
 
-    def display(m: re.Match) -> str:
-        if not m["cite"]:
-            return m[0]
-        return "".join(f"[{n}]" for n in re.findall("[0-9]+", m["cite"]))
+    if "cite:" not in raw.lower():
+        return raw
 
-    return MARKER.sub(display, raw)
+    def display(prose: str) -> str:
+        # Complete links and code have been masked. An unfinished label or code
+        # span can still close in the next chunk, after the client has appended it.
+        parts, start, depth = [], 0, 0
+        for token in re.finditer(r"(?<!\\)[`\[\]]|^ {0,3}~~~", prose, re.M):
+            if token[0] == "]":
+                depth = max(0, depth - 1)
+            elif token[0] == "[":
+                marker = MARKER.match(prose, token.start()) if not depth else None
+                if marker and marker["cite"]:
+                    parts.append(prose[start:token.start()])
+                    if marker.end() == len(prose):
+                        return "".join(parts)  # a following '(' would make this a link label
+                    parts.extend(f"[{n}]" for n in re.findall("[0-9]+", marker["cite"]))
+                    start = marker.end()
+                depth += 1
+            else:
+                break
+        return "".join(parts) + prose[start:]
+
+    return edit_prose(raw, display, links=True)

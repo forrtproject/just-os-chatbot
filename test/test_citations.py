@@ -59,6 +59,24 @@ def test_currency_and_streamed_groups():
     text = "The fee is $500 [cite: 1, cite:2] (in US$). More [cite:3]."
     assert citations.citation_ids(text, PAGES) == [1, 2, 3]
     assert citations.preview(text + " [cite:1,") == "The fee is $500 [1][2] (in US$). More [3]. "
+    for suffix in ("(in US$)", "($p < .05$)"):
+        clean = forrt_checks.clean_citations(text.replace("(in US$)", suffix), len(PAGES))
+        html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(clean, PAGES)
+        assert len(refs) == 3
+        assert qualle.ReferenceProcessor().render_from_snapshot(saved, snapshot)[0] == html
+
+
+def test_streamed_markers_leave_code_and_link_labels_literal_across_chunks():
+    group = "[cite:1, cite:2]"
+    example = f"Use `{group}`, [Label {group}](https://forrt.org/) or {group}(https://forrt.org/)."
+    raw = f"{example} Result {group}."
+    # The client can only append to previously sent text.
+    shown = ""
+    for end in range(1, len(raw) + 1):
+        visible = citations.preview(raw[:end])
+        assert visible.startswith(shown)
+        shown = visible
+    assert shown == f"{example} Result [1][2]."
 
 
 @pytest.mark.parametrize("link", [
@@ -87,6 +105,17 @@ def test_rejected_reference_label_cannot_create_a_paper_citation(tmp_path):
     assert "Guide [1]" in soup.get_text() and "evil.example" not in result["message"]
     assert len(soup.select("a.reference-link")) == 1
     assert list(q.chat_manager.messages[-1]["citations"]["chunks"]) == ["2"]
+
+
+@pytest.mark.parametrize("example", [r"[Guide \] [1]](https://forrt.org/1/)", r"\\`code [1]`"])
+def test_escaped_delimiters_keep_literal_brackets_in_history(example):
+    processor = qualle.ReferenceProcessor()
+    for claims in ("Claim [2].", "Claim [2] and [1]."):
+        html, _, refs, saved, snapshot = processor.render_forrt_answer(f"See {example}. {claims}", PAGES)
+        assert [r["title"] for r in refs] == (["Page 2", "Page 1"] if "and" in claims else ["Page 2"])
+        for rendered in (html, processor.render_from_snapshot(saved, snapshot)[0]):
+            protected = BeautifulSoup(rendered, "html.parser").select_one("code, a[href^=https]")
+            assert "[1]" in protected.get_text()
 
 
 def test_editor_uses_only_stored_ids_and_keeps_literal_numbers():
@@ -158,12 +187,28 @@ def test_single_link_across_prose_and_markdown_boundaries():
 
 
 def test_escaped_and_angle_delimited_destinations():
-    pages = [{"url": "https://forrt.org/a_b"}, {"url": "https://forrt.org/a)b"}]
-    text = r"See https://forrt.org/a\_b. Also [link](<https://forrt.org/a)b>)."
+    pages = [{"url": "https://forrt.org/a_b"}, {"url": "https://forrt.org/a)b"}, {"url": "https://forrt.org/a)b(c"}]
+    text = r"See https://forrt.org/a\_b. Also [link](https://forrt.org/a\)b) and [next](<https://forrt.org/a)b(c>)."
     checked, removed = forrt_checks.strip_unsupported_links(text, pages, strict=True)
     soup = BeautifulSoup(qualle.render_markdown(checked), "html.parser")
     assert not removed and [a["href"] for a in soup.select("a")] == [p["url"] for p in pages]
-    assert soup.get_text() == "See https://forrt.org/a_b. Also link."
+    assert soup.get_text() == "See https://forrt.org/a_b. Also link and next."
+    processor = qualle.ReferenceProcessor()
+    html, _, _, saved, snapshot = processor.render_forrt_answer(checked + " [1]", PAGES)
+    assert processor.render_from_snapshot(saved, snapshot)[0] == html
+
+
+@pytest.mark.parametrize("dash", ["—", "–"])
+def test_dashes_in_allowed_paths_and_following_prose(dash):
+    base = "https://forrt.org/a"
+    url = f"{base}{dash}b"
+    pages = [{"url": base, "excerpt": f"See {url}."}]
+    text = f"Visit {url} and {url}{dash}a hub."
+    for draft in (text, forrt_checks.autolink(text)):
+        checked, removed = forrt_checks.strip_unsupported_links(draft, pages, strict=True)
+        soup = BeautifulSoup(qualle.render_markdown(checked), "html.parser")
+        assert not removed and [a["href"] for a in soup.select("a")] == [url, url]
+        assert soup.get_text() == text
 
 
 @pytest.mark.parametrize("route", ["forrt", "open_science", "both"])
@@ -181,7 +226,7 @@ def test_real_routing_validation_cache_and_two_edits(tmp_path, route):
     question = "How do FORRT teams teach open science?"
     draft = "95% CI [0, 1]. `x[0]` and [0](https://forrt.org/)."
     source = {"forrt": 1, "open_science": 2, "both": 3}[route]
-    revised = f"95% CI [0, 1]. Example [0]. Answer [cite:{source}]."
+    revised = f"95% CI [0, 1]. Example [0]. Fee $500 [cite:{source}] (in US$)."
     if route == "forrt":
         q.forrt_pages, writer = make_pages(tmp_path, [draft, revised], [0.95, 0.1])
     else:
@@ -209,7 +254,7 @@ def test_real_routing_validation_cache_and_two_edits(tmp_path, route):
         if question == "Make it shorter":
             assert len(editor.calls) == 2 and "preserve the original citation tokens" in prompt
         soup = BeautifulSoup(result["message"], "html.parser")
-        assert soup.get_text() == "95% CI [0, 1]. Example [0]. Answer [1]."
+        assert soup.get_text() == "95% CI [0, 1]. Example [0]. Fee $500 [1] (in US$)."
         assert [json.loads(a["data-reference"])["url"] for a in soup.select("a.reference-link")] == [url]
         snapshot = q.chat_manager.messages[-1]["citations"]
         assert list(snapshot.get("pages") or snapshot["chunks"]) == [str(source)]
