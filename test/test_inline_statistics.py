@@ -147,6 +147,12 @@ def test_price_range_before_unparenthesized_math():
     assert render_markdown("Cost $ 50-100 and $p < .05$") == "<p>Cost $ 50-100 and p &lt; .05</p>"
 
 
+@pytest.mark.parametrize("notation, expected", [("$< .05$", "&lt; .05"), ("$  p=.05 $", "p = .05")])
+def test_price_before_unsupported_span_and_math(notation, expected):
+    prefix = "Cost $50 $ not math $ and "
+    assert render_markdown(prefix + notation) == f"<p>{prefix}{expected}</p>"
+
+
 @pytest.mark.parametrize("prefix", [
     "Paid $50 per participant (N = 80), yielding",
     "Participants received $5–$10 (N = 60), with",

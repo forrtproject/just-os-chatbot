@@ -76,12 +76,14 @@ def _render_match(match, *, decode=False) -> str | None:
 
     source = match[1]
     # A price and the following math can share a candidate delimiter.
-    # Don't consume a price before an unsupported span either. In a pair
-    # of formulas, the intervening prose may itself look like a span.
+    # Keep the price unless the overlap is prose between two supported
+    # formulas, as in "$ 95% $ and $+2.50% $".
     if source[-1].isspace() and re.match(r"\s*[.\d]", source):
         following = _INLINE.match(match.string, match.end(1))
-        if following and (not _INLINE.match(match.string, following.end(1)) or render(following[1]) is not None):
-            return None
+        if following:
+            after = _INLINE.match(match.string, following.end(1))
+            if render(following[1]) is not None or not after or render(after[1]) is None:
+                return None
     return render(source)
 
 
