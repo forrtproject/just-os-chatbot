@@ -662,6 +662,9 @@ def test_wrapped_values_and_operators_retain_their_context():
 
     answer = "The median was\n25. [0] The mean was\n20. [1]\n\nThe total was 3\n* 15 [2]."
     assert list(cited_clauses(answer)) == ["The median was 25. [0]", "The mean was 20. [1]", "The total was 3 * 15 [2]."]
+    assert list(cited_clauses("The score was:\n10. [0] The baseline was:\n5. [1]")) == [
+        "The score was: 10. [0]", "The baseline was: 5. [1]"
+    ]
     items = "Results:\n1. [0] The first measurement\n2. [1] The second measurement"
     assert list(cited_clauses(items)) == ["[0] The first measurement", "[1] The second measurement"]
     assert list(cited_clauses("- The mean was\n25. [0]\n- The median was\n22. [1]")) == [
@@ -708,6 +711,15 @@ def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
     assert list(cited_clauses(table + "\n" + prose)) == ["A B (pilot) Enrollment [0]", prose]
 
 
+@pytest.mark.parametrize("fence", ["~~~", "````"])
+def test_table_separation_leaves_fenced_examples_unchanged(fence):
+    from just_os.claims import separate_tables
+
+    table_and_text = "Study | Result\n--- | ---\nA | B\nP(A | B)"
+    example = f"{fence}text\n{table_and_text}\n{fence}\n"
+    assert separate_tables(example + table_and_text) == example + table_and_text.replace("\nP(", "\n\nP(")
+
+
 @pytest.mark.parametrize("intro", ["**Key findings**", "Key findings (summary)"])
 def test_numbered_sequence_after_a_heading_preserves_leading_markers(intro):
     from just_os.claims import cited_clauses
@@ -727,6 +739,13 @@ def test_tight_bold_text_cannot_strand_a_citation():
     ]
 
 
+def test_cited_lines_without_bullets_keep_their_own_sources_and_titles():
+    from just_os.claims import cited_clauses
+
+    lines = ["Prof. Green, education lead [0]", "Dr. Blue, outreach lead [1]", "Training team [0]"]
+    assert list(cited_clauses("\n".join(lines))) == lines
+
+
 @pytest.mark.parametrize("bullet", ["-", "*", "+"])
 def test_intro_without_punctuation_does_not_belong_to_a_bullet(bullet):
     from just_os.claims import cited_clauses
@@ -740,6 +759,8 @@ def test_intro_without_punctuation_does_not_belong_to_a_bullet(bullet):
     "Blinding reduced bias. [2]", "Blinding reduced bias [2].",
     "Smith et al. reduced bias. [2]", "A. Smith reduced bias [2].",
     "The U.S. team reduced bias. [2]", "The effect was 0.25. [2]",
+    "Method A vs. Method B [2].", "Dr. Smith reduced bias. [2]", "Fig. 1 shows the result [2].",
+    "Prof. Lee reported the estimate (cf. Eq. 2, pp. 3–4). [2]",
 ])
 def test_a_joint_pair_cannot_shift_subsequent_post_sentence_citations(second):
     from just_os.claims import cited_claims
@@ -931,6 +952,17 @@ def test_shared_pair_before_a_connector_stays_with_the_first_claim(connector):
 
     answer = f"Sharing enables verification [0], [1] {connector} blinding reduces bias [2]."
     assert [refs for _, refs in cited_claims(answer)] == [[0, 1], [2]]
+
+
+@pytest.mark.parametrize("answer", [
+    "研究人员 [0]，[1] 报告了结果。",
+    "الطلاب [0]، [1] شاركوا في الدراسة.",
+    "शोधकर्ताओं [0], [1] ने परिणाम बताए।",
+])
+def test_caseless_continuations_preserve_joint_sources(answer):
+    from just_os.claims import cited_clauses
+
+    assert list(cited_clauses(answer)) == [answer]
 
 
 @pytest.mark.parametrize("gap", ["\u202f", "\u00a0", "\t"])

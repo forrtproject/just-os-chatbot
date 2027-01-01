@@ -5,6 +5,7 @@ from typing import Iterator
 
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
+INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|Nos?|pp?)\.$", re.I)
 # Allow "version A. [0]" but keep "Smith, A. B. [0]" and "U.S. [0]" with their prose.
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s)[A-Z]\.$")
 REFERENCE_MARKER = re.compile(r"\[(\d+)\](?!\()")
@@ -22,6 +23,7 @@ CLAIM_END = re.compile(
     rf"(?:[。！？؟।]|[.!?](?={CLOSERS}(?:\s|\[|$))){CLOSERS}(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
 TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 INLINE_CODE = re.compile(r"(`+).*?\1")
 CELL_BREAK = re.compile(r"(?<!\\)\|")
 STRONG = re.compile(r"(?<![\\*\d])(\*{2,3})(?=[^\s*])(.+?)(?<=[^\s*])\1(?![\d*])")
@@ -76,8 +78,18 @@ def _table_lines(markdown: str) -> Iterator[tuple[str, bool]]:
     """An unframed table needs a header rule and a consistent column count."""
     lines = markdown.splitlines(keepends=True)
     width = 0
+    fence = None
     for i, raw in enumerate(lines):
         line = raw.strip()
+        marker = FENCE.match(raw)
+        if fence or marker:
+            if not fence:
+                fence = marker[1]
+            elif marker and line == marker[1] and line.startswith(fence):
+                fence = None
+            width = 0
+            yield raw, False
+            continue
         if width and _table_width(line) != width:
             if line:
                 yield "\n", False
@@ -112,18 +124,23 @@ def _claim_blocks(answer: str) -> Iterator[str]:
         line = INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), raw)
         line = " ".join(line.split())
         item = LIST_PREFIX.match(line)
-        if item and prose and not prose[-1].endswith((".", "?", "!", ":", "。", "！", "？", "：", "]")):
+        if item and prose and not prose[-1].endswith((".", "?", "!", "。", "！", "？", "]")):
             # A bullet can start after an unpunctuated introduction. A wrapped
             # number or arithmetic operator can also finish the preceding line.
             marker = item[0].strip()
             if marker[0].isdigit():
                 following = LIST_PREFIX.match(lines[i + 1][0].strip()) if i + 1 < len(lines) else None
-                sequence = following and following[0].strip() == _next_marker(marker)
+                sequence = (following and following[0].strip() == _next_marker(marker)
+                            and WORD.search(following.string, following.end()))
                 if not sequence and (not next_item or marker not in {next_item, "1.", "1)"}):
                     item = None
             elif marker != next_item and prose[-1][-1].isdigit():
                 item = None
-        if prose and (not line or row or item):
+        # Plain-text lists can lose their bullets when rendered. Separate
+        # independently cited lines, but keep a wrapped marker with its claim.
+        cited_line = (prose and re.search(r"\[\d+\]$", prose[-1]) and WORD.match(line)
+                      and not line[0].islower() and REFERENCE_MARKER.search(line))
+        if prose and (not line or row or item or cited_line):
             yield " ".join(prose)
             prose = []
         if not line or row:
@@ -152,7 +169,7 @@ def _mixed_pair(markers: str, tail: str, *, after_period: bool = False) -> re.Ma
     if not pair or not tail[:1].isalpha() or CONTRAST.match(tail) or COORDINATION.match(tail):
         return None
     # Keep "The students [0], [1] took part" and "Claim. [0], [1] Next claim" joint.
-    if pair["sep"] in ",，،" and (after_period or tail[0].islower()):
+    if pair["sep"] in ",，،" and (after_period or not tail[0].isupper()):
         return None
     return pair
 
@@ -161,6 +178,8 @@ def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
     """Skip abbreviations both when splitting a block and when looking ahead."""
     for end in CLAIM_END.finditer(block, start):
         period = end.start() + 1
+        if not end["after"] and INLINE_ABBREVIATION.search(block, start, period):
+            continue
         if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
             continue
         yield end
