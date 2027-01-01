@@ -90,7 +90,12 @@ CAPTION_LABEL = re.compile(
     re.I,
 )
 NUMBER = re.compile(r"[+−-]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?")
-MISSING = re.compile(r"(?<!\S)[-—–](?=\s*(?:$|[.,;!?]))|\b(?:unavailable|unknown|unclear|ambiguous|missing|uncertain|n/?a|not (?:reported|available)|no (?:data|rate|result)|nicht verfügbar|unklar)\b", re.I)
+MISSING = re.compile(
+    r"(?<!\S)[-—–](?=\s*(?:$|[.,;!?]))|\b(?:unavailable|unknown|unclear|ambiguous|missing|uncertain|n/?a|"
+    r"(?:not|never|\w+n['’]t)\s+(?:available|report(?:ed)?|provided?|disclosed?|stated?|"
+    r"specif(?:y|ied)|given?|present(?:ed)?|suppl(?:y|ied))|no (?:data|rates?|results?|estimates?)|"
+    r"nicht verfügbar|unklar)\b", re.I,
+)
 
 
 class Measurement(NamedTuple):
@@ -102,7 +107,7 @@ class Measurement(NamedTuple):
         if self[:2] != other[:2]:
             return False
         if self.measure and other.measure:
-            return self.measure == other.measure
+            return self.measure.removeprefix("label:") == other.measure.removeprefix("label:")
         # A free-text label might identify a different source. It must
         # remain explicit, even where a generic column omits the role.
         return not (self.measure or other.measure).startswith("label:")
@@ -125,7 +130,12 @@ MEASURES = {
 }
 MEASURE = {word: name for name, words in MEASURES.items() for word in words.split()}
 SECONDARY = re.compile(r"\b(?:subgroup|secondary)\b", re.I)
-SUMMARY_LABEL = re.compile(r"(?:total|overall|results?|count|replication)", re.I)
+PRECISION = re.compile(r"\b(?:(?P<interval>(?:confidence|credible|prediction) intervals?|CI)|"
+                       r"(?P<error>standard errors?|SE))\b", re.I)
+SUMMARY_LABEL = re.compile(
+    r"\b(?:total|overall|results?|counts?|replication|success|significant|percentage|findings?|following)\b", re.I,
+)
+APPROX = re.compile(r"(?:[~≈]|(?:about|roughly|approx(?:\.|imately)?)\s*)$", re.I)
 UNITS = set("ms s sec min h hr days months years hours minutes seconds kg g mg μg µg km m cm mm ml l hz bpm points pp".split())
 UNIT_ALIASES = {"seconds": "s", "sec": "s", "minutes": "min", "hours": "h", "hr": "h", "percent": "%"}
 
@@ -147,6 +157,19 @@ def _number_text(text):
     return re.sub(r"(?<=\d)[-–](?=\d)", " to ", text)
 
 
+def _metric(text):
+    """Key a measurement independently of capitalization and an optional unit."""
+    key = re.sub(r"\s*[\[(]([^)\]]+)[)\]]$", lambda m: "" if _unit(m[1]) else m[0], text)
+    return " ".join(key.strip(" -–—\n").casefold().split())
+
+
+def _statistic(text):
+    # Acronyms, derived nouns and explicit statistical descriptors can
+    # name a statistic in a header, a compact label or ordinary prose.
+    return (text.isupper() or bool(PRECISION.fullmatch(text)) or
+            bool(re.search(r"(?:ity|ion|ance|ence|ness|acy|estimate|power|size|ratio|score|value)$", text, re.I)))
+
+
 def _measurements(text, header="", saved_labels=()):
     text = _number_text(text).casefold()
     header = re.sub(r"\bpercent(?:age)?\b(?!\s+points)", "%", header, flags=re.I)
@@ -157,7 +180,12 @@ def _measurements(text, header="", saved_labels=()):
     measures = [MEASURE[w] for w in re.findall(r"\w+", header.casefold()) if w in MEASURE]
     text = re.sub(r"\bpercent(?:age)?\b(?!\s+points)", "%", text)
     matches = list(NUMBER.finditer(text))
-    header_label = "label:" + " ".join(header.casefold().split())
+    key = _metric(header)
+    # A colon attribution has to survive an edit. Descriptive words in
+    # prose or a column header can identify it without copying the colon.
+    label = key if not measures and not SUMMARY_LABEL.search(key) and _statistic(header.split("(")[0].strip()) else ""
+    if "label:" + key in saved_labels:
+        label = "label:" + key
     for i, match in enumerate(matches):
         before = text[matches[i - 1].end() if i else 0:match.start()]
         after = text[match.end():matches[i + 1].start() if i + 1 < len(matches) else None]
@@ -169,11 +197,15 @@ def _measurements(text, header="", saved_labels=()):
         context = re.split(r"[,;.(]|\band\b", before)[-1].replace("*", "").replace("_", "")
         # Keep unfamiliar named measures attached to their values. Even if
         # a label could be a name, an edit cannot turn it into a bare result.
-        label = header_label if header_label in saved_labels else ""
-        if context.rstrip().endswith(":"):
-            key = " ".join(context.rstrip()[:-1].split(":")[-1].strip(" -–—\n").split())
-            if key and not _measure(key) and not SUMMARY_LABEL.fullmatch(key):
+        prefix = APPROX.sub("", context.rstrip()).rstrip()
+        if prefix.endswith(":"):
+            key = _metric(prefix[:-1].split(":")[-1])
+            label = ""
+            if key and key != "%" and not (_measure(key) or SUMMARY_LABEL.search(key) or REPORT.search(key) and not _statistic(key)):
                 label = "label:" + key
+        elif named := re.search(r"\b([\w-]+) (?:of|was|is)\s*$", prefix):
+            if _statistic(named[1]) and not _measure(named[1]) and not SUMMARY_LABEL.search(named[1]):
+                label = named[1]
         role = measures[i] if len(measures) == len(matches) else measures[0] if len(measures) == 1 else ""
         measure = (MEASURE.get(word) if not unit else "") or role or _measure(context)
         if not unit and not header_unit and measure == "rate" and re.match(
@@ -186,7 +218,7 @@ def _measurements(text, header="", saved_labels=()):
         # Never infer a locale for grouped numbers or rewrite the displayed text.
         if re.fullmatch(r"[+-]?\d*,(?!\d{3}$)\d+", value):
             value = value.replace(",", ".")
-        yield Measurement(value, unit or header_unit, label or measure)
+        yield Measurement(value, unit or header_unit, label if label.startswith("label:") else measure or label)
 
 
 def normalized_label(text):
@@ -368,7 +400,12 @@ REPORT = re.compile(
     r"encontr\w*|fand\w*|vond\w*|obtained|achieved|documented|identified|noted|replicated|"
     r"montré|obtuvo|meldete)\b", re.I,
 )
-SUBJECT_BREAK = re.compile(rf"^|[,(;—]|\b(?:with|despite|by|that)\b|{CONTRAST}", re.I)
+RELATIVE = r"\b(?:that|which|who|whom|whose|where|wherein|whereby|when)\b"
+SUBJECT_BREAK = re.compile(rf"^|[,(;—]|\b(?:with|despite|by)\b|{RELATIVE}|{CONTRAST}", re.I)
+REFERENCE = re.compile(
+    r"\b(?:(?:cit|quot|referenc)(?:e|es|ed|ing)|(?:discuss(?:es|ed|ing)?|refers? to|referred to)"
+    r"\s+(?:[\w-]+\s+){0,3}(?:review|paper|study|article|report|project|trial|experiment))\b", re.I,
+)
 # An attribution can also follow its measurement, with no reporting
 # verb ("86% in an earlier study"). Require a source cue in that case.
 OUTSIDE = re.compile(
@@ -389,7 +426,7 @@ SOURCE_POSITION = re.compile(
 )
 SAME_SUBJECT = re.compile(
     r"(?:then|a|ont|did|also|only|did not|they|it|we|(?:the |their |these |this |its )?"
-    r"(?:authors?|researchers?|investigators?|team|study|results?|findings?|analysis))", re.I,
+    r"(?:authors?|researchers?|investigators?|(?:(?:research|study|author) )?team|study|results?|findings?|analysis))", re.I,
 )
 COUNTED_SUBJECT = re.compile(
     rf"(?:analysis of\s+)?{NUMBER.pattern}(?:\s+[\w-]+){{0,2}}\s+(?:{COUNT_NOUN})", re.I,
@@ -403,14 +440,13 @@ def _outside_source(text):
     # A numbered project or author list can introduce a value without
     # a verb, including after an already cited study or in a table cell.
     text = text.replace("*", "").replace("_", "")
-    if re.search(r"\b(?:et al\.?|[^\W\d_][\w-]*\s+\d+)\s*:\s*~?" + NUMBER.pattern, text, re.I):
+    if re.search(r"\b(?:et al\.?|[^\W\d_][\w-]*\s+\d+|(?:study|trial|project|experiment)\s+[a-z])\s*:", text, re.I):
         return True
     # A surname followed by a percentage is ambiguous. Acronyms and
     # statistical nouns have the form of a measure instead.
-    for match in re.finditer(r"\b([A-Z][\w-]+)\s*:\s*" + NUMBER.pattern + r"\s*(?:%|percent\b)", text):
+    for match in re.finditer(r"\b([A-Z][\w-]+)\s*:[^:;]*?(?:%|percent\b)", text):
         word = match[1]
-        if (word.istitle() and word.casefold() not in MEASURE and not SUMMARY_LABEL.fullmatch(word)
-                and not word.endswith(("ity", "ion", "ance", "ence", "ness", "acy"))):
+        if word.istitle() and word.casefold() not in MEASURE and not SUMMARY_LABEL.search(word) and not _statistic(word):
             return True
     if re.search(r"\b[A-Z][\w-]+['’]s\s+(?:study|trial|project|paper)\b", text):
         return True
@@ -436,6 +472,13 @@ def _outside_source(text):
     for i, boundary in enumerate(spans):
         end = spans[i + 1].start() if i + 1 < len(spans) else len(text)
         clause = text[boundary.end():end]
+        # A relative can share the preceding subject ("patients who
+        # improved") or refer to a quoted work ("cites a trial which
+        # found ..."). A citation before that work cannot own its result.
+        if re.fullmatch(RELATIVE, boundary[0], re.I) and "@" not in clause and NUMBER.search(clause):
+            antecedent = text[:boundary.start()].rstrip(" ,")
+            if REFERENCE.search(re.split(r"[,;—]", antecedent)[-1]):
+                return True
         verb = REPORT.search(clause)
         if not verb or not NUMBER.search(text, boundary.end() + verb.end()):
             continue
@@ -462,8 +505,6 @@ def _outside_source(text):
         # Adverbial modifiers share the subject. A bare -ly suffix alone
         # also matches surnames such as Kelly and cannot establish this.
         if re.fullmatch(r"[a-z]+(?:ful|ent|ant|al|ous|ive|ing)ly", subject, re.I):
-            continue
-        if re.match(r"^(?:which|who|that|where|whose)\b", subject, re.I):
             continue
         # "As documented in the analysis from @" attributes this clause
         # to the cited study. A later label cannot claim an earlier result.
@@ -494,7 +535,26 @@ def _contradicts(values, caveat, header=""):
     """A missing rate rules out a rate, but not a separately reported count."""
     if SECONDARY.search(caveat):
         return False
-    role = _measure(caveat.lower()) or _measure(header.lower())
+    # The paper referred to as "this study" is not a study count.
+    # Likewise the first letter of N/A is not a sample-size label.
+    terms = re.sub(r"\b(?:study|n/a)\b", "", caveat.casefold())
+    role = _measure(terms)
+    if not role and (precision := PRECISION.search(caveat)):
+        # An unavailable interval conflicts with a labeled interval, not
+        # the point estimate or a separately supplied standard error.
+        return any((kind := PRECISION.search(v.measure)) and kind.lastgroup == precision.lastgroup for v in values)
+    role = role or _measure(header.lower())
+    if not role:
+        # Missing values for a specific additional metric say nothing
+        # about the other columns in this row.
+        key = _metric(header)
+        if metric := re.match(r"^(.+?)\s+(?:(?:is|was|were)\s+)?(?:not|unavailable|missing)\b", terms.strip()):
+            if _statistic(metric[1]):
+                key = _metric(metric[1])
+        if _statistic(key) or re.search(r"\b\w+['’]s \w$", key):
+            return any(v.measure.removeprefix("label:") == key for v in values)
+        if header and re.fullmatch(r"n/?a", caveat.strip(), re.I):
+            return any(v.measure not in {"studies", "sample"} for v in values)
     if not role and header and not re.search(r"\w", caveat):
         return False  # an empty field such as a dash under Cohen's d
     for value in values:
@@ -755,6 +815,7 @@ def _check_record(label, refs, fields, studies, chunks, initial):
 def _check_prose(text, studies, chunks, initial, seen):
     assigned = Counter()
     partial = set()
+    caveats = {}
     for refs, claim in _claims(text, studies):
         if not refs or not refs.issubset(chunks):
             return False
@@ -789,6 +850,8 @@ def _check_prose(text, studies, chunks, initial, seen):
             return False
         if values and _extra_result(body, claim, label, study):
             return False
+        if values and any(_contradicts(values, note) for note in caveats.get(label, ())):
+            return False
         assigned.update(v.value for v in values)
         if values and (study["ambiguous"] or (study.get("uncertain") and not (label in partial and named))):
             return False
@@ -802,6 +865,7 @@ def _check_prose(text, studies, chunks, initial, seen):
             if values:
                 study["uncertain"] = False
             elif MISSING.search(claim):
+                caveats.setdefault(label, []).append(body)
                 existing = list(_facts(study, set(chunks)))
                 if _contradicts(existing, body):
                     return False

@@ -1189,9 +1189,9 @@ def test_a_second_sentence_cannot_supply_an_unattributed_measurement_in_a_cell(s
 
 @pytest.mark.parametrize("statement,number,unit,role", [
     ("reported a successful replication in 37% of cases", "37", "%", ""),
-    ("estimated a correlation of 0.37", "0.37", "", ""),
+    ("estimated a correlation of 0.37", "0.37", "", "correlation"),
     ("collected data from 120 participants", "120", "", "sample"),
-    ("obtained a pooled prevalence estimate of 45%", "45", "%", ""),
+    ("obtained a pooled prevalence estimate of 45%", "45", "%", "estimate"),
     ("described an unexpected disparity (g = 0.45)", "0.45", "", ""),
     ("conducted preregistered interviews with 172 students", "172", "", ""),
     ("described recruitment and retention among 172 women", "172", "", ""),
@@ -1368,7 +1368,14 @@ def test_repeating_a_name_cannot_erase_an_unavailable_primary_result():
                                      "Project 2 found 86%", "Many Labs 1 reported 86%", "Martinez: 86%",
                                      "Lee et al.: 86%", "Study 4: 86%", "Many Labs 1: 86%",
                                      "noted that Many Labs 1 found 86%", "Reports that Martinez found 86%",
-                                     "is a practical guide noting that the replication consortium observed 86%"])
+                                     "is a practical guide noting that the replication consortium observed 86%",
+                                     "cites a review in which Wilson found 86%",
+                                     "references a trial where the regional consortium observed 86%",
+                                     "refers to a project for which another group reported 86%",
+                                     "quotes a report showing that Wilson found 86%",
+                                     "cites a review which reported 86%", "Martinez: ~86%", "Study A: 86%",
+                                     "Lee et al.: about 86%", "Many Labs 1: approximately 86%",
+                                     "Martinez: 100 studies, 86%"])
 @pytest.mark.parametrize("initial_table", [True, False])
 def test_unreported_or_foreign_measurement_never_seeds_a_followup(finding, initial_table):
     table = "| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | Unavailable |"
@@ -1388,7 +1395,13 @@ def test_unreported_or_foreign_measurement_never_seeds_a_followup(finding, initi
     "Unavailable for Baker (2021) [1] (86%).",
     "Rate unavailable in Baker (2021) [1], 86%.",
     "Baker (2021) reported 86% [1]. Baker (2021) reported no rate [1].",
-    "Rate not reported", "Unavailable",
+    "Rate not reported", "Unavailable", "A rate wasn’t disclosed", "A rate wasn't reported",
+    "The paper didn't provide a rate", "The paper didn't disclose a rate",
+    "Baker (2021) [1] reported 86%. Baker (2021) [1]: Rate not provided.",
+    "Baker (2021) [1] reported 86%. Baker (2021) [1]: The rate was not disclosed.",
+    "Rate not reported in this study", "Unavailable for this study", "N/A", "N/A for Baker (2021) [1]: 86%.",
+    "No data for Baker (2021) [1], the study reported 86%.",
+    "Baker (2021) tested 100 studies [1]. Baker (2021) reported no rate [1]. Baker (2021) found 86% [1].",
 ])
 def test_a_caveat_in_another_clause_or_column_cannot_be_lost_in_an_edit(draft):
     table = "| Study | Rate | Notes |\n|---|---|---|\n| Allen (2020) [0] | 14% | Reported |\n| Baker (2021) [1] | — | No rate |"
@@ -1411,9 +1424,42 @@ def test_missing_rate_does_not_hide_a_reported_count():
     assert q.chat_manager.messages[-1]["content"] == table
 
 
+@pytest.mark.parametrize("metric,note", [("CI", "Confidence interval not provided"), ("SE", "Standard error unavailable")])
+def test_missing_precision_conflicts_with_the_named_statistic_only(metric, note):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    table = ("| Study | Result | Notes |\n|---|---|---|\n| Allen (2020) [0] | 14% | Reported |\n"
+             f"| Baker (2021) [1] | 36% | {note} |")
+    assert check_answer(table, studies, {"0", "1"}, initial=True)
+    assert not check_answer(table.replace("36%", f"{metric}: 0.45"), studies, {"0", "1"}, initial=True)
+    by_column = table.replace("Result", metric).replace("14%", "0.14").replace("36%", "0.45")
+    assert not check_answer(by_column, studies, {"0", "1"}, initial=True)
+
+
+@pytest.mark.parametrize("phrase", [
+    "described an experiment in which the authors found 36%",
+    "discusses participants who showed a 36% improvement",
+    "reported results which showed 36% success",
+    "described an outcome for which they observed 36% improvement",
+])
+def test_relative_clause_can_report_the_studys_own_result(phrase):
+    prior = f"Allen (2020) found 14% [0]. Baker (2021) [1] {phrase}."
+    table = ("| Study | Rate | Notes |\n|---|---|---|\n| Allen (2020) [0] | 14% | Reported |\n"
+             "| Baker (2021) [1] | 36% | Confidence interval not provided |")
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, table,
+                     modes=[("transform_only", "table")])
+    assert q.chat_manager.messages[-1]["content"] == prior
+    assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
 @pytest.mark.parametrize("finding", [
     "Total: 100 studies", "Replication Rate: 36%", "Replication: 36%", "Overall: 36%", "Result: 36%",
     "The paper reported 36%", "This article reported 36%", "The experiment found 36%", "Their trial recorded 36%",
+    "The research team reported 36%",
+    "Statistically Significant: 36%", "Replication Success: 36%", "Percentage: 36%",
     "Count: 100", "Approx. 36%", "tested 100 studies and successfully replicated 36%",
     "tested 100 studies and subsequently found 36%", "tested 100 studies and only found 36%",
     "This study found 36%", "Analysis of 100 studies found 36%", "100 psychology studies replicated, showing 36% success",
@@ -1430,6 +1476,31 @@ def test_table_edits_accept_equivalent_count_and_rate_descriptions(finding):
     assert saved and check_answer(table, saved, {"0", "1"})
     assert not check_answer(table.replace(finding, "14%"), saved, {"0", "1"})
     assert not check_answer(table.replace(finding, "A different paper reported 36%"), saved, {"0", "1"})
+
+
+@pytest.mark.parametrize("lead", ["reported", "reported the following", "Key findings", "Overall result"])
+def test_prose_introductions_do_not_replace_measurement_roles(lead):
+    prior = f"Allen (2020) found 14% [0]. Baker (2021) [1] {lead}: 100 studies and 36% replicated."
+    table = ("| Study | Studies | Rate | Effect size |\n|---|---|---|---|\n"
+             "| Allen (2020) [0] | — | 14% | Not reported |\n| Baker (2021) [1] | 100 | 36% | Not reported |")
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior, table,
+                     modes=[("transform_only", "table")])
+    assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("metric,unit,a,b", [("RMSE", "ms", "2.1", "1.8"), ("Sensitivity", "%", "32", "76")])
+def test_inline_measurement_can_move_to_a_unit_annotated_column_and_back(metric, unit, a, b):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    prose = f"Allen (2020) [0] {metric}: {a} {unit}. Baker (2021) [1] {metric}: {b} {unit}."
+    table = f"| Study | {metric} ({unit}) |\n|---|---|\n| Allen (2020) [0] | {a} |\n| Baker (2021) [1] | {b} |"
+    for prior, edit in [(prose, table), (table, prose)]:
+        saved = check_answer(prior, studies, {"0", "1"}, initial=True)
+        assert saved and check_answer(edit, saved, {"0", "1"})
+        assert not check_answer(edit.replace(b, a), saved, {"0", "1"})
 
 
 @pytest.mark.parametrize("metric,value", [
