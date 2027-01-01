@@ -115,6 +115,8 @@ MEASURES = {
     "median": "median",
 }
 MEASURE = {word: name for name, words in MEASURES.items() for word in words.split()}
+STAT_LABELS = {"CI", "SE", "OR", "RR", "HR", "IQR", "SEM", "MD", "SMD", "AUC", "ICC"}
+SECONDARY = re.compile(r"\b(?:subgroup|secondary)\b", re.I)
 UNITS = set("ms s sec min h hr days months years hours minutes seconds kg g mg μg µg km m cm mm ml l hz bpm points pp".split())
 UNIT_ALIASES = {"seconds": "s", "sec": "s", "minutes": "min", "hours": "h", "hr": "h", "percent": "%"}
 
@@ -377,7 +379,7 @@ def _outside_source(text):
     # A compact attribution can have no verb at all. Retain ordinary
     # statistic labels such as "(Mean: 4.2)".
     for label in re.finditer(r"(?:^|\()\s*([A-Z][\w-]+)(?:\s+[A-Z][\w-]+)*(?:\s+\d+)?\s*:\s*\d", text):
-        if label[1].casefold() not in MEASURE:
+        if label[1].casefold() not in MEASURE and label[1] not in STAT_LABELS:
             return True
     if re.search(r"\b[A-Z][\w-]+['’]s\s+(?:study|trial|project|paper)\b", text):
         return True
@@ -407,8 +409,19 @@ def _outside_source(text):
         if not verb or not NUMBER.search(text, boundary.end() + verb.end()):
             continue
         subject = clause[:verb.start()].strip(" .!*_")
+        if re.search(r"@\s+(?:[A-Z][\w-]+\s+)+\d{1,3}$", subject):
+            return True  # a second, numbered project after the requested label
         if not subject or "@" in subject or not re.search(r"[^\W\d_]", subject):
             continue
+        if re.fullmatch(rf"{NUMBER.pattern}\s+(?:{COUNT_NOUN})", subject, re.I):
+            # "The study with 100 participants found ..." retains its
+            # subject. Do not let "Martinez with 100 participants" do so.
+            if boundary[0].lower() != "with":
+                continue
+            start = spans[i - 1].end() if i else 0
+            owner = text[start:boundary.start()].strip(" .!*_@")
+            if not owner or SAME_SUBJECT.fullmatch(owner):
+                continue
         if SAME_SUBJECT.fullmatch(subject):
             continue
         if re.match(r"^(?:which|who|that|where|whose)\b", subject, re.I):
@@ -437,6 +450,19 @@ def _outside_source(text):
 
 def _extra_result(body, original, label, study):
     body = _number_text(body)
+    # Check caveats in the same cell or claim as the number. Missing
+    # subgroup data can coexist with a reported primary result.
+    if caveat := MISSING.search(body):
+        before = body[:caveat.start()]
+        if NUMBER.search(before):
+            qualifier = re.split(r"[,()]", before)[-1]
+            if (not SECONDARY.search(qualifier) or NUMBER.search(qualifier)
+                    or NUMBER.search(body, caveat.end()) or MISSING.search(body, caveat.end())):
+                return True
+        else:
+            name = _identity(label, study).search(original)
+            if not name or MISSING.search(original, name.end()):
+                return True
     text = _identity(label, study).sub("@", CITE.sub("", original.replace("@", "")))
     if _outside_source(text):
         return True
@@ -691,18 +717,6 @@ def _check_prose(text, studies, chunks, initial, seen):
             _remember_caveat_titles(study, body)
             body = _strip_names(body, {label: study})
             values = list(_measurements(body))
-            # A secondary caveat may accompany a result. Never use a
-            # number qualified as missing as a fact for a future edit.
-            if values:
-                name = _identity(label, study).search(claim)
-                caveat = MISSING.search(body)
-                if not name or not caveat:
-                    return False
-                introductory = MISSING.search(claim, 0, name.start()) and not MISSING.search(claim, name.end())
-                if not introductory and not re.search(r"\d[^\n]*(?:,\s+|\()\w+", body[:caveat.start()]):
-                    return False
-                if NUMBER.search(body, caveat.end()) and not introductory:
-                    return False
         # A source number alone can anchor a list of measurements, but
         # not an unnamed narrative about another project under a heading.
         if values and not named and not _headed_measurement(body):
@@ -722,7 +736,7 @@ def _check_prose(text, studies, chunks, initial, seen):
             if values:
                 study["uncertain"] = False
             elif MISSING.search(claim) and not any(_facts(study, set(chunks))):
-                if not study.get("uncertain") and re.search(r"\b(?:subgroup|secondary)\b", claim, re.I):
+                if not study.get("uncertain") and SECONDARY.search(claim):
                     partial.add(label)
                 else:
                     partial.discard(label)

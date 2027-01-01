@@ -1361,6 +1361,41 @@ def test_repeating_a_name_cannot_erase_an_unavailable_primary_result():
     assert not check_answer(prior, studies, {"0", "1"}, initial=True)
 
 
+@pytest.mark.parametrize("finding", ["86% (rate not reported)", "86%, rate unavailable", "86% (data missing)",
+                                     "Project 2 found 86%", "Many Labs 1 reported 86%"])
+@pytest.mark.parametrize("initial_table", [True, False])
+def test_unreported_or_foreign_measurement_never_seeds_a_followup(finding, initial_table):
+    table = "| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | Unavailable |"
+    wrong = (table.replace("Unavailable", finding) if initial_table else
+             f"Allen (2020) found 14% [0]. Baker (2021) [1] {finding}.")
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], wrong, table,
+                     table.replace("Unavailable", "86%"), table, modes=[("transform_only", "table")])
+    saved = q.chat_manager.messages[-1]
+    assert saved["content"] == table
+    assert saved["citations"]["studies"]["Baker (2021)"]["uncertain"]
+    assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
+    assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("finding", [
+    "CI: 0.95", "OR: 1.5", "SE: 0.2", "36% (secondary outcome not reported)",
+    "The study with 100 participants found 36%", "The analysis with 24 studies reported 36%",
+])
+def test_statistic_labels_and_sample_counts_are_not_foreign_projects(finding):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    prior = f"Allen (2020) found 14% [0]. Baker (2021) [1] {finding}."
+    table = f"| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | {finding} |"
+    for draft in (prior, table):
+        saved = check_answer(draft, studies, {"0", "1"}, initial=True)
+        assert saved and check_answer(table, saved, {"0", "1"})
+        assert not check_answer(table.replace(finding, "14%"), saved, {"0", "1"})
+    assert not check_answer(table.replace(finding, "Martinez with 100 participants found 36%"), studies,
+                            {"0", "1"}, initial=True)
+
+
 @pytest.mark.parametrize("foreign", [
     "Practical guide. Martinez found 86%.", "Practical guide (Many Labs 1 found 86%).",
     "Many Labs 1 found 86%", "Study 4 reported 86%", "Martinez: 86%",
