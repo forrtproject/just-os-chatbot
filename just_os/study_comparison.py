@@ -133,13 +133,14 @@ SECONDARY = re.compile(r"\b(?:subgroup|secondary)\b", re.I)
 PRECISION = re.compile(r"\b(?:(?P<interval>(?:confidence|credible|prediction) intervals?|CI)|"
                        r"(?P<error>standard errors?|SE))\b", re.I)
 SUMMARY_LABEL = re.compile(
-    r"\b(?:total|overall|results?|counts?|replication|success|significant|percentage|findings?|following)\b", re.I,
+    r"\b(?:total|overall|results?|counts?|replication|success|percentage|findings?|following)\b", re.I,
 )
 GENERIC_COLUMN = re.compile(
     r"(?:(?:key|main|primary|overall|reported|principal|study)\s+)*"
     r"(?:results?|findings?|outcomes?|values?|measures?|metrics?|notes?|details?|summary|scope|evidence|"
-    r"ergebnis(?:se)?|statistically significant|replication success|counts? and rates?)", re.I,
+    r"ergebnis(?:se)?|replication success|counts? and rates?)", re.I,
 )
+SIGNIFICANCE = re.compile(r"\b(?:statistically\s+significant|statistical\s+significance)\b", re.I)
 APPROX = re.compile(r"(?:[~≈]|(?:about|roughly|approx(?:\.|imately)?)\s*)$", re.I)
 UNITS = set("ms s sec min h hr days months years hours minutes seconds kg g mg μg µg km m cm mm ml l hz bpm points pp".split())
 UNIT_ALIASES = {"seconds": "s", "sec": "s", "minutes": "min", "hours": "h", "hr": "h", "percent": "%"}
@@ -178,11 +179,25 @@ def _statistic(text):
 def _specific_label(text):
     """Use the same definition for the original table, edits and missing cells."""
     key = _metric(text)
+    if key in {"significant", "significance"} or SIGNIFICANCE.search(key):
+        return "label:statistical significance"
     if not key or _unit(key) or GENERIC_COLUMN.fullmatch(key) or SUMMARY_LABEL.fullmatch(key):
         return ""
     if _measure(key) or (REPORT.search(key) and not _statistic(text)):
         return ""
     return "label:" + key
+
+
+def _prose_metric(phrase):
+    """Keep the noun phrase in 'reported an odds ratio of' and 'the effect size was'."""
+    phrase = re.split(r"\b(?:a|an|the|its|their)\b|:", phrase, flags=re.I)[-1].strip()
+    # A reporting verb can introduce a measure without an article. An
+    # estimate at the end of the phrase is itself part of the measure.
+    start = max((v.end() for v in REPORT.finditer(phrase) if v.end() < len(phrase)), default=0)
+    phrase = phrase[start:].strip()
+    if _statistic(phrase) and _specific_label(phrase):
+        return _metric(phrase)
+    return ""
 
 
 def _measurements(text, header=""):
@@ -215,11 +230,12 @@ def _measurements(text, header=""):
             key = prefix[:-1].split(":")[-1].strip(" -–—\n")
             if not SUMMARY_LABEL.search(key):
                 label = _specific_label(key) or label
-        elif named := re.search(r"\b([\w-]+) (?:of|was|is)$", prefix, re.I):
-            if _statistic(named[1]) and _specific_label(named[1]):
-                label = named[1].casefold()
+        elif verb := re.search(r"\s+(?:of|was|is)$", prefix, re.I):
+            label = _prose_metric(prefix[:verb.start()]) or label
         elif re.search(r"\bd\s*=$", prefix):
             label = "label:cohen's d"
+        if SIGNIFICANCE.search(prefix) or re.match(r"\s*%\s+(?:(?:were|was)\s+)?statistically significant\b", after):
+            label = "label:statistical significance"
         role = measures[i] if len(measures) == len(matches) else measures[0] if len(measures) == 1 else ""
         measure = (MEASURE.get(word) if not unit else "") or role or _measure(context.casefold())
         if not unit and not header_unit and measure == "rate" and re.match(
@@ -460,7 +476,7 @@ def _outside_source(text):
     # statistical nouns have the form of a measure instead.
     for match in re.finditer(r"\b([A-Z][\w-]+)\s*:[^:;]*?(?:%|percent\b)", text):
         word = match[1]
-        if word.istitle() and _specific_label(word) and not _statistic(word):
+        if word.istitle() and _specific_label(word) and not _statistic(word) and word.lower() != "significant":
             return True
     if re.search(r"\b[A-Z][\w-]+['’]s\s+(?:study|trial|project|paper)\b", text):
         return True

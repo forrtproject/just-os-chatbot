@@ -1191,7 +1191,7 @@ def test_a_second_sentence_cannot_supply_an_unattributed_measurement_in_a_cell(s
     ("reported a successful replication in 37% of cases", "37", "%", ""),
     ("estimated a correlation of 0.37", "0.37", "", "correlation"),
     ("collected data from 120 participants", "120", "", "sample"),
-    ("obtained a pooled prevalence estimate of 45%", "45", "%", "estimate"),
+    ("obtained a pooled prevalence estimate of 45%", "45", "%", "pooled prevalence estimate"),
     ("described an unexpected disparity (g = 0.45)", "0.45", "", ""),
     ("conducted preregistered interviews with 172 students", "172", "", ""),
     ("described recruitment and retention among 172 women", "172", "", ""),
@@ -1459,7 +1459,7 @@ def test_relative_clause_can_report_the_studys_own_result(phrase):
     "Total: 100 studies", "Replication Rate: 36%", "Replication: 36%", "Overall: 36%", "Result: 36%",
     "The paper reported 36%", "This article reported 36%", "The experiment found 36%", "Their trial recorded 36%",
     "The research team reported 36%",
-    "Statistically Significant: 36%", "Replication Success: 36%", "Percentage: 36%",
+    "Replication Success: 36%", "Percentage: 36%", "Summary: 36%", "Reported: 36%",
     "Count: 100", "Approx. 36%", "tested 100 studies and successfully replicated 36%",
     "tested 100 studies and subsequently found 36%", "tested 100 studies and only found 36%",
     "This study found 36%", "Analysis of 100 studies found 36%", "100 psychology studies replicated, showing 36% success",
@@ -1547,16 +1547,35 @@ def test_overview_column_splits_into_count_and_rate(header):
     assert q.chat_manager.messages[-1]["content"] == GOOD
 
 
-@pytest.mark.parametrize("description", ["Correlation: 0.37", "estimated a correlation of 0.37"])
-def test_each_measurement_uses_its_own_role_when_splitting_a_claim(description):
+@pytest.mark.parametrize("description,metric", [
+    ("Correlation: 0.37", "Correlation"), ("estimated a correlation of 0.37", "Correlation"),
+    ("reported an effect size of 0.37", "Effect size"), ("the odds ratio was 0.37", "Odds ratio"),
+    ("the adjusted risk ratio is 0.37", "Adjusted risk ratio"),
+])
+def test_each_measurement_uses_its_own_role_when_splitting_a_claim(description, metric):
     prior = (f"Allen (2020) [0] {description.replace('0.37', '0.14')} and 14% replicated. "
              f"Baker (2021) [1] {description} and 36% replicated.")
-    table = ("| Study | Correlation | Replication rate |\n|---|---|---|\n"
+    table = (f"| Study | {metric} | Replication rate |\n|---|---|---|\n"
              "| Allen (2020) [0] | 0.14 | 14% |\n| Baker (2021) [1] | 0.37 | 36% |")
     q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prior,
-                     table.replace("Correlation", "Variance"), table, modes=[("transform_only", "table")])
+                     table.replace(metric, "Variance"), table, modes=[("transform_only", "table")])
     assert list(q.get_response("Tabulate the results", "chat"))[-1]["outcome"] == "answered"
     assert q.chat_manager.messages[-1]["content"] == table
+
+
+def test_statistical_significance_and_replication_are_distinct_outcomes():
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    prior = "Allen (2020) [0] found 14% replicated. Baker (2021) [1] found 36% replicated."
+    table = "| Study | Result |\n|---|---|\n| Allen (2020) [0] | 14% |\n| Baker (2021) [1] | Statistically Significant: 36% |"
+    replicated = check_answer(prior, studies, {"0", "1"}, initial=True)
+    significant = check_answer(table, studies, {"0", "1"}, initial=True)
+    assert replicated and significant
+    assert not check_answer(table, replicated, {"0", "1"})
+    assert not check_answer(prior, significant, {"0", "1"})
+    assert check_answer(prior.replace("36% replicated", "36% were statistically significant"), significant, {"0", "1"})
 
 
 @pytest.mark.parametrize("metric", ["RMSE", "Signal delay (ms)", "Effect size", "Correlation"])
