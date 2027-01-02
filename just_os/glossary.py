@@ -255,8 +255,8 @@ def request_parts(query):
             r"(\b(?:but|aber|sondern)\b|[;；\n]\s*(?=(?:is|are)\b)|"
             r"(?:[,;–—，；\n]|\s-\s|\b(?:and|und)\b)\s*"
             r"(?:(?:so|also|deshalb)\s+)?"
-            r"(?=(?:please|bitte|i|we|ich|wir|(?:can|could|would|may) (?:you|i|we|it)|"
-            r"would (?:like|prefer)|send|show|give|share|könntest|würdest|"
+            r"(?=(?:please|bitte|i|we|ich|wir|(?:can|could|would|may) (?:you|i|we|it|the|this|that)|"
+            r"would (?:like|prefer|appreciate|love)|send|show|give|share|könntest|würdest|"
             r"where|what|how|does|(?:is|are) (?:there|the|an?|this|that)|find|tell|wo|was|wie|"
             r"(?:brauchen?|möchten?|bevorzugen?|suchen?|finden?|hätten?) (?:ich|wir))\s+\w|(?:i|we)['’](?:d|ll)\b))",
             sentence, flags=re.I,
@@ -280,12 +280,7 @@ def request_parts(query):
             elif language.search(right) or GLOSSARY.search(right):
                 # An intervening instruction may have consumed the space.
                 clauses[-1] += " " + join + right
-        # Compare requests on both sides of a parenthetical statement
-        # without counting the edition someone already has.
-        if len(clauses) > 2 and not GLOSSARY.search(sentence):
-            requests = [part.strip(" ,;") for part in clauses if language.search(part) and not background(part)]
-            if len(requests) > 1:
-                clauses = [", ".join(requests)]
+        offset = len(parts)
         for i, part in enumerate(clauses):
             # "The authors ... but prefer ..." keeps its third-party subject.
             if i and re.match(rf"{SHARED_PREFERENCE}\b", normalize(part)):
@@ -312,6 +307,13 @@ def request_parts(query):
                 parts.append(part[start:cut].rstrip(" ,;–—-"))
                 start = cut
             parts.append(part[start:])
+        # Compare requests on both sides of a parenthetical statement
+        # without counting the edition someone already has.
+        if len(clauses) > 2 and not GLOSSARY.search(sentence):
+            requests = [part.strip(" ,;") for part in parts[offset:]
+                        if language.search(part) and not background(part)]
+            if len(requests) > 1:
+                parts[offset:] = [", ".join(requests)]
     return [part.strip() for part in parts if part.strip()]
 
 
@@ -516,7 +518,7 @@ def phrase_editions(text, left, right, groups, clause, aliases):
         # own predicate ("the French study was helpful") is context.
         if not lead:
             if obj["name"] and not re.match(
-                r"^(?:$|(?:too|also|as well|for|with|in|on|to|at|by|auch|fur|mit)\b)", entry_object(text[end:right])
+                r"^(?:$|(?:too|also|as well|for|with|in|on|to|at|by|from|about|auch|fur|mit)\b)", entry_object(text[end:right])
             ):
                 return EditionTarget.IGNORE, set()
             separate = not left or re.search(r"[;；]\s*$", text[:left])
