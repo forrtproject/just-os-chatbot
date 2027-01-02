@@ -388,9 +388,9 @@ def bounded_answer(prose: str) -> str:
     limit = 8000
     bounded = prose[:limit]
     if len(prose) > limit:
-        complete = set(cited_clauses(prose, rendered=True, whole=True))
+        complete = set(cited_clauses(prose, rendered=True, shared=True))
         # Drop the sources of a statement that the limit has cut short.
-        while cut := [c for c in cited_clauses(bounded, rendered=True, whole=True) if c not in complete]:
+        while cut := [c for c in cited_clauses(bounded, rendered=True, shared=True) if c not in complete]:
             sources = list(REFERENCE_GROUP.finditer(bounded))
             bounded = bounded[:sources[-len(REFERENCE_GROUP.findall(cut[-1]))].start()].rstrip()
     return bounded
@@ -399,7 +399,7 @@ def bounded_answer(prose: str) -> str:
 def retained_claims(prose: str, ids: set) -> str:
     """Carry only claims whose entire group of cited works survives selection."""
     claims = []
-    for clause in cited_clauses(prose, rendered=True, whole=True):
+    for clause in cited_clauses(prose, rendered=True, shared=True):
         cited = {n.strip() for group in CITATION_GROUP.findall(clause) for n in group.split(",")}
         if cited and cited <= ids and re.search(r"\w", REFERENCE_GROUP.sub("", clause)):
             claims.append(clause.strip())
