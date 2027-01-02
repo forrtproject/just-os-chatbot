@@ -304,6 +304,14 @@ VALUE_BEFORE = re.compile(
     r"|[=∈])[ \t]*$", re.I
 )
 VALUE_AFTER = re.compile(r"[ \t]*(?:scale|range|interval)\b", re.I)
+# "A wide range [1, 2]" cites two works, but "the range [1, 7]" gives two ends.
+AMBIGUOUS_CUE = re.compile(r"(?<!%[ \t])(?<!%)\b(?:(?:confidence|credible) interval|range|scale)[ \t]*$", re.I)
+VALUES = re.compile(
+    r"(?P<vector>=\s*)\[(?P<items>[0-9, ]+,[0-9, ]+)\]"
+    r"|(?P<cue>(?:\b(?:CI|CrI|HDI)|%\s*(?:confidence|credible) interval)\s*[:：]?\s*"
+    r"|\b(?:(?:confidence|credible) interval|scale|range)(?:\s*[:：]\s*|\s*(?=\[[0-9, ]+\][ \t]*\[\d)))"
+    r"\[ *(?P<low>\d+) *, *(?P<high>\d+) *\]", re.I
+)
 INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
 # Dollars in separate R examples, code fences or link destinations are
 # independent of the intervening prose, even before Markdown is rendered.
@@ -328,8 +336,7 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None, *,
         if "$" in text:
             text = INLINE.sub(protect_formula, text)
         text = text.replace(r"\[", "［").replace(r"\]", "］")
-        text = re.sub(r"(?i)((?:\b(?:CI|CrI|HDI|confidence interval|scale|range)\s*[:：]?|=)\s*)"
-                      r"\[([0-9, ]+,[0-9, ]+)\]", r"\1［\2］", text)
+        text = VALUES.sub(lambda m: m[0] if m["cue"] and int(m["low"]) >= int(m["high"]) else literal_numbers(m[0]), text)
         return edit(text) if edit else text
 
     parts, start = [], 0
@@ -445,6 +452,8 @@ def source_markers(prose, available, first=0):
             # Without its saved work, a joint claim must not pass for an interval.
             # The caller then reports that the sources are unavailable.
             pair = len(ids) == 2 and int(ids[0]) < int(ids[1])
+            if pair and int(ids[0]) >= first and int(ids[1]) == int(ids[0]) + 1 and AMBIGUOUS_CUE.search(prose, 0, match.start()):
+                return match[0]
             # As a citation, "[1, 5] [1]" would repeat the same work.
             following = re.compile(r"[ \t]+\[(\d+)\]").match(prose, match.end())
             if pair and (int(ids[0]) < first or INTERVAL_CUE.search(prose, 0, match.start())

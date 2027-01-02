@@ -991,7 +991,7 @@ def test_replay_shows_the_sources_that_the_reader_saw(answer, separated):
 
 @pytest.mark.parametrize("group", [
     "[1, 2]", "[2, 1]", "[1, 2, 3]", "[1, 2], [1]", "[1, 2] [4]", "according to [1, 2]", "from [1, 2]", "between [1, 2]",
-    "within [1, 2]", "(sources: [1, 2])",
+    "within [1, 2]", "(sources: [1, 2])", "a wide range [1, 2]", "a wide range [2, 1]", "a wide range [1, 2, 3]", "the Likert scale [1, 2]",
 ])
 def test_a_group_with_a_missing_source_is_not_an_interval(group):
     for question in ("Sources?", "Which study supported the result?"):
@@ -1020,6 +1020,10 @@ def test_an_interval_outside_the_saved_sources_does_not_block_the_list(value):
     "Reproducibility requires open data [1], open code [3], and reports [2].",
     "Preregistration [1] and replication [2] (when combined) strengthen credibility.",
     "Both open data [1] and open code [2], together, are required.",
+    "Reproducibility requires both open data [1] and improved code [2].", "Open science requires preregistration [1] and increased transparency [2].",
+    "The study evaluates preregistration [1] and reported outcomes [2].", "Trust requires data [1] and widely used software [2].",
+    "Reproducibility requires open data [1], improved code [3], and open reports [2].", "Open data [1], and improved code [2] are required.",
+    "Reproducibility requires both open data [1] and code that is documented [2].",
 ])
 def test_narrowing_does_not_give_one_source_a_shared_statement(answer):
     assert qualle.retained_claims(answer, {"1", "2", "3"}) == answer
@@ -1032,10 +1036,26 @@ def test_a_damaged_snapshot_does_not_stop_the_classifier():
         assert qualle.classifier_text(message) == "Claim [0]."
 
 
-def test_narrowing_keeps_a_clause_with_its_own_verb():
-    answer = "Preregistration reduces bias [1] and replication is rare [2]."
-    assert qualle.retained_claims(answer, {"1"}) == "Preregistration reduces bias [1]"
-    assert qualle.retained_claims(answer, {"2"}) == "replication is rare [2]."
+@pytest.mark.parametrize("first,second", [
+    ("Preregistration reduces bias [1]", "replication is rare [2]."), ("Smith et al. found bias [1]", "Jones et al. replicated it [2]."),
+    ("Sharing helps [1]", "training improved the code [2]."), ("Smith reports bias [1]", "Jones reported that data are open [2]."),
+])
+def test_narrowing_keeps_a_clause_with_its_own_verb(first, second):
+    answer = f"{first} and {second}"
+    assert qualle.retained_claims(answer, {"1"}) == first
+    assert qualle.retained_claims(answer, {"2"}) == second
+
+
+@pytest.mark.parametrize("group", ["Practices span a wide range [1, 2].", "The Likert scale [1, 2] measures attitudes.",
+                                   "A confidence interval [1, 2] shows precision."])
+def test_sources_after_a_word_for_a_range_are_kept(group):
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "How?", group, {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
+    assert [ref["url"] for ref in ask(q, "Sources?")["metadata"]["references"]] == [JOIN["url"], TEAMS["url"]]
+    result, _ = discuss(q, "What do they say?", group)
+    assert len(result["metadata"]["references"]) == 2
 
 
 @pytest.mark.parametrize("answer", ["Rated on a [1, 7] scale.", "Scores lie in [0, 1].", "Reports [2024, 2025].", "A 95% CI [2, 5]."])
