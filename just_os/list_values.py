@@ -26,13 +26,13 @@ PUNCTUATION = r"[,.;:!?。！？：]?"
 CITATION = rf"(?:\s*{SOURCE_MARKER.pattern})"
 # A sentence ending can also fall between two markers, as in "3 [0]. [1]".
 CITATIONS = rf"{CITATION}(?:[.:!?。！？：]{CITATION})*{PUNCTUATION}"
-# In "12 [0], [1] participants" the comma separates sources, not an aside.
-ASIDE = rf"[,;]\s(?!\s*{SOURCE}).*"
+# In "12 [0], and [1] participants" the comma separates sources, not an aside.
+ASIDE = rf"[,;]\s(?!\s*(?:(?i:and|or)\s+)?{SOURCE})(.*)"
 EXPRESSION = rf"{TERM}(?:{BINARY}{TERM})*"
 CALCULATION = re.compile(rf"{EXPRESSION}{PUNCTUATION}(?:{CITATIONS})?(?:{ASIDE})?")
 OPEN_EXPRESSION = re.compile(rf"{EXPRESSION}[,;]?(?:{CITATION}[,;]?)?")
 CITED_NUMBER = re.compile(rf"{NUMBER}{PUNCTUATION}{CITATIONS}")
-QUALIFIED_VALUE = re.compile(rf"{SCALAR}({CITATION}?)[,;]\s(.*)")
+QUALIFIED_VALUE = re.compile(rf"{SCALAR}({CITATION}?){ASIDE}")
 
 
 def parallel_values(item: str, sibling: str) -> bool:

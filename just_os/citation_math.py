@@ -4,7 +4,7 @@ import re
 from typing import Iterator
 
 from just_os.inline_math import (
-    CELL_BREAK, CURRENCY, CURRENCY_CODE, DOLLAR_PREFIXES, SINGLE_CURRENCY, TABLE_DIVIDER, mask_math_bars,
+    CELL_BREAK, CURRENCY, CURRENCY_CODE, DISPLAY, DOLLAR_PREFIXES, SINGLE_CURRENCY, TABLE_DIVIDER, mask_math_bars,
 )
 
 
@@ -38,7 +38,8 @@ NEXT_PRICE = (
     rf"(?-i:{CURRENCY_CODE})?\$[ \t]*"
     rf"(?(em){PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)[ \t]*)*(?P=em)|{AMOUNT.pattern})"
 )
-LITERAL = r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
+HTML_LITERAL = r"<(a|code|pre)\b[^>]*>.*?</\1>"
+LITERAL = rf"{HTML_LITERAL}|{DISPLAY.pattern}"
 INLINE = re.compile(
     LITERAL
     # In compact tables the dollar in a currency cell (US$|...) ends
@@ -53,7 +54,7 @@ INLINE = re.compile(
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
 
 
-BAR_LITERAL = re.compile(LITERAL, re.I | re.S)
+BAR_LITERAL = re.compile(HTML_LITERAL, re.I | re.S)
 
 
 def cell_breaks(text: str) -> Iterator[int]:

@@ -951,3 +951,20 @@ def test_discussion_keeps_a_paper_warning_separate_from_unrelated_excerpts(restr
     if restricted:
         assert nodes[1].text not in str(result)
     assert not chunks["0"]["tooltip"]["unverified"]
+
+
+@pytest.mark.parametrize("answer", [
+    "A|B|C\n---|---|---\n1|2|3 [1]\n$2|x|$ [2]", "A|B|C\n---|---|---\n1|2|3 [1]\n$2|x|$ was the cutoff [2].",
+    "| A | B |\n| --- | --- |\n| $p < 0.05$ [1] | $(n=10)$ [2] |", "| A | B |\n| --- | --- |\n| $10 [1] | $(X|Y)$ [2] |",
+    "```x[2]``` [1].\n\nStudy | Result\n--- | ---\nA | B\nThe threshold was |r|>.3 [2].",
+])
+def test_source_list_includes_citations_beside_formulas_and_after_tables(answer):
+    """The displayed answer separates tables from the text below, and the source list follows it."""
+    from just_os.claims import separate_tables
+
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "Study?", separate_tables(answer), {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
+    refs = ask(q, "Which sources did you use?")["metadata"]["references"]
+    assert [ref["url"] for ref in refs] == [JOIN["url"], TEAMS["url"]]
