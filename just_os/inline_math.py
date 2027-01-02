@@ -23,7 +23,7 @@ TIER_SOURCE = (
     rf"|[^$]*?(?:[^\W\d_]{{2}} [^\W\d_]{{2,}}|[\u3040-\u30ff\u3400-\u9fff]){NUMBERS}"
     rf"|[^$]*?\*\*{NUMBERS}\*\*"
     r"|(?=[^$]*(?<![A-Za-z{])[^\W\d_]{2})"
-    rf"[^$]*(?<![\w)\]}}=+*/<>≤≥≈~∈⊂⊆,−-])(?<!\w\()(?<![=+*/<>≤≥≈~∈⊂⊆(,−-]\s){NUMBERS})"
+    rf"[^$]*(?<![\w)\]}}=+*/<>≤≥≈~∈⊂⊆,−-])(?<!\w\()(?<![=+*/<>≤≥≈~∈⊂⊆(,−-]\s)(?!(?<=\bin\s)\[\d+,){NUMBERS})"
 )
 # Display math can span lines, but not paragraphs or rows of a table.
 DISPLAY = re.compile(
