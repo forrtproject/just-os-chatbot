@@ -106,6 +106,8 @@ def test_display_math_cannot_hide_a_table():
     assert mask_math_bars(tiers) == tiers
     windows = tiers.replace("\n", "\r\n")
     assert mask_math_bars(windows) == windows
+    interval = "$$\n|x| in [0, 1]\n$$"
+    assert mask_math_bars(interval) == interval.replace("|", " ")
     display = "$$\n|a| = |b|\n$$"
     assert mask_math_bars(display) == display.replace("|", " ")
     assert mask_math_bars("\0" + display) == "\0" + display.replace("|", " ")
