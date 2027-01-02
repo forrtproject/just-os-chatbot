@@ -1,6 +1,7 @@
 """Citation decisions from raw writer output through saved history and repeat edits."""
 
 import json
+from types import SimpleNamespace
 
 from bs4 import BeautifulSoup
 import pytest
@@ -8,7 +9,7 @@ import pytest
 from just_os import citations, forrt_checks, qualle
 from just_os.citation_math import SOURCE_MARK, cell_breaks
 from test_forrt_pages import make_pages
-from test_qualle import FakeClient, completion
+from test_qualle import FakeClient, FakeStream, chunk, completion
 from test_query_embeddings import CountingEmbed, full_turn_qualle
 from test_transform_followup import MemoryChatManager
 
@@ -1268,3 +1269,40 @@ def test_one_source_between_price_tiers_keeps_the_answer():
     assert [r["url"] for r in refs] == [PAGES[1]["url"]]
     assert BeautifulSoup(html, "html.parser").get_text().strip() == "Tier $$ is budget ([1]) vs tier $$."
     assert shown(saved) == "Tier $$ is budget ([1]) vs tier $$."
+
+
+def test_no_model_sees_or_writes_the_mark_of_a_saved_source():
+    sent = []
+    mark = SOURCE_MARK
+
+    def create(stream=False, messages=(), **kwargs):
+        sent.append(messages)
+        return FakeStream([chunk(f"Fee $5 {mark}[2] "), chunk(f"and {mark}", "stop")]) if stream else completion(content=f"Fee $5 {mark}[2] and {mark}")
+
+    manager = qualle.OpenAIClientManager({"LLM_API_KEY": "k", "BASE_URL": "https://example.org/v1", "OPENSCHOLAR_BASE_URL": ""})
+    manager._client_for = lambda model: SimpleNamespace(base_url="", chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    history = [{"role": "assistant", "content": citations.markdown(citations.tag("Fee $500 [cite:1].", PAGES))}, {"role": "user", "content": "q"}]
+    assert mark in history[0]["content"]
+    assert manager.create_chat_completion("m", history).choices[0].message.content == "Fee $5 [2] and "
+    assert "".join(manager.stream_chat_completion("m", history)) == "Fee $5 [2] and "
+    assert [messages[0]["content"] for messages in sent] == ["Fee $500 [1]."] * 2
+    assert mark in history[0]["content"]  # the saved answer keeps it
+
+
+@pytest.mark.parametrize("draft,expected", [
+    ("Fee $500 [cite:1][2](https://forrt.org/p2/).", [1]), ("Fee $500 [cite:1][2] vs $600.", [1]), ("Fee $500 [cite:1][cite:2][3] vs $600.", [1, 2]),
+    ("| A | B |\n| --- | --- |\n| $500 [cite:1][2] | $600 |", [1]),
+])
+def test_a_number_directly_after_a_source_is_not_a_source(draft, expected):
+    clean = citations.markdown(citations.tag(draft, PAGES))
+    html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(clean, PAGES)
+    assert [ref["url"] for ref in refs] == [PAGES[n]["url"] for n in expected]
+    assert "cite:" not in html and SOURCE_MARK not in html
+    edited = citations.for_editor(saved, {int(n) for n in snapshot["pages"]})
+    assert edited.replace("\\", "") == draft
+    assert qualle.ReferenceProcessor().render_from_snapshot(edited, snapshot)[0] == html
+
+
+def test_the_mark_of_a_source_is_not_part_of_the_url_before_it():
+    saved = citations.markdown(citations.tag("See https://forrt.org/df$score[cite:3] (APC in US$).", PAGES))
+    assert forrt_checks.autolink(saved) == f"See <https://forrt.org/df$score>{SOURCE_MARK}[3] (APC in US$)."

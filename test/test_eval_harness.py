@@ -116,6 +116,13 @@ def test_text_outside_the_response_markers_is_not_cited_or_judged():
     assert row["answer"] == "Open data helps [0]." and row["n_citations"] == 1 and row["citations_valid"] == 1
 
 
+def test_an_index_in_a_formula_is_not_counted_as_a_citation():
+    ranked = [SimpleNamespace(text=f"passage {i}", metadata={"title": f"t{i}"}) for i in range(2)]
+    seen = {**new_seen(), "ranked": ranked, "answer": "Limit $0 < p[3] < 1$ \u2060[0], fee $500 \u2060[1]."}
+    row = run.run_row({"id": "a", "question": "q", "expect": "answer"}, {"outcome": "answered"}, seen, 1.0, {}, "m")
+    assert row["answer"] == "Limit $0 < p[3] < 1$ [0], fee $500 [1]." and row["n_citations"] == 2 and row["citations_valid"] == 1
+
+
 def test_answers_and_passages_are_whole_by_default():
     assert run.build_parser().parse_args([]).truncate is False
     long = "x" * 3000

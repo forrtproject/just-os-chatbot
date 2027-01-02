@@ -1277,6 +1277,7 @@ class OpenAIClientManager:
             logger.error("OpenAI client not initialized")
             return None
 
+        messages = citations.without_marks(messages)
         kwargs = {"model": model, "messages": messages, "temperature": temperature, **self.no_reasoning(model, client)}
         if routing := self.provider_routing(client):
             kwargs["extra_body"] = {**kwargs.get("extra_body", {}), **routing}
@@ -1341,6 +1342,8 @@ class OpenAIClientManager:
                 logger.warning("Discarding a truncated completion from %s", model)
                 response = None
                 continue
+            if choice and citations.SOURCE_MARK in (choice.message.content or ""):
+                choice.message.content = choice.message.content.replace(citations.SOURCE_MARK, "")
             if tools or (choice and (choice.message.content or "").strip()):
                 if traced:
                     trace.llm_call(model, started, getattr(response, "usage", None), attempts=attempts)
@@ -1379,6 +1382,7 @@ class OpenAIClientManager:
         if not client:
             logger.error("OpenAI client not initialized")
             return
+        messages = citations.without_marks(messages)
         per_try, total = self.budget(model)
         if deadline is None:
             deadline = time.monotonic() + total
@@ -1409,7 +1413,7 @@ class OpenAIClientManager:
                                 raise ValueError("Truncated answer")
                             if getattr(choice, "finish_reason", None):
                                 finished = True
-                            content = getattr(getattr(choice, "delta", None), "content", None)
+                            content = (getattr(getattr(choice, "delta", None), "content", None) or "").replace(citations.SOURCE_MARK, "")
                             if content:
                                 sent += len(content)
                                 yield content

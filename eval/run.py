@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_grading_page import shown_answer  # noqa: E402  same folder
 from config.settings import get_config  # noqa: E402
 from just_os.chat_manager import ChatManager  # noqa: E402
+from just_os.citation_math import SOURCE_MARK  # noqa: E402
 from just_os import questions as bank  # noqa: E402
 from just_os.messages import all_texts  # noqa: E402
 from just_os.rag_service import create_rag_service  # noqa: E402
@@ -320,7 +321,11 @@ def run_row(q, final, seen, seconds, config, answer_model, truncate=False):
     # the answer as the app shows it: [n] the model wrote outside [Response_Start]..[Response_End]
     # (echoed passages) are not citations, and the judges read this text
     answer = shown_answer(seen.get("answer") or seen["raw"] or "")
-    refs = [int(n) for n in re.findall(r"\[(\d+)\](?!\()", answer)]
+    if SOURCE_MARK in answer:  # the answer has a dollar sign, so the sources are marked
+        refs = [int(n) for n in re.findall(rf"{SOURCE_MARK}\[(\d+)\]", answer)]
+        answer = answer.replace(SOURCE_MARK, "")
+    else:
+        refs = [int(n) for n in re.findall(r"\[(\d+)\](?!\()", answer)]
     answered_from, valid = answer_source(seen, refs)
     sources = sources_of(seen)
     return {

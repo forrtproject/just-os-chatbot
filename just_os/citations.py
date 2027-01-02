@@ -28,7 +28,7 @@ def nested(atom: str, delimiters: str) -> str:
 # addresses it separates the URL from the following prose. A following
 # formula may already be hidden by edit_prose when the autolinker runs.
 URL_CHAR = (
-    r"""(?:[^\s()\[\]<>|"'`，。！？、；：…（）“”‘’《》「」『』【】〈〉〔〕［］—–]"""
+    r"""(?:[^\s\u2060()\[\]<>|"'`，。！？、；：…（）“”‘’《》「」『』【】〈〉〔〕［］—–]"""
     r"|(?<!/)[—–](?!https?://|mailto:|[(*_]*(?:\ue000+math|\$(?!\s)[^$\n]+(?<!\s)\$)))"
 )
 # Keep a literal unmatched '(' in a path, but leave '(see note)' outside it.
@@ -217,7 +217,8 @@ def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
 
         return MARKER.sub(marker, prose)
 
-    text = read_marks(text, lambda sources: re.sub(r"\[(\d+)", r"[cite:\1", sources), lambda number: number)
+    if "$" in text:
+        text = read_marks(text, lambda source: f"[cite:{source[1:]}", str)
     return edit_prose(text.replace("\ue002", "").replace("\ue003", ""), resolve, links=True, valid_ids=valid_ids)
 
 
@@ -229,9 +230,14 @@ def markdown(tagged: str, remap: Optional[dict] = None) -> str:
         ids = [int(n) for n in TAG.findall(run[0])]
         if remap is not None:
             ids = [remap[n] for i, n in enumerate(ids) if n in remap and (not i or ids[i - 1] != n)]
-        return mark + "".join(f"[{n}]" for n in ids) if ids else ""
+        return "".join(f"{mark}[{n}]" for n in ids)
 
     return re.sub(rf"(?:{TAG.pattern})+", write, tagged)
+
+
+def without_marks(messages: List[dict]) -> List[dict]:
+    """A model must not see the mark of a saved source, because it could copy it to another number."""
+    return [{**m, "content": m["content"].replace(SOURCE_MARK, "")} if isinstance(m.get("content"), str) else m for m in messages]
 
 
 def citation_ids(text: str, valid_ids: Collection[int]) -> List[int]:
