@@ -993,6 +993,7 @@ def test_formula_bars_inside_a_table_cell_do_not_split_it(formula, suffix, frame
     ["$10", "Plan", "$-5 [3]"], ["$20", "A", "$-5 [3]"], ["$500", "Plan [3]", "$"],
     ["$", "Plan [3]", "$"], ["$500", "Plan [3]", "$x[2]$"], ["`$a|b`", "Plan [3]", "`c$`"],
     ["https://forrt.org/$a", "Plan [3]", "https://forrt.org/b$"],
+    ["HTTPS://forrt.org/$a", "Plan [3]", "HTTPS://forrt.org/b$"],
 ])
 def test_dollars_in_cells_do_not_join_the_columns(cells, framed, separator):
     text = rendered_table([["Fee", "Plan", "Change"], cells], framed, separator)

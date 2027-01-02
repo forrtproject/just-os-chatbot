@@ -20,7 +20,7 @@ INDENTED = re.compile(r"^(?: {0,3}> ?)*(?: {4}|\t)[^\r\n]+", re.M)
 
 # Dollars in code or a URL cannot delimit a formula.
 NOT_MATH = re.compile(
-    FENCE + r"|(?<![\\`])(?P<ticks>`+)(?!`)[^\n]*?(?<!`)(?P=ticks)(?!`)|https?://[^\s|<>]+", re.M
+    FENCE + r"|(?<![\\`])(?P<ticks>`+)(?!`)[^\n]*?(?<!`)(?P=ticks)(?!`)|(?i:https?)://[^\s|<>]+", re.M
 )
 
 
