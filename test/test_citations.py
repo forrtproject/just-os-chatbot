@@ -1306,3 +1306,9 @@ def test_a_number_directly_after_a_source_is_not_a_source(draft, expected):
 def test_the_mark_of_a_source_is_not_part_of_the_url_before_it():
     saved = citations.markdown(citations.tag("See https://forrt.org/df$score[cite:3] (APC in US$).", PAGES))
     assert forrt_checks.autolink(saved) == f"See <https://forrt.org/df$score>{SOURCE_MARK}[3] (APC in US$)."
+
+
+def test_deeply_nested_quotes_do_not_stall_the_search_for_code():
+    # Two readings of each space doubled the time with every level.
+    quoted = "> " * 300
+    assert [m[0] for m in qualle.citation_code.code_spans(f">     x[1]\n\n{quoted}Claim [1].")] == [">     x[1]"]

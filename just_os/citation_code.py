@@ -15,7 +15,8 @@ PAGE_CODE = re.compile(
     FENCE + r"|(?<![\\`])(?:\\\\)*(?P<ticks>`+)(?!`)(?:[^\n]|\n(?!\s*\n))*?(?<!`)(?P=ticks)(?!`)",
     re.M,
 )
-INDENTED = re.compile(r"^(?: {0,3}> ?)*(?: {4}|\t)[^\r\n]+", re.M)
+# A space after ">" has a single reading here. With two, deeply nested quotes take exponential time.
+INDENTED = re.compile(r"^(?: {0,3}>(?: {0,4}>)* ?)?(?: {4}|\t)[^\r\n]+", re.M)
 
 
 # Dollars in code or a URL cannot delimit a formula, nor can bars in code separate cells.
