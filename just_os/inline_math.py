@@ -47,7 +47,7 @@ RESULT = re.compile(r"[<>=≤≥≠^*/+−-][ \t]*[A-Z]$")
 # Source numbers are tagged between validation and Markdown serialization.
 # One in bold, or in brackets directly after a dollar, is not part of a formula: $$ ([1]) | $$.
 SOURCE = r"(?:\[(?:cite: *)?\d+(?:[ \t]*[,;][ \t]*\d+)*\]|\ue002\d+\ue003)"
-CITED = re.compile(rf"(?:^|[\s|]){SOURCE}|\*\*{SOURCE}\*\*|^\s*[(（*_]+{SOURCE}[)）*_]+")
+CITED = re.compile(rf"(?:^|[\s|]){SOURCE}|\*\*{SOURCE}\*\*|__{SOURCE}__|^\s*[(（*_]+{SOURCE}[)）*_]+")
 TEXT = re.compile(r"\\(?:text|mathrm|operatorname)\{[^{}]*\}|\\[A-Za-z]+")
 WORD = re.compile(r"[^\W\d_]{2,}")
 OPERATOR = re.compile(r"[_^(\[{)\]}]|[ \t]*\|?[ \t]*[=<>≤≥≠+*/−]|[ \t]+-[ \t]")

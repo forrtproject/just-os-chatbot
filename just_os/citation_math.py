@@ -48,7 +48,7 @@ INLINE = re.compile(
     # that cell even when there is no space before the next column.
     + r"|(?<![\\$])\$(?!(?<=[A-Za-z]\$)[| \t]|[)）])(?=[^$\n]*\w)"
     # Do not consume the opening dollar of a following formula or amount.
-    rf"(?!{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?!{SOURCE}[ \t]*(?![ \t+*/=<>^−-]))(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
+    rf"(?!{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?!{SOURCE}(?!\$)[ \t]*(?![ \t+*/=<>^−-]))(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
     rf"|{NEXT_PRICE}))"
     r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"""(?<![\\(\[{（“‘"])\$(?!\$)(?!(?<=\s\$)[\w\\])""", re.I | re.S
