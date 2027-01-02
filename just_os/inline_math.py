@@ -35,7 +35,7 @@ DISPLAY = re.compile(
 DOLLAR = re.compile(r"(?<!\\)(?:\\\\)*(?P<dollar>\$+)")
 # A closing dollar does not precede an amount, as in $20|A|$.50, and a dollar
 # between a space and a word opens the next formula.
-NOT_CLOSING = re.compile(r"\d|[.,]\d|(?<=\s\$)[\w\\]|(?<=\s\$\$)[\w\\]")
+NOT_CLOSING = re.compile(r"\d|[.,]\d|(?<=\s\$)(?:[^\W_]|\\)|(?<=\s\$\$)(?:[^\W_]|\\)")
 PRICE = re.compile(r"[ \t]*[+−-]?(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?(?![A-Za-z0-9_\u0370-\u03ff])")
 SENTENCE = re.compile(r"[^\W\d_]+ [^\W\d_]+ .*[.!?]$")
 UNIT_CODE = rf"(?:[A-Z]{{3}}|{'|'.join(sorted(DOLLAR_PREFIXES))})\b"
