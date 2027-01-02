@@ -327,6 +327,31 @@ def test_cited_numbers_can_have_different_numbers_of_sources(items, separator):
     assert [item.text.strip() for item in soup.select("ul > li")] == items
 
 
+@pytest.mark.parametrize("group", [
+    "[7], [8]", "[7]; [8]", "[7] and [8]", "[7], and [8]", "[7]; or [8]", "[7]–[8]",
+    "[7], [8], and [9]", "[cite: 7], and [cite: 8]", "\ue0027\ue003, and \ue0028\ue003",
+])
+@pytest.mark.parametrize("first, second", [
+    ("3 {}", "4 {} participants"),
+    ("3. {} participants", "4. {} participants"),
+    ("3 {}, as reported.", "4 {} participants"),
+    ("3 {}, as reported.", "4 {}"),
+    ("3 {}.", "4 {}, in March"),
+    ("3. {}", "4 {}"),
+    ("3 {}, in March", "4 {}, in April"),
+])
+def test_several_sources_read_like_one(first, second, group):
+    def structure(*sources):
+        items = [item.format(source) for item, source in zip((first, second), sources)]
+        source = "The product is 2\n* " + "\n* ".join([*items, "5 [7]"])
+        soup = BeautifulSoup(render_markdown(source), "html.parser")
+        return [(tag.name, tag.text.strip().replace(group, "[7]")) for tag in soup.select("p, li")]
+
+    expected = structure("[7]", "[7]")
+    for sources in [(group, "[7]"), ("[7]", group), (group, group)]:
+        assert structure(*sources) == expected
+
+
 def test_nested_ordered_item_with_a_numeric_link_is_not_a_cited_value():
     soup = BeautifulSoup(render_markdown("* 7. [1](https://forrt.org/) participants"), "html.parser")
     link = soup.select_one("ul > li > ol > li > a")
