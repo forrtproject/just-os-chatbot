@@ -4,9 +4,11 @@ import html
 import json
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from just_os.references import FORRT_CONTENT_TYPES, is_forrt_url, normalize_doi, title_key
@@ -213,6 +215,60 @@ def registered(doi, records):
             return work
 
 
+AUTHOR_WARNING = "warning: author order or spelling"
+PLAIN = str.maketrans({"ø": "o", "ł": "l", "æ": "ae", "œ": "oe", "đ": "d", "ð": "d", "ı": "i"})
+
+
+def name_parts(name):
+    """Words of a name without case, accents or punctuation, and the word most likely to be the family name."""
+    text = unicodedata.normalize("NFKD", clean(name).casefold().translate(PLAIN))
+    words = re.findall(r"[^\W_]+", re.sub(r"['’ʼ]", "", "".join(c for c in text if not unicodedata.combining(c))))
+    return words, next((w for w in reversed(words) if w not in ("jr", "sr", "ii", "iii", "iv")), "")
+
+
+def same_person(listed, name):
+    """A close family name and a shared first letter among the other names. Spelling only, never identity."""
+    (left, _), (right, family) = listed, name
+    if sorted(left) == sorted(right):
+        return True
+    close = [w for w in left if w == family or
+             (len(w) > 3 and len(family) > 3 and SequenceMatcher(None, w, family).ratio() >= 0.8)]
+    return any({w[0] for w in left if w != match} & {w[0] for w in right if w != family} for match in close)
+
+
+def same_authors(creators, authors):
+    """The same people under different spellings, initials or order. Nobody missing, added or exchanged."""
+    people = []
+    for part in re.split(r"\s*(?:[,;&]|\band\b)\s*", clean(creators)):
+        words, _ = name_parts(part)
+        # "Smith, A. B." puts the initials in a part of their own.
+        if people and words and len(people[-1].split()) == 1 and re.fullmatch(r"(?:[A-Z]\.?[\s-]*)+", part):
+            people[-1] += f" {part}"
+        elif words:
+            people.append(part)
+    left, right = [name_parts(p) for p in people], [name_parts(a) for a in authors]
+    if len(left) != len(right):
+        return False
+    # Exact names first, so a loose match cannot claim someone else's entry.
+    exact = [sorted(words) for words, _ in right]
+    for person in sorted(left, key=lambda p: sorted(p[0]) not in exact):
+        same = [i for i, other in enumerate(right) if sorted(person[0]) == sorted(other[0])]
+        match = next(iter(same), next((i for i, other in enumerate(right) if same_person(person, other)), None))
+        if match is None:
+            return False
+        right.pop(match)
+    return True
+
+
+def author_warning(meta, records):
+    """Whether the byline differs from the registry in spelling or order alone."""
+    ids = identifiers(meta)
+    work = registered(ids[0], records) if ids and meta.get("material_type") not in FORRT_CONTENT_TYPES else None
+    creators = str(meta.get("creators") or "")
+    return bool(work and creators and key(creators) != key(", ".join(work["authors"])) and
+                same_authors(creators, work["authors"]))
+
+
 def audit(meta, records):
     """Return (decision, fields to update). Preserve unverified records and all non-bibliographic fields."""
     title = str(meta.get("title") or "").strip()
@@ -250,8 +306,9 @@ def audit(meta, records):
         return "review: year conflict", {}
     if not title:
         return "review: missing title", {}
-    if meta.get("creators") and key(str(meta["creators"])) != key(creators):
-        return "review: check author order or spelling", {}
+    warned = author_warning(meta, records)
+    if meta.get("creators") and key(str(meta["creators"])) != key(creators) and not warned:
+        return "review: authors missing, added or different", {}
     patch = {}
     if key(title) != key(canonical):
         # Require the complete registered title at the start of the cited work, not a
@@ -281,7 +338,7 @@ def audit(meta, records):
         patch["doi"] = doi
     if not meta.get("link_to_resource"):
         patch["link_to_resource"] = f"https://doi.org/{doi}"
-    return ("repair" if patch else "verified"), patch
+    return ("repair" if patch else AUTHOR_WARNING if warned else "verified"), patch
 
 
 def same_byline(left, right):
@@ -355,6 +412,6 @@ def assess(meta, records, identities):
         same_title = key(patch.get("title", meta.get("title"))) == key(work["title"])
         if work_id and work["title"] and same_title and meta.get("work_doi") != work_id:
             patch["work_doi"] = work_id
-            if decision == "verified":
+            if decision in ("verified", AUTHOR_WARNING):
                 decision = "repair"
     return decision, patch

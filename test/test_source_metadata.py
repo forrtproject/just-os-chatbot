@@ -116,7 +116,7 @@ def test_registry_without_case_specific_rules_and_conflicts(tmp_path, monkeypatc
         ({"title": "A real title (2021). New results: Blue skies."}, "first author mismatch"),
         ({"title": row["title"].replace("Smith", "Smithson")}, "first author mismatch"),
         ({"title": row["title"].replace("skies", "skies revisited")}, "title mismatch"),
-        ({"creators": "Other Author"}, "check author order or spelling"),
+        ({"creators": "Other Author"}, "authors missing, added or different"),
         ({"title": row["title"].replace("Smith, A.", "Smith, B.")}, "first author mismatch"),
         ({"doi": ""}, "citation without DOI"),
         ({"pub_year": "2022"}, "year conflict"),
@@ -334,6 +334,65 @@ def test_curation_uses_clean_publisher_doi_and_replaces_fragment(tmp_path, monke
     prepared, = curate.read_rows(path)
     assert prepared["doi"] == doi and prepared["title"] == catalog()[doi]["title"]
     assert reg.audit({**row, "doi": doi + "#page2"}, catalog())[1]["doi"] == doi
+
+
+def author_audit(tmp_path, capsys, name="input", **change):
+    """Run the release check on one row with three registered authors. Return its exit error, output and audit row."""
+    doi = "10.1234/team"
+    work = {"title": "Sharing materials in small teams", "authors": ["Zoë A. Müller", "Brian Nosek", "Ana Smith Jr."],
+            "year": "2020", "url": "https://example.org/team"}
+    cache, path, out = (tmp_path / f"{name}{end}" for end in (".json", ".csv", "-reports"))
+    cache.write_text(json.dumps({doi: work}))
+    cli.write_csv(path, [{"title": work["title"], "doi": doi, "creators": ", ".join(work["authors"]), "pub_year": "2020",
+                          "link_to_resource": f"https://doi.org/{doi}", **change}])
+    error = None
+    try:
+        cli.main(["--csv", str(path), "--cache", str(cache), "--out", str(out), "--check"])
+    except SystemExit as err:
+        error = err
+    with (out / "audit.csv").open() as stream:
+        row, = csv.DictReader(stream)
+    return error, capsys.readouterr().out, row, (out / "review.csv").read_text()
+
+
+@pytest.mark.parametrize("creators", [
+    "Brian Nosek, Ana Smith Jr., Zoë A. Müller",       # order
+    "Zoe Muller, Brian A. Nosek & Ana Smith",          # accents, middle initials, suffix
+    "Z. A. Müller; B. Nosek; A. Smith",                # initials
+    "Müller, Z. A., Nosek, B., & Smith, A.",           # citation style
+    "Zoë A. Müllerb, Brian Nozek, Smith Ana",          # affiliation letter, typo, family name first
+])
+def test_author_spelling_and_order_are_counted_warnings(tmp_path, capsys, creators):
+    error, output, row, review = author_audit(tmp_path, capsys, creators=creators)
+    assert error is None
+    assert "0 unresolved checks, 1 author order or spelling warnings" in output
+    assert row["decision"] == reg.AUTHOR_WARNING and row["author warning"]
+    assert creators in review.replace('""', '"')
+
+
+@pytest.mark.parametrize("creators", [
+    "Zoë A. Müller, Brian Nosek",                      # missing
+    "Zoë A. Müller, Brian Nosek, Ana Smith, Eve Long", # added
+    "Zoë A. Müller, Brian Nosek, Eve Long",            # exchanged
+    "Zoë A. Müller, Brian Nosek, Brian Nosek",         # repeated
+    "Zoë A. Müller, Brian Nosek, Carl Smith",          # same family name only
+])
+def test_missing_added_or_different_authors_still_fail(tmp_path, capsys, creators):
+    error, output, row, _ = author_audit(tmp_path, capsys, creators=creators)
+    assert error and "0 author order or spelling warnings" in output
+    assert row["decision"] == "review: authors missing, added or different"
+
+
+@pytest.mark.parametrize("change,decision", [
+    ({"title": "An unrelated study of something else"}, "review: title mismatch"),
+    ({"pub_year": "2019"}, "review: year conflict"),
+    ({"link_to_resource": "https://doi.org/10.1234/other"}, "review: conflicting identifiers"),
+    ({"pub_year": ""}, "repair"),
+])
+def test_author_warning_does_not_hide_a_failing_check(tmp_path, capsys, change, decision):
+    error, output, row, _ = author_audit(tmp_path, capsys, creators="B. Nosek, A. Smith, Z. Müller", **change)
+    assert error and "1 author order or spelling warnings" in output
+    assert row["decision"] == decision
 
 
 def test_registered_title_takes_precedence_over_citation_warning(tmp_path):

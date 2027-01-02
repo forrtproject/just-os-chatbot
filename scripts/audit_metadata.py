@@ -8,7 +8,7 @@ from pathlib import Path
 
 from just_os.references import plain_metadata
 from scripts.metadata_registry import (
-    CACHE, PUBLICATIONS, assess, citation_title, fetch, identifiers, key, load, lookups, registered, work_ids,
+    CACHE, PUBLICATIONS, assess, author_warning, citation_title, fetch, identifiers, key, load, lookups, registered, work_ids,
 )
 
 FIELDS = ("title", "creators", "pub_year", "doi", "link_to_resource", "material_type", "work_doi")
@@ -37,6 +37,7 @@ def prepare(rows, records, article=False):
               "Run python -m scripts.audit_metadata with --fetch to populate it.")
     for row in rows:
         decision, patch = assess(metadata(row), records, identities)
+        counts["author warnings"] += int(author_warning(metadata(row), records))
         apply(row, patch, article)
         counts[decision] += 1
     print("Bibliography (run scripts.audit_metadata for details):", dict(counts))
@@ -95,6 +96,7 @@ def report(rows, records, out):
                 "registered_creators": ", ".join((work or {}).get("authors", [])),
                 "registered_year": (work or {}).get("year", ""),
                 "registered_versions": " | ".join((work or {}).get("versions", [])),
+                "author warning": "order or spelling" if author_warning(meta, records) else "",
                 "patch": json.dumps(patch, ensure_ascii=False)}
         if decision == "FORRT publication":
             note.update(registry=PUBLICATIONS, destination=patch["link_to_resource"])
@@ -104,6 +106,7 @@ def report(rows, records, out):
         counts[source]["registry hits"] += int(bool(work))
         counts[source]["rows changed"] += int(bool(patch))
         counts[source][decision] += 1
+        counts[source]["author warnings"] += int(bool(note["author warning"]))
         counts[source]["identity updates"] += int("work_doi" in patch)
         counts[source]["titles corrected"] += int("title" in patch)
         for node in nodes:
@@ -121,7 +124,7 @@ def report(rows, records, out):
         note["same title, different DOIs"] = " | ".join(sorted(duplicates)) if len(duplicates) > 1 else ""
     write_csv(out / "audit.csv", details)
     write_csv(out / "review.csv", [r for r in details if r["decision"].startswith("review:") or
-                                  r["same title, different DOIs"] or r["decision"] == "no DOI"])
+                                  r["author warning"] or r["same title, different DOIs"] or r["decision"] == "no DOI"])
     columns = list(dict.fromkeys(column for c in counts.values() for column in c))
     write_csv(out / "summary.csv", [{"source": s, **{k: c[k] for k in columns}} for s, c in counts.items()])
     return sum(counts.values(), Counter())
@@ -174,6 +177,7 @@ def main(argv=None):
     unresolved = sum(n for decision, n in totals.items() if decision.startswith("review:"))
     print(f"{len(rows)} records, {totals['registry hits']} primary DOI matches, "
           f"{totals['missing DOI']} without DOI, {unresolved} unresolved checks, "
+          f"{totals['author warnings']} author order or spelling warnings, "
           f"{remaining} possible citation titles remain. See {args.out / 'summary.csv'}")
     if not catalog:
         print(f"Bibliography cache missing or empty ({args.cache}). No registry verification. "
