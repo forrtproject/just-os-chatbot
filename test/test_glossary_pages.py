@@ -556,6 +556,95 @@ def test_bare_and_explicit_editions_need_the_same_evidence(tmp_path, typed, expe
     assert pages.extra_sources(DIRECT, None, language_text=typed)[0]["url"] == expected
 
 
+@pytest.mark.parametrize("typed", [
+    "Can you help me get the Chinese version?",
+    "How can I access the Chinese version?",
+    "Does the Chinese version exist?",
+    "Have you got the Chinese version?",
+    "I wonder if there's also a Chinese version?",
+    "I think that the Chinese version would help.",
+    "Any chance you have the Chinese version?",
+    "I hope there is a Chinese version.",
+    "Can I ask you for the Chinese version?",
+    "Could I trouble you for the Chinese version?",
+    "I'd rather read the Chinese version.",
+    "I'd be interested in the Chinese version.",
+    "I would appreciate it if you sent the Chinese version.",
+    "I've been looking for the Chinese version.",
+    "I'm trying to access the Chinese version.",
+    "I wanted the Chinese version, not the English one.",
+    "Sorry, I meant the Chinese version.",
+    "No, the Chinese version.",
+    "I want my students to read the Chinese version.",
+    "Please send me and my students just the Chinese version.",
+    "If possible, the Chinese version please.",
+    "Great, and the Chinese version?",
+    "And where is the Chinese version?",
+    "Maybe you could send the Chinese version.",
+    "Change it to the Chinese version.",
+    "Can I see it in Chinese?",
+    "Ich bräuchte die chinesische Version.",
+    "Ich wollte die chinesische Version.",
+    "Mir wäre die chinesische Version lieber.",
+    "Wie komme ich zur chinesischen Version?",
+    "Weißt du, ob es auch eine chinesische Version gibt?",
+])
+def test_natural_edition_requests(tmp_path, typed):
+    pages = chat(tmp_path, "both").forrt_pages
+    assert pages._prepare_pages(DIRECT, language_text=typed)[2][0]["url"] == ZH
+    assert pages.extra_sources(DIRECT, None, language_text=typed)[0]["url"] == ZH
+
+
+@pytest.mark.parametrize("typed", [
+    "Unfortunately, the Chinese version is outdated.",
+    "Recently, the Chinese version was updated.",
+    "Honestly, the Chinese version confuses my students.",
+    "Only the Chinese version was updated.",
+    "Both the English and Chinese versions were updated.",
+    "The Chinese version contains a typo.",
+    "The link to the Chinese version is broken.",
+    "Your link goes to the Chinese version.",
+    "I like the Chinese version.",
+    "I can already access the Chinese version.",
+    "I will send you the Chinese version.",
+    "I would recommend the Chinese version to my students.",
+    "I no longer need the Chinese version.",
+    "Please do not use the Chinese version.",
+    "Please omit the Chinese version.",
+    "Do you mind skipping the Chinese version?",
+    "No Chinese version please.",
+    "You gave me the Chinese version.",
+    "Why did you send the Chinese version?",
+    "Could you tell me why the Chinese version is different?",
+    "Please keep it brief; the Chinese version differs from English.",
+    "Is this the same as the Chinese version?",
+    "Someone sent me the Chinese version.",
+    "Reviewers asked for the Chinese version.",
+    "Students need the Chinese version.",
+    "Do students prefer the Chinese version?",
+    "Who translated the Chinese version?",
+    "Thank you for the Chinese version.",
+    "Warum schickst du mir die chinesische Version?",
+    "Bitte ignoriere die chinesische Version.",
+    "Meine Studierenden brauchen die chinesische Version.",
+])
+def test_natural_statements_about_an_edition(tmp_path, typed):
+    pages = chat(tmp_path, "both").forrt_pages
+    assert pages._prepare_pages(DIRECT, language_text=typed)[2][0]["url"] == EN
+    assert pages.extra_sources(DIRECT, None, language_text=typed)[0]["url"] == EN
+
+
+@pytest.mark.parametrize("typed", [
+    "Give me the English and Chinese ones.",
+    "Please send me and my students both the English and Chinese versions.",
+    "Ich brauche sowohl die englische als auch die chinesische Version.",
+])
+def test_two_requested_editions_return_the_index(tmp_path, typed):
+    pages = chat(tmp_path, "both").forrt_pages
+    assert pages._prepare_pages(DIRECT, language_text=typed)[2][0]["url"] == INDEX
+    assert pages.extra_sources(DIRECT, None, language_text=typed)[0]["url"] == INDEX
+
+
 def test_missing_edition_and_missing_concept_are_distinct(tmp_path):
     pages = chat(tmp_path, "both").forrt_pages
     fallback = pages.extra_sources("Where is the Chinese FORRT Glossary entry for citation bias?", None)
