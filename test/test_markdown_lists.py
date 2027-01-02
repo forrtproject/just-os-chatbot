@@ -329,6 +329,7 @@ def test_cited_numbers_can_have_different_numbers_of_sources(items, separator):
 
 @pytest.mark.parametrize("group", [
     "[7], [8]", "[7]; [8]", "[7] and [8]", "[7], and [8]", "[7]; or [8]", "[7]–[8]",
+    "[7] & [8]", "[7], & [8]", "[7] and/or [8]", "[7], and/or [8]", "[7], und [8]", "[7] et [8]",
     "[7], [8], and [9]", "[cite: 7], and [cite: 8]", "\ue0027\ue003, and \ue0028\ue003",
 ])
 @pytest.mark.parametrize("first, second", [
@@ -350,6 +351,14 @@ def test_several_sources_read_like_one(first, second, group):
     expected = structure("[7]", "[7]")
     for sources in [(group, "[7]"), ("[7]", group), (group, group)]:
         assert structure(*sources) == expected
+
+
+def test_numeric_link_after_a_source_is_prose():
+    source = "The product is 2\n* 3 [0], [1](https://forrt.org/) explains why.\n* First [2]\n* Second [3]"
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert soup.p.text == "The product is 2\n* 3 [0], 1 explains why."
+    assert soup.p.a["href"] == "https://forrt.org/"
+    assert [item.text for item in soup.select("ul > li")] == ["First [2]", "Second [3]"]
 
 
 def test_nested_ordered_item_with_a_numeric_link_is_not_a_cited_value():

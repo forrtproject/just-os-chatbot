@@ -4,11 +4,12 @@ import re
 
 
 SEPARATOR = r"[,，،;；؛]"
+CONJUNCTION = r"(?:(?i:and/or|and|or|und|oder|et|ou|y|e|o)\s+|&\s*)"
 
 
 def source_group(marker: str) -> str:
     """Allow conjunctions and ranges between complete source markers."""
-    join = rf"\s*(?:(?:{SEPARATOR}|[、–-])\s*)?(?:(?i:and|or)\s+)?"
+    join = rf"\s*(?:(?:{SEPARATOR}|[、–-])\s*)?{CONJUNCTION}?"
     return rf"{marker}(?:{join}{marker})*"
 
 
@@ -27,7 +28,7 @@ CITATION = rf"(?:\s*{SOURCE_MARKER.pattern})"
 # A sentence ending can also fall between two markers, as in "3 [0]. [1]".
 CITATIONS = rf"{CITATION}(?:[.:!?。！？：]{CITATION})*{PUNCTUATION}"
 # In "12 [0], and [1] participants" the comma separates sources, not an aside.
-ASIDE = rf"[,;]\s(?!\s*(?:(?i:and|or)\s+)?{SOURCE})(.*)"
+ASIDE = rf"[,;]\s(?!\s*{CONJUNCTION}?{SOURCE}(?!\())(.*)"
 EXPRESSION = rf"{TERM}(?:{BINARY}{TERM})*"
 CALCULATION = re.compile(rf"{EXPRESSION}{PUNCTUATION}(?:{CITATIONS})?(?:{ASIDE})?")
 OPEN_EXPRESSION = re.compile(rf"{EXPRESSION}[,;]?(?:{CITATION}[,;]?)?")
