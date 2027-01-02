@@ -444,7 +444,7 @@ OWN_PHRASE = re.compile(
     rf"\s*(?:instead|too|also|as well|now|right now|next|stattdessen|auch){PHRASE_END}|\s*is preferred\b|"
     # "For my class" and "(from 2022)" can still lead to a verb.
     rf"(?:\s*\([^)]*\)|(?:\s+{PURPOSE}\s+(?:(?:the|an?|this|that|my|our|die|der|das|den|dem|mein\w*|unser\w*)\s+)?"
-    rf"[\w-]+(?:\s+(?!{PURPOSE}\b)[\w-]+)?)+)(?:{PHRASE_END}|\s+(?:{WELCOME.pattern}))|"
+    rf"[\w-]+(?:\s+(?!{PURPOSE}\b)[\w-]+)?){{1,3}})(?:{PHRASE_END}|\s+(?:{WELCOME.pattern}))|"
     r"\s*(?:of|about|on|to|von|vom|zu|zum|zur|der|des)\b"
     r"(?!(?:(?!\b(?:if|when|that|because|since|wenn|weil)\b)[^;.!?])*\b(?:is|are|was|were|has|had|ist|sind|war|waren|hat|hatte)\b)|"
     r"\s*[^\x00-\u024f]", re.I

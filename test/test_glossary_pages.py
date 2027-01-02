@@ -1,13 +1,14 @@
 """Named glossary navigation through the website and papers + website routes."""
 
 import logging
+import time
 
 import faiss
 import numpy as np
 import pytest
 from llama_index.core.schema import TextNode
 
-from just_os import questions
+from just_os import glossary, questions
 from just_os.evidence import asks_for_definition, research_concepts
 from just_os.forrt_content import ForrtContent
 from just_os.qualle import glossary_entries
@@ -1360,3 +1361,10 @@ def test_mixed_without_content_store_filters_unrequested_library_entries(tmp_pat
     query = "What is citation bias, and where is the English glossary entry for publication bias?"
     list(q.get_response(query, "chat", evidence=record))
     assert [n.metadata["link_to_resource"] for n in record["nodes"]] == [OTHER, "https://x", INDEX]
+
+
+@pytest.mark.parametrize("unit", [" for my class", " in the b", " (a", " for a-a", " also", " please"])
+def test_long_repetitive_messages_stay_fast(unit):
+    start = time.perf_counter()
+    glossary.edition_request("The Chinese version" + unit * (2000 // len(unit)) + " cites a paper")
+    assert time.perf_counter() - start < 2
