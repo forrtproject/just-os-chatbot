@@ -419,6 +419,26 @@ def test_adjacent_edition_requests_are_scoped_to_the_entry(tmp_path, instruction
         assert pages.extra_sources(question, None)[0]["url"] == expected
 
 
+@pytest.mark.parametrize("noun", ["one", "version"])
+@pytest.mark.parametrize("predicate,expected", [
+    ("We very much need", ZH),
+    ("I at this point really want", ZH),
+    ("We'd use", ZH),
+    ("I at present use", EN),
+    ("I at this point already have", EN),
+    ("I teach students who need", EN),
+    ("We heard they prefer", EN),
+    ("I doubt people want", EN),
+    ("I cannot possibly want", EN),
+    ("I already have the German version and may send", EN),
+])
+def test_followup_distinguishes_the_speakers_preference_from_a_report(tmp_path, predicate, noun, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    typed = f"{predicate} the Chinese {noun}."
+    assert pages._prepare_pages(DIRECT, language_text=typed)[2][0]["url"] == expected
+    assert pages.extra_sources(DIRECT, None, language_text=typed)[0]["url"] == expected
+
+
 def test_missing_edition_and_missing_concept_are_distinct(tmp_path):
     pages = chat(tmp_path, "both").forrt_pages
     fallback = pages.extra_sources("Where is the Chinese FORRT Glossary entry for citation bias?", None)

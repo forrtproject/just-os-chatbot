@@ -202,13 +202,18 @@ REQUEST_PREDICATE = re.compile(
 # An edition mentioned as background is neither a new lookup nor a switch.
 # Check both sides of the noun: German negation and possession can follow it.
 THIRD_PARTY = r"^(?:the|this|that) (?:paper|study|article|authors?)\b"
-# Allow one free modifier plus regular -ly adverbs. Do not scan past a
-# modal ("I'd use") or across a clause ("I teach students who need").
+# Modifiers can span several words. Stop at a new first-person clause,
+# conjunction, negation or modal ("I'd use" is not possession).
 FIRST_PERSON = re.compile(
-    r"^(?:also )?(?:i|we) (?:\w+ly )*"
-    r"(?:(?!(?:i|we|you|the|an?|this|that|and|but|or|to|who|if|whether|"
-    r"would|could|should|can|cannot|will|may|might|d|ll|ve|not|never)\b)\w+ (?:\w+ly )*)?"
+    r"^(?:also )?(?:i|we) (?P<lead>(?:(?!(?:i|we|and|but|or|to|"
+    r"would|could|should|can|cannot|will|may|might|d|ll|ve|not|never|\w+n t)\b)\w+ )*?)"
     r"(?P<verb>need|want|prefer|have|own|use)\b"
+)
+# A relative clause, a different subject or a reported belief can put
+# someone else's preference after "I", even with no explicit "that".
+REPORTED_CLAUSE = re.compile(
+    r"\b(?:who|which|that|whether|if|when|why|how|you|he|she|they|"
+    r"think|believe|doubt|suspect|know|heard|read|understand|wonder|assume|expect|hope)\b"
 )
 NON_REQUEST = re.compile(
     r"\b(?:not|no|never|cannot|\w+n t|nicht|kein\w*|nie)\b|"
@@ -227,6 +232,8 @@ def background(part):
     if re.search(r"\b(?:not|\w+n t|cannot) (?:find|locate|access|found|located)\b", words):
         return False
     action = FIRST_PERSON.match(words)
+    if action and REPORTED_CLAUSE.search(action["lead"]):
+        return True
     if action and action["verb"] in {"have", "own", "use"}:
         return not words[action.end():].startswith(" a question")
     return bool(NON_REQUEST.search(words))
