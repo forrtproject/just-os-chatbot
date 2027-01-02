@@ -328,15 +328,6 @@ CLEAR_CUE = re.compile(
     rf"(?:{ESTIMATE}(?: of)?|[=∈]|[(（](?:range|scale|interval)|\brang(?:e[sd]?|ing) (?:from|between)"
     rf"|(?:{PERCENT_RANGE}|{SCALE}(?: d[ei] confian[cz]a| de confiance| di confidenza)?)(?:\s*[:：]|\s+{LINK}))[\s:：]*$", re.I
 )
-# After a level, the value can follow a few words later: "the 95% CI for the effect was [1, 5]".
-# Without a verb or a colon it is a source: "report the 95% CI for each effect [1, 5]".
-LEVEL_CUE = re.compile(
-    rf"(?:{ESTIMATE}|{LEVEL}[\s-]*(?-i:CIs|CrIs|HDIs|KIs)\b|{PERCENT_RANGE})(?:\s*[,–—]|(?:\s*\([^()]{{1,20}}\))?"
-    r"(?:\s+(?:for|of|around|für|pour|para|per|del?|der|des|di)\s+[^.,;:!?()\[\]]{1,50}?)?(?:\s*[\"'”’»]?\s*[:：=]"
-    r"|\s+(?:(?:is|was)(?:\s+(?:estimated|calculated|computed)\s+(?:at|as|to\sbe))?|equals?|equall?ed|spans?|spanned|(?:runs?|ran|ranges?|ranged)\s+from"
-    r"|ist|war|beträgt|betrug|(?:liegt|lag)\s+bei|reicht\s+von|est|était|es|fue|era|è)(?:\s+d[ei])?))\s*$", re.I
-)
-AND_PAIR = re.compile(r"\[\s*(\d+)\s*,\s*(\d+)\s*\]\s*(?:,|,?\s*(?:and|or|to|vs\.?|versus|und|oder|et|ou|y|e|o))\s*$", re.I)
 PERCENT_INTERVAL = re.compile(rf"{PERCENT_RANGE}\s*$", re.I)
 SCALE_SOURCE = re.compile(r"(?:scale|s[kc]ala|escala|échelle)\s+(?:of|from|von|de|d[ia])\s*$", re.I)
 WITHIN = re.compile(r"\b(?:in|on|between|within|im|zwischen|entre|dans|en)\s*$", re.I)
@@ -352,7 +343,7 @@ def words_before(prose: str, start: int) -> str:
     """Return the end of the paragraph up to a position."""
     text = prose[max(0, start - 300):start]
     block = max((m.end() for m in NEW_BLOCK.finditer(text)), default=0)
-    return EMPHASIS.sub("", text[block:])[-120:]
+    return EMPHASIS.sub("", text[block:])[-80:]
 
 
 def interval_ends(prose: str, start: int, end: int, low: int, high: int) -> bool:
@@ -363,11 +354,6 @@ def interval_ends(prose: str, start: int, end: int, low: int, high: int) -> bool
     consecutive = low > 0 and high == low + 1  # [0, 1] is a common scale in itself
     if CLEAR_CUE.search(before):
         return not (consecutive and SCALE_SOURCE.search(before))  # "adapted the scale from [1, 2]"
-    if LEVEL_CUE.search(before):
-        return True
-    # "95% CIs: [1, 3] and [4, 9]", but not "the 95% CI is [1, 3], and [4, 9] agree"
-    if (pair := AND_PAIR.search(before)) and re.match(r"\s*(?:[.,;:)）]|$|(?:and|or|und|oder|et|y|e)\b)", after):
-        return interval_ends(before, pair.start(), before.index("]", pair.start()) + 1, int(pair[1]), int(pair[2]))
     # A source follows, as in "the interval [1, 2] [3]".
     if re.match(r"[^\S\n]+\[\d", after) and (
             INTERVAL_CUE.search(before) or WEAK_CUE.search(before) or PERCENT_INTERVAL.search(before)):

@@ -1234,16 +1234,9 @@ def test_emphasis_does_not_turn_sources_into_an_interval(text):
 
 
 @pytest.mark.parametrize("text", [
-    "The 95% CI for the effect was [1, 3].", "The **95% CI** for d: [1, 3].", "The 95% confidence interval for the mean difference is [1, 3].", "95% CI (BCa): [1, 3].",
-    "95% CI, [1, 3].", "“95% CI”: [1, 3].", "95% CIs: [1, 3] and [4, 9].", "The 95% CI was estimated at [1, 3].", "Das 95%-KI beträgt [1, 3].", "L'IC à 95 % est de [1, 3].",
-])
-def test_an_interval_can_follow_its_level_after_a_few_words(text):
-    assert not qualle.source_markers(qualle.source_prose(text), {"1", "2", "3"}, 1)[1]
-
-
-@pytest.mark.parametrize("text", [
     "The 95% CI was narrow in two studies [1, 3].", "Both report a 95% CI for the effect [1, 3].", "The 95% CI excludes zero [1, 3].", "Use the 95% CI, as recommended [1, 3].",
-    "Good guides to the 95% CI are [1, 3].", "Report uncertainty (95% CI) [1, 3].", "Report a 95% CI (see sources: [1, 3]).", "They used a 5-point scale [1, 3].", "The effect was r = .30 [1, 3].",
+    "Good guides to the 95% CI are [1, 3].", "Report uncertainty (95% CI) [1, 3].", "Report a 95% CI (see sources: [1, 3]).", "They used a 5-point scale [1, 3].", "The 95% CI for the mean is explained in two papers: [1, 3].",
+    "The 95% CI for d\nSources: [1, 3].", "Instead of a 95% CI, [1, 3] recommend credible intervals.", "| Metric | Meaning | Source |\n| --- | --- | --- |\n| 95% CI for d | Wide | See: [1, 3] |", "The effect was r = .30 [1, 3].",
 ])
 def test_sources_after_a_statement_about_an_interval_stay_sources(text):
     assert qualle.source_markers(qualle.source_prose(text), {"1", "2", "3"}, 1)[1] == ["1", "3"]
