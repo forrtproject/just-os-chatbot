@@ -387,6 +387,10 @@ def bounded_answer(prose: str) -> str:
     """Do not turn a joint citation into a single citation at the context limit."""
     limit = 8000
     if len(prose) > limit:
+        # Part of a line could lack the second source of its statement.
+        line_end = prose.rfind("\n", 0, limit + 1)
+        if line_end > 0:
+            return prose[:line_end].rstrip()
         for group in REFERENCE_GROUP.finditer(prose):
             if group.start() < limit < group.end():
                 return prose[:group.start()].rstrip()

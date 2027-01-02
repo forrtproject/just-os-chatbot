@@ -560,6 +560,13 @@ def test_context_limit_does_not_cut_a_joint_citation_in_half():
     assert qualle.bounded_answer(answer) == "Intro [1]. Evidence"
 
 
+def test_the_length_limit_does_not_halve_a_shared_statement():
+    first, shared = "Data help [1]. " * 530, "Both data [1] and " + "very " * 20 + "open code [2] are required."
+    for answer in (f"{first}\n\n{shared}", f"{first}\n{shared}"):
+        assert "Both data [1]" in answer[:8000] and "[2]" not in answer[:8000]
+        assert "Both" not in qualle.bounded_answer(answer) and "Data help [1]." in qualle.bounded_answer(answer)
+
+
 @pytest.mark.parametrize("answer", [
     "The result [1], [2] is significant.",
     "The students [1], [2] took part.",
