@@ -37,7 +37,7 @@ from just_os.forrt_lookup import ForrtLookup, plain as plain_title
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
 from just_os.hybrid import retrieve_with_vector, vector_cosine
-from just_os import messages as msg
+from just_os import citation_code, citations, messages as msg
 from just_os.sanitize import render_markdown, sanitize_html
 from just_os.openscholar import generation_instance_prompts_w_references, system_prompt
 from llama_index.core.schema import NodeWithScore, TextNode
@@ -56,6 +56,7 @@ from just_os.references import (
     publication_year,
     short_authors,
     reference_url,
+    safe_url,
 )
 
 # Load environment variables
@@ -220,7 +221,7 @@ TRANSFORM_SYSTEM_PROMPT = (
     "according to the user's request. Follow these rules strictly: "
     "1. Use ONLY the facts, caveats, and links already present in the previous answer; do not add new facts, "
     "examples, claims, or URLs. "
-    "2. Keep the exact original [n] citation numbers attached to every retained claim (never invent new numbers "
+    "2. Keep the exact original [cite:n] citation tokens attached to every retained claim (never invent new numbers "
     "or switch to author-year citations). "
     "3. Follow the user's requested format, length, tone, and language; if no target language is requested, write "
     "in the language of the user's request (or the previous answer if the request is language-neutral). "
@@ -273,21 +274,7 @@ def asks_for_prior_sources(query: str, has_history: bool) -> bool:
 
 
 def _normalize_and_filter_citations(text: str, valid_ids: set) -> str:
-    """Normalize bracket styles (【n】, [0, 1]) and remove [n] markers not in valid_ids."""
-    text = re.sub(r"【(\d+)】", r"[\1]", text)
-    text = re.sub(
-        r"\[(\d+(?:\s*,\s*\d+)+)\](?!\()",
-        lambda m: "".join(f"[{n.strip()}]" for n in m.group(1).split(",")),
-        text,
-    )
-    text = re.sub(
-        r"\[(\d+)\](?!\()",
-        lambda m: m.group(0) if int(m.group(1)) in valid_ids else "",
-        text,
-    )
-    text = re.sub(r"[ \t]{2,}", " ", text)
-    text = re.sub(r" ([.,;:!?])", r"\1", text)
-    return text.strip()
+    return citations.markdown(citations.tag(text, valid_ids)).strip()
 
 
 def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[str, Any]]:
@@ -764,15 +751,14 @@ def visible_answer(raw: str, marked: bool) -> str:
             return ""
         raw = raw.split("[Response_Start]", 1)[1]
     raw = raw.split("[Response_End]")[0]
-    cut = raw.rfind("[")
-    return raw[:cut] if cut != -1 and "]" not in raw[cut:] else raw
+    return citations.preview(raw)
 
 # PROMPT_STYLE=short: a short, model-neutral prompt instead of the OpenScholar prompt
 # (~1.5k tokens with a worked example, made for the fine-tuned OpenScholar model)
 SHORT_SYSTEM_PROMPT = (
     "You are JUST-OS, an assistant for questions about open and reproducible research. "
     "Answer only with information from the numbered sources. Cite every claim with the "
-    "number of its source in square brackets, for example [0] or [2]. If the sources do "
+    "source ID, for example [cite:0] or [cite:2]. If the sources do "
     "not answer the question, say so."
 )
 
@@ -824,8 +810,8 @@ ANSWER_STYLE = (
 
 LANGUAGE_RULE = (
     "Always answer in the language of the question, even though the sources are in English. "
-    "In every language, cite only with the source number in square brackets, for example [0], "
-    "never with author names and years. "
+    "Cite sources as [cite:0] or [cite:1][cite:2]. Keep ordinary numbers and intervals unchanged. "
+    "Do not use author names and years as citations. "
     "Keep these terms in English in every language: " + ", ".join(GLOSSARY_TERMS) + "."
 )
 # Only for a question detected as non-English: Gemma 4 31B applied it to English answers too (Korean words in
@@ -1125,9 +1111,9 @@ class DocumentRetriever:
             Indices of the cited nodes that no citing sentence is supported by
         """
         pairs, refs = [], []
-        for sentence in re.split(r"(?<=[.!?])\s+", text):
-            claim = re.sub(r"\[\d+\]", "", sentence).strip()
-            for ref in {int(m) for m in re.findall(r"\[(\d+)\]", sentence)}:
+        for sentence in re.split(r"(?<=[.!?])\s+", citations.tag(text, range(len(nodes)))):
+            claim = citations.TAG.sub("", sentence).strip()
+            for ref in set(map(int, citations.TAG.findall(sentence))):
                 if claim and ref < len(nodes):
                     pairs.append((claim, self.node_to_text(nodes[ref])))
                     refs.append(ref)
@@ -1722,6 +1708,7 @@ class OpenAIClientManager:
             logger.error("OpenAI client not initialized")
             return None
 
+        messages = citations.without_marks(messages)
         kwargs = {"model": model, "messages": messages, "temperature": temperature, **self.no_reasoning(model, client)}
         if routing := self.provider_routing(client):
             kwargs["extra_body"] = {**kwargs.get("extra_body", {}), **routing}
@@ -1786,6 +1773,8 @@ class OpenAIClientManager:
                 logger.warning("Discarding a truncated completion from %s", model)
                 response = None
                 continue
+            if choice and citations.SOURCE_MARK in (choice.message.content or ""):
+                choice.message.content = choice.message.content.replace(citations.SOURCE_MARK, "")
             if tools or (choice and (choice.message.content or "").strip()):
                 if traced:
                     trace.llm_call(model, started, getattr(response, "usage", None), attempts=attempts)
@@ -1824,6 +1813,7 @@ class OpenAIClientManager:
         if not client:
             logger.error("OpenAI client not initialized")
             return
+        messages = citations.without_marks(messages)
         per_try, total = self.budget(model)
         if deadline is None:
             deadline = time.monotonic() + total
@@ -1854,7 +1844,7 @@ class OpenAIClientManager:
                                 raise ValueError("Truncated answer")
                             if getattr(choice, "finish_reason", None):
                                 finished = True
-                            content = getattr(getattr(choice, "delta", None), "content", None)
+                            content = (getattr(getattr(choice, "delta", None), "content", None) or "").replace(citations.SOURCE_MARK, "")
                             if content:
                                 sent += len(content)
                                 yield content
@@ -1919,10 +1909,8 @@ class ReferenceProcessor:
         """
         try:
             # Sanitized first: reference links written by the model lose their attributes
-            html_text = render_markdown(markdown_text, extensions=MARKDOWN_EXTENSIONS)
-            soup = BeautifulSoup(html_text, "html.parser")
-            reference_pattern = r"\[(\d+)\]"
-            text_nodes = soup.find_all(string=True)
+            tagged = citations.tag(markdown_text, range(len(references_nodes)))
+            soup, text_nodes = self._citation_nodes(tagged)
 
             used_refs_ordered = []  # first node index of each cited document
             doc_numbers = {}  # document key -> new number
@@ -1930,7 +1918,7 @@ class ReferenceProcessor:
 
             # First pass - number documents in order of appearance
             for text in text_nodes:
-                for match in re.finditer(reference_pattern, text):
+                for match in citations.TAG.finditer(text):
                     ref_idx = int(match.group(1))
                     if ref_idx >= len(references_nodes) or ref_idx in ref_mapping:
                         continue
@@ -1943,18 +1931,31 @@ class ReferenceProcessor:
             logger.debug(f"Used refs: {used_refs_ordered}, mapping: {ref_mapping}")
 
             self._link_citations(soup, text_nodes, ref_mapping,
-                                 lambda i: self.reference_data(references_nodes[i], i in unverified))
+                                 lambda i: self.reference_data(references_nodes[i], i in unverified), pattern=citations.TAG)
             return sanitize_html(str(soup), allow_references=True), used_refs_ordered
         except Exception as e:
             logger.error(f"Error processing references: {str(e)}")
             return render_markdown(markdown_text, extensions=MARKDOWN_EXTENSIONS), []
 
     @staticmethod
-    def _link_citations(soup, text_nodes, ref_mapping, tooltip):
+    def _citation_nodes(tagged):
+        soup = BeautifulSoup(citation_code.render_answer(tagged), "html.parser")
+        nodes = []
+        for text in soup.find_all(string=citations.TAG):
+            if text.find_parent(["a", "code", "pre"]):
+                # Markdown can recognize constructs beyond the pre-render scanner.
+                text.replace_with(citations.TAG.sub(r"[\1]", str(text)))
+            else:
+                nodes.append(text)
+        return soup, nodes
+
+    @staticmethod
+    def _link_citations(soup, text_nodes, ref_mapping, tooltip, *, pattern=re.compile(r"\[(\d+)\]")):
+        """Link validated numbers. Writer answers pass the pre-render citation token pattern."""
         # Second pass - replace references with new numbers. The text around a citation stays a
         # text node and the link is built as a tag, so "A<B" or "&lt;img&gt;" stay plain text.
         for text in text_nodes:
-            matches = list(re.finditer(r"\[(\d+)\]", text))
+            matches = list(pattern.finditer(text))
             if not matches or not any(int(m.group(1)) in ref_mapping for m in matches):
                 continue
             parts: List[Any] = []
@@ -1993,7 +1994,7 @@ class ReferenceProcessor:
     ) -> List[Dict[str, Any]]:
         """The source list as data, one entry per document, for the page to format.
         With the answer (Markdown with the original [n] numbers) each entry gets a snippet."""
-        snippets = self.snippets(nodes, answer)
+        snippets = self.snippets(nodes, citations.plain_markers(answer, range(len(nodes))))
         if used_refs_ordered is None:
             seen, used_refs_ordered = set(), []
             for idx, node in enumerate(nodes):
@@ -2086,7 +2087,7 @@ class ReferenceProcessor:
     ) -> Dict[str, Any]:
         """Compact per-chunk + per-document citation snapshot stored with an assistant turn in ChatManager."""
         flagged = {paper_key(plain_metadata(nodes[i].metadata)) for i in unverified if i < len(nodes)}
-        cited_ids = {int(m) for m in re.findall(r"\[(\d+)\](?!\()", markdown_text) if int(m) < len(nodes)}
+        cited_ids = set(citations.citation_ids(markdown_text, range(len(nodes))))
         cited_ids.update(i for i in used_refs_ordered if i < len(nodes))
         chunks: Dict[str, Dict[str, Any]] = {}
         for idx in sorted(cited_ids):
@@ -2141,6 +2142,32 @@ class ReferenceProcessor:
         ))
         return {"kind": "forrt", "pages": pages, "allowed_urls": allowed}
 
+    def render_forrt_answer(
+        self, markdown_text: str, pages: Dict[int, Dict[str, Any]]
+    ) -> Tuple[str, str, List[Dict[str, Any]], str, Dict[str, Any]]:
+        """Number cited pages once for the answer, Sources and the next turn's Markdown and snapshot."""
+        pages = {n: p for n, p in pages.items() if n > 0 and safe_url(p.get("url"))}
+        tagged = citations.tag(markdown_text, pages)
+        soup, text_nodes = self._citation_nodes(tagged)
+        remap: Dict[int, int] = {}
+        for text in text_nodes:
+            for match in citations.TAG.finditer(text):
+                old = int(match.group(1))
+                if old in pages:
+                    remap.setdefault(old, len(remap) + 1)
+
+        def tooltip(old):
+            page = pages[old]
+            return {"title": page["title"], "url": page["url"], "authors": "FORRT", "year": "n.d.",
+                    "text": "", "unverified": False}
+
+        self._link_citations(soup, text_nodes, remap, tooltip, pattern=citations.TAG)
+        saved_md = citations.markdown(tagged, remap)
+        retained = [{**pages[old], "n": number} for old, number in remap.items()]
+        refs = page_references(retained)
+        snapshot = self.build_forrt_snapshot(saved_md, retained)
+        return sanitize_html(str(soup), allow_references=True), page_source_lines(refs), refs, saved_md, snapshot
+
     def render_from_snapshot(
         self, markdown_text: str, snapshot: Dict[str, Any]
     ) -> Tuple[str, str, List[Dict[str, Any]], str, Dict[str, Any]]:
@@ -2153,47 +2180,10 @@ class ReferenceProcessor:
         if kind == "forrt":
             pages = snapshot.get("pages") or {}
             allowed_urls = snapshot.get("allowed_urls") or []
-            valid_ids = {int(k) for k in pages if str(k).isdigit()}
             safe_text, _ = checks.strip_unsupported_links(
-                markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(allowed_urls)}]
+                markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(f"<{u}>" for u in allowed_urls)}]
             )
-            clean_md = _normalize_and_filter_citations(safe_text, valid_ids)
-            retained_order: List[int] = []
-            remap: Dict[int, int] = {}
-            for m in re.finditer(r"\[(\d+)\](?!\()", clean_md):
-                old_id = int(m.group(1))
-                if old_id in valid_ids and old_id not in remap:
-                    remap[old_id] = len(retained_order) + 1
-                    retained_order.append(old_id)
-
-            def _remap_forrt(text: str) -> str:
-                matches = list(re.finditer(r"\[(\d+)\](?!\()", text))
-                out = text
-                for i in reversed(range(len(matches))):
-                    m = matches[i]
-                    old_id = int(m.group(1))
-                    if old_id not in remap:
-                        continue
-                    new_num = remap[old_id]
-                    start, end = m.span()
-                    nxt = matches[i + 1] if i + 1 < len(matches) else None
-                    if nxt and nxt.start() == end and remap.get(int(nxt.group(1))) == new_num:
-                        out = out[:start] + out[end:]
-                    else:
-                        out = out[:start] + f"[{new_num}]" + out[end:]
-                return out
-
-            remapped_md = _remap_forrt(clean_md)
-            retained_pages = [pages[str(oid)] for oid in retained_order]
-            refs = page_references(retained_pages)
-            sources_text = page_source_lines(refs)
-            html_message = render_markdown(remapped_md, extensions=MARKDOWN_EXTENSIONS)
-            next_snapshot = {
-                "kind": "forrt",
-                "pages": {str(i): p for i, p in enumerate(retained_pages, start=1)},
-                "allowed_urls": allowed_urls,
-            }
-            return html_message, sources_text, refs, remapped_md, next_snapshot
+            return self.render_forrt_answer(safe_text, {int(k): p for k, p in pages.items() if str(k).isdigit()})
 
         chunks = snapshot.get("chunks") or {}
         docs = snapshot.get("docs") or {}
@@ -2206,13 +2196,11 @@ class ReferenceProcessor:
             ))
         valid_ids = {int(k) for k in chunks if str(k).isdigit()}
         safe_text, _ = checks.strip_unsupported_links(
-            markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(allowed_urls)}]
+            markdown_text, [{"url": "https://forrt.org/", "excerpt": " ".join(f"<{u}>" for u in allowed_urls)}]
         )
-        clean_md = _normalize_and_filter_citations(safe_text, valid_ids)
-        html_text = render_markdown(clean_md, extensions=MARKDOWN_EXTENSIONS)
-        soup = BeautifulSoup(html_text, "html.parser")
-        reference_pattern = r"\[(\d+)\]"
-        text_nodes = soup.find_all(string=True)
+        tagged = citations.tag(safe_text, valid_ids)
+        clean_md = citations.markdown(tagged)
+        soup, text_nodes = self._citation_nodes(tagged)
 
         used_doc_keys: List[str] = []
         used_chunk_ids: set = set()
@@ -2220,7 +2208,7 @@ class ReferenceProcessor:
         ref_mapping: Dict[int, int] = {}
 
         for text in text_nodes:
-            for match in re.finditer(reference_pattern, text):
+            for match in citations.TAG.finditer(text):
                 ref_idx = int(match.group(1))
                 entry = chunks.get(str(ref_idx))
                 if not entry or ref_idx in ref_mapping:
@@ -2232,7 +2220,7 @@ class ReferenceProcessor:
                 ref_mapping[ref_idx] = doc_numbers[dk]
                 used_chunk_ids.add(str(ref_idx))
 
-        self._link_citations(soup, text_nodes, ref_mapping, lambda i: chunks[str(i)]["tooltip"])
+        self._link_citations(soup, text_nodes, ref_mapping, lambda i: chunks[str(i)]["tooltip"], pattern=citations.TAG)
 
         refs = [
             {"number": num, **docs[dk]["ref"]}
@@ -2769,16 +2757,23 @@ class Qualle:
                     error = msg.message("generation_error", user_query)
                     yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
                     return
-                outcome = "forrt" if result["found"] else "no_sources"
-                forrt_snapshot = (self.reference_processor.build_forrt_snapshot(result["text"], result["sources"])
-                                  if result["found"] else None)
-                refs = page_references(result["sources"])
-                final = {"status": "complete", "message": render_markdown(result["text"], extensions=MARKDOWN_EXTENSIONS),
-                         "outcome": outcome,
-                         "metadata": {"sources": page_source_lines(refs), "references": refs}}
-                remember(result["text"], outcome=outcome, citations=forrt_snapshot)
-                if use_cache and result["found"]:
-                    self.answer_cache.store(query, final, result["text"], model, router=router, citations=forrt_snapshot,
+                # Evaluation keeps the writer's original numbers alongside all retrieved excerpts.
+                html, sources, refs, saved_md, snapshot = self.reference_processor.render_forrt_answer(
+                    result["text"], {p["n"]: p for p in result["sources"]}
+                )
+                if not refs:
+                    # No relevant pages or no supported answer after the one rewrite. Never cache the draft.
+                    notice = msg.message("no_sources", user_query)
+                    turn.update(answer=notice, missing_citations=result["found"])
+                    remember(notice, outcome="no_sources")
+                    yield {"status": "complete", "message": render_markdown(notice), "outcome": "no_sources",
+                           "metadata": {"sources": "", "references": []}}
+                    return
+                final = {"status": "complete", "message": html, "outcome": "forrt",
+                         "metadata": {"sources": sources, "references": refs}}
+                remember(saved_md, outcome="forrt", citations=snapshot)
+                if use_cache:
+                    self.answer_cache.store(query, final, saved_md, model, router=router, citations=snapshot,
                                             **with_vector(vectors.get_or_none(query)))
                 yield final
                 return
@@ -2962,7 +2957,20 @@ class Qualle:
             checked = self.config.get("CHECK_LIBRARY_ANSWERS", False)
             valid_ids = set(range(len(ranked_nodes)))
             retry_note = ""
-            visible = self.response_generator.post_process_response(response_text) if response_text else ""
+            if mixed or checked:
+                sources = [{"url": reference_url(plain_metadata(n.metadata)) or "", "excerpt": n.text}
+                           for n in ranked_nodes]
+
+            def checked_draft(response):
+                draft = self.response_generator.post_process_response(response) if response else ""
+                if mixed or checked:
+                    turn["unchecked_draft"] = response
+                    draft, turn["removed_links"] = checks.strip_unsupported_links(draft, sources, strict=checked)
+                return draft
+
+            # A rejected numeric shortcut cannot satisfy the citation requirement.
+            render_input = checked_draft(response_text)
+            visible = render_input
             if checked:
                 visible = _normalize_and_filter_citations(visible, valid_ids)
             if mixed and visible:
@@ -2973,14 +2981,14 @@ class Qualle:
                     retry_note += " Do not describe past events as upcoming."
             if (
                 response_text
-                and (retry_note or not re.search(r"\[\d+\](?!\()", visible))
+                and (retry_note or not citations.citation_ids(render_input, valid_ids))
                 and time.time() - start < self.config.get("LLM_TIMEOUT", 60)
             ):
                 logger.info("Answer failed citation or FORRT checks, asking again")
                 response_text = self.response_generator.generate_response(
                     answer_query, context + retry_note, model, history=history_for_answer, deadline=deadline
                 ) or response_text
-                visible = self.response_generator.post_process_response(response_text)
+                render_input = checked_draft(response_text)
                 timings["answer_s"] = time.time() - start  # with the retry
             if not response_text:
                 logger.error("Failed to generate response")
@@ -2989,23 +2997,16 @@ class Qualle:
                 yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
                 return
 
-            processed_message = visible
-            if mixed or checked:
-                sources = [{"url": reference_url(plain_metadata(n.metadata)) or "", "excerpt": n.text}
-                           for n in ranked_nodes]
-                processed_message, turn["removed_links"] = checks.strip_unsupported_links(
-                    processed_message, sources, strict=checked
-                )
-                processed_message = _normalize_and_filter_citations(processed_message, valid_ids)
-                # As on the website route, judges must see the checked text and its surviving citations.
-                turn["unchecked_draft"] = response_text
+            # Verify, render and snapshot the same explicit tokens. Only
+            # history and evaluation need plain Markdown source numbers.
+            processed_message = _normalize_and_filter_citations(render_input, valid_ids)
             turn.update(raw=processed_message if mixed or checked else response_text, answer=processed_message)
             unverified = set()
             if self.config.get("VERIFY_CITATIONS"):
                 yield {"status": "in-progress", "message": "Checking citations"}
-                unverified = self.document_retriever.unsupported_citations(processed_message, ranked_nodes)
+                unverified = self.document_retriever.unsupported_citations(render_input, ranked_nodes)
             html_message, used_refs = self.response_generator.process_with_references(
-                processed_message, ranked_nodes, unverified
+                render_input, ranked_nodes, unverified
             )
             if checked and not used_refs:
                 # Never cache or remember an uncited draft, even if the citation retry failed.
@@ -3014,7 +3015,7 @@ class Qualle:
                 yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
                 return
             ref_entries = self.reference_processor.reference_list(
-                ranked_nodes, used_refs, unverified, processed_message
+                ranked_nodes, used_refs, unverified, render_input
             )
             final = {
                 "status": "complete",
@@ -3063,7 +3064,7 @@ class Qualle:
                         x for x in (final["metadata"]["sources"], page_source_lines(extra)) if x)
                     final["outcome"] = "both"
             paper_snapshot = self.reference_processor.build_paper_snapshot(
-                processed_message, ranked_nodes, used_refs, unverified, ref_entries, extra_links=extra_links
+                render_input, ranked_nodes, used_refs, unverified, ref_entries, extra_links=extra_links
             )
             # only now, with the final message built (references, FORRT links): a failure above keeps nothing
             remember(processed_message, outcome=final["outcome"], citations=paper_snapshot)
@@ -3211,6 +3212,9 @@ class Qualle:
             yield {"status": "complete", "message": render_markdown(notice), "outcome": "no_sources"}
             return
 
+        ids = snapshot["pages" if kind == "forrt" else "chunks"]
+        prompt_text = citations.for_editor(str(last_assistant["content"]), {int(n) for n in ids if str(n).isdigit()})
+        last_assistant = {**last_assistant, "content": prompt_text}  # leave stored history untouched
         yield {"status": "in-progress", "message": "Generating response"}
         start = time.time()
         inherited = len((snapshot.get("pages") if kind == "forrt" else snapshot.get("docs")) or {})
@@ -3236,7 +3240,7 @@ class Qualle:
                 logger.info("Transform dropped all citations, retrying once with explicit reminder")
                 retry_instruction = (
                     f"{user_query}\n"
-                    "(Important: preserve the original [n] citation numbers from the previous answer on every retained claim.)"
+                    "(Important: preserve the original citation tokens from the previous answer on every retained claim.)"
                 )
                 edited_retry = self._run_transform_step(
                     str(last_assistant["content"]), retry_instruction, model, prior_outcome, kind, inherited, deadline
