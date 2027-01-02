@@ -1792,14 +1792,15 @@ def test_quotations_and_code_do_not_merge_or_add_sources(answer):
     ("Both open data [0] and open code [1] are required.", []), ("Data [0], code [1], and preprints [2] help.", []),
     ("Data [0], code [1] and preprints [2] help.", []), ("Data [0] and code [1] and preprints [2] help.", []),
     ("Data [0] and code [1] (see Table 1) are required.", []), ("Trust requires both data [0] and code [1].", []),
-    ("Data [0] and code [0] help.", ["Data  and code  help."]), ("Data help [0] and code is rare [1].", ["Data help", "code is rare ."]),
-    ("Data help [0], and code is rare [1].", ["Data help", "code is rare ."]),
-    ("Bias falls [0], whereas data [1] and code [2] help.", ["Bias falls"]),
+    ("Data [0] and code [0] help.", [("Data  and code  help.", [0])]),
+    ("Data help [0] and code is rare [1].", [("Data help", [0]), ("code is rare .", [1])]),
+    ("Data help [0], and code is rare [1].", [("Data help", [0]), ("code is rare .", [1])]),
+    ("Bias falls [0], whereas data [1] and code [2] help.", [("Bias falls", [0])]),
 ])
 def test_sources_that_share_a_verb_are_not_quoted_separately(answer, claims):
     from just_os.claims import cited_claims
 
-    assert [claim for claim, _ in cited_claims(answer)] == claims
+    assert list(cited_claims(answer)) == claims
 
 
 @pytest.mark.parametrize("sentence", [
@@ -1829,6 +1830,8 @@ def test_a_reply_still_ends_before_the_next_quoted_sentence():
     ("The parameter H<sub>0</sub> represents the <i>null</i> hypothesis in significance testing.",
      "The parameter H0 represents the null hypothesis in significance testing."),
     ("See [the null hypothesis](https://en.wikipedia.org/wiki/Null_(statistics)) for details on significance testing.",
+     "See the null hypothesis for details on significance testing."),
+    ("See [the null hypothesis](https://forrt.org/a_(b_(c))) for details on significance testing.",
      "See the null hypothesis for details on significance testing."),
 ])
 def test_markup_does_not_reach_the_quote(passage, quote):

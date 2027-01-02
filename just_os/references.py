@@ -377,8 +377,8 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
 def clean_markdown(text: str) -> str:
     """Plain text from converted-PDF Markdown: [text](link) -> text, no "( page-7-27)"
     anchors, no backslash escapes, single spaces."""
-    # Markdown links keep their words. An address can contain one level of parentheses.
-    text = re.sub(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)", r"\1", text)
+    # Markdown links keep their words. An address can contain nested parentheses.
+    text = re.sub(r"\[([^\]]*)\]\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)", r"\1", text)
     # A remaining <sup> is an exponent or broken markup. readable() rejects it.
     text = re.sub(r"</?(?:sub|i|em|b|strong|u|span)\b[^<>]*>", "", text, flags=re.I)
     text = re.sub(r"\(\s*#?page-[\d-]+\s*\)", "", text)  # page anchors from the PDF converter
