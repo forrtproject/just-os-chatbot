@@ -729,6 +729,18 @@ def test_a_closed_operand_stays_with_its_calculation_before_a_list(ending, first
     assert list(cited_clauses(text)) == ["The result is 4 * 5" + ending, first, second]
 
 
+@pytest.mark.parametrize("separator", [",", ";"])
+def test_punctuation_between_a_value_and_its_sources_does_not_join_list_items(separator):
+    from just_os.claims import cited_clauses
+
+    for first, second in [
+        (f"12{separator} [0]", f"13{separator} [1]"),
+        (f"12 [0]{separator} [1]", f"13 [2]{separator} [3]"),
+    ]:
+        text = f"The counts were 2\n- {first}\n- {second}"
+        assert list(cited_clauses(text)) == [first, second]
+
+
 def test_qualified_values_under_a_numbered_heading_are_separate_items():
     from just_os.claims import cited_clauses
 
