@@ -9,7 +9,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Union
 
-from just_os.claims import ABBREVIATION, INLINE_ABBREVIATION, NUMBER_LABEL, cited_claims as cited_claims, continues_label
+from just_os.claims import ABBREVIATION, INLINE_ABBREVIATION, NUMBER_LABEL, cited_claims as cited_claims, continues_label, unquoted
 
 # A DOI is "10.<registrant>/<suffix>"; the suffix may contain almost anything
 DOI_PATTERN = re.compile(r"10\.\d{4,9}/[^\s\"'<>]+", re.IGNORECASE)
@@ -203,7 +203,7 @@ MIN_LETTER_SHARE = 0.75  # below this a "sentence" is mostly numbers, links or t
 SUPERSCRIPT = re.compile(r"<sup(?:>|\s)\s*([+−-]?\d+(?:(?:\s*[,–-]\s*|\s+)\d+)*)\s*</sup\b>?", re.I)
 RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
 # A citation after the full stop belongs to the sentence that precedes it.
-SENTENCE_END = re.compile(r'[。！？؟।]|[.!?]["”’]?(?:[ \t]*[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
+SENTENCE_END = re.compile(r'[。！？؟।]|[.!?](?:["”’]|\)(?=\s+["“]?[A-Z]))?(?:[ \t]*[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
 KEYWORD_LABEL = r"(?:key\s*words?|schlüsselwörter|palabras clave|mots[ -]clés)"
 KEYWORDS = re.compile(rf"^{KEYWORD_LABEL}\b" + r"(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}\s*[;·])", re.I)
 KEYWORD_HEADING = re.compile(KEYWORD_LABEL + r"\s*:?", re.I)
@@ -329,9 +329,8 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
         parts[0] = _without_title_and_byline(parts[0])
     paragraph = []
     previous_terms = ""
-    for line in "\n\n".join(parts).splitlines():
-        # Strip blockquote prefixes before joining lines. Keep comparisons such as "scores > 10".
-        line = re.sub(r"^\s*(?:>\s*)+(?=[^\s\d.=>]|$)", "", line).strip()
+    for line in unquoted("\n\n".join(parts).splitlines()):
+        line = line.strip()
         label = re.sub(r"[*_]", "", line).strip(" \t#")
         byline = "orcid.org/" in line.lower() and ("·" in line or _author_line(line))
         boundary = (not label or line.lstrip().startswith("#") or SECTION_HEADING.fullmatch(label)
@@ -380,7 +379,8 @@ def clean_markdown(text: str) -> str:
     anchors, no backslash escapes, single spaces."""
     # Markdown links keep their words. An address can contain one level of parentheses.
     text = re.sub(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)", r"\1", text)
-    text = re.sub(r"</?(?:sub|sup|i|em|b|strong|u|span)\b[^<>]*>", "", text, flags=re.I)
+    # A remaining <sup> is an exponent or broken markup. readable() rejects it.
+    text = re.sub(r"</?(?:sub|i|em|b|strong|u|span)\b[^<>]*>", "", text, flags=re.I)
     text = re.sub(r"\(\s*#?page-[\d-]+\s*\)", "", text)  # page anchors from the PDF converter
     text = re.sub(r"\\([\\()\[\]*_#.-])", r"\1", text)
     return " ".join(re.sub(r"[#*_|`]+", " ", text).split())

@@ -1764,7 +1764,10 @@ def test_numbers_in_quoted_code_are_not_sources(mark, quote):
     ("「数据有用 [0]。[1]」代码有用 [2]。", [[0, 1], [2]]), ("« Data help [0]. [1] » Code helps [2].", [[0, 1], [2]]),
     ("« Data help [0]. [1] »", [[0, 1]]),
     ("هل تساعد البيانات [0]؟ [1]؟ [2]؟", [[0, 1, 2]]), ("डेटा मदद करता है [0]। [1]। [2]।", [[0, 1, 2]]),
-    ("Data help [0]. [1] »Code helps.«", [[0], [1]]),
+    ("Data help [0]. [1] »Code helps.«", [[0], [1]]), ("« Data help [0]. [1] », Code helps [2].", [[0, 1], [2]]),
+    ("(Data help. [0]. [1]) Code helps.", [[0, 1]]), ("“Data help. [0]. [1]” Code helps [2].", [[0, 1], [2]]),
+    ("« Data help. [0]. [1] » Code helps [2].", [[0, 1], [2]]), ("(Data help [0]. [1]. [2]) Code helps [3].", [[0, 1, 2], [3]]),
+    ("(Data help. [0]. [1])", [[0, 1]]), ("“Data help. [0]. [1]”", [[0, 1]]), ("« Data help. [0]. [1] ».", [[0, 1]]),
 ])
 def test_a_source_that_ends_a_sentence_supports_it(answer, expected):
     from just_os.claims import cited_claims
@@ -1774,6 +1777,8 @@ def test_a_source_that_ends_a_sentence_supports_it(answer, expected):
 
 @pytest.mark.parametrize("answer", [
     "> | Practice | Effect |\n> | --- | --- |\n> | Data help [0] | Code helps [1] |", "> - Data help [0]\n> - Code helps [1]",
+    "> 1. Data help [0]\n> 2. Code helps [1]", "> 1) Data help [0]\n> 2) Code helps [1]",
+    "| Metric |\n| --- |\n| $|x|$ [0] |\nCode helps [1].",
     "> ~~~python\n> x[5] = 1\n> ~~~\n\nData help [0].\n\nCode helps [1].",
     "Data help [0].\n\n<code>x[5]</code>\n\nCode helps [1].",
 ])
@@ -1785,7 +1790,8 @@ def test_quotations_and_code_do_not_merge_or_add_sources(answer):
 
 @pytest.mark.parametrize("answer,claims", [
     ("Both open data [0] and open code [1] are required.", []), ("Data [0], code [1], and preprints [2] help.", []),
-    ("Data [0], code [1] and preprints [2] help.", []),
+    ("Data [0], code [1] and preprints [2] help.", []), ("Data [0] and code [1] and preprints [2] help.", []),
+    ("Data [0] and code [1] (see Table 1) are required.", []), ("Trust requires both data [0] and code [1].", []),
     ("Data [0] and code [0] help.", ["Data  and code  help."]), ("Data help [0] and code is rare [1].", ["Data help", "code is rare ."]),
     ("Data help [0], and code is rare [1].", ["Data help", "code is rare ."]),
     ("Bias falls [0], whereas data [1] and code [2] help.", ["Bias falls"]),
@@ -1829,3 +1835,28 @@ def test_markup_does_not_reach_the_quote(passage, quote):
     from just_os.references import best_snippet
 
     assert best_snippet("null hypothesis significance testing", passage) == quote
+
+
+@pytest.mark.parametrize("passage", [
+    "The replication project<sup>30,31 gave students experience with preregistration reducing bias.",
+    "Preregistration bias scales with 2<sup>n</sup> across empirical sample size replications.",
+    "The replication project<sup>a</sup> showed that preregistration reduces reporting bias.",
+])
+def test_a_remaining_superscript_is_not_flattened_into_the_quote(passage):
+    from just_os.references import best_snippet
+
+    assert best_snippet("preregistration reduces bias", passage) == ""
+
+
+@pytest.mark.parametrize("passage,quote", [
+    ("> 2020 studies showed that preregistration reduces reporting bias across fields.",
+     "2020 studies showed that preregistration reduces reporting bias across fields."),
+    ("We ran three experiments. (See Appendix A for details.) Preregistration reduces reporting bias in empirical studies.",
+     "Preregistration reduces reporting bias in empirical studies."),
+    ("Preregistration reduces bias in studies with scores\n> 10 on the reporting scale.",
+     "Preregistration reduces bias in studies with scores > 10 on the reporting scale."),
+])
+def test_quotations_and_bracketed_sentences_keep_the_useful_sentence(passage, quote):
+    from just_os.references import best_snippet
+
+    assert best_snippet("preregistration reduces reporting bias", passage) == quote
