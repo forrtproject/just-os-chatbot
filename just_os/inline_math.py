@@ -14,6 +14,8 @@ DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex",
 CURRENCY_CODE = rf"(?:[{SINGLE_CURRENCY}]|{'|'.join(sorted(DOLLAR_PREFIXES))})"
 CURRENCY = re.compile(rf"(?<!\w){CURRENCY_CODE}$")
 AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?(?![\w.,])")
+NEXT_AMOUNT = re.compile(r"[ \t]*[+−-]?(?:\d|[.,]\d)")
+CELL_END = re.compile(r"[ \t]*(?:\||\r?$)", re.M)
 
 
 def mask_math_bars(text: str) -> str:
@@ -31,23 +33,31 @@ def mask_math_bars(text: str) -> str:
             right = match.end()  # display math may span multiple rows
         else:
             right = left + len(body) + 2
+            before = text[max(0, left - 4):left]
             body = body.strip()
-            before, after = text[max(0, left - 4):left], text[right:right + 1]
+            if "|" not in body or CURRENCY.search(before):
+                continue
             # Currency suffixes and stand-alone dollar cells can surround
             # a complete column: US$|Plan|CA$ and |$|Plan [1]|$|.
-            if CURRENCY.search(before):
+            first = body.partition("|")[0].strip()
+            last = body.rpartition("|")[2].strip()
+            # A span starting or ending inside a parenthesised price unit
+            # would run across the cells in "Cost ($) | Fee ($)".
+            if first.count(")") > first.count("(") or last.count("(") > last.count(")"):
                 continue
-            if body.startswith("|") and body.endswith("|") and (before.endswith("|") or after == "|"):
-                continue
-            if AMOUNT.match(body):
-                if "|" not in body:
-                    # The next dollar can open a formula after a fee.
+            if not first or AMOUNT.match(first):
+                if NEXT_AMOUNT.match(text, right):
                     continue
                 # A result such as 2|x| = Y ends in a variable, not a unit.
-                last = body.rpartition("|")[2].strip()
                 if CURRENCY.search(last) and not re.search(r"[=+<>≤≥≠≈±−×÷*/^_\\-]", last):
                     continue
-                if body.endswith("|") and after.isalnum():
+                # In a compact row like $500|Plan [1]|$x[2]$, the
+                # second dollar opens a formula in the next cell.
+                if body.endswith("|") and text[right:right + 1].strip() and DOLLARS.match(text, right - 1):
+                    continue
+                if body.endswith("|") and CELL_END.match(text, right) and (
+                    before.rstrip().endswith("|") or re.search(r"\s\[\d+\]", body)
+                ):
                     continue
         parts.extend((text[start:left], text[left:right].replace("|", " ")))
         start = right
