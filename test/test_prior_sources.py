@@ -974,6 +974,7 @@ def test_source_list_includes_citations_beside_formulas_and_after_tables(answer)
     "| Study | Result |\n| --- | --- |\n| A | Enrollment [1] |\n| B | $E[X|Y]$ [2] |",
     "Study | Result\n--- | ---\nA | $2|x|$ [2]\nB | Enrollment [1]",
     "> Study | Result\n> --- | ---\n> A | $2|x|$ [2]\n> B | Enrollment [1]",
+    "| Formula |\n| --- |\n| Enrollment [1] |\n| $E[X|Y]$ [2] |", "> | Formula |\n> | --- |\n> | Enrollment [1] |\n> | $E[X|Y]$ [2] |",
 ])
 @pytest.mark.parametrize("separated", [True, False])
 def test_replay_shows_the_sources_that_the_reader_saw(answer, separated):
@@ -988,7 +989,10 @@ def test_replay_shows_the_sources_that_the_reader_saw(answer, separated):
     assert {ref["url"] for ref in refs} == ({JOIN["url"], TEAMS["url"]} if separated else {JOIN["url"]})
 
 
-@pytest.mark.parametrize("group", ["[1, 2]", "[2, 1]", "[1, 2, 3]", "[1, 2], [1]", "[1, 2] [4]"])
+@pytest.mark.parametrize("group", [
+    "[1, 2]", "[2, 1]", "[1, 2, 3]", "[1, 2], [1]", "[1, 2] [4]", "according to [1, 2]", "from [1, 2]", "between [1, 2]",
+    "within [1, 2]", "(sources: [1, 2])",
+])
 def test_a_group_with_a_missing_source_is_not_an_interval(group):
     for question in ("Sources?", "Which study supported the result?"):
         q = make_qualle(True, [], [], "unused")
@@ -1000,7 +1004,8 @@ def test_a_group_with_a_missing_source_is_not_an_interval(group):
         assert "metadata" not in result
 
 
-@pytest.mark.parametrize("value", ["Scores lie in [0, 1]", "95% CI [2, 5]", "on a [1, 7] scale", "ranged from [1, 5]", "Skala [1, 5] [1]"])
+@pytest.mark.parametrize("value", ["Scores lie in [0, 1]", "95% CI [2, 5]", "on a [1, 7] scale", "ranged from [1, 5]", "Skala [1, 5] [1]",
+                                   "95% CI: [2, 5]", "x = [2, 5]", "Reports [2024, 2025]"])
 def test_an_interval_outside_the_saved_sources_does_not_block_the_list(value):
     q = make_qualle(True, [], [], "unused")
     q.chat_manager = MemoryChatManager()
@@ -1009,7 +1014,13 @@ def test_an_interval_outside_the_saved_sources_does_not_block_the_list(value):
     assert [ref["url"] for ref in ask(q, "Sources?")["metadata"]["references"]] == [JOIN["url"]]
 
 
-@pytest.mark.parametrize("answer", ["Both open data [1] and open code [2] are required.", "Data [1], code [3], and reports [2] reduce bias."])
+@pytest.mark.parametrize("answer", [
+    "Both open data [1] and open code [2] are required.", "Data [1], code [3], and reports [2] reduce bias.",
+    "Reproducibility requires both open data [1] and open code [2].", "Reproducibility requires open data [1] and open code [2].",
+    "Reproducibility requires open data [1], open code [3], and reports [2].",
+    "Preregistration [1] and replication [2] (when combined) strengthen credibility.",
+    "Both open data [1] and open code [2], together, are required.",
+])
 def test_narrowing_does_not_give_one_source_a_shared_statement(answer):
     assert qualle.retained_claims(answer, {"1", "2", "3"}) == answer
     assert qualle.retained_claims(answer, {"2"}) == ""
@@ -1019,3 +1030,27 @@ def test_a_damaged_snapshot_does_not_stop_the_classifier():
     for snapshot in ({"docs": ["bad"], "chunks": ["bad"]}, {"docs": {"a": {}}, "chunks": ["bad"]}):
         message = {"role": "assistant", "content": "Claim [0].", "citations": {"kind": "papers", **snapshot}}
         assert qualle.classifier_text(message) == "Claim [0]."
+
+
+def test_narrowing_keeps_a_clause_with_its_own_verb():
+    answer = "Preregistration reduces bias [1] and replication is rare [2]."
+    assert qualle.retained_claims(answer, {"1"}) == "Preregistration reduces bias [1]"
+    assert qualle.retained_claims(answer, {"2"}) == "replication is rare [2]."
+
+
+@pytest.mark.parametrize("answer", ["Rated on a [1, 7] scale.", "Scores lie in [0, 1].", "Reports [2024, 2025].", "A 95% CI [2, 5]."])
+def test_values_in_brackets_do_not_make_an_answer_cited(answer):
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "How?", answer, {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN}}})
+    assert messages.message("no_prior_citations", "Sources?") in ask(q, "Sources?")["message"]
+
+
+def test_a_discussion_cannot_add_an_uppercase_address():
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "How?", "Enrollment [1].", {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN}}})
+    result, _ = discuss(q, "Which page says that?", "See HTTP://EVIL.ORG [1].")
+    assert "EVIL" not in result["message"]

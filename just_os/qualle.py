@@ -297,8 +297,12 @@ def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[st
 
 
 INTERVAL_CUE = re.compile(r"\b\w*interval\w*(?:[ \t]+(?:is|was|of|de[ \t]+confiance))?[ \t:：]*$", re.I)
-# Words around a bracketed pair show that it gives the ends of a range.
-VALUE_BEFORE = re.compile(r"(?:\b(?:CI|CrI|HDI|range[sd]?|scale[sd]?|s[kc]ala|escala|échelle|between|from|to|within)|[=∈:：])[ \t]*$", re.I)
+# Words around a bracketed pair show that it gives the ends of a range. A bare
+# preposition or colon does not: "according to [1, 2]" and "Sources: [1, 2]" cite works.
+VALUE_BEFORE = re.compile(
+    r"(?:\b(?:(?:CI|CrI|HDI)[:：]?|(?:rang(?:e[sd]?|ing)|scale[sd]?|s[kc]ala|escala|échelle)(?: (?:is|was|of|from|between|to))?)"
+    r"|[=∈])[ \t]*$", re.I
+)
 VALUE_AFTER = re.compile(r"[ \t]*(?:scale|range|interval)\b", re.I)
 INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
 # Dollars in separate R examples, code fences or link destinations are
@@ -435,6 +439,8 @@ def source_markers(prose, available, first=0):
                 return f"［{match[1]}］"
             return match[0]
         ids = [n.strip() for n in match[1].split(",")]
+        if all(n not in available and BRACKETED_YEAR.fullmatch(n) for n in ids):
+            return f"［{match[1]}］"
         if any(n not in available for n in ids):
             # Without its saved work, a joint claim must not pass for an interval.
             # The caller then reports that the sources are unavailable.
@@ -2996,8 +3002,9 @@ class Qualle:
             refs = []
         if not refs:
             content = previous.get("content") or ""
-            groups = CITATION_GROUP.findall(source_prose(content))
-            cited = any(not BRACKETED_YEAR.fullmatch(n.strip()) for group in groups for n in group.split(","))
+            # Years and intervals do not make an answer cited.
+            first = int((previous.get("citations") or {}).get("kind") == "forrt")
+            cited = CITATION_GROUP.search(source_markers(source_prose(content), (), first)[0])
             notice = "sources_unavailable" if not content or cited else "no_prior_citations"
             text = msg.message(notice, user_query)
             remember(text, outcome="no_sources")
@@ -3050,7 +3057,7 @@ class Qualle:
         # Keep a pipe inside inline HTML from splitting the tag across cells.
         text = protect_values(separate_tables(text), normalize, html_edit=lambda t: t.replace("|", "&#124;"))
         soup = BeautifulSoup(render_answer(text), "html.parser")
-        if soup.find("a") or checks.URL_IN_TEXT.search(text) or checks.EMAIL.search(text):
+        if soup.find("a") or checks.ANY_URL.search(text) or checks.EMAIL.search(text):
             return None
         nodes = [t for t in soup.find_all(string=True) if not t.find_parent(["code", "pre"])]
         ids = {n for t in nodes for n in CITATION_GROUP.findall(t)}

@@ -82,6 +82,8 @@ def test_named_variables_directly_below_a_table(formula, width, framed):
     for line in ("The cutoff is {} [1].", "{} [1]."):
         below = line.format(formula)
         assert mask_math_bars(above + below) == above + below.replace("|", " ")
+    compact, below = above.replace(" | ", "|"), f"The cutoff is {formula} [1]."
+    assert mask_math_bars(compact + below) == compact + below.replace("|", " ")
 
 
 @pytest.mark.parametrize("formula", ["$2|x|$", "$|x|$", "$ 2|x| kg $", "$|x| = 1$", "$$|x|$$"])
