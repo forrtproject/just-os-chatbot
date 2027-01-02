@@ -1559,7 +1559,7 @@ class ReferenceProcessor:
     ) -> List[Dict[str, Any]]:
         """The source list as data, one entry per document, for the page to format.
         With the answer (Markdown with the original [n] numbers) each entry gets a snippet."""
-        snippets = self.snippets(nodes, answer)
+        snippets = self.snippets(nodes, citations.plain_markers(answer, range(len(nodes))))
         if used_refs_ordered is None:
             seen, used_refs_ordered = set(), []
             for idx, node in enumerate(nodes):
@@ -1587,9 +1587,9 @@ class ReferenceProcessor:
         """Per document: the sentence of a cited chunk that best matches the first answer
         sentence citing it. Only for licences that allow showing a passage."""
         found: Dict[str, str] = {}
-        for sentence in re.split(r"(?<=[.!?])\s+", citations.tag(answer, range(len(nodes)))):
-            claim = citations.TAG.sub("", sentence).strip()
-            for ref in sorted(set(map(int, citations.TAG.findall(sentence)))):
+        for sentence in re.split(r"(?<=[.!?])\s+", answer):
+            claim = re.sub(r"\[\d+\]", "", sentence).strip()
+            for ref in sorted({int(m) for m in re.findall(r"\[(\d+)\]", sentence)}):
                 if not claim or ref >= len(nodes):
                     continue
                 meta = plain_metadata(nodes[ref].metadata)

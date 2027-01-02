@@ -43,7 +43,7 @@ MD_LINK = re.compile(
     rf"(?:<([^<>\n]*)>|({DESTINATION}+))"
     r"""(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\([^()]*\)))?\s*\)"""
 )
-AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^>\s]+)>")
+AUTOLINK = re.compile(r"<((?:https?://|mailto:)[^>\s]+)>", re.I)
 
 
 def reference_id(key: str) -> str:
@@ -246,6 +246,11 @@ def markdown(tagged: str, remap: Optional[dict] = None) -> str:
 
 def citation_ids(text: str, valid_ids: Collection[int]) -> List[int]:
     return [int(n) for n in TAG.findall(tag(text, valid_ids))]
+
+
+def plain_markers(text: str, valid_ids: Collection[int]) -> str:
+    """Write every citation as [n] and no other number, such as the index in $x[2]$."""
+    return TAG.sub(r"[\1]", re.sub(r"\\?\[(?=\d+\\?\])", "［", tag(text, valid_ids)))
 
 
 def for_editor(markdown: str, valid_ids: Collection[int]) -> str:

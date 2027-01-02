@@ -18,7 +18,7 @@ PAGE_CODE = re.compile(
 INDENTED = re.compile(r"^(?: {0,3}> ?)*(?: {4}|\t)[^\r\n]+", re.M)
 
 
-# Dollars in code or a URL cannot delimit a formula.
+# Dollars in code or a URL cannot delimit a formula, nor can bars in code separate cells.
 NOT_MATH = re.compile(
     FENCE + r"|(?<![\\`])(?P<ticks>`+)(?!`)[^\n]*?(?<!`)(?P=ticks)(?!`)|(?i:https?)://[^\s|<>]+", re.M
 )
@@ -44,12 +44,12 @@ def render_answer(text: str) -> str:
     """
     if "|" not in text or "$" not in text:
         return _render(text)
-    visible = NOT_MATH.sub(lambda m: m[0].replace("$", " "), text)
+    visible = NOT_MATH.sub(lambda m: re.sub(r"[$|]", "x", m[0]), text)
     bar = unused_mark(text)
     masked = mask_math_bars(visible)
     chars = list(text)
     # Markdown already keeps an escaped bar in its cell and drops the backslash.
-    for match in CELL_BREAK.finditer(text):
+    for match in CELL_BREAK.finditer(visible):
         if masked[match.end() - 1] == " ":
             chars[match.end() - 1] = bar
     return _render("".join(chars)).replace(bar, "|")

@@ -1045,3 +1045,60 @@ def test_fenced_code_in_a_quotation_stays_literal(quote, opener, closer):
 def test_fence_in_one_quotation_does_not_close_in_another():
     text = "> ~~~\n> a\n\nBetween [3].\n\n> b\n> ~~~\n\nNext [1]."
     assert citations.citation_ids(text, range(4)) == [3, 1]
+
+
+@pytest.mark.parametrize("separator", ["|", " | "])
+@pytest.mark.parametrize("framed", [True, False])
+@pytest.mark.parametrize("cells", [
+    ["$p < 0.05$ [1]", "$(n=10)$ [3]"], ["$x_1$ [1]", "$|y|$ [3]"], ["$10 [1]", "$(X|Y)$ [3]"],
+    ["$10 [1]", "$E[X|Y]$ [3]"], ["$10", "Plan [1]", "$|x|$ [3]"], ["$10 for $|x|$ [1]", "$|y|$ [3]"],
+    ["Fee $500", "Plan [1]", "Paid in $ [3]"], ["$USD", "Plan [1]", "$EUR [3]"], ["$$", "Plan [1]", "$$ [3]"],
+    ["`a|b`", "$10 [1]", "$-5 [3]"], ["`a|b`", "$10 [1]", "$|x|$ [3]"],
+])
+@pytest.mark.parametrize("explicit", [True, False])
+def test_prices_units_and_formulas_keep_their_cells_and_sources(cells, framed, separator, explicit):
+    def plain(cell):  # Shared normalization may drop the dollars around a formula and show x_1 as a subscript.
+        return cell.translate(str.maketrans("", "", "$`_ "))
+
+    text = rendered_table([["H"] * len(cells), cells], framed, separator)
+    processor = qualle.ReferenceProcessor()
+    draft = text.replace("[1]", "[cite:1]").replace("[3]", "[cite:3]") if explicit else text
+    html, _, refs, saved, snapshot = processor.render_forrt_answer(draft, PAGES)
+    assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (1, 3)]
+    soup = BeautifulSoup(html, "html.parser")
+    assert [plain(c.text) for c in soup.select("tbody td")] == [plain(c.replace("[3]", "[2]")) for c in cells]
+    assert [a.text for a in soup.select(".reference-link")] == ["[1]", "[2]"]
+    assert processor.render_from_snapshot(citations.for_editor(saved, {1, 2}), snapshot)[0] == html
+
+
+def test_dollars_in_indented_code_do_not_hide_a_table():
+    text = f"Code:\n\n    echo $$\n\n{rendered_table([['Study', 'Result'], ['A', 'Control [1]']])}\n\nMore:\n\n    echo $$"
+    html = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)[0]
+    assert [c.text for c in BeautifulSoup(html, "html.parser").select("td")] == ["A", "Control [1]"]
+
+
+@pytest.mark.parametrize("scheme", ["https", "HTTPS", "Https"])
+def test_autolinks_are_recognized_in_any_case(scheme):
+    html, _, refs, *_ = qualle.ReferenceProcessor().render_forrt_answer(f"See <{scheme}://forrt.org/a[1]> and [2].", PAGES)
+    assert [r["url"] for r in refs] == [PAGES[2]["url"]]
+    assert BeautifulSoup(html, "html.parser").a["href"] == f"{scheme}://forrt.org/a[1]"
+    nested = f"[<{scheme}://forrt.org/1/>](https://forrt.org/1/)"
+    pages = [PAGES[1]]
+    html = qualle.render_markdown(forrt_checks.strip_unsupported_links(nested, pages)[0])
+    assert len(BeautifulSoup(html, "html.parser").select("a")) == 1
+    assert "<" not in forrt_checks.strip_unsupported_links(f"See <{scheme}://evil.example/bad>.", pages)[0]
+
+
+@pytest.mark.parametrize("marker", ["[cite: {}]", "[{}]"])
+def test_cited_papers_show_their_excerpts_for_either_marker(tmp_path, marker):
+    """Excerpts are matched to claims after the writer's markers have been resolved."""
+    from types import SimpleNamespace
+
+    passages = ["Direct replications of social priming studies failed in most laboratories.",
+                "Registered reports reduce publication bias because journals accept them before results are known."]
+    nodes = [SimpleNamespace(text=text, metadata={"title": f"Study {n}", "creators": "A", "doi": f"10.1234/{n}",
+                                                  "conditions_of_use": "CC BY 4.0"}) for n, text in enumerate(passages)]
+    answer = ("For $x[1]$, social priming replications failed in most laboratories {}. "
+              "Registered reports reduce publication bias {}.").format(*(marker.format(n) for n in (0, 1)))
+    refs = qualle.ReferenceProcessor().reference_list(nodes, [0, 1], answer=answer)
+    assert [ref["snippet"] for ref in refs] == passages
