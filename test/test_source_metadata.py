@@ -416,6 +416,9 @@ def test_missing_added_or_different_authors_still_fail(tmp_path, capsys, creator
     ("Smith, A., Long, B. et. al.", ["Ana Smith", "Brian Long"]),
     ("Smith, et al.", ["Ethan Smith"]),
     ("Smith, A., ... & Long, B.", ["Ana Smith", "Brian Long"]),
+    ("Smith, A., . . . & Long, B.", ["Ana Smith", "Brian Long"]),
+    ("ana smith, brian smith", ["Brian Smith"]),                               # added author in lowercase
+    ("ana jones, brian smith", ["Brian Jones"]),
     ("Ana Smith Jr.", ["Ana Smith Sr."]),                                      # contradicting suffix
     ("Carl van Grootel", ["Carl de Grootel"]),
     ("Thomas J. Smith", ["John Thomas"]),                                      # given name equal to a family name

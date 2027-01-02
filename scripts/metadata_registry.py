@@ -217,7 +217,7 @@ def registered(doi, records):
 
 
 AUTHOR_WARNING = "warning: author order or spelling"
-SHORTENED = re.compile(r"\bet\.?\s*al\b|…|\.\.\.", re.I)
+SHORTENED = re.compile(r"\bet\.?\s*al\b|…|\.\s*\.\s*\.", re.I)
 SUFFIX = re.compile(r"\b(?:Jr|Sr|II|III|IV)\b", re.I)
 PLAIN = str.maketrans({"ø": "o", "ł": "l", "æ": "ae", "œ": "oe", "đ": "d", "ð": "d", "ı": "i"})
 
@@ -263,8 +263,8 @@ def same_authors(creators, authors):
     if len(people) == 2 * len(authors) and all(len(group) % 2 == 0 for group in groups):
         # "Smith, A. B., Nosek, Brian" has the family and given names in separate parts.
         pairs = [pair for group in groups for pair in zip(group[::2], group[1::2])]
-        # A lowercase start marks a family name such as "van Grootel".
-        if any(not family.strip()[0].islower() and len(name_parts(family)) > 1 and max(map(len, name_parts(given))) > 1 and len(name_parts(given)) > 1
+        # A lowercase start marks a family name such as "van Grootel", unless the whole list is in lowercase.
+        if any((family.islower() or not family.strip()[0].islower()) and len(name_parts(family)) > 1 and max(map(len, name_parts(given))) > 1 and len(name_parts(given)) > 1
                for family, given in pairs):
             return False  # Two full names, so two people.
         people = [f"{given} {family}" for family, given in pairs]
