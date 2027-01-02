@@ -412,6 +412,12 @@ def test_missing_added_or_different_authors_still_fail(tmp_path, capsys, creator
     ("Carl Smith | Ana Jones", ["Carl Jones"]),
     ("Ana Smith Bob Brown", ["Ana Smith"]),
     ("Ana Smith et. al.", ["Ana Smith"]),
+    ("Smith, A. et al.", ["Ana Smith"]),
+    ("Smith, A., Long, B. et. al.", ["Ana Smith", "Brian Long"]),
+    ("Smith, et al.", ["Ethan Smith"]),
+    ("Smith, A., ... & Long, B.", ["Ana Smith", "Brian Long"]),
+    ("Ana Smith Jr.", ["Ana Smith Sr."]),                                      # contradicting suffix
+    ("Carl van Grootel", ["Carl de Grootel"]),
     ("Thomas J. Smith", ["John Thomas"]),                                      # given name equal to a family name
     ("Thomas Johnson", ["John Thomas"]),
     ("John Paul Smith", ["John Paul"]),
@@ -433,6 +439,7 @@ def test_other_people_are_never_a_spelling_difference(creators, authors):
     ("LM Bouter", "Lex M. Bouter"), ("L.M. Bouter", "Lex Bouter"), ("Chris Hartgerink", "Christopher H. J. Hartgerink"),
     ("Annayah MB Prosser", "Annayah Miranda Beatrice Prosser"), ("A. E. van ‘t Veer", "Anna Elisabeth van 't Veer"),
     ("Jörg Peters", "Jörg Ankel-Peters"), ("Emmanual Zavalis", "Emmanuel A. Zavalis"), ("van Grootel, L.", "Leonie van Grootel"),
+    ("van Grootel, Leonie Maria", "Leonie Maria van Grootel"),
     ("Reginald B. Adams", "Reginald B. Adams Jr."), ("the Reporting Bias Group", "Reporting Bias Group"),
 ])
 def test_name_forms_of_one_person(creators, author):

@@ -217,6 +217,8 @@ def registered(doi, records):
 
 
 AUTHOR_WARNING = "warning: author order or spelling"
+SHORTENED = re.compile(r"\bet\.?\s*al\b|…|\.\.\.", re.I)
+SUFFIX = re.compile(r"\b(?:Jr|Sr|II|III|IV)\b", re.I)
 PLAIN = str.maketrans({"ø": "o", "ł": "l", "æ": "ae", "œ": "oe", "đ": "d", "ð": "d", "ı": "i"})
 
 
@@ -251,13 +253,18 @@ def same_person(left, right):
 
 def same_authors(creators, authors):
     """The same people under different spellings, initials or order. Nobody missing, added or exchanged."""
+    text = html.unescape(str(creators))
+    suffixes = [sorted(x.lower() for x in SUFFIX.findall(names)) for names in (text, ", ".join(authors))]
+    if SHORTENED.search(text) or (all(suffixes) and suffixes[0] != suffixes[1]):
+        return False
     groups = [[part for part in group.split(",") if name_parts(part)]
-              for group in re.split(r"[;&/|+\n]|\band\b", html.unescape(str(creators)), flags=re.I)]
+              for group in re.split(r"[;&/|+\n]|\band\b", text, flags=re.I)]
     people = [part for group in groups for part in group]
     if len(people) == 2 * len(authors) and all(len(group) % 2 == 0 for group in groups):
         # "Smith, A. B., Nosek, Brian" has the family and given names in separate parts.
         pairs = [pair for group in groups for pair in zip(group[::2], group[1::2])]
-        if any(len(name_parts(family)) > 1 and max(map(len, name_parts(given))) > 1 and len(name_parts(given)) > 1
+        # A lowercase start marks a family name such as "van Grootel".
+        if any(not family.strip()[0].islower() and len(name_parts(family)) > 1 and max(map(len, name_parts(given))) > 1 and len(name_parts(given)) > 1
                for family, given in pairs):
             return False  # Two full names, so two people.
         people = [f"{given} {family}" for family, given in pairs]
