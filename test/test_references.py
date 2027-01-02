@@ -1572,7 +1572,12 @@ def test_a_number_sign_does_not_cut_the_passage(passage):
     "The results in Sec. 2 show that preregistration reduces reporting bias.", "See App. A for evidence that preregistration reduces reporting bias.",
     "The results in Tab. a show that preregistration reduces reporting bias.", "The results in Tab. a1 show that preregistration reduces reporting bias.",
     "As Suppl. Table 1 shows, preregistration reduces reporting bias in studies.", "Preregistration, open data etc. together reduce reporting bias in studies.",
-    "Preregistration, e. g. Registered Reports, reduces reporting bias in studies.",
+    "Preregistration, e. g. Registered Reports, reduces reporting bias in studies.", "Preregistration (e. g., Registered Reports) reduces reporting bias.",
+    "Präregistrierung, z. B., reduziert Verzerrungen in empirischen Studien.", "Präregistrierung (z. B.) reduziert Verzerrungen in empirischen Studien.",
+    "Präregistrierung, z. B.: Registered Reports, reduziert Verzerrungen in Studien.", "Präregistrierung hilft, d. h., Verzerrungen in Studien werden reduziert.",
+    "Präregistrierung (s. o.) reduziert Verzerrungen in empirischen Studien.", "Vom 3. bis 5. Mai hieß es, dass Präregistrierung Verzerrungen reduziert.",
+    "See Secs. 2 and 3 for evidence that preregistration reduces reporting bias.", "See Tab. VIII for evidence that preregistration reduces reporting bias.",
+    "Preregistration, p. ex. Registered Reports, reduces reporting bias in studies.",
 ])
 def test_an_abbreviation_or_an_ordinal_does_not_end_a_sentence(sentence):
     claim = "Präregistrierung reduziert Verzerrungen" if "Prä" in sentence else "preregistration reduces reporting bias"
@@ -1580,15 +1585,34 @@ def test_an_abbreviation_or_an_ordinal_does_not_end_a_sentence(sentence):
     assert list(references.cited_claims(f"{sentence[:-1]} [0].")) == [(f"{sentence[:-1]} .", [0])]
 
 
-@pytest.mark.parametrize("first", ["We built an app.", "We ran one tab.", "This is their art.", "We shared data, code etc.", "Let us estimate x.", "It took place in May."])
+@pytest.mark.parametrize("first", ["We built an app.", "We ran one tab.", "This is their art.", "We shared data, code etc.", "Let us estimate x.", "It took place in May.", "I am 25.", "It took 5 sec."])
 def test_a_sentence_still_ends_after_a_word_that_looks_like_an_abbreviation(first):
     second = "Preregistration reduces reporting bias in empirical studies."
     assert references.best_snippet("preregistration reduces reporting bias", f"{first} {second}") == second
     assert [claim for claim, _ in references.cited_claims(f"{first[:-1]} [0]. {second[:-1]} [1].")] == [f"{first[:-1]} .", f"{second[:-1]} ."]
 
 
+@pytest.mark.parametrize("answer,expected", [
+    ("As shown in Ref. [0], preregistration reduces reporting bias; however, small samples remain common [1].", []),
+    ("As shown in Ref. [0], preregistration reduces bias.", [("As shown in Ref. , preregistration reduces bias.", [0])]),
+    ("See Refs. [0] and [1] for evidence on bias.", [("See Refs.  for evidence on bias.", [0, 1])]),
+    ("In Ref. [0] Smith shows that bias is common.", [("In Ref.  Smith shows that bias is common.", [0])]),
+    ("Data reduce bias (e. g. [0]) and save time [1].", []), ("Daten helfen (vgl. [0]).", [("Daten helfen (vgl. ).", [0])]),
+    ("We share data, code etc. [0] Sharing helps [1].", [("We share data, code etc.", [0]), ("Sharing helps .", [1])]),
+])
+def test_an_abbreviation_before_a_source_keeps_its_sentence_whole(answer, expected):
+    assert [(" ".join(claim.split()), ids) for claim, ids in references.cited_claims(answer)] == [(" ".join(c.split()), ids) for c, ids in expected]
+
+
+@pytest.mark.parametrize("first", ["我们进行了三项实验。", "Data help. "])
+def test_a_lowercase_name_after_a_chinese_full_stop_starts_a_sentence(first):
+    sentence = "p‑hacking and preregistration are reporting topics." if " " in first else "python 是一种语言，开放数据提高了研究的可重复性和透明度，也有助于其他研究人员独立验证研究结果。"
+    assert len(list(references._sentence_ends(first + sentence))) == 2
+
+
 @pytest.mark.parametrize("passage", ["Preregistration ![icon](i.png) reduces reporting bias in studies.", "Preregistration![icon](i_(1).png)reduces reporting bias in studies.",
-                                     "Preregistration reduces reporting bias in studies ![icon](i.png)."])
+                                     "Preregistration reduces reporting bias in studies ![icon](i.png).",
+                                     "Preregistration reduces reporting bias in studies [![ORCID](o.png)](https://orcid.org/0)."])
 def test_an_image_leaves_nothing_in_a_quote(passage):
     assert references.best_snippet("preregistration reduces reporting bias", passage) == "Preregistration reduces reporting bias in studies."
 

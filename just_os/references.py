@@ -210,7 +210,7 @@ SENTENCE_END = re.compile(
     rf"""|[.!?](?:["”’]|\)(?=\s+["“]?(?:[^\W\d_]|(?:19|20)\d\d(?:s|[–-]\d{{2,4}})?,?\s)))?{RAISED_NUMBERS}(?=\s|$)"""
 )
 # An unknown abbreviation can precede a lowercase word, unlike a start such as "p-hacking" or "eLife".
-CONTINUES = re.compile(r"\s*(?![^\W\d_]-|[a-z]+[A-Z])[^\W\d_A-Z]")
+CONTINUES = re.compile(r"\s*(?![^\W\d_][-‐‑]|[a-z]+[A-Z])[^\W\d_A-Z]")
 # "sample # 1." and "condition # A" continue a sentence, unlike "... ends. # 1 Methods".
 NUMBER_SIGN = r"(?<=[\w,(][ \t])# +(?:\d|[A-Za-z]\b(?! [A-Z]))|# +\d[\d.]*(?:[^\d.\s]|\s+[*_]*[a-zà-ÿ\d(=&–-]|$)"
 KEYWORD_LABEL = r"(?:key\s*words?|schlüsselwörter|palabras clave|mots[ -]clés)"
@@ -278,7 +278,7 @@ def _sentence_ends(text: str) -> Iterator[re.Match]:
             continue  # "(Smith et al.) found" continues
         if end.end() < len(text) and (
             ABBREVIATION.search(text, 0, period) or abbreviated(text, 0, period)
-            or ((following := CONTINUES.match(text, end.end())) and following[0][-1].islower())
+            or (text[end.start()] in ".!?" and (following := CONTINUES.match(text, end.end())) and following[0][-1].islower())
             # "Study No. 4" continues, but "The answer is no. We found" does not.
             or ((label := NUMBER_LABEL.search(text, 0, period)) and continues_label(label, text[period:].lstrip()))
         ):
@@ -393,7 +393,8 @@ def clean_markdown(text: str) -> str:
     anchors, no backslash escapes, single spaces."""
     # Markdown links keep their words and images go. An address can contain nested parentheses.
     address = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
-    text = re.sub(rf"\s*!\[[^\]]*\]{address}(?P<word>(?=\w))?", lambda m: "" if m["word"] is None else " ", text)
+    image = rf"!\[[^\]]*\]{address}"
+    text = re.sub(rf"\s*(?:\[{image}\]{address}|{image})(?P<word>(?=[\w(]))?", lambda m: "" if m["word"] is None else " ", text)
     text = re.sub(rf"\[([^\]]*)\]{address}", r"\1", text)
     # A remaining <sup> is an exponent or broken markup. readable() rejects it.
     text = re.sub(r"</?(?:sub|i|em|b|strong|u|span)\b[^<>]*>", "", text, flags=re.I)
