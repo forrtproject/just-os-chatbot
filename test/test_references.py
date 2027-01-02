@@ -696,6 +696,19 @@ def test_a_jointly_cited_factor_keeps_the_expression_and_both_sources(sources):
     assert [ids for _, ids in cited_claims(raw)] == [[0, 1], [2], [3]]
 
 
+@pytest.mark.parametrize("answer, expected", [
+    ("The counts were 2\n- 12 [0], [1] participants\n- 13 [2] participants",
+     [("12  participants", [0, 1]), ("13  participants", [2])]),
+    ("The product is 2\n* 3 [0]. [1]\n* 7 [2]\n* 8 [4]",
+     [("The product is 2 * 3 .", [0, 1]), ("7", [2]), ("8", [4])]),
+    ("Replication matters [0]. [1]\n\nSharing helps [2].", [("Replication matters .", [0, 1]), ("Sharing helps .", [2])]),
+])
+def test_punctuation_between_sources_does_not_lose_their_claim(answer, expected):
+    from just_os.claims import cited_claims
+
+    assert list(cited_claims(answer)) == expected
+
+
 def test_a_parenthesised_list_item_is_not_necessarily_an_operand():
     from just_os.claims import cited_clauses
 
@@ -1115,6 +1128,34 @@ def test_dollars_in_separate_cells_do_not_hide_columns(header, row):
         table = "\n".join([sep.join(["Study", *header]), sep.join(["---"] * 3), sep.join(["Alpha", *row])])
         assert separate_tables(table + "\nProse follows.") == table + "\n\nProse follows."
         assert list(cited_clauses(table)) == row
+
+
+@pytest.mark.parametrize("formula", ["$2|x|$", "$E[X | Y]$", "$|r| > .3$", "$P(A|B)$ + 1", "$$2|x|$$"])
+@pytest.mark.parametrize("framed", [True, False])
+def test_a_formula_inside_a_table_cell_keeps_its_bars_and_source(formula, framed):
+    from bs4 import BeautifulSoup
+    from just_os import qualle
+    from just_os.claims import cited_clauses, separate_tables
+
+    rows = [["Study", "Result"], ["---", "---"], ["Alpha", "Control [3]"], ["Beta", f"{formula} [4]"]]
+    table = "\n".join(f"| {' | '.join(row)} |" if framed else " | ".join(row) for row in rows)
+    separated = separate_tables(table)
+    assert separate_tables(separated) == separated
+    assert list(cited_clauses(table)) == ["Alpha Control [3]", f"Beta {formula} [4]"]
+    soup = BeautifulSoup(qualle.render_markdown(separated, extensions=qualle.MARKDOWN_EXTENSIONS), "html.parser")
+    # The renderer may drop the dollar delimiters around inline formulas.
+    cells = [[cell.get_text().replace("$", "") for cell in row.select("td")] for row in soup.select("tbody tr")]
+    assert cells == [["Alpha", "Control [3]"], ["Beta", f"{formula} [4]".replace("$", "")]]
+
+
+@pytest.mark.parametrize("row", [
+    "$10 [0]|$20 [1]", "`$a|b$` [0]|Text [1]", "US$|Plan [1]", r"$2\|x\|$ [0]|Text [1]", "Plan [0]|Text [1]",
+])
+def test_only_formula_bars_in_a_table_are_escaped(row):
+    from just_os.claims import separate_tables
+
+    table = f"Left|Right\n---|---\n{row}"
+    assert separate_tables(table) == table
 
 
 def test_price_before_a_formula_across_multiple_cells_preserves_cited_columns():
