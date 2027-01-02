@@ -1002,7 +1002,45 @@ def test_dollars_in_cells_do_not_join_the_columns(cells, framed, separator):
     assert shown == [cell.replace("[3]", "[1]").replace("`", "") for cell in cells]
 
 
+@pytest.mark.parametrize("formula", [r"$E[X \| Y]$", r"$2\|x\|$", r"$2\|x|$"])
+def test_an_escaped_formula_bar_does_not_show_its_backslash(formula):
+    text = rendered_table([["Study", "Result"], ["A", f"{formula} [3]"]])
+    cells = BeautifulSoup(qualle.citation_code.render_answer(text), "html.parser").select("td")
+    # Shared normalization may also drop the dollars around a simple formula.
+    assert [c.text.replace("$", "") for c in cells] == ["A", formula.replace("\\", "").replace("$", "") + " [3]"]
+
+
 def test_hidden_formula_bars_return_inside_code_and_prose():
     text = "Prose $|x|$.\n\n    | $|x|$ |\n\n`$|x|$` [1]"
     html = qualle.citation_code.render_answer(text)
     assert html.count("$|x|$") == 3 and "\ue000" not in html
+
+
+@pytest.mark.parametrize("text", [
+    "Fees are **$500 [3]** and **$600 [1]**.", "Fees are *$500 [3]* and *$600 [1]*.",
+    "Fees are **$500** [3] and **$600 [1]**.", "Fees are $500 [3] and __$600 [1]__.",
+    "$500 [3] (+$100 [1])", "$500 [3] and ±$100 [1]", "$500 [3], −$100 [1]", "$500 [3] (**+$100 [1]**)",
+])
+def test_emphasis_or_a_sign_around_the_next_fee_keeps_both_sources(text):
+    processor = qualle.ReferenceProcessor()
+    html, _, refs, saved, snapshot = processor.render_forrt_answer(text, PAGES)
+    assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (3, 1)]
+    assert [a.text for a in BeautifulSoup(html, "html.parser").select(".reference-link")] == ["[1]", "[2]"]
+    assert processor.render_from_snapshot(citations.for_editor(saved, {1, 2}), snapshot)[0] == html
+
+
+@pytest.mark.parametrize("quote", ["> ", ">", "> > "])
+@pytest.mark.parametrize("opener,closer", [("~~~python", "~~~"), ("```", "```"), ("```", "`````")])
+def test_fenced_code_in_a_quotation_stays_literal(quote, opener, closer):
+    code = f"{quote}Quoted [3]\n{quote}{opener}\n{quote}z[2]\n{quote.rstrip()}\n{quote}  y[2]\n{quote}{closer}"
+    text = f"Claim [1].\n\n{code}\n\nNext [3]."
+    indent = "  " if quote.endswith(" ") else " "  # the quote marker takes one space
+    assert citations.citation_ids(text, range(4)) == [1, 3, 3]
+    html, _, refs, *_ = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)
+    assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (1, 3)]
+    assert BeautifulSoup(html, "html.parser").select_one("blockquote pre code").text == f"z[2]\n\n{indent}y[2]\n"
+
+
+def test_fence_in_one_quotation_does_not_close_in_another():
+    text = "> ~~~\n> a\n\nBetween [3].\n\n> b\n> ~~~\n\nNext [1]."
+    assert citations.citation_ids(text, range(4)) == [3, 1]

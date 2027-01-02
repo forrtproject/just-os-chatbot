@@ -5,7 +5,7 @@ from typing import Iterable
 
 from bs4 import BeautifulSoup
 
-from just_os.inline_math import mask_math_bars
+from just_os.inline_math import CELL_BREAK, mask_math_bars
 from just_os.markdown_fences import FENCE, normalize_fences
 from just_os.sanitize import render_markdown
 
@@ -47,9 +47,12 @@ def render_answer(text: str) -> str:
     visible = NOT_MATH.sub(lambda m: m[0].replace("$", " "), text)
     bar = unused_mark(text)
     masked = mask_math_bars(visible)
-    return _render("".join(
-        bar if old == "|" and new == " " else char for char, old, new in zip(text, visible, masked)
-    )).replace(bar, "|")
+    chars = list(text)
+    # Markdown already keeps an escaped bar in its cell and drops the backslash.
+    for match in CELL_BREAK.finditer(text):
+        if masked[match.end() - 1] == " ":
+            chars[match.end() - 1] = bar
+    return _render("".join(chars)).replace(bar, "|")
 
 
 def _inline_openings(text: str) -> set[int]:

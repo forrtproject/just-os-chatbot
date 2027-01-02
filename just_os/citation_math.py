@@ -31,10 +31,12 @@ PRICE_BREAK = (
 SIGN = r"[~≈<>≥≤]"
 # The sign may be inside or outside the emphasis. Require a matching
 # closer on the amount so an operator or subscript cannot open emphasis.
+# It can also enclose the source, as in **$600 [2]**.
+NEXT_SIGN = r"[~≈<>≥≤+±−-]"
 NEXT_PRICE = (
-    rf"(?<![\]\ue003]){SIGN}?(?:(?P<em>\*{{1,3}}|_{{1,3}}){SIGN}?)?"
+    rf"(?<![\]\ue003]){NEXT_SIGN}?(?:(?P<em>\*{{1,3}}|_{{1,3}}){NEXT_SIGN}?)?"
     rf"(?-i:{CURRENCY_CODE})?\$[ \t]*"
-    rf"(?(em){PRICE}(?P=em)|{AMOUNT.pattern})"
+    rf"(?(em){PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)[ \t]*)*(?P=em)|{AMOUNT.pattern})"
 )
 LITERAL = r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
 INLINE = re.compile(
