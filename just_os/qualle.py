@@ -296,16 +296,20 @@ def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[st
              "unverified": False, "snippet": ""} for n, p in enumerate(pages, start=start)]
 
 
-INTERVAL_CUE = re.compile(r"\b\w*interval\w*(?:[ \t]+(?:is|was|of|de[ \t]+confiance))?[ \t:：]*$", re.I)
+INTERVAL_CUE = re.compile(r"\b\w*interval(?!s\b)\w*(?:[ \t]+(?:is|was|of|de[ \t]+confiance))?[ \t:：]*$", re.I)
 # Words around a bracketed pair show that it gives the ends of a range. A bare
 # preposition or colon does not: "according to [1, 2]" and "Sources: [1, 2]" cite works.
 VALUE_BEFORE = re.compile(
-    r"(?:\b(?:(?:CI|CrI|HDI)[:：]?|(?:rang(?:e[sd]?|ing)|scale[sd]?|s[kc]ala|escala|échelle)(?: (?:is|was|of|from|between|to))?)"
+    r"(?:\b(?:(?:CI|CrI|HDI)[:：]?|(?:range|scale|s[kc]ala|escala|échelle)(?: (?:is|was|of|from|between))?|rang(?:e[sd]?|ing) (?:from|between))"
     r"|[=∈])[ \t]*$", re.I
 )
 VALUE_AFTER = re.compile(r"[ \t]*(?:scale|range|interval)\b", re.I)
-# "A wide range [1, 2]" cites two works, but "the range [1, 7]" gives two ends.
-AMBIGUOUS_CUE = re.compile(r"(?<!%[ \t])(?<!%)\b(?:(?:confidence|credible) interval|range|scale)[ \t]*$", re.I)
+# "A wide range [1, 2]" cites two works, but "the range [1, 7]" gives two ends. Consecutive
+# numbers are more often sources, so they need a clearer sign than the noun alone.
+CLEAR_CUE = re.compile(
+    r"(?:\b(?:CI|CrI|HDI)|%[ \t]*(?:\w+[ \t])?\w*interval\w*|[=∈]|\brang(?:e[sd]?|ing) (?:from|between)"
+    r"|\b(?:\w*interval\w*|range|scale|s[kc]ala|escala|échelle)(?:[ \t]*[:：]| (?:is|was|of|from|between)))[ \t:：]*$", re.I
+)
 VALUES = re.compile(
     r"(?P<vector>=\s*)\[(?P<items>[0-9, ]+,[0-9, ]+)\]"
     r"|(?P<cue>(?:\b(?:CI|CrI|HDI)|%\s*(?:confidence|credible) interval)\s*[:：]?\s*"
@@ -452,12 +456,13 @@ def source_markers(prose, available, first=0):
             # Without its saved work, a joint claim must not pass for an interval.
             # The caller then reports that the sources are unavailable.
             pair = len(ids) == 2 and int(ids[0]) < int(ids[1])
-            if pair and int(ids[0]) >= first and int(ids[1]) == int(ids[0]) + 1 and AMBIGUOUS_CUE.search(prose, 0, match.start()):
-                return match[0]
             # As a citation, "[1, 5] [1]" would repeat the same work.
             following = re.compile(r"[ \t]+\[(\d+)\]").match(prose, match.end())
-            if pair and (int(ids[0]) < first or INTERVAL_CUE.search(prose, 0, match.start())
-                         or VALUE_BEFORE.search(prose, 0, match.start()) or VALUE_AFTER.match(prose, match.end())
+            cues = [CLEAR_CUE]
+            if pair and (int(ids[1]) > int(ids[0]) + 1 or (following and following[1] in available)):
+                cues += [INTERVAL_CUE, VALUE_BEFORE]
+            if pair and (int(ids[0]) < first or any(cue.search(prose, 0, match.start()) for cue in cues)
+                         or VALUE_AFTER.match(prose, match.end())
                          or (following and following[1] in ids and following[1] in available)):
                 return f"［{match[1]}］"
             return match[0]
@@ -3012,7 +3017,8 @@ class Qualle:
         if not refs:
             content = previous.get("content") or ""
             # Years and intervals do not make an answer cited.
-            first = int((previous.get("citations") or {}).get("kind") == "forrt")
+            snapshot = previous.get("citations")
+            first = int(isinstance(snapshot, dict) and snapshot.get("kind") == "forrt")
             cited = CITATION_GROUP.search(source_markers(source_prose(content), (), first)[0])
             notice = "sources_unavailable" if not content or cited else "no_prior_citations"
             text = msg.message(notice, user_query)

@@ -30,9 +30,9 @@ REFERENCE_MARKER = re.compile(r"(?<!\\)\[(\d+)\](?!\()")
 REFERENCE_GROUP = re.compile(source_group(REFERENCE_MARKER.pattern))
 MARKER_PAIR = re.compile(rf"\s*\[\d+\](?P<gap>\s*(?P<sep>{SEPARATOR})\s*)\[\d+\]")
 QUOTE = re.compile(r"^\s*>(?:\s*>)* ?")
-COMPARISON = re.compile(r"\s*>\s*(?!\d{1,9}[.)]\s)[\d.=]")
+COMPARISON = re.compile(r"\s*>\s*(?!\d{1,9}\.\s)(?:[+−-]?[.,]?\d|=)")
 # A quotation, unlike a comparison, can follow a heading, a colon or a full stop.
-INTRODUCTION = re.compile(rf"\s*#{{1,6}}\s|.*[.!?:;。！？：；]{CLOSING_MARK}*(?:\s*\[[^\]]*\])*[\s*_]*$")
+INTRODUCTION = re.compile(rf".*[.!?:;。！？：；]{CLOSING_MARK}*(?:\s*\[[^\]]*\])*[\s*_]*$")
 LIST_PREFIX = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+")
 HEADING = re.compile(r"#{1,6}\s+.+|(\*\*|__|\*|_)(?:(?!\1).)+\1")
 EXPRESSION_END = re.compile(rf"(?<!\w){TERM}{BINARY}{TERM}\s*$")
@@ -51,7 +51,7 @@ CLAIM_END = re.compile(
 )
 # A source can introduce a list, symbols or code that was removed, as in "[1]:".
 # French puts a space before the closing mark in "« Claim [0]. [1] »".
-LEADS_ON = re.compile(rf"\s+(?![»›](?:\s|$|[.!?,;:]))\S|(?!{CLOSING_MARK})[^\s.!?。！？؟।]")
+LEADS_ON = re.compile(rf"\s+(?![»›]{CLOSING_MARK}*(?:\s|$|[.!?,;:]))\S|(?!{CLOSING_MARK})[^\s.!?。！？؟।]")
 STOPS = r"[.!?。！？؟।]"
 CLOSER = rf"(?:[)\]}}）」』》】]|(?:{CLOSING_MARK}|[ \u00a0\u202f][»›])(?={CLOSING_MARK}*(?:\s|$|{STOPS}|[,;:])))"
 # Sources after the last sentence, as in "Claim [0]. [1]. [2].", have no other claim.
@@ -87,19 +87,24 @@ EMPHASIS = (
     re.compile(r"(?<![\w\\])(_{1,3})(?=[^\s_])(.+?)(?<=[^\s_])\1(?!\w)"),
 )
 WORD = re.compile(r"[^\W\d_]+")
-CONTRAST = re.compile(r"[,，،]?\s*\b(?:whereas|while|but|although|yet|compared (?:with|to)|versus)\b", re.I)
+CONTRAST = re.compile(r"[,，،]?\s*\b(?:whereas|while|but|although|yet|however|nevertheless|nonetheless|conversely|compared (?:with|to)|versus)\b", re.I)
 # A verb after the conjunction starts a clause of its own. The list is short on
 # purpose: an unrecognised verb keeps a statement joint, which is the safe side.
-# Participles also describe nouns ("improved code"), so they need an object or an author.
+# Participles also describe nouns ("improved code", "studies published in journals"),
+# so they need an object, or an author and no preposition after them.
+PARTICIPLE = r"(?:found|reported|suggested|argued|increased|reduced|improved|described|explained|provided|used)"
 OWN_VERB = re.compile(
     r"\b(?:is|are|was|were|be|has|have|had|do|does|did|can|could|may|might|must|will|would|should|cannot"
-    r"|shows|showed|suggests|argues|reduces|improves|describes|explains|provides)\b"
-    r"|(?:\bal\.|\b(?:they|we|authors|researchers|studies))\s+(?:\w+ed|found)\b"
-    r"|\b(?:found|reported|suggested|argued|increase[sd]|reduced|improved|described|explained|provided|used)"
-    r"\s+(?:that|the|an?|no|how|whether|this|these|their|its|it)\b", re.I
+    r"|shows|showed|suggests|argues|increases(?= (?:the|an?)\b)|reduces|improves|describes|explains|provides)\b"
+    r"|\b(?:they|we)\s+(?:\w+ed|found)\b"
+    rf"|(?:\bal\.\s+\w+ed|(?:\bal\.|\b(?:authors|researchers|studies|[A-Z][\w’'-]+))\s+{PARTICIPLE})\b"
+    r"(?!\s*(?:$|[.,;:()]|(?:in|on|at|by|for|from|with|to|as|under|across|during|through|via|and|or|here|there)\b))"
+    rf"|\b{PARTICIPLE}\s+(?:that|the|an?|no|how|whether|this|these|their|its|it)\b"
 )
 # The verb in "code that is documented" or "tools to be shared" belongs to the noun.
-SUBORDINATE = re.compile(r"\w\s+(?:that|which|who|whose)\b|\bto\s+$", re.I)
+SUBORDINATE = re.compile(
+    r"\w\W+that\b|\b(?:which|who|whose|whom|what|where|when|why|how|whether|because|if)\b|\bto\s+$", re.I
+)
 COORDINATION = re.compile(r"(?:[,，،]|^)\s*(?:and|or)\b", re.I)
 ATTRIBUTION = re.compile(r"\s*(?:according to|as cited in|in|by|from|per)(?:\s+[^,，،;；؛\s]+){0,4}\s*", re.I)
 
@@ -109,7 +114,9 @@ def unquoted(lines: Iterable[str]) -> Iterator[str]:
     previous = ""
     for line in lines:
         wrapped = COMPARISON.match(line) and previous.strip() and not (
-            QUOTE.match(previous) or INTRODUCTION.match(previous))
+            QUOTE.match(previous) or HEADING.fullmatch(previous.strip()) or (
+                INTRODUCTION.match(previous) and not ABBREVIATION.search(previous.rstrip())
+                and not INLINE_ABBREVIATION.search(previous.rstrip())))
         yield line if wrapped else QUOTE.sub("", line)
         previous = line
 
@@ -469,12 +476,16 @@ def _joint_gaps(sentence: str, groups: list[re.Match], *, strict: bool) -> set[i
     joint = set()
     for i, gap in reversed(list(enumerate(gaps))):
         tail = re.sub(r"^\s*(?:\([^()]*\)|,[^,;.]{1,40},)", "", sentence[groups[i + 1].end():].lstrip("*_)"))
+        # A comma can close an insertion, as in "code, which is open [1], are required".
+        tail = re.sub(r"^\s*,\s*(?=(?:is|are|was|were|has|have|can|could|may|might|must|will|would|should|do|does)\b)", "", tail)
         phrase = re.fullmatch(r"\s*[,，،]?\s*(?:(?:and|or)\b)?([^;；؛—–]*)", gap, re.I)
         if phrase and WORD.search(phrase[1]) and not CONTRAST.search(gap) and not _own_clause(phrase[1]):
             paired = re.search(r"\b(?:both|either|neither)\b[^.;,]*$", sentence[:groups[i].start()], re.I)
             if strict or (paired and re.match(r"\s*(?:and|or|nor)\b", gap, re.I)):
                 joint.add(i)
                 continue
+        if phrase and _own_clause(phrase[1]):
+            continue
         # "A [0] and B [1] and C [2] are required" continues a joint subject.
         chained = i + 1 in joint and re.match(r"\s*(?:and|or)\b", gap, re.I)
         if not chained and (not WORD.match(tail.lstrip()) or CONTRAST.match(tail) or COORDINATION.match(tail)):

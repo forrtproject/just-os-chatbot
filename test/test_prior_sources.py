@@ -1030,6 +1030,48 @@ def test_narrowing_does_not_give_one_source_a_shared_statement(answer):
     assert qualle.retained_claims(answer, {"2"}) == ""
 
 
+@pytest.mark.parametrize("word", ["however", "nevertheless", "but"])
+def test_narrowing_separates_contrasted_findings(word):
+    answer = f"Preregistration reduces bias [1], {word} replication takes longer [2]."
+    assert qualle.retained_claims(answer, {"1"}) == "Preregistration reduces bias [1]"
+    assert qualle.retained_claims(answer, {"2"}).endswith("replication takes longer [2].")
+
+
+@pytest.mark.parametrize("snapshot", [["bad"], "bad", 3])
+def test_a_damaged_snapshot_gives_a_notice(snapshot):
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "How?", "Claim [1].", {"outcome": "forrt", "citations": snapshot})
+    assert messages.message("sources_unavailable", "Sources?") in ask(q, "Sources?")["message"]
+
+
+@pytest.mark.parametrize("sentence", [
+    "Open science requires {} [1] and {} [2].", "The review examines both {} [1] and {} [2].", "The project covers {} [1], and {} [2].",
+    "Both {} [1] and {} [2] are required.", "{} [1] and {} [2] can reduce bias.",
+])
+@pytest.mark.parametrize("second", [
+    "increased transparency", "widely used software", "code that is documented", "code, which is documented", "data (which are open)",
+    "environments where code is tested", "studies published in journals", "studies replicated by others", "researchers trained in open science",
+    "authors affiliated with FORRT", "work by Jones et al. published in 2020", "software provided by FORRT", "tools to be shared", "May",
+])
+def test_a_noun_phrase_is_not_a_statement_of_its_own(sentence, second):
+    for first in ("open data", "improved code"):
+        for n in "12":
+            assert qualle.retained_claims(sentence.format(first, second), {n}) == ""
+
+
+@pytest.mark.parametrize("cue", ["confidence intervals", "credible intervals", "the interval", "Likert scales", "wide ranges", "Die Likert-Skala"])
+def test_consecutive_sources_after_a_noun_for_a_range_are_not_its_ends(cue):
+    assert qualle.source_markers(f"{cue} [1, 2].", {"1"}, 1)[1] == ["1", "2"]
+    assert qualle.source_markers(f"{cue} [0, 1].", {"0"})[1] == ["0", "1"]
+
+
+@pytest.mark.parametrize("cue", ["95% CI", "95% confidence interval", "95% Konfidenzintervall", "the range is", "ranged from", "scale:", "x ="])
+@pytest.mark.parametrize("ends", ["[1, 2]", "[1, 7]"])
+def test_a_clear_cue_marks_the_ends_of_an_interval(cue, ends):
+    assert qualle.source_markers(f"{cue} {ends}.", {"1"}, 1)[1] == []
+
+
 def test_a_damaged_snapshot_does_not_stop_the_classifier():
     for snapshot in ({"docs": ["bad"], "chunks": ["bad"]}, {"docs": {"a": {}}, "chunks": ["bad"]}):
         message = {"role": "assistant", "content": "Claim [0].", "citations": {"kind": "papers", **snapshot}}
@@ -1039,6 +1081,7 @@ def test_a_damaged_snapshot_does_not_stop_the_classifier():
 @pytest.mark.parametrize("first,second", [
     ("Preregistration reduces bias [1]", "replication is rare [2]."), ("Smith et al. found bias [1]", "Jones et al. replicated it [2]."),
     ("Sharing helps [1]", "training improved the code [2]."), ("Smith reports bias [1]", "Jones reported that data are open [2]."),
+    ("Smith reports bias [1]", "Jones reported results [2]."), ("Data are open [1]", "studies found larger effects [2]."),
 ])
 def test_narrowing_keeps_a_clause_with_its_own_verb(first, second):
     answer = f"{first} and {second}"
@@ -1053,9 +1096,10 @@ def test_sources_after_a_word_for_a_range_are_kept(group):
     q.chat_manager = MemoryChatManager()
     q.chat_manager.add_turn("chat", "How?", group, {
         "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
-    assert [ref["url"] for ref in ask(q, "Sources?")["metadata"]["references"]] == [JOIN["url"], TEAMS["url"]]
-    result, _ = discuss(q, "What do they say?", group)
+    result, record = discuss(q, "What do they say?", group)
+    assert group.replace(", ", "][") in record["answer"]
     assert len(result["metadata"]["references"]) == 2
+    assert [ref["url"] for ref in ask(q, "Sources?")["metadata"]["references"]] == [JOIN["url"], TEAMS["url"]]
 
 
 @pytest.mark.parametrize("answer", ["Rated on a [1, 7] scale.", "Scores lie in [0, 1].", "Reports [2024, 2025].", "A 95% CI [2, 5]."])
