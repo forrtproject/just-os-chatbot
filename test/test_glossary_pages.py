@@ -602,6 +602,15 @@ def test_bare_and_explicit_editions_need_the_same_evidence(tmp_path, typed, expe
     "Switch to Chinese.",
     "Give me the Mandarin version.",
     "The Chinese version for my class, please.",
+    "I need the Chinese entry for my class.",
+    "Ich brauche den chinesischen Glossarlink für meine Folien.",
+    "Ist die chinesische Version verfügbar?",
+    "Sind chinesische Versionen verfügbar?",
+    "Sorry, I meant to ask for the Chinese entry.",
+    "I wanted to read the Chinese version.",
+    "Wechsle bitte auf Chinesisch.",
+    "Could you provide the Chinese version of this definition?",
+    "Can I see the Chinese definition?",
 ])
 def test_natural_edition_requests(tmp_path, typed):
     pages = chat(tmp_path, "both").forrt_pages
@@ -660,6 +669,12 @@ def test_natural_edition_requests(tmp_path, typed):
     "Chinese for my class is hard.",
     "Für meine Folien brauche ich auch den chinesischen Begriff.",
     "I teach it in Chinese for my class.",
+    "The Chinese version (from 2022) cites Rosenthal.",
+    "The Chinese version for my class confuses students.",
+    "Ist die chinesische Version aktuell?",
+    "I wanted to say the Chinese version is outdated.",
+    "I wanted to thank you for the Chinese version.",
+    "I need the Chinese link for our survey.",
     "Give me the English one rather than the Chinese one.",
     "Would you mind leaving out the Chinese version?",
 ])

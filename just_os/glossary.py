@@ -49,7 +49,7 @@ GERMAN_ACTIONS = frozenset("""
     zeigen geben schicken senden verlinken finden heraussuchen nennen aufrufen bereitstellen teilen
 """.split())
 
-EDITION_NAME = r"(?:(?:version|edition|translation)s?|(?:fassung|übersetzung)(?:en)?|ausgaben?|sürüm|версия)"
+EDITION_NAME = r"(?:(?:version|edition|translation)s?|(?:version|fassung|übersetzung)(?:en)?|ausgaben?|sürüm|версия)"
 EDITION_NOUN = re.compile(rf"(?:[- ]language)?(?:\s+{EDITION_NAME}\b|版本?)", re.I)
 # In a follow-up, "the German one" can stand for "the German version".
 # Require the end of the noun phrase so "one-page summary" stays a separate object.
@@ -57,7 +57,7 @@ EDITION_PRONOUN = re.compile(r"\s+ones?(?=\s*(?:$|[,.;:!?])|\s+(?:if|when|unless
 # "The German term" requests vocabulary. "The German glossary term" and
 # "the German version of the term" explicitly refer to the glossary edition.
 TERM_NOUN = rf"(?:term|{GERMAN_TERM})"
-ENTRY_OBJECT = rf"(?:url|link|permalink|{ENTRY_NAME})"
+ENTRY_OBJECT = rf"(?:url|link|permalink|definition|{ENTRY_NAME})"
 QUALIFIED_ENTRY = rf"(?:forrt[- ]+)?(?:glossary[- ]+|glossar[- ]?){ENTRY_OBJECT}"
 ENTRY_REFERENCE = rf"(?:{QUALIFIED_ENTRY}|{ENTRY_OBJECT})"
 ENTRY_NOUN = re.compile(
@@ -74,7 +74,7 @@ BARE_REQUEST_WORDS = GERMAN_ACTIONS | frozenset("""
     a an the it that this one its link to for entry page version edition instead please just now same thanks thank danke also auch
     i we me us you d ll am m can could may would will like need want prefer have get use send give show
     provide share find include looking receive do does is available possible exist too see read well as gibt
-    switch back let s go try make actually wieder wechseln
+    switch back let s go try make actually wieder wechseln wechsle wechsel
     der die das den eine einen es ihn sie mir uns du ihr ich wir bitte lieber stattdessen
     hatte gern gerne brauche brauchen mochte mochten bevorzuge wurde wurden kannst konnt konntest
     konnten gib zeig schick sende eintrag seite fassung
@@ -390,7 +390,7 @@ READER_WANTS = re.compile(
     r"could (?P<could>(?:\w+ )*?)(?:use|do with)|"
     r"(?:will|ll) (?P<will>(?:\w+ )*?)(?:use|take|have|need|want)|"
     r"(?:am|m|are|re|was|were|been) (?P<be>(?:\w+ )*?)(?:after|requesting|seeking|interested(?: in)?|(?:looking|asking|searching|hoping) for)|"
-    rf"(?:{WANT}|(?:(?:am|m|are|re|was|were|been) (?P<hope>(?:\w+ )*?))?(?:hope|hoping|trying)) (?:you )?to (?:\w+ ){{0,2}}\w+)$"
+    rf"(?:{WANT}|wanted|meant|(?:(?:am|m|are|re|was|were|been) (?P<hope>(?:\w+ )*?))?(?:hope|hoping|trying)) (?:you )?to (?!(?:say|mention|note|know|thanks?)\b)(?:\w+ ){{0,2}}\w+)$"
 )
 GERMAN_WANTS = r"(?:brauchen?|bräuchten?|benötigen?|interessieren?|meinten?|wollten?|bevorzugen?|suchen?|möchten?|will|wollen|hätten?|würden?|wären?)"
 GERMAN_READER_WANTS = re.compile(
@@ -409,7 +409,7 @@ ADDRESSED = re.compile(
 )
 IMPERATIVE = re.compile(
     rf"^{FRAGMENT}*(?:(?:send|show|give|share|provide|include|get|find|use|link|add|open|fetch|switch|try|check|display|look|pull|bring|pass|forward|change (?:it|that)|"
-    r"make|nimm|öffne|wechsle|schick\w*|zeig\w*|gib|send\w*|nenn\w*|verlink\w*|teil\w*|finde)\b|let s\b|\w+ (?:me|us|mir|uns)\b)|"
+    r"make|nimm|öffne|wechsle?|schick\w*|zeig\w*|gib|send\w*|nenn\w*|verlink\w*|teil\w*|finde)\b|let s\b|\w+ (?:me|us|mir|uns)\b)|"
     r"\bback to$|\b(?:please|bitte) \w"
 )
 AVAILABILITY = re.compile(
@@ -433,16 +433,19 @@ OTHER_CLAUSE = re.compile(
 
 
 AVAILABLE = re.compile(
-    r"(?:(?:is|are|ist) )?(?:\w+ )?(?:available|online|possible|there|preferred|verfügbar|vorhanden)\b|(?:also )?exists?\b"
+    r"(?:(?:is|are|ist|sind) )?(?:\w+ )?(?:available|online|possible|there|preferred|verfügbar|vorhanden)\b|(?:also )?exists?\b"
 )
 # With no request before it, "the Chinese version" asks only as a phrase of its
 # own. A following verb makes it the subject of a statement ("... is outdated").
 PHRASE_END = rf"\s*(?:$|[,.;:!?،؟。，)–—-]|(?:{COURTESY}|thanks?|if|when|unless|wenn|falls|and|or|but|not|und|oder|aber|nicht)\b)"
+PURPOSE = r"(?:for|in|from|für|im)"
 OWN_PHRASE = re.compile(
     rf"(?!,?\s*(?:however|though|which|who|jedoch|aber)\b){PHRASE_END}|"
     rf"\s*(?:instead|too|also|as well|now|right now|next|stattdessen|auch){PHRASE_END}|\s*is preferred\b|"
     # "For my class" and "(from 2022)" can still lead to a verb.
-    r"\s*(?:\(|(?:for|of|about|on|to|in|from|für|von|vom|zu|zum|zur|der|des)\b)"
+    rf"(?:\s*\([^)]*\)|(?:\s+{PURPOSE}\s+(?:(?:the|an?|this|that|my|our|die|der|das|den|dem|mein\w*|unser\w*)\s+)?"
+    rf"[\w-]+(?:\s+(?!{PURPOSE}\b)[\w-]+)?)+)(?:{PHRASE_END}|\s+(?:{WELCOME.pattern}))|"
+    r"\s*(?:of|about|on|to|von|vom|zu|zum|zur|der|des)\b"
     r"(?!(?:(?!\b(?:if|when|that|because|since|wenn|weil)\b)[^;.!?])*\b(?:is|are|was|were|has|had|ist|sind|war|waren|hat|hatte)\b)|"
     r"\s*[^\x00-\u024f]", re.I
 )
@@ -476,7 +479,7 @@ def asks_for(left, right=""):
     following = " ".join(re.findall(r"\w+", right.casefold()))
     if re.search(r"\b(?:if|whether|where|ob|wo)$", words):
         return bool(AVAILABLE.match(following) or re.fullmatch(r"is|are|ist", following))
-    if re.fullmatch(rf"{FRAGMENT}*(?:is|are)", words):
+    if re.fullmatch(rf"{FRAGMENT}*(?:is|are|ist|sind)", words):
         return bool(AVAILABLE.match(following))
     if re.search(r"\b(?:(?:if|whether) there (?:is|are|s)|(?:ob|falls|wenn) es|any chance(?: of)?|"
                  r"(?:assume|hear|heard|hope|hopefully|surely|told (?:me|us))(?: that)? (?:there (?:is|are|s)|you have))$", words):
@@ -564,6 +567,10 @@ class EditionTarget(Enum):
 
 def edition_target(right, link, clause, aliases):
     """An omitted object or pronoun can refer to a sibling's explicit object."""
+    # "For my class" is a purpose. "For our survey" can be another object.
+    if re.match(r"\s+(?:for|für)\s+(?:my|our|mein\w*|unser\w*)\s+"
+                r"(?!(?:\w+\s+)?(?:paper|study|article|survey|questionnaire|scale|studie|artikel|umfrage|fragebogen|skala)\b)", right, re.I):
+        return EditionTarget.IMPLICIT
     qualifier = r"of|von|vom|des|der|eines|einer"
     if link:
         qualifier += r"|zu|zum|zur|für|über|to|for|on|about"
