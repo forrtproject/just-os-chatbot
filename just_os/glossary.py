@@ -77,6 +77,7 @@ BARE_REQUEST_WORDS = GERMAN_ACTIONS | frozenset("""
     switch back let s go try make actually wieder wechseln wechsle wechsel swap
     der die das den eine einen es ihn sie mir uns du ihr ich wir bitte lieber stattdessen
     be view rather same load change over geht haben hast hatten diese diesen dieser dieses sie nehmen sehen lesen
+    display jetzt hier dasselbe stell um lasst sich eventuell verfugbar vorhanden eher sooner url bitteschon wurdest konnte was mit
     reading showing mind ist lese ware moglich zu bekommen ansehen anschauen
     mal doch noch nochmal einmal liegt vor hatte gern gerne brauche brauchen mochte mochten bevorzuge wurde wurden kann kannst konnen konnt konntest
     konnten gib zeig schick sende eintrag seite fassung
@@ -378,9 +379,9 @@ OBJECT_LEAD = re.compile(
     rf"(?: (?:to|for|of|in|auf|zu|zum|zur|von|für))? ?|(?:(?:it|es|this|that|das|dies) )?(?:in|auf|на) ?)?(?:{ARTICLE})?$"
 )
 # "Just the", "both the" and "specifically the" narrow the object, not the request.
-FOCUS_WORD = r"(?:both|either|just|only|also|entweder|sowohl|nur|auch|\w+ly)"
+FOCUS_WORD = r"(?:both|either|just|only|also|entweder|sowohl|nur|auch|eventuell|vielleicht|perhaps|maybe|\w+ly)"
 FOCUS = re.compile(rf"(?:(?:^| ){FOCUS_WORD})+$")
-FRAGMENT = r"(?:(?:einmal|nochmal|same|actually|also|and|auch|bitte|but|either|entweder|hmm|instead|just|kindly|lieber|maybe|no|now|nur|" \
+FRAGMENT = r"(?:(?:bitteschön|dasselbe|eher|gerne?|jetzt|einmal|nochmal|same|actually|also|and|auch|bitte|but|either|entweder|hmm|instead|just|kindly|lieber|maybe|no|now|nur|" \
            r"oh|ok|okay|only|or|oder|perhaps|please|rather|sorry|stattdessen|thanks|then|und|yes) ?)"
 WANT = r"(?:need|want|prefer|require|like|love|appreciate)"
 # The reader as subject: "I ... need", "we'd ... like", "I'm ... looking for".
@@ -388,7 +389,7 @@ READER_WANTS = re.compile(
     r"(?:^|\b(?:and|but|so) )(?:(?:i|we) )?(?P<lead>(?:(?!(?:and|but|so)\b)\w+ )*?)(?:"
     r"(?:need|want(?:ed)?|prefer(?: \w+ing)?|require|meant?|asked for)|"
     rf"{WANT} (?:my|our) \w+ to (?:\w+ ){{0,2}}\w+|should (?:get|use)|"
-    rf"(?:would|d) (?P<would>(?:\w+ )*?)(?:{WANT}|use|take|have|rather \w+|be (?:interested|\w+ (?:for|with|in|to \w+)))|"
+    rf"(?:would|d) (?P<would>(?:\w+ )*?)(?:{WANT}|use|take|have|(?:rather|sooner) \w+|be (?:interested|\w+ (?:for|with|in|to \w+)))|"
     r"could (?P<could>(?:\w+ )*?)(?:use|do with)|"
     r"(?:will|ll) (?P<will>(?:\w+ )*?)(?:use|take|have|need|want)|"
     r"(?:am|m|are|re|was|were|been) (?P<be>(?:\w+ )*?)(?:after|requesting|seeking|interested(?: in)?|(?:looking|asking|searching|hoping) for)|"
@@ -412,12 +413,12 @@ ADDRESSED = re.compile(
 )
 IMPERATIVE = re.compile(
     rf"^{FRAGMENT}*(?:(?:send|show|give|share|provide|include|get|find|use|link|add|open|fetch|switch|try|check|display|look|pull|bring|pass|forward|change (?:it|that|this)|load|lade\w*|"
-    r"make|nimm|öffne|wechs(?:le|el)|swap|schau\w*|führ\w*|mind \w+ing|schick\w*|zeig\w*|gib|send\w*|nenn\w*|verlink\w*|teil\w*|finde)\b|let s\b|\w+ (?:me|us|mir|uns)\b)|"
+    r"make|nimm|öffne|stell\w*|wechs(?:le|el)|swap|schau\w*|führ\w*|mind \w+ing|schick\w*|zeig\w*|gib|send\w*|nenn\w*|verlink\w*|teil\w*|finde)\b|let s\b|\w+ (?:me|us|mir|uns)\b)|"
     r"\bback to$|\b(?:please|bitte) \w"
 )
 AVAILABILITY = re.compile(
-    rf"^{FRAGMENT}*(?:(?:(?:what|which|how|where) )?(?:is|are|s)|(?:wo|was|wie|welche) (?:ist|sind)|would|could|can|"
-    r"(?:is|are|would|could) (?:there|it|this|that)\b(?!.* (?:as|from|like|than)$).*|wie lautet|geht (?:das|es)|geht|wäre es möglich|can (?:it|this|that) be|liegt (?:das|es)|liegt|(?:what|how) about|gibt es\b.*|wie wäre es mit|am besten(?: wäre)?|"
+    rf"^{FRAGMENT}*(?:(?:(?:what|which(?: (?:url|link|page))?|how|where) )?(?:is|are|s)|(?:wo|was|wie|welche) (?:ist|sind)|would|could|can|"
+    r"(?:is|are|would|could) (?:there|it|this|that)\b(?!.* (?:as|from|like|than)$).*|wie lautet|geht (?:das|es)|geht|wäre (?:es|das) möglich|wäre das|was ist mit|lässt sich(?: das)?|can (?:it|this|that) be|liegt (?:das|es)|liegt|(?:what|how) about|gibt es\b.*|wie wäre es mit|am besten(?: wäre)?|"
     r"does (?:it|this|that|forrt|the (?:entry|page|glossary))\b.*|(?:how|where) (?:is|are) (?:it|this|that)\b.*)$|"
     r"\b(?:it|that|es) (?:would|d|wäre)\b"
 )
@@ -431,7 +432,7 @@ SUBJECT = re.compile(
 # "I know the authors ... and need" keeps the authors as the subject.
 SHARED_REPORT = re.compile(r"\b(?:who|whose|which|where|that|they|he|she|think|believe|know|hear|heard|suspect|doubt)\b")
 OTHER_CLAUSE = re.compile(
-    r"\b(?:if|whether|that|who|whose|which|what|why|how|where|when|because) (?!(?:you|i|we|it|there|this|possible|available|the (?:entry|page))\b)\w"
+    r"\b(?:if|whether|that|who|whose|which|what|why|how|where|when|because) (?!(?:you|i|we|it|there|this|to|over|back|into|possible|available|the (?:entry|page))\b)\w"
 )
 
 
@@ -801,7 +802,7 @@ def phrase_editions(text, left, right, groups, clause, aliases):
 
 
 REFERENCE_WORDS = BARE_REQUEST_WORDS | frozenset("""
-    where what which how there any all look up found read saw check wo was wie gibt finde steht
+    where what which how there any all look up found read saw check wo was wie gibt finde steht not nicht isn t
 """.split())
 
 
@@ -862,7 +863,7 @@ def describes_glossary(part, question=False):
 
 SEARCHED = re.compile(
     r"\b(?:i|we) (?:\w+ )?(?:searched|looked|checked|tried)\b|n t (?:see|spot)\b|"
-    r"\b(?:finde|sehe|fand|sah)\b.*\bnicht\b|(?:\bthere (?:is|are|s) no|^no|\bes gibt kein\w*)\b.* (?:for|on|about|zu|zum|zur|fur)\b"
+    r"\b(?:finde|sehe|fand|sah)\b.*\bnicht\b|\bnicht finden\b|\b(?:is|are) not (?:in|on)\b|\bist nicht (?:im|in)\b|(?:\bthere (?:is|are|s) no|^no|\bes gibt kein\w*)\b.* (?:for|on|about|zu|zum|zur|fur)\b"
 )
 
 
@@ -921,16 +922,16 @@ GERMAN_SUBJECT = re.compile(
 # an explicit connection to the collection, e.g. "How is X described in ...".
 REQUEST = re.compile(
     r"\b(?:(?:(?:can|could|would|will|should|may) (?:you|i|we) (?:please )?|^(?:please|bitte|ich) |(?:\w+ing|like|want|need) to )"
-    r"(?:mind \w+ing|\w+(?: up| me)?)|(?:wie|was|wo) \w+|is|are|was|does|wird|ist|ich|du|man|me|mir|bitte|find|access|^(?:define|explain|look up)|is there(?: an?)?)(?: the)?$"
+    r"(?:mind \w+ing|\w+(?: up| me)?)|(?:wie|was|wo) \w+|is|are|was|does|wird|ist|ich|du|man|me|mir|bitte|find|access|^(?:define|definiere|explain|look up)|is there(?: an?)?)(?: the)?$"
 )
 MEMBERSHIP = re.compile(
-    r"(?:(?:mean )?according to|(?:(?:entry|definition|\w+ed|(?:einen )?eintrag) )?"
-    r"(?:in|im|from|في|в|在))(?: the| der| من)?(?: forrt(?: s)?)?"
+    r"(?:(?:mean )?according to|laut|(?:(?:entry|definition|\w+ed|(?:einen )?eintrag) )?"
+    r"(?:in|im|from|في|в|在))(?: the| der| dem| من)?(?: forrt(?: s)?)?"
 )
 # A preposition on its own can also qualify an unknown name ("tools for X").
 # Only accept one attached to a lookup cue or directly after the marker.
 ENTRY = re.compile(
-    r"(?:^(?:for|on|about|to|zu|zum|zur|fur|uber)|"
+    r"(?:^(?:for|on|about|to|nach|zu|zum|zur|fur|uber)|"
     rf"\b(?:{ENTRY_NAME}|definition|explanation|url|meaning|link|permalink|looking|searching|read|say|point me|"
     r"erklarung) (?:for|on|about|of|to|zu|zum|zur|fur|uber|von)|"
     rf"^(?:page|entry) \w+ to|\b(?:{ENTRY_NAME}|link|covering))"
@@ -1008,30 +1009,41 @@ def requested_name(clause, pattern):
 
 # In "What about X?" and "the entry for X", X can be a term of its own.
 FOLLOW_UP = re.compile(
-    r"\b(?:what about|how about|was ist mit|look up|say about|"
-    r"(?:entry|page|definition|eintrag|seite) (?:for|on|about|to|zu|zum|zur|fur|uber)) (?P<object>.+)|"
+    r"\b(?:what about|how about|was ist mit|wie ware es mit|look up|say about|"
+    r"(?:entry|page|definition|eintrag|seite) (?:for|of|on|about|to|zu|zum|zur|fur|uber)) (?P<object>.+)|"
     r"\b(?:the|an?|den|die|das|einen?) (?P<named>(?:(?!(?:and|or|und|oder|of|link|version)\b)\w+ )+)(?:entry|page)$"
 )
+# These words show that X is no glossary term ("the research", "teaching it").
+NO_TERM = re.compile(
+    r"^(?:the|an?|my|our|your|der|die|das|eine?)\b|\b(?:it|this|that|them|es|articles?|evidence|literature|papers?|people|research|"
+    r"scales?|stud(?:y|ies)|students?|surveys?|artikel|forschung|studien?|studierenden?)\b"
+)
 FOLLOW_UP_WORDS = REFERENCE_WORDS | frozenset("""
+    actually meant meinte eigentlich definition nachstes als bei sieht aus
     now next then pull switch lets look at check read also schlag nach zeige noch dann jetzt und and about entry page
     what how for on of von zu zum zur mir me please nicht not isn aren t
 """.split())
 
 
 def follow_up_term(text, pattern):
-    """The term that a follow-up names without repeating "glossary": a known name, other words, or None."""
+    """The term that a follow-up names without repeating "glossary", and its editions.
+
+    A known name has to be all that the request is about. Other words count as
+    an unknown term only if they can't be an edition or a different object.
+    """
     for part in reversed(request_parts(text)):
         # "Isn't there an entry for X?" asks. "I don't need X" doesn't.
         if background(part) and re.search(r"\b(?:i|we|ich|wir)\b", normalize(part)):
             continue
-        words = normalize(split_edition(PURPOSE_CLAUSE.split(part)[0])[0])
+        rest, editions = split_edition(PURPOSE_CLAUSE.split(part)[0])
+        words = normalize(rest)
         for match in pattern.finditer(words):
             around = (words[:match.start()] + words[match.end():]).split()
             if FOLLOW_UP_WORDS.issuperset(around):
-                return match[0]
+                return match[0], editions
         asked = FOLLOW_UP.search(words)
         if asked and FOLLOW_UP_WORDS.issuperset(words[:asked.start()].split()):
-            name = asked["object"] or asked["named"]
-            if not FOLLOW_UP_WORDS.issuperset(name.split()):
-                return name
-    return None
+            name = (asked["object"] or asked["named"]).strip()
+            if not (FOLLOW_UP_WORDS.issuperset(name.split()) or NO_TERM.search(name) or edition_pattern()[0].search(name)):
+                return name, editions
+    return None, set()

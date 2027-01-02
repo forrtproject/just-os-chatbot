@@ -378,9 +378,10 @@ class ForrtPages:
         if language_text != question and question.endswith(language_text) and not GLOSSARY.search(language_text):
             # CONTEXT_METHOD=history joins the turns without a rewrite, so
             # "What about X?" still has to replace the earlier term.
-            term = follow_up_term(language_text, aliases[1])
+            term, named = follow_up_term(language_text, aliases[1])
             if term:
-                clause = f"glossary entry for {term}"
+                named = named or split_edition(clause)[1]
+                clause = f"glossary entry for {term}" + (" in " + " or ".join(sorted(named)) if named else "")
         target, editions = split_edition(clause)
         typed = clause
         if language_text != question:

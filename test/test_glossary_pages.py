@@ -638,6 +638,16 @@ def test_bare_and_explicit_editions_need_the_same_evidence(tmp_path, typed, expe
     "Können wir das auf Chinesisch ansehen?",
     "Ich lese das lieber auf Chinesisch.",
     "Ist das auf Chinesisch zu finden?",
+    "Würdest du bitte auf Chinesisch wechseln?",
+    "Gerne auf Chinesisch.",
+    "Und jetzt auf Chinesisch?",
+    "Gibt es das hier auch auf Chinesisch?",
+    "Dasselbe auf Chinesisch.",
+    "Stell das mal auf Chinesisch um.",
+    "Lässt sich das auf Chinesisch anzeigen?",
+    "Which URL is the Chinese version?",
+    "Switch that over to Chinese.",
+    "Display this in Chinese.",
     "Sorry, meant to request the Chinese edition.",
 ])
 def test_natural_edition_requests(tmp_path, typed):
@@ -1451,6 +1461,8 @@ def test_a_comment_about_the_glossary_keeps_the_lookup(tmp_path, comment):
     "Why does the Chinese glossary omit quasar sparkle?",
     "The glossary has an entry for quasar sparkle.",
     "The glossary explains quasar sparkle.",
+    "Quasar sparkle is not in the glossary.",
+    "Ich kann quasar sparkle im Glossar nicht finden.",
     "Is quasar sparkle in the glossary?",
     "Does the Chinese glossary page cover quasar sparkle?",
     "I wonder how the glossary defines quasar sparkle.",
@@ -1495,7 +1507,15 @@ def test_another_term_replaces_an_earlier_lookup(tmp_path, question):
     ("What about quasar sparkle?", INDEX),
     ("I'd like to read the Chinese entry for quasar sparkle.", INDEX),
     ("Can you look up quasar sparkle for me?", INDEX),
+    ("Give me the definition of citation bias next.", OTHER),
+    ("Wie wäre es mit quasar sparkle?", INDEX),
     ("What about the Chinese version?", ZH),
+    ("What about Chinese?", ZH),
+    ("What about the Chinese one?", ZH),
+    ("What about German or Chinese studies?", EN),
+    ("What about the research?", EN),
+    ("What about a brief summary?", EN),
+    ("What about teaching it in Chinese?", EN),
     ("What does research say about citation bias?", EN),
     ("My paper is on citation bias.", EN),
     ("Can you explain it?", EN),
@@ -1518,3 +1538,24 @@ def test_definition_of_an_edition_according_to_the_glossary(tmp_path):
     question = "Define publication bias in Chinese according to the FORRT glossary."
     assert pages._prepare_pages(question)[2][0]["url"] == ZH
     assert pages.extra_sources(question, None)[0]["url"] == ZH
+
+
+@pytest.mark.parametrize("previous,typed", [
+    ("Where is the Chinese FORRT Glossary entry for publication bias?", "What about citation bias?"),
+    (DIRECT, "What about citation bias in Chinese?"),
+])
+def test_history_follow_up_keeps_the_requested_edition(tmp_path, previous, typed):
+    pages = chat(tmp_path, "both").forrt_pages
+    page = pages._prepare_pages(f"{previous} {typed}", language_text=typed)[2][0]
+    assert page["url"] == OTHER
+    assert "fallback, no indexed Chinese entry" in page["title"]
+
+
+@pytest.mark.parametrize("question,expected", [
+    ("Definiere publication bias auf Chinesisch laut dem FORRT-Glossar.", ZH),
+    ("Schau bitte im FORRT-Glossar nach citation bias.", OTHER),
+])
+def test_german_lookup_wordings(tmp_path, question, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    assert pages._prepare_pages(question)[2][0]["url"] == expected
+    assert pages.extra_sources(question, None)[0]["url"] == expected
