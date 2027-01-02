@@ -1133,6 +1133,12 @@ def test_two_sources_near_a_word_for_a_range_stay_sources(text):
     assert ids[2:4] == ["1", "2"]
 
 
+@pytest.mark.parametrize("ends,is_range", [("[0, 1]", True), ("[1, 5]", True), ("[1, 2]", False)])
+@pytest.mark.parametrize("cue", ["a scale from", "a scale of"])
+def test_consecutive_numbers_after_a_scale_are_its_ends_only_from_zero(cue, ends, is_range):
+    assert ("［" in qualle.protect_values(f"We used {cue} {ends}.")) == is_range
+
+
 @pytest.mark.parametrize("cue", ["intervalle de confiance à 95 %", "intervalo de confianza del 95%", "intervallo di confidenza al 95%"])
 def test_a_percentage_after_the_noun_marks_an_interval(cue):
     assert "［2, 5］" in qualle.protect_values(f"Un {cue} [2, 5].")

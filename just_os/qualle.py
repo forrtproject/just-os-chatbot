@@ -328,7 +328,7 @@ def interval_ends(prose: str, pair: re.Match) -> bool:
     if low >= high:
         return False
     before = prose[max(0, pair.start() - 80):pair.start()]
-    consecutive = low and high == low + 1
+    consecutive = low > 0 and high == low + 1  # [0, 1] is a common scale in itself
     if CLEAR_CUE.search(before):
         return not (consecutive and SCALE_SOURCE.search(before))  # "adapted the scale from [1, 2]"
     # A source follows, as in "the interval [1, 2] [3]".
