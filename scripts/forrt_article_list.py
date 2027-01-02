@@ -39,7 +39,7 @@ import pandas as pd
 
 from just_os.references import normalize_doi, title_key as normalized_title
 from scripts.audit_metadata import prepare
-from scripts.metadata_registry import load
+from scripts.metadata_registry import doi_of, load
 
 BASE = Path("data/lists/resources/forrt_clusters")
 PDF_DIR = Path("data/pdfs/forrt_clusters")
@@ -135,7 +135,7 @@ def merge(rows):
     """Rows -> one dict per resource. Keys: DOI; else the title of a resource with a DOI; else link; else title."""
     by_key, title_of_doi = {}, defaultdict(set)
     # OSF preprint versions (osf.io/ab12c_v3) are the same preprint
-    rows = [(src, i, {**r, "doi": normalize_doi(r.get("doi")) or ""}) for src, i, r in rows]
+    rows = [(src, i, {**r, "doi": doi_of(r.get("doi")) or doi_of(r.get("url")) or ""}) for src, i, r in rows]
     for src, i, r in sorted(rows, key=lambda x: not x[2]["doi"]):  # DOI rows first, so titles can join them
         tk = title_key(r.get("title"))
         if r["doi"]:
@@ -241,7 +241,7 @@ def have():
         m = {k: (next(iter(x.values()), "") if isinstance(x, dict) else x) for k, x in v["__data__"]["metadata"].items()}
         if m.get("material_type") == "FORRT Glossary":
             continue
-        key = normalize_doi(m.get("doi")) or normalize_doi(m.get("link_to_resource")) or title_key(m.get("title"))
+        key = normalize_doi(m.get("doi")) or doi_of(m.get("link_to_resource")) or title_key(m.get("title"))
         index.setdefault(key, m)
         kind = index_kind(m, web_links)
         for k in (key, url_key(m.get("link_to_resource"))):

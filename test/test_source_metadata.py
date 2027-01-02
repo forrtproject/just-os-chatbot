@@ -560,3 +560,27 @@ def test_answers_numbered_by_title_alone_are_not_replayed_from_the_cache(monkeyp
         current.store("What is open data?", {"message": "Merged [1]"}, "Merged [1]")
         assert current.lookup("What is open data?") is not None
     assert current.lookup("What is open data?") is None
+
+
+def test_article_list_keeps_a_forrt_page_apart_from_the_paper_its_address_names(tmp_path, monkeypatch):
+    from config import settings
+    from scripts import forrt_article_list as fal
+
+    page = "https://atlas.forrt.org/paper/10.1234/example"
+    rows = [("ORxD", 2, {"title": "Replications of Example", "url": page, "doi": page}),
+            ("Publications", 3, {"title": "Example", "url": "", "doi": "10.1234/example"}),
+            ("FORRT DB 2.0", 4, {"title": "Preprint", "doi": "10.1101/2022.12.15.1v1#p-5",
+                                 "url": "https://www.medrxiv.org/content/10.1101/2022.12.15.1v1#p-5"})]
+    assert sorted(item.get("doi", "") for item in fal.merge(rows).values()) == ["", "10.1101/2022.12.15.1v1", "10.1234/example"]
+
+    node = {"__data__": {"metadata": {"title": "Replications of Example", "doi": "", "link_to_resource": page}}}
+    (tmp_path / "docstore.json").write_text(json.dumps({"docstore/data": {"1": node}}))
+    monkeypatch.setattr(settings, "VECTOR_STORE", str(tmp_path))
+    monkeypatch.setattr(fal, "CURATION", tmp_path)
+    (tmp_path / "data/lists/resources").mkdir(parents=True)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "data/lists/resources/cluster_pdf_metadata.csv").write_text("doi,title,file\n")
+    (tmp_path / "docs/indexed_documents.csv").write_text("doi,title,pdf_path\n")
+    monkeypatch.chdir(tmp_path)
+    index, _, kinds, _, _ = fal.have()
+    assert "10.1234/example" not in index and "10.1234/example" not in kinds
