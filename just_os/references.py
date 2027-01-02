@@ -8,7 +8,9 @@ import re
 import unicodedata
 import urllib.parse
 from pathlib import Path
-from typing import Dict, Optional, Union
+from typing import Dict, Iterator, Optional, Union
+
+from just_os.claims import ABBREVIATION, NUMBER_LABEL, abbreviated, cited_claims as cited_claims, continues_label, last_words, unquoted
 
 # A DOI is "10.<registrant>/<suffix>"; the suffix may contain almost anything
 DOI_PATTERN = re.compile(r"10\.\d{4,9}/[^\s\"'<>]+", re.IGNORECASE)
@@ -213,44 +215,365 @@ def metadata_passage_allowed(meta: Dict) -> bool:
     return passage_allowed(str(meta.get("conditions_of_use") or ""))
 
 
+EXCERPT_FORMAT = 2  # raised when the choice of quotes changes, so cached answers with older quotes are not sent again
 SNIPPET_MAX = 300  # characters of the quote under a source
-WORD = re.compile(r"[a-z0-9]{3,}")
+WORD = re.compile(r"[^\W\d_]+")
+HAN = re.compile(r"[\u3400-\u9fff]")
+# Common function words and generic paper vocabulary are weak evidence on their own.
+WEAK = frozenset("""
+    about after also analysis approach before been between both could data different during effects findings first
+    example found from have including into more most much must often only other over paper papers process
+    research researchers results show showed shown shows should some studies study such than that their them there these they
+    this those through using were
+    what when where which will with would your
+    auch dass diese durch eine einen einer für haben nicht oder sind über wird werden
+    como cuando donde entre estos para pero sobre esta avec dans pour sont
+""".split())
 
 
 MIN_LETTER_SHARE = 0.75  # below this a "sentence" is mostly numbers, links or table cells
+SUPERSCRIPT = re.compile(r"<sup(?:>|\s)\s*([+−-]?\d+(?:(?:\s*[,–-]\s*|\s+)\d+)*)\s*</sup\b>?", re.I)
+RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
+# A citation after the full stop belongs to the sentence that precedes it. After a
+# bracketed sentence, a capital or a year starts the next one.
+RAISED_NUMBERS = r"(?:[ \t]*[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?"
+SENTENCE_END = re.compile(
+    rf"""[。！？؟।][）」』》】”’)"]*{RAISED_NUMBERS}"""
+    rf"""|[.!?](?:["”’]|\)(?=\s+["“]?(?:[^\W\d_]|(?:19|20)\d\d(?:s|[–-]\d{{2,4}})?,?\s)))?{RAISED_NUMBERS}(?=\s|$)"""
+)
+# An unknown abbreviation can precede a lowercase word, unlike a start such as "p-hacking" or "eLife".
+CONTINUES = re.compile(r"\s*(?![^\W\d_][-‐‑]|[a-z]+[A-Z])[^\W\d_A-Z]")
+# "sample # 1." and "condition # A" continue a sentence, unlike "... ends. # 1 Methods".
+NUMBER_SIGN = r"(?<=[\w,(][ \t])# +(?:\d|[A-Za-z]\b(?! [A-Z]))|# +\d[\d.]*(?:[^\d.\s]|\s+[*_]*[a-zà-ÿ\d(=&–-]|$)"
+KEYWORD_LABEL = r"(?:key\s*words?|schlüsselwörter|palabras clave|mots[ -]clés)"
+KEYWORDS = re.compile(rf"^{KEYWORD_LABEL}\b" + r"(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}\s*[;·])", re.I)
+KEYWORD_HEADING = re.compile(KEYWORD_LABEL + r"\s*:?", re.I)
+SECTION_HEADING = re.compile(
+    r"(?:\d+(?:\.\d+)*\.?\s+)?(?:introduction|background|methods?|materials and methods|results|discussion|conclusions?)\s*:?", re.I
+)
+FRONT_MATTER = re.compile(
+    r"^(?:received|accepted|revised|published online|corresponding author|e-?mail|doi)\s*:|^©", re.I
+)
+AFFILIATION = re.compile(
+    r"^(?:(?:[\d⁰¹²³⁴⁵⁶⁷⁸⁹]+|[a-z])(?:\s*[,;]\s*[\d⁰¹²³⁴⁵⁶⁷⁸⁹a-z]+)*\.?\s*)?"
+    r"(?:department|faculty|school) of\b", re.I
+)
+INTEREST_LABEL = r"(?:(?:declaration of )?(?:competing|conflicts? of) interests?|declaration of interests?)(?: statement)?"
+DISCLOSURE = re.compile(
+    rf"^(?:{INTEREST_LABEL}\s*[:.]?\s*)?"
+    r"(?:(?:the )?authors?|we|i)\s+(?:(?:have |has )?(?:declared?|disclosed?|certify)|(?:report|have|has) no)\b[^.!?]{0,100}"
+    r"\b(?:competing interests?|conflicts? of interest|financial (?:ties|interests?|relationships?))\b"
+    r"|^(?:there (?:are|is)|no)\s+(?:no\s+)?(?:competing interests?|conflicts? of interest)\b"
+    rf"|^{INTEREST_LABEL}\s*[:.]?\s*(?:none\b|$)"
+    rf"|^(?:{INTEREST_LABEL}|disclosure statement)\s*:"
+    r"|^(?:disclaimer\b|(?:the authors|we) (?:thank|are grateful to)\b)", re.I
+)
+
+
+TERM_SEPARATORS = ",;·،、，；"
+
+
+def _term_list(line: str, *, continuation: bool = False) -> bool:
+    """Look for parallel short terms after a label or a wrapped list separator."""
+    if not continuation:
+        parts = re.split(r"[:：]\s*", line, maxsplit=1)
+        if len(parts) != 2 or len(parts[0].split()) > 3:
+            return False
+        line = parts[1]
+    # Require at least three actual terms, even when the line wraps after a comma.
+    first = re.split(r"\.\s|[。！？]", line, maxsplit=1)[0]
+    items = re.split(f"[{TERM_SEPARATORS}]", first.rstrip(" " + TERM_SEPARATORS))
+    # Whitespace does not separate the words of a Chinese clause.
+    if (not continuation and len(items) < 3) or any(len(HAN.findall(item)) > 8 for item in items):
+        return False
+    lengths = [len(item.split()) for item in items]
+    # A list of short coordinated clauses can still report findings.
+    if max(lengths[0], lengths[-1]) >= 3 and re.match(r"^\s*(and|or|und|et|y|e)\s", items[-1], re.I):
+        return False
+    return 0 < min(lengths) and max(lengths) <= 3
+
+
+def _front_matter(line: str) -> bool:
+    """Affiliations list short institution and location fields, not whole clauses."""
+    if FRONT_MATTER.match(line):
+        return True
+    marker = AFFILIATION.match(line)
+    return bool(marker and all(len(field.split()) <= 5 for field in re.split("[,;]", line[marker.end():])))
+
+
+BRACKET_START = re.compile(r'\)\s+["“]?([^\W\d_])')
+
+
+def _sentence_ends(text: str) -> Iterator[re.Match]:
+    """Do not strand the rest of a citation or a name as the next candidate."""
+    for end in SENTENCE_END.finditer(text):
+        period = end.start() + 1
+        recent = last_words(0, period)
+        start = BRACKET_START.match(text, period)
+        if start and start[1].islower():
+            continue  # "(Smith et al.) found" continues
+        if end.end() < len(text) and (
+            ABBREVIATION.search(text, recent, period) or abbreviated(text, 0, period)
+            or (text[end.start()] in ".!?" and (following := CONTINUES.match(text, end.end())) and following[0][-1].islower())
+            # "Study No. 4" continues, but "The answer is no. We found" does not.
+            or ((label := NUMBER_LABEL.search(text, recent, period)) and continues_label(label, text[period:].lstrip()))
+        ):
+            continue
+        yield end
+
+
+def _author_line(line: str) -> bool:
+    """Names and initials before an identifier, as distinct from prose about ORCID."""
+    names = re.split(r"\[|https?://|orcid\.org/", line, maxsplit=1, flags=re.I)[0]
+    words = re.findall(r"[^\W\d_⁰¹²³⁴⁵⁶⁷⁸⁹]+", names)
+    return len(words) >= 2 and all(w[0].isupper() or w in {"and", "de", "van", "von", "der"} for w in words)
+
+
+def _without_title_and_byline(header: str) -> str:
+    """Keep pre-abstract prose even when a title, bylines and publication dates follow it."""
+    lines = header.splitlines()
+    byline = False
+    for i in reversed(range(len(lines))):
+        # Ignore letter affiliation markers only when recognising metadata. Never
+        # silently remove an exponent from prose that survives the header scan.
+        line = re.sub(r"<sup>[a-z\d,*†‡§ ]{1,12}</sup>", "", lines[i], flags=re.I).strip(" \t#*_")
+        if not line or _front_matter(line):
+            lines[i] = ""
+            continue
+        if _author_line(line) and ":" not in line.split("http")[0]:
+            byline = True
+            lines[i] = ""
+        elif byline:
+            if line.endswith((".", "!")) or line.lower().startswith("summary"):
+                break
+            lines[i] = ""
+            if i and not lines[i - 1].strip():
+                break
+    return "\n".join(lines)
+
+
+def _split_bold_heading(match: re.Match) -> str:
+    """A bold number or a few bold words can be part of a longer title."""
+    heading, label, tail = match.groups()
+    if SECTION_HEADING.fullmatch(label) or KEYWORD_HEADING.fullmatch(label) or label.rstrip(":").lower() == "abstract":
+        return heading + "\n" + tail
+    # Otherwise require prose after the bold span before treating it as a heading.
+    end = next(_sentence_ends(tail), None)
+    if end and any(c.isalpha() for c in label) and readable(clean_markdown(tail[:end.end()])):
+        return heading + "\n" + tail
+    return match[0]
+
+
+# A table has no sentence to quote. Its rows would run together with the prose around it.
+TABLE = re.compile(
+    r"^(?:[^\n|]*\|[^\n]*\n)?[ \t>]*+(?:\|?[ \t]*+:?-+:?[ \t]*+(?:\|[ \t]*+:?-+:?[ \t]*+)+\|?|\|[ \t]*+:?-+:?[ \t]*+\|)[ \t]*+$(?:\n[^\n|]*\|[^\n]*)*", re.M
+)
+# "Abstract Screening" and "abstract reasoning" are terms, so "Abstract" is no label before them.
+ABSTRACT_NOUN = re.compile(r"(?:screen|cod(?:ing|er)|select|sift|review|submi|book|length|format|text|level|quality|concept|reasoning|thinking|idea|art\b|algebra)", re.I)
+SENTENCE_START = re.compile(r"(?:we|our|this|these|the|in|here|it|an?|as|to|although|while|when|many|most|recent)\b", re.I)
+SUBJECT = re.compile(r"(?:we|our|it|although|while|when)\b", re.I)  # no title starts with these
+ABSTRACT_PART = re.compile(r"(?:background|introduction|objectives?|aims?|purpose|methods?|results|conclusions?)\b\s*", re.I)
+ABSTRACT_LABEL = re.compile(ABSTRACT_PART.pattern + r"[:.–—-]\s*\S", re.I)
+SMALL_WORDS = frozenset("a an and as at by for from in of on or the to via vs with".split())
+
+
+def _abstract_role(tail: str, following: str = "") -> str:
+    """Tell a label before the text of an abstract from a title such as "Abstract Coding".
+
+    "text" means that the word may belong to the sentence, so it has to stay."""
+    if ABSTRACT_LABEL.match(tail):
+        return "label"
+    part = ABSTRACT_PART.match(tail)  # "Background Trials show", but not "Methods for open science"
+    body = tail[part.end():] if part and not tail[part.end():][:1].islower() else tail
+    first = re.split(r"[.:!?](?=\s|$)", body, maxsplit=1)[0]
+    words = first.split()
+    ends = len(first) < len(body)
+    # A title is not joined to the line below it unless one of the two lines is clearly incomplete.
+    wrapped = not ends and (following[:1].islower() or bool(words) and (words[-1].lower() in SMALL_WORDS or words[-1][-1] == ","))
+    if ABSTRACT_NOUN.match(tail):
+        sentence = ends and len(words) > 1 and words[1][0].islower() and words[1] not in SMALL_WORDS
+        return "text" if wrapped or sentence else "title"
+    if all(word.lower() in SMALL_WORDS or not word[0].islower() for word in words):
+        return "title" if not wrapped else "label" if SENTENCE_START.match(tail) else "text"
+    sentence = ends and (len(words) > 6 or (len(words) > 3 and words[1] not in SMALL_WORDS) or SENTENCE_START.match(tail))
+    return "label" if wrapped or sentence or SUBJECT.match(tail) or len(words) > 12 else "title"
+
+
+def _split_abstract(match: re.Match) -> str:
+    """Text can follow the heading on its line."""
+    tail = match[1]
+    role = "title" if tail[0].islower() else _abstract_role(tail, match.string[match.end() + 1:match.end() + 200].lstrip(" \t"))
+    return {"label": f"\nAbstract: {tail}", "text": f"\nAbstract {tail}", "title": match[0]}[role]
+
+
+def passage_paragraphs(passage: str) -> Iterator[str]:
+    """Keep prose separate from PDF headings and metadata before flattening Markdown."""
+    passage = SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), passage.replace("\r\n", "\n"))
+    # Line breaks may be flattened in previously saved chunks.
+    passage = re.sub(r"<br\b(?:\s*/?>)?", " ", passage, flags=re.I)
+    passage = re.sub(r"(?<=\S)[ \t]{2,}(?=#)", " ", passage)
+    passage = re.sub(rf"(?<![ \t])[ \t]+(?=#{{1,6}} )(?!{NUMBER_SIGN})", "\n", passage)
+    passage = TABLE.sub("\n\n", passage)
+    passage = re.sub(r"^[ \t]*(?:-{3,}|={3,})[ \t]*$", "", passage, flags=re.M)  # a rule or an underlined title
+    passage = re.sub(r"^#{1,6} +Abstract +(\S.*)$", _split_abstract, passage, flags=re.I | re.M)
+    passage = re.sub(r"^(#{1,6} +\*\*([^*\n]+)\*\*) +(\S.*)$", _split_bold_heading, passage, flags=re.M)
+    # The line break before a label may be flattened too. After a sentence, only a typical first word shows a label.
+    passage = re.sub(
+        r"(?<! )( {2,})(?:Abstract|ABSTRACT) +(?=([A-Z][^\n]{0,300})(?:\n[ \t]*(.))?)",
+        lambda m: "\nAbstract: " if SENTENCE_START.match(m[2]) or ABSTRACT_LABEL.match(m[2]) or (
+            m.string[max(0, m.start() - 1):m.start()] not in tuple(".!?:,\"”’)]⁰¹²³⁴⁵⁶⁷⁸⁹") and _abstract_role(m[2], m[3] or "") == "label") else m[0],
+        passage)
+    parts = re.split(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", passage, flags=re.I | re.M)
+    if len(parts) > 1:
+        parts[0] = _without_title_and_byline(parts[0])
+    paragraph = []
+    previous_terms = ""
+    for line in unquoted("\n\n".join(parts).splitlines()):
+        line = line.strip()
+        label = re.sub(r"[*_]", "", line).strip(" \t#")
+        byline = "orcid.org/" in line.lower() and ("·" in line or _author_line(line))
+        boundary = (not label or line.lstrip().startswith("#") or SECTION_HEADING.fullmatch(label)
+                    or _front_matter(label) or byline)
+        # A list can follow a separate heading or wrap after a separator.
+        continuation = previous_terms and not boundary and (
+            KEYWORD_HEADING.fullmatch(previous_terms)
+            or (previous_terms[-1] in TERM_SEPARATORS and _term_list(label, continuation=True))
+        )
+        keywords = KEYWORDS.match(label) or continuation or _term_list(label)
+        if boundary or keywords:
+            if paragraph:
+                yield " ".join(paragraph)
+                paragraph = []
+            if not label and KEYWORD_HEADING.fullmatch(previous_terms):
+                continue
+            previous_terms = ""
+            if keywords:
+                end = next(_sentence_ends(re.sub(r"[*_]", " ", line)), None)
+                if not end:
+                    previous_terms = label
+                    continue
+            elif line.startswith("#"):
+                # Recover a complete sentence after a flattened heading. A section number
+                # or a subtitle on its own must never be joined to the next paragraph.
+                line = re.sub(r"^#+\s*[*_]*(?:\d+(?:\.\d+)*\.?\s+)?", "", line)
+                ends = _sentence_ends(line)
+                end = next(ends, None)
+                if not end or not next(ends, None):
+                    continue
+            else:
+                continue
+            line = line[end.end():].lstrip("*_").strip()
+        previous_terms = ""
+        while DISCLOSURE.match(line.replace("*", "").replace("_", "")):
+            end = next(_sentence_ends(re.sub(r"[*_]", " ", line)), None)
+            line = line[end.end():].lstrip("*_").strip() if end else ""
+        if line:
+            paragraph.append(line)
+    if paragraph:
+        yield " ".join(paragraph)
 
 
 def clean_markdown(text: str) -> str:
     """Plain text from converted-PDF Markdown: [text](link) -> text, no "( page-7-27)"
-    anchors, no backslash escapes, no #*_|>` marks, single spaces."""
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)  # Markdown links keep their words
+    anchors, no backslash escapes, single spaces."""
+    # Markdown links keep their words and images go. An address can contain nested parentheses.
+    address = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+    image = rf"!\[[^\]]*\]{address}"
+    text = re.sub(rf"(?:(?<!\s)\s++)?(?:\[{image}\]{address}|{image})(?P<word>(?=[\w(\[“‘«„]))?", lambda m: "" if m["word"] is None else " ", text)
+    text = re.sub(rf"\[([^\]]*)\]{address}", r"\1", text)
+    # A remaining <sup> is an exponent or broken markup. readable() rejects it.
+    text = re.sub(r"</?(?:sub|i|em|b|strong|u|span)\b[^<>]*>", "", text, flags=re.I)
     text = re.sub(r"\(\s*#?page-[\d-]+\s*\)", "", text)  # page anchors from the PDF converter
     text = re.sub(r"\\([\\()\[\]*_#.-])", r"\1", text)
-    return re.sub(r"[#*_|>`]+|\s+", " ", text).strip()
+    return " ".join(re.sub(r"[#*_|`]+", " ", text).split())
+
+
+def _flattened_metadata(sentence: str) -> bool:
+    """A linked catalogue label or a byline followed by a date can run into prose."""
+    if ("orcid.org/" in sentence.lower() or "]:" in sentence) and _author_line(sentence):
+        return True
+    date = re.search(r"\b(?:19|20)\d{2}\b", sentence)
+    if date:
+        prefix = sentence[:date.start()]
+        return prefix.count(",") >= 2 and _author_line(prefix)
+    return False
 
 
 def readable(sentence: str) -> bool:
     """A full sentence of words: starts with a capital letter or a digit (not mid-sentence)
     and at least MIN_LETTER_SHARE of its non-space characters are letters."""
-    chars = [c for c in sentence if not c.isspace()]
+    # Parenthetical years and reference numbers are not table cells. Keep them in the quote.
+    prose = re.sub(r"\[[\d, –-]+\]|\([^()]*\b(?:19|20)\d{2}[a-z]?[^()]*\)", "", sentence)
+    chars = [c for c in prose if not c.isspace()]
     first = sentence[:1]
+    # A numbered list can start with a circled numeral. A raised citation belongs to earlier text.
+    numbered = first.isnumeric() and first not in "⁰¹²³⁴⁵⁶⁷⁸⁹"
     return (
-        len(sentence) >= 40
-        and (first.isdigit() or (first.isalpha() and not first.islower()))
+        len(prose) >= (14 if HAN.search(prose) else 40)
+        and not re.search(r"</?sup\b", sentence, re.I)
+        and not _flattened_metadata(prose)
+        and not DISCLOSURE.match(sentence)
+        and not KEYWORDS.match(sentence)
+        and not _term_list(sentence)
+        and (numbered or (first.isalpha() and not first.islower()))
         and sum(c.isalpha() for c in chars) >= MIN_LETTER_SHARE * len(chars)
     )
 
 
-def best_snippet(claim: str, passage: str) -> str:
-    """The readable sentence of the passage that shares the most words with the claim
-    citing it, cut at SNIPPET_MAX. Empty when no sentence is readable: a broken quote
-    (reference lists, tables, link debris) is withheld rather than shown."""
-    sentences = [s for s in re.split(r"(?<=[.!?])\s+", clean_markdown(passage)) if readable(s)]
-    if not sentences:
+def _terms(text: str, aliases: Dict[str, str]) -> tuple[set, dict, set]:
+    """Keep translated glossary names and distinctive identifiers separate from ordinary words."""
+    # Keep a short prefix attached (pre-registration), but allow open-access / open access.
+    tokens = WORD.findall(re.sub(r"\b(\w{1,3})[‐‑-](?=\w)", r"\1", text))
+    words = {w.casefold() for w in tokens if (len(w) >= 4 or len(w) == 3 and w.isupper())
+             and w.casefold() not in WEAK}
+    identifiers = {w for w in tokens if len(w) >= 4 and re.search(r"[a-z][A-Z]", w)}
+    text = text.casefold()
+    if HAN.search(text):
+        words.update(re.findall(r"(?=([\u3400-\u9fff]{2}))", text))
+    names = {}
+    for name, concept in aliases.items():
+        if name in text and (HAN.search(name) or re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text)):
+            names.setdefault(concept, set()).add(name)
+    return words, names, identifiers
+
+
+def _overlap(claim: tuple, sentence: tuple) -> int:
+    """One ordinary word is weak evidence for a longer claim, even when it is a glossary term."""
+    words, names, identifiers = claim
+    terms, labels, entities = sentence
+    shared = words & terms
+    translations = sum(names[k] != labels[k] for k in names.keys() & labels.keys())
+    # Count a shared stem once, including for different forms of the same word.
+    stems = {w[:6] for w in words if len(w) >= 6} & {w[:6] for w in terms if len(w) >= 6}
+    stems -= {w[:6] for w in shared}
+    # Long cognates in different languages can differ by one letter (replication / Replikation).
+    cognate = any(len(a) == len(b) >= 9 and a[:3] == b[:3] and a[:6] != b[:6]
+                  and sum(x != y for x, y in zip(a, b)) == 1 for a in words - shared for b in terms - shared)
+    if len(words) > 2 and len(shared) + len(stems) < 2 and not (translations or cognate or identifiers & entities):
+        return 0
+    return 2 * len(shared) + len(stems) + cognate + 3 * translations
+
+
+def best_snippet(claim: str, passage: str, *, aliases: Optional[Dict[str, str]] = None) -> str:
+    """Rank readable sentences by evidence shared with the claim. Abstain on no match."""
+    words = _terms(claim, aliases or {})
+    if not any(words):
         return ""
-    words = set(WORD.findall(claim.lower()))
-    best = max(sentences, key=lambda s: len(words & set(WORD.findall(s.lower()))))
-    return best if len(best) <= SNIPPET_MAX else best[:SNIPPET_MAX].rsplit(" ", 1)[0] + " …"
+    best, score = "", 0
+    for paragraph in passage_paragraphs(passage):
+        text = clean_markdown(paragraph)
+        start = 0
+        for end in _sentence_ends(text):
+            sentence = text[start:end.end()].strip()
+            if readable(sentence):
+                overlap = _overlap(words, _terms(sentence, aliases or {}))
+                if overlap > score:
+                    best, score = sentence, overlap
+            start = end.end()
+    if len(best) <= SNIPPET_MAX:
+        return best
+    cut = best.rfind(" ", SNIPPET_MAX // 2, SNIPPET_MAX)  # Chinese has no spaces to cut at
+    return best[:cut if cut > 0 else SNIPPET_MAX] + " …"
 
 
 def load_publication_years(path: Optional[str]) -> Dict[str, str]:
