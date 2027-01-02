@@ -28,6 +28,7 @@ from just_os.citation_code import code_spans, render_answer
 from just_os.citation_math import INLINE, cell_breaks, price_with_source
 from just_os.citation_prose import CITATION_GROUP, rendered_prose
 from just_os.claims import REFERENCE_GROUP, REFERENCE_MARKER, cited_clauses, separate_tables
+from just_os.markdown_fences import normalize_fences
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
                                evidence_routing, is_unigpt_model, origin, routes_for)
@@ -296,6 +297,9 @@ def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[st
 
 
 INTERVAL_CUE = re.compile(r"\b\w*interval\w*(?:[ \t]+(?:is|was|of|de[ \t]+confiance))?[ \t:：]*$", re.I)
+# Words around a bracketed pair show that it gives the ends of a range.
+VALUE_BEFORE = re.compile(r"(?:\b(?:CI|CrI|HDI|range[sd]?|scale[sd]?|s[kc]ala|escala|échelle|between|from|to|within)|[=∈:：])[ \t]*$", re.I)
+VALUE_AFTER = re.compile(r"[ \t]*(?:scale|range|interval)\b", re.I)
 INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
 # Dollars in separate R examples, code fences or link destinations are
 # independent of the intervening prose, even before Markdown is rendered.
@@ -349,16 +353,15 @@ def source_prose(content: str) -> str:
     # Legacy tables can split HTML code across cells and expose an index.
     # Keep the original pipes so the same trailing cells remain clipped.
     content = protect_values(content, html_edit=literal_numbers)
-    prose = rendered_prose(render_answer(content))
-    if "|" in content:
-        separated = separate_tables(content)
-        if separated != content:
-            # Recover literal pipes after a table only if the original renderer
-            # showed exactly these citations. It can truncate extra cells.
-            recovered = rendered_prose(render_answer(separated))
-            if CITATION_GROUP.findall(recovered) == CITATION_GROUP.findall(prose):
-                return recovered
-    return prose
+    separated = separate_tables(content) if "|" in content else content
+    recovered = rendered_prose(render_answer(separated))
+    if separated == content:
+        return recovered
+    # Only an older answer still needs separating. Its formulas split their cells and
+    # could hide the rest of the row. Recover literal pipes and the prose after a table
+    # only if the original renderer showed exactly these citations.
+    original = rendered_prose(render_markdown(normalize_fences(content), extensions=["tables", "fenced_code"]))
+    return recovered if CITATION_GROUP.findall(recovered) == CITATION_GROUP.findall(original) else original
 
 
 def bounded_answer(prose: str) -> str:
@@ -374,8 +377,8 @@ def bounded_answer(prose: str) -> str:
 def retained_claims(prose: str, ids: set) -> str:
     """Carry only claims whose entire group of cited works survives selection."""
     claims = []
-    for clause in cited_clauses(prose, rendered=True):
-        cited = set(CITATION_GROUP.findall(clause))
+    for clause in cited_clauses(prose, rendered=True, joint=True):
+        cited = {n.strip() for group in CITATION_GROUP.findall(clause) for n in group.split(",")}
         if cited and cited <= ids and re.search(r"\w", REFERENCE_GROUP.sub("", clause)):
             claims.append(clause.strip())
     # Keep claims separate if another follow-up narrows the selection further.
@@ -394,7 +397,8 @@ def classifier_text(message):
     """Show both follow-up classifiers the same citation numbers as the reader."""
     snapshot = message.get("citations") or {}
     content = str(message["content"])
-    if snapshot.get("kind") != "papers" or not snapshot.get("docs") or not snapshot.get("chunks"):
+    docs, chunks = snapshot.get("docs"), snapshot.get("chunks")
+    if snapshot.get("kind") != "papers" or not all(isinstance(part, dict) and part for part in (docs, chunks)):
         return " ".join(protect_values(content).split())
 
     numbers = paper_numbers(snapshot)
@@ -421,8 +425,8 @@ def source_metadata(snapshot):
 BRACKETED_YEAR = re.compile(r"(?:1[5-9]|20)\d\d")
 
 
-def source_markers(prose, available):
-    """Identify visible citation markers against the saved page or passage IDs."""
+def source_markers(prose, available, first=0):
+    """Identify visible citation markers against the saved page or passage IDs, which count from first."""
     singles = set(REFERENCE_MARKER.findall(prose))
 
     def citation_or_interval(match):
@@ -432,7 +436,16 @@ def source_markers(prose, available):
             return match[0]
         ids = [n.strip() for n in match[1].split(",")]
         if any(n not in available for n in ids):
-            return f"［{match[1]}］"
+            # Without its saved work, a joint claim must not pass for an interval.
+            # The caller then reports that the sources are unavailable.
+            pair = len(ids) == 2 and int(ids[0]) < int(ids[1])
+            # As a citation, "[1, 5] [1]" would repeat the same work.
+            following = re.compile(r"[ \t]+\[(\d+)\]").match(prose, match.end())
+            if pair and (int(ids[0]) < first or INTERVAL_CUE.search(prose, 0, match.start())
+                         or VALUE_BEFORE.search(prose, 0, match.start()) or VALUE_AFTER.match(prose, match.end())
+                         or (following and following[1] in ids and following[1] in available)):
+                return f"［{match[1]}］"
+            return match[0]
         # An interval's endpoints can coincide with two sources cited elsewhere.
         # Prefer a value when a separate citation follows, without removing a
         # work whose only citation is the group itself.
@@ -463,7 +476,7 @@ def prior_sources(
     if snapshot["kind"] == "forrt":
         # Legacy snapshots include every page read. Newer ones may already be pruned and renumbered.
         pages = snapshot["pages"]
-        prose, cited_ids = source_markers(prose, pages)
+        prose, cited_ids = source_markers(prose, pages, first=1)
         cited = {}
         display = {}
         for n in cited_ids:
@@ -481,7 +494,7 @@ def prior_sources(
         if not isinstance(docs, dict) or not isinstance(chunks, dict):
             raise ValueError("Incomplete paper snapshot")
         display = paper_numbers(snapshot)
-        prose, cited_ids = source_markers(prose, display)
+        prose, cited_ids = source_markers(prose, display, first=int(bool(snapshot.get("display_numbered"))))
         representative = {}
         for n in cited_ids:
             # Do not turn a joint claim into a single-source claim if a

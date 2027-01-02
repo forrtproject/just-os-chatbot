@@ -14,7 +14,7 @@ from just_os.markdown_fences import FENCE, normalize_fences
 
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
-INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
+INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|Refs?|Vols?|pp?|approx|ca)\.$", re.I)
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
 REPLY_PREFIX = re.compile(
     r"or|is|was|are|were|be|been|remain(?:s|ed)?|say|says|said|answered|replied|reported|respond(?:s|ed)?", re.I
@@ -29,6 +29,7 @@ REFERENCE_MARKER = re.compile(r"(?<!\\)\[(\d+)\](?!\()")
 # Keep a complete marker list together, including within parentheses and quotes.
 REFERENCE_GROUP = re.compile(source_group(REFERENCE_MARKER.pattern))
 MARKER_PAIR = re.compile(rf"\s*\[\d+\](?P<gap>\s*(?P<sep>{SEPARATOR})\s*)\[\d+\]")
+QUOTE = re.compile(r"^(?: {0,3}>)+(?! ?[\d.=]) ?")
 LIST_PREFIX = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+")
 HEADING = re.compile(r"#{1,6}\s+.+|(\*\*|__|\*|_)(?:(?!\1).)+\1")
 EXPRESSION_END = re.compile(rf"(?<!\w){TERM}{BINARY}{TERM}\s*$")
@@ -48,10 +49,19 @@ CLAIM_END = re.compile(
 # A source can introduce a list, symbols or code that was removed, as in "[1]:".
 LEADS_ON = re.compile(rf"\s+\S|(?!{CLOSING_MARK})[^\s.!?。！？؟।]")
 # Sources after the last sentence, as in "Claim [0]. [1]. [2].", have no other claim.
-REMAINING_SOURCES = re.compile(rf"(?:[.。]?\s*{REFERENCE_GROUP.pattern})+[.!?。！？]?\s*", re.I)
+REMAINING_SOURCES = re.compile(rf"(?:[.!?。！？]?\s*{REFERENCE_GROUP.pattern})+[.!?。！？]?\s*", re.I)
+# Punctuation after a source, and further sources that end like a sentence, cannot
+# introduce the next claim: "(Claim [0]. [1]) Next." or "Claim [0]. [1]. [2]. Next."
+STOPS = r"[.!?。！？؟।]"
+AFTER_SOURCE = rf"(?:[)\]}}）」』》】]|{CLOSING_MARK}(?=\s|$|{STOPS}))*"
+SENTENCE_TAIL = re.compile(
+    rf"(?P<kept>{AFTER_SOURCE}(?:{STOPS}{AFTER_SOURCE}\s*{REFERENCE_GROUP.pattern}(?={AFTER_SOURCE}{STOPS}){AFTER_SOURCE})*)"
+    rf"(?:{STOPS}{AFTER_SOURCE})?", re.I
+)
 TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 # A line such as "```x[0]``` [1]." starts with inline code, not with a block.
 FENCE_START = re.compile(r"^ {0,3}(`{3,}(?![^\n]*`)|~{3,})")
+HTML_CODE = re.compile(r"<(?:code|pre)\b", re.I)
 TABLE_CODE = re.compile(FENCE + "|" + INLINE_CODE.pattern, re.M)
 CELL_BREAK = re.compile(r"(?<!\\)\|")
 PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
@@ -129,7 +139,7 @@ def _table_lines(markdown: str, *, mask_code: bool = True) -> Iterator[tuple[str
     width = 0
     fence = None
     for i, raw in enumerate(lines):
-        line = layout[i].strip()
+        line = QUOTE.sub("", layout[i], count=1).strip()
         marker = FENCE_START.match(raw)
         if fence or marker:
             if not fence:
@@ -145,10 +155,11 @@ def _table_lines(markdown: str, *, mask_code: bool = True) -> Iterator[tuple[str
         framed = line.startswith("|") and line.endswith("|") and not line.endswith(r"\|")
         if width and not framed and _table_width(line) != width:
             if line:
-                yield "\n", False
+                quote = QUOTE.match(raw)
+                yield (quote[0].rstrip() if quote else "") + "\n", False
             width = 0
         if not width and "|" in line and i + 1 < len(lines):
-            rule = layout[i + 1].strip()
+            rule = QUOTE.sub("", layout[i + 1], count=1).strip()
             if TABLE_RULE.fullmatch(rule):
                 columns = _table_width(rule)
                 if columns == _table_width(line):
@@ -224,7 +235,7 @@ def _claim_blocks(answer: str, *, rendered: bool = False) -> Iterator[str]:
     next_items = {}
     wrapped = None
     # In rendered answers any remaining backticks are literal.
-    lines = list(_table_lines(answer, mask_code=not rendered))
+    lines = [(QUOTE.sub("", raw, count=1), row) for raw, row in _table_lines(answer, mask_code=not rendered)]
     for i, (raw, row) in enumerate(lines):
         line = " ".join(raw.split())
         for emphasis in EMPHASIS:
@@ -306,7 +317,7 @@ def _mixed_pair(markers: str, tail: str, *, after_period: bool = False) -> re.Ma
     return pair
 
 
-def _continues_label(label: re.Match, value: str) -> bool:
+def continues_label(label: re.Match, value: str) -> bool:
     """Distinguish study identifiers from a negative reply ending in 'no.'."""
     if value[:1].isdigit():
         return True
@@ -345,7 +356,7 @@ def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
         if not end["after"] and INLINE_ABBREVIATION.search(block, start, period):
             continue
         label = NUMBER_LABEL.search(block, start, period)
-        if label and _continues_label(label, block[period:].lstrip()):
+        if label and continues_label(label, block[period:].lstrip()):
             continue
         if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
             continue
@@ -358,14 +369,15 @@ def _answer_sentences(answer: str, *, rendered: bool = False) -> Iterator[str]:
     for block in _claim_blocks(answer, rendered=rendered):
         start = 0
         for end in _claim_ends(block):
-            stop = end.end()
+            if end.start() < start:
+                continue  # Already read as the tail of the previous sentence.
+            stop = resume = end.end()
             # If the first sentence is already cited, a group introducing more
             # prose belongs to the next sentence ("[0] A. [1] B.").
             if end["after"]:
                 if REFERENCE_MARKER.search(block, start, end.start()) and (
-                        WORD.search(block, stop) or COEFFICIENT_START.match(block, stop)
-                        or LEADS_ON.match(block, stop)):
-                    stop = end.start("after")
+                        COEFFICIENT_START.match(block, stop) or LEADS_ON.match(block, stop)):
+                    stop = resume = end.start("after")
                 elif pair := _mixed_pair(end["after"], block[stop:], after_period=True):
                     # Keep the pair joint if the next sentence has its own source.
                     following = next(_claim_ends(block, stop), None)
@@ -374,10 +386,13 @@ def _answer_sentences(answer: str, *, rendered: bool = False) -> Iterator[str]:
                         yield block[start:end.start("after") + pair.start("gap")]
                         start = end.start("after") + pair.end("gap")
                         continue
+                else:
+                    tail = SENTENCE_TAIL.match(block, stop)
+                    stop, resume = tail.end("kept"), tail.end()
             if REMAINING_SOURCES.fullmatch(block, stop):
-                stop = len(block)
+                stop = resume = len(block)
             yield block[start:stop]
-            start = stop
+            start = resume
             if start == len(block):
                 break
         if start < len(block):
@@ -408,13 +423,35 @@ def _clause_break(gap: str, prefix: str):
     return re.match(r"\s*[,，،]", gap)
 
 
+def _joint_gaps(sentence: str, groups: list[re.Match]) -> set[int]:
+    """Find sources that share a verb, as in "open data [0] and open code [1] are required".
+
+    Splitting there would attribute the whole statement to the last source. In a
+    list ("A [0], B [1], and C [2] reduce bias") the same applies to every item.
+    """
+    gaps = [sentence[a.end():b.start()] for a, b in zip(groups, groups[1:])]
+    joint = set()
+    for i, gap in enumerate(gaps):
+        tail = sentence[groups[i + 1].end():].lstrip("*_)")
+        if not WORD.match(tail.lstrip()) or CONTRAST.match(tail) or COORDINATION.match(tail):
+            continue
+        first = i
+        while first and re.match(r"\s*[,，،]", gaps[first - 1]) and not (
+                CONTRAST.search(gaps[first - 1]) or COORDINATION.search(gaps[first - 1])):
+            first -= 1
+        if re.match(r"\s*(?:and|or)\b", gap, re.I) or (first < i and re.match(r"\s*[,，،]\s*(?:and|or)\b", gap, re.I)):
+            joint.update(range(first, i + 1))
+    return joint
+
+
 def _cited_clauses(sentence: str) -> Iterator[str]:
     """Either side of a boundary can have a leading or a trailing reference."""
     start = 0
     groups = list(_local_groups(sentence))
-    for previous, group in zip(groups, groups[1:]):
+    joint = _joint_gaps(sentence, groups)
+    for i, (previous, group) in enumerate(zip(groups, groups[1:])):
         gap = sentence[previous.end():group.start()]
-        boundary = _clause_break(gap, sentence[start:previous.start()])
+        boundary = None if i in joint else _clause_break(gap, sentence[start:previous.start()])
         if boundary:
             yield sentence[start:previous.end() + boundary.start()]
             start = previous.end() + boundary.end()
@@ -426,7 +463,8 @@ def _mask_code(answer: str) -> tuple[str, bool]:
     """Return the protected answer and whether it was rendered."""
     # A tick on a later line may close a span or belong to a different
     # heading or list item. Only the Markdown renderer knows which.
-    if any(FENCE_START.match(line) for line in answer.splitlines()) or any(
+    # An unclosed fence or one in a quotation is a block too.
+    if HTML_CODE.search(answer) or any(FENCE_START.match(line.lstrip(" >")) for line in answer.splitlines()) or any(
         "\n" in span[0] for span in INLINE_CODE.finditer(answer)
     ):
         from just_os.sanitize import render_markdown
@@ -436,17 +474,17 @@ def _mask_code(answer: str) -> tuple[str, bool]:
     return INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), answer), False
 
 
-def cited_clauses(answer: str, *, rendered: bool = False) -> Iterator[str]:
-    """Keep markers for downstream consumers, omitting ambiguous multi-claim spans."""
+def cited_clauses(answer: str, *, rendered: bool = False, joint: bool = False) -> Iterator[str]:
+    """Keep markers for downstream consumers, omitting ambiguous multi-claim spans unless joint is set."""
     # Mask literal indices before splitting lines, since code spans can wrap.
     # In rendered prose actual code is already gone and remaining ticks are literal.
-    if not rendered and ("`" in answer or "~~~" in answer):
+    if not rendered and ("`" in answer or "~~~" in answer or HTML_CODE.search(answer)):
         answer, rendered = _mask_code(answer)
     for sentence in _answer_sentences(answer, rendered=rendered):
         for clause in _cited_clauses(sentence):
             # Repeating one source before and after its claim is unambiguous.
             groups = list(REFERENCE_GROUP.finditer(clause))
-            if len(groups) > 1 and len(set(REFERENCE_MARKER.findall(clause))) > 1:
+            if not joint and len(groups) > 1 and len(set(REFERENCE_MARKER.findall(clause))) > 1:
                 # An operator and its operands between markers can belong to
                 # one calculation. Never present the final factor on its own.
                 calculation = EXPRESSION_END.search(clause, 0, groups[0].start()) and all(

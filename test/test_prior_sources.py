@@ -968,3 +968,54 @@ def test_source_list_includes_citations_beside_formulas_and_after_tables(answer)
         "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
     refs = ask(q, "Which sources did you use?")["metadata"]["references"]
     assert [ref["url"] for ref in refs] == [JOIN["url"], TEAMS["url"]]
+
+
+@pytest.mark.parametrize("answer", [
+    "| Study | Result |\n| --- | --- |\n| A | Enrollment [1] |\n| B | $E[X|Y]$ [2] |",
+    "Study | Result\n--- | ---\nA | $2|x|$ [2]\nB | Enrollment [1]",
+    "> Study | Result\n> --- | ---\n> A | $2|x|$ [2]\n> B | Enrollment [1]",
+])
+@pytest.mark.parametrize("separated", [True, False])
+def test_replay_shows_the_sources_that_the_reader_saw(answer, separated):
+    from just_os.claims import separate_tables
+
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    # Older answers were saved and shown without escaping the bars of a formula.
+    q.chat_manager.add_turn("chat", "Study?", separate_tables(answer) if separated else answer, {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
+    refs = ask(q, "Which sources did you use?")["metadata"]["references"]
+    assert {ref["url"] for ref in refs} == ({JOIN["url"], TEAMS["url"]} if separated else {JOIN["url"]})
+
+
+@pytest.mark.parametrize("group", ["[1, 2]", "[2, 1]", "[1, 2, 3]", "[1, 2], [1]", "[1, 2] [4]"])
+def test_a_group_with_a_missing_source_is_not_an_interval(group):
+    for question in ("Sources?", "Which study supported the result?"):
+        q = make_qualle(True, [], [], "unused")
+        q.chat_manager = MemoryChatManager()
+        q.chat_manager.add_turn("chat", "How?", f"Intro [1]. Joint claim {group}.", {
+            "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN}}})
+        result = ask(q, question) if question == "Sources?" else discuss(q, question, "Should never be called.")[0]
+        assert messages.message("sources_unavailable", question) in result["message"]
+        assert "metadata" not in result
+
+
+@pytest.mark.parametrize("value", ["Scores lie in [0, 1]", "95% CI [2, 5]", "on a [1, 7] scale", "ranged from [1, 5]", "Skala [1, 5] [1]"])
+def test_an_interval_outside_the_saved_sources_does_not_block_the_list(value):
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "How?", f"Intro [1]. {value}.", {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN}}})
+    assert [ref["url"] for ref in ask(q, "Sources?")["metadata"]["references"]] == [JOIN["url"]]
+
+
+@pytest.mark.parametrize("answer", ["Both open data [1] and open code [2] are required.", "Data [1], code [3], and reports [2] reduce bias."])
+def test_narrowing_does_not_give_one_source_a_shared_statement(answer):
+    assert qualle.retained_claims(answer, {"1", "2", "3"}) == answer
+    assert qualle.retained_claims(answer, {"2"}) == ""
+
+
+def test_a_damaged_snapshot_does_not_stop_the_classifier():
+    for snapshot in ({"docs": ["bad"], "chunks": ["bad"]}, {"docs": {"a": {}}, "chunks": ["bad"]}):
+        message = {"role": "assistant", "content": "Claim [0].", "citations": {"kind": "papers", **snapshot}}
+        assert qualle.classifier_text(message) == "Claim [0]."

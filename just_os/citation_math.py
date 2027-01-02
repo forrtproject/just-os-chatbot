@@ -8,7 +8,7 @@ from just_os.inline_math import (
 )
 
 
-AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
+AMOUNT = re.compile(r"[+−-]?(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
 # Require a complete amount, optionally a range, a rate or a prose description.
 # Attached variables and operators (2xy, 2(x+y), 2 * beta) indicate a formula.
 PRICE = (
@@ -28,15 +28,16 @@ PRICE_BREAK = (
     rf"|\|[^$\n]*\||{SEPARATOR})?"
     r"[ \t]*(?:(?<=\s)'|[(（])?"
 )
-SIGN = r"[~≈<>≥≤]"
+SIGN = r"(?:[~≈<>≥≤]|(?<![\]\ue003])[+±−-])"
 # The sign may be inside or outside the emphasis. Require a matching
 # closer on the amount so an operator or subscript cannot open emphasis.
-# It can also enclose the source, as in **$600 [2]**.
+# It can also enclose the source and a note, as in **$600 [2] per year**.
+# A sign after the dollar must not continue a formula, as in $2|x|$-1.
 NEXT_SIGN = r"[~≈<>≥≤+±−-]"
 NEXT_PRICE = (
     rf"(?<![\]\ue003]){NEXT_SIGN}?(?:(?P<em>\*{{1,3}}|_{{1,3}}){NEXT_SIGN}?)?"
-    rf"(?-i:{CURRENCY_CODE})?\$[ \t]*"
-    rf"(?(em){PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)[ \t]*)*(?P=em)|{AMOUNT.pattern})"
+    rf"(?-i:{CURRENCY_CODE})?\$(?:[ \t]*(?![+−-])|(?<=[\s*_(]\$)(?=[+−-]))"
+    rf"(?(em){PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)[ \t]*)*[^$\n*_|=\\]*(?P=em)|{AMOUNT.pattern})"
 )
 HTML_LITERAL = r"<(a|code|pre)\b[^>]*>.*?</\1>"
 LITERAL = rf"{HTML_LITERAL}|{DISPLAY.pattern}"
