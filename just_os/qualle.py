@@ -311,11 +311,12 @@ WEAK_CUE = re.compile(rf"{SCALE}{SAME_BLOCK}$", re.I)
 LINK = r"(?:is|was|of|from|between|von|ist|war|zwischen|de|est|entre|es|era|d[ia]|è|tra)"
 # "a 95% bootstrap confidence interval", but not "20% report a confidence interval" or "the
 # interval shrank by 30%". Only a level and the vocabulary for it mark an interval.
-LEVEL = r"(?<![\d.,])[5-9]\d(?:[.,]\d+)?[\s-]*(?:%(?:ige[rnms]?\b)?|(?:per\s?cento?|pour\scent|por\sciento|prozent(?:ige[rnms]?)?)\b)"
+LEVEL = r"(?<![\d.,])(?:100|[5-9]\d(?:[.,]\d+)?)[\s-]*(?:%(?:ige[rnms]?\b)?|(?:per\s?cento?|pour\scent|por\sciento|prozent(?:ige[rnms]?)?)\b)"
 INTERVAL_KIND = (
     r"(?:confidence|credib(?:le|ility)|predicti(?:on|ve)|tolerance|compatibility|uncertainty|probability|highest|posterior|density"
     r"|(?:one|two)-sided|equal|tailed|central|bayesian|bootstrap(?:ped)?|bias|corrected(?:\sand)?|accelerated|bca|percentile|profile"
-    r"|likelihood|wald|wilson|exact|simultaneous|asymptotic|robust|pooled|adjusted)"
+    r"|likelihood|wald|wilson|clopper|pearson|exact|approximate|simultaneous|asymptotic|robust|pooled|adjusted|(?:non-?)?parametric"
+    r"|studenti[sz]ed|normal|basic|standard|classical|frequentist|marginal|joint|pointwise|conditional|jackknife|monte\scarlo|corresponding|associated)"
 )
 PERCENT_RANGE = (
     rf"(?:{LEVEL}[\s-]*(?:{INTERVAL_KIND}[\s-]+){{0,6}}{INTERVAL}|\b{INTERVAL}(?:\s+d[ei]\s+\w+)?(?:\s*\({STATISTIC}\))?\s+"
@@ -327,12 +328,23 @@ CLEAR_CUE = re.compile(
     rf"(?:{ESTIMATE}(?: of)?|[=∈]|[(（](?:range|scale|interval)|\brang(?:e[sd]?|ing) (?:from|between)"
     rf"|(?:{PERCENT_RANGE}|{SCALE}(?: d[ei] confian[cz]a| de confiance| di confidenza)?)(?:\s*[:：]|\s+{LINK}))[\s:：]*$", re.I
 )
+# After a level, the value can follow a few words later: "the 95% CI for the effect was [1, 5]".
+# Without a verb or a colon it is a source: "report the 95% CI for each effect [1, 5]".
+LEVEL_CUE = re.compile(
+    rf"(?:{ESTIMATE}|{LEVEL}[\s-]*(?-i:CIs|CrIs|HDIs|KIs)\b|{PERCENT_RANGE})(?:\s*[,–—]|(?:\s*\([^()]{{1,20}}\))?"
+    r"(?:\s+(?:for|of|around|für|pour|para|per|del?|der|des|di)\s+[^.,;:!?()\[\]]{1,50}?)?(?:\s*[\"'”’»]?\s*[:：=]"
+    r"|\s+(?:(?:is|was)(?:\s+(?:estimated|calculated|computed)\s+(?:at|as|to\sbe))?|equals?|equall?ed|spans?|spanned|(?:runs?|ran|ranges?|ranged)\s+from"
+    r"|ist|war|beträgt|betrug|(?:liegt|lag)\s+bei|reicht\s+von|est|était|es|fue|era|è)(?:\s+d[ei])?))\s*$", re.I
+)
+AND_PAIR = re.compile(r"\[\s*(\d+)\s*,\s*(\d+)\s*\]\s*(?:,|,?\s*(?:and|or|to|vs\.?|versus|und|oder|et|ou|y|e|o))\s*$", re.I)
 PERCENT_INTERVAL = re.compile(rf"{PERCENT_RANGE}\s*$", re.I)
 SCALE_SOURCE = re.compile(r"(?:scale|s[kc]ala|escala|échelle)\s+(?:of|from|von|de|d[ia])\s*$", re.I)
 WITHIN = re.compile(r"\b(?:in|on|between|within|im|zwischen|entre|dans|en)\s*$", re.I)
 ARTICLE = re.compile(r"\b(?:an?|the|this|eine[rnms]?|de[rnms]|die|das|une?|una?|el|la)\s+$", re.I)
 # A cue belongs to the paragraph of its numbers, not to a heading or a list item above it.
-NEW_BLOCK = re.compile(r"\n[^\S\n]*\n|\n(?=[^\S\n]*(?:[-*+]|\d{1,9}[.)])[^\S\n])|^[^\S\n]{0,3}#{1,6}[^\S\n].*\n", re.M)
+NEW_BLOCK = re.compile(r"\n[^\S\n]*\n|\n(?=[^\S\n]*(?:[-*+]|\d{1,9}[.)])[^\S\n])|^[^\S\n]{0,3}#{1,6}.*\n", re.M)
+# Emphasis does not change the words: "**95% CI:** [1, 5]", "the 95% CI is **[1, 5]**"
+EMPHASIS = re.compile(r"</?(?:b|strong|i|em|u)>|\*+|(?<![^\W_])_+|_+(?![^\W_])", re.I)
 PAIR = re.compile(r"(?<!\\)\[\s*(\d+)\s*,\s*(\d+)\s*\](?!\()")
 
 
@@ -340,25 +352,30 @@ def words_before(prose: str, start: int) -> str:
     """Return the end of the paragraph up to a position."""
     text = prose[max(0, start - 300):start]
     block = max((m.end() for m in NEW_BLOCK.finditer(text)), default=0)
-    return text[block:][-80:]
+    return EMPHASIS.sub("", text[block:])[-120:]
 
 
 def interval_ends(prose: str, start: int, end: int, low: int, high: int) -> bool:
     """Tell the ends of a range from two sources by the words around them."""
     if low >= high:
         return False
-    before = words_before(prose, start)
+    before, after = words_before(prose, start), EMPHASIS.sub("", prose[end:end + 80])
     consecutive = low > 0 and high == low + 1  # [0, 1] is a common scale in itself
     if CLEAR_CUE.search(before):
         return not (consecutive and SCALE_SOURCE.search(before))  # "adapted the scale from [1, 2]"
+    if LEVEL_CUE.search(before):
+        return True
+    # "95% CIs: [1, 3] and [4, 9]", but not "the 95% CI is [1, 3], and [4, 9] agree"
+    if (pair := AND_PAIR.search(before)) and re.match(r"\s*(?:[.,;:)）]|$|(?:and|or|und|oder|et|y|e)\b)", after):
+        return interval_ends(before, pair.start(), before.index("]", pair.start()) + 1, int(pair[1]), int(pair[2]))
     # A source follows, as in "the interval [1, 2] [3]".
-    if re.compile(r"[^\S\n]+\[\d").match(prose, end) and (
+    if re.match(r"[^\S\n]+\[\d", after) and (
             INTERVAL_CUE.search(before) or WEAK_CUE.search(before) or PERCENT_INTERVAL.search(before)):
         return True
     if high > low + 1 and PERCENT_INTERVAL.search(before):
         return True
     # "on a [1, 7] scale", but not "both studies [1, 2] range from"
-    return bool(ARTICLE.search(before) and re.compile(rf"[\s-]*(?:[\w-]+\s+)?{SCALE}", re.I).match(prose, end))
+    return bool(ARTICLE.search(before) and re.match(rf"[\s-]*(?:[\w-]+\s+)?{SCALE}", after, re.I))
 
 
 INTERVAL_GAP = re.compile(r"[^\S\n]*(?:[,;:，；：،؛][^\S\n]*)?(?:\n[^\S\n]*)?")
@@ -387,7 +404,7 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None, *,
         if marked:
             text = read_marks(text, str, literal_numbers)
         text = text.replace(r"\[", "［").replace(r"\]", "］")
-        text = re.sub(r"=\s*\[[\d\s]+(?:,[\d\s]*)+\]", lambda m: literal_numbers(m[0]), text)
+        text = re.sub(r"=[\s*_]*\[[\d\s]+(?:,[\d\s]*)+\]", lambda m: literal_numbers(m[0]), text)
         text = PAIR.sub(lambda m: literal_numbers(m[0]) if interval_ends(m.string, *m.span(), int(m[1]), int(m[2])) else m[0], text)
         return edit(text) if edit else text
 
@@ -528,7 +545,7 @@ def source_markers(prose, available, first=0):
             if not gap[0] or not following:
                 return match[0]
             before = words_before(prose, match.start())
-            if not INTERVAL_CUE.search(before) and (gap[0].strip(" \t\u00a0\u202f") or not (
+            if not INTERVAL_CUE.search(before) and ("\n" in gap[0] or gap[0].strip() or not (
                     WITHIN.search(before) or interval_ends(prose, *match.span(), *ends))):
                 return match[0]
             if all(n.strip() in available for n in following[1].split(",")):

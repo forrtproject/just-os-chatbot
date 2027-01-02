@@ -1212,16 +1212,47 @@ def test_words_in_another_block_do_not_turn_sources_into_an_interval(text):
 
 
 @pytest.mark.parametrize("value", [
-    "A 95% bias-corrected and accelerated bootstrap confidence interval [1, 5].", "A 95 percent confidence interval [1, 5].", "Ein 95-prozentiges Konfidenzintervall [1, 5].",
+    "A 95% bias-corrected and accelerated bootstrap confidence interval [1, 5].", "A 95% nonparametric confidence interval [1, 5].", "A 100% confidence interval [1, 5].", "A 95 percent confidence interval [1, 5].", "Ein 95-prozentiges Konfidenzintervall [1, 5].",
     "Ein 95% Bootstrap-Konfidenzintervall [1, 5].", "Un intervalle de confiance (IC) à 95 % [1, 5].", "The confidence interval (95%) [1, 5].", "The 95%\nconfidence interval was\n[1, 5].",
 ])
 def test_a_confidence_level_marks_an_interval(value):
     assert qualle.source_markers(qualle.source_prose(f"Plan [1]. {value}"), {"1"}, 1)[1] == ["1"]
 
 
+@pytest.mark.parametrize("value", [
+    "**95% CI**: [0, 1].", "**95% CI:** [1, 3].", "**Range:** [1, 5].", "The **95% CI** is [1, 3].", "The 95% CI is **[1, 3]**.", "*95% CI*: [1, 5].", "__Scale__: [1, 7].",
+    "On a [1, 7] **Likert scale**.", "On a **[1, 7]** scale.", "**x =** [1, 2, 3].", "<b>95% CI:</b> [1, 3].", "- **95% CI**: [1, 3]", "The **interval** [1, 2] [3].",
+])
+def test_emphasis_does_not_hide_an_interval(value):
+    prose, ids = qualle.source_markers(qualle.source_prose(f"Stats [3].\n\n{value}"), {"1", "2", "3"}, 1)
+    assert "［" in prose and set(ids) == {"3"}
+
+
+@pytest.mark.parametrize("text", ["**Sources:** [1, 3].", "**Wide range** [1, 3].", "### **95% CI**\n[1, 3] report this.", "###95% CI\n[1, 3] report this.", "**Only 20%** report an **interval** [1, 3]."])
+def test_emphasis_does_not_turn_sources_into_an_interval(text):
+    assert qualle.source_markers(qualle.source_prose(text), {"1", "2", "3"}, 1)[1] == ["1", "3"]
+
+
+@pytest.mark.parametrize("text", [
+    "The 95% CI for the effect was [1, 3].", "The **95% CI** for d: [1, 3].", "The 95% confidence interval for the mean difference is [1, 3].", "95% CI (BCa): [1, 3].",
+    "95% CI, [1, 3].", "“95% CI”: [1, 3].", "95% CIs: [1, 3] and [4, 9].", "The 95% CI was estimated at [1, 3].", "Das 95%-KI beträgt [1, 3].", "L'IC à 95 % est de [1, 3].",
+])
+def test_an_interval_can_follow_its_level_after_a_few_words(text):
+    assert not qualle.source_markers(qualle.source_prose(text), {"1", "2", "3"}, 1)[1]
+
+
+@pytest.mark.parametrize("text", [
+    "The 95% CI was narrow in two studies [1, 3].", "Both report a 95% CI for the effect [1, 3].", "The 95% CI excludes zero [1, 3].", "Use the 95% CI, as recommended [1, 3].",
+    "Good guides to the 95% CI are [1, 3].", "Report uncertainty (95% CI) [1, 3].", "Report a 95% CI (see sources: [1, 3]).", "They used a 5-point scale [1, 3].", "The effect was r = .30 [1, 3].",
+])
+def test_sources_after_a_statement_about_an_interval_stay_sources(text):
+    assert qualle.source_markers(qualle.source_prose(text), {"1", "2", "3"}, 1)[1] == ["1", "3"]
+
+
 def test_an_interval_before_a_source_keeps_its_claim_after_a_special_space():
-    for gap in (" ", "\u00a0", ",\u00a0"):
+    for gap in (" ", "\u00a0", "\u2003", ",\u00a0"):
         assert "［1, 2］" in qualle.source_markers(f"A [1]. B [2]. The interval [1, 2]{gap}[3].", {"1", "2", "3"}, 1)[0]
+    assert "［1, 2］" in qualle.source_markers("A [1]. B [2]. Values in [1, 2]\u2003[3].", {"1", "2", "3"}, 1)[0]
 
 
 def test_deeply_nested_quotes_do_not_stall_the_search_for_code():
