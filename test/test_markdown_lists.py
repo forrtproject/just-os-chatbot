@@ -313,6 +313,20 @@ def test_multiple_citations_after_a_value_are_not_a_description(separator):
     assert [li.text for li in soup.select("ul > li")] == items
 
 
+@pytest.mark.parametrize("separator", [", ", "; ", " and "])
+@pytest.mark.parametrize("items", [
+    ["12. [0]{}[1]", "13. [2]"],
+    ["12. [0]", "13. [1]{}[2]"],
+    ["7. [0]{}[1] participants", "8. [2]{}[3] participants"],
+    ["12 [0]{}[1] participants", "13 [2] participants", "14 [3] participants"],
+])
+def test_cited_numbers_can_have_different_numbers_of_sources(items, separator):
+    items = [item.replace("{}", separator) for item in items]
+    soup = BeautifulSoup(render_markdown("The counts were 2\n- " + "\n- ".join(items)), "html.parser")
+    assert soup.p.text == "The counts were 2"
+    assert [item.text.strip() for item in soup.select("ul > li")] == items
+
+
 def test_nested_ordered_item_with_a_numeric_link_is_not_a_cited_value():
     soup = BeautifulSoup(render_markdown("* 7. [1](https://forrt.org/) participants"), "html.parser")
     link = soup.select_one("ul > li > ol > li > a")
@@ -322,6 +336,13 @@ def test_nested_ordered_item_with_a_numeric_link_is_not_a_cited_value():
 @pytest.mark.parametrize("gap", ["\n", "\n\n"])
 @pytest.mark.parametrize("factor, first, second", [
     ("5. [0]", "First finding", "Second finding"),
+    ("5 [0] and [1].", "First finding", "Second finding"),
+    ("5 [0]–[1].", "First finding", "Second finding"),
+    ("5 [cite: 1] or [cite: 2].", "First finding", "Second finding"),
+    ("5. [0], [1]", "First finding", "Second finding"),
+    ("5! [0], [1]", "7 [2],", "8"),
+    ("5 [0]! [1]", "7", "8"),
+    ("5 [0], [1], as reported.", "First finding", "Second finding"),
     ("5 [0].", "7 participants", "8 participants"),
     ("5 [0]!", "$p < .05$", "$p < .01$"),
     ("5 [0]:", "7", "8"),
