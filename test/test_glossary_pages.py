@@ -631,6 +631,13 @@ def test_bare_and_explicit_editions_need_the_same_evidence(tmp_path, typed, expe
     "I'd rather read this in Chinese.",
     "Would it be possible to view this in Chinese?",
     "Same entry in Chinese, thanks.",
+    "Bitte zur chinesischen Fassung wechseln.",
+    "Bitte auf Chinesisch öffnen.",
+    "I prefer reading this in Chinese.",
+    "Would you mind showing this in Chinese?",
+    "Können wir das auf Chinesisch ansehen?",
+    "Ich lese das lieber auf Chinesisch.",
+    "Ist das auf Chinesisch zu finden?",
     "Sorry, meant to request the Chinese edition.",
 ])
 def test_natural_edition_requests(tmp_path, typed):
@@ -706,6 +713,8 @@ def test_natural_edition_requests(tmp_path, typed):
     "Die chinesische Version kann man aufrufen.",
     "Die chinesische Version ist schwer zu finden.",
     "Diese chinesische Version ist veraltet.",
+    "A student in my seminar asked whether a Chinese edition exists.",
+    "Meine Kollegin fragte, ob die chinesische Ausgabe verfügbar ist.",
     "Give me the English one rather than the Chinese one.",
     "Would you mind leaving out the Chinese version?",
 ])
@@ -1430,6 +1439,18 @@ def test_a_comment_about_the_glossary_keeps_the_lookup(tmp_path, comment):
     "Warum ist quasar sparkle nicht im Glossar?",
     "My advisor needs the quasar sparkle glossary entry.",
     "Define quasar sparkle according to the FORRT glossary.",
+    "Where is the Chinese glossary page explaining quasar sparkle?",
+    "Gibt es keinen Eintrag zu quasar sparkle im Glossar?",
+    "Steht quasar sparkle nicht im Glossar?",
+    "Wait, isn't quasar sparkle in the glossary?",
+    "I didn't see quasar sparkle in the glossary.",
+    "There is no glossary entry for quasar sparkle.",
+    "I searched for quasar sparkle in the glossary.",
+    "Is quasar sparkle on the glossary page?",
+    "Can I find quasar sparkle within the glossary?",
+    "Why does the Chinese glossary omit quasar sparkle?",
+    "The glossary has an entry for quasar sparkle.",
+    "The glossary explains quasar sparkle.",
     "Is quasar sparkle in the glossary?",
     "Does the Chinese glossary page cover quasar sparkle?",
     "I wonder how the glossary defines quasar sparkle.",
@@ -1464,3 +1485,36 @@ def test_another_term_replaces_an_earlier_lookup(tmp_path, question):
     for query, turn in [(question, None), (f"{DIRECT} {question}", None), (f"{DIRECT} {question}", question)]:
         assert pages._prepare_pages(query, language_text=turn)[2][0]["url"] == OTHER
         assert pages.extra_sources(query, None, language_text=turn)[0]["url"] == OTHER
+
+
+@pytest.mark.parametrize("typed,expected", [
+    ("What about citation bias?", OTHER),
+    ("Now show me citation bias.", OTHER),
+    ("Please pull up the citation bias entry.", OTHER),
+    ("Zeig mir bitte den Eintrag zu citation bias.", OTHER),
+    ("What about quasar sparkle?", INDEX),
+    ("I'd like to read the Chinese entry for quasar sparkle.", INDEX),
+    ("Can you look up quasar sparkle for me?", INDEX),
+    ("What about the Chinese version?", ZH),
+    ("What does research say about citation bias?", EN),
+    ("My paper is on citation bias.", EN),
+    ("Can you explain it?", EN),
+])
+@pytest.mark.parametrize("route", ["forrt", "both"])
+def test_history_follow_up_can_name_another_term(tmp_path, route, typed, expected):
+    """CONTEXT_METHOD=history joins the turns without rewriting the follow-up."""
+    q = chat(tmp_path, route)
+    q.config["CONTEXT_METHOD"] = "history"
+    q.chat_manager.get_history = lambda _: [{"role": "user", "content": DIRECT}]
+    seen = []
+    prefer = q.forrt_pages._prefer_glossary_entry
+    q.forrt_pages._prefer_glossary_entry = lambda *a, **kw: seen.append(prefer(*a, **kw)) or seen[-1]
+    list(q.get_response(typed, "chat"))
+    assert seen[0][0]["url"] == expected
+
+
+def test_definition_of_an_edition_according_to_the_glossary(tmp_path):
+    pages = chat(tmp_path, "both").forrt_pages
+    question = "Define publication bias in Chinese according to the FORRT glossary."
+    assert pages._prepare_pages(question)[2][0]["url"] == ZH
+    assert pages.extra_sources(question, None)[0]["url"] == ZH

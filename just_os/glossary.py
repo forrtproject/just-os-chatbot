@@ -46,7 +46,7 @@ COURTESY = r"please|instead|bitte|lütfen|моля|من فضلك|olarak|请给�
 
 # A German lookup can end with an infinitive after the title or the edition.
 GERMAN_ACTIONS = frozenset("""
-    zeigen geben schicken senden verlinken finden heraussuchen nennen anzeigen öffnen aufrufen bereitstellen teilen
+    zeigen geben schicken senden verlinken finden heraussuchen nennen anzeigen öffnen offnen wechseln umstellen umschalten aufrufen bereitstellen teilen
 """.split())
 
 EDITION_NAME = r"(?:(?:version|edition|translation)s?|(?:version|fassung|übersetzung)(?:en)?|varianten?|ausgaben?|sürüm|версия)"
@@ -77,6 +77,7 @@ BARE_REQUEST_WORDS = GERMAN_ACTIONS | frozenset("""
     switch back let s go try make actually wieder wechseln wechsle wechsel swap
     der die das den eine einen es ihn sie mir uns du ihr ich wir bitte lieber stattdessen
     be view rather same load change over geht haben hast hatten diese diesen dieser dieses sie nehmen sehen lesen
+    reading showing mind ist lese ware moglich zu bekommen ansehen anschauen
     mal doch noch nochmal einmal liegt vor hatte gern gerne brauche brauchen mochte mochten bevorzuge wurde wurden kann kannst konnen konnt konntest
     konnten gib zeig schick sende eintrag seite fassung
 """.split())
@@ -137,7 +138,7 @@ def split_edition(text, *, standalone=False):
         label = (match["cjk"] or match["label"]).lower().replace("\u0307", "")
         if label not in names:
             continue
-        before_target = prep and re.match(r"\s+(?:for|on|about|für|zu|from|in|den|der|das)\b", right, re.I)
+        before_target = prep and re.match(r"\s+(?:for|on|about|according to|für|zu|from|in|den|der|das|laut)\b", right, re.I)
         # A colon can close a leading edition instruction ("In German: ...").
         coordinated = previous and EDITION_SEPARATOR.fullmatch(text[previous[0] : match.start()])
         prefix = re.match(r"\s*[:：]", right) and (prep or not left.strip() or coordinated)
@@ -385,7 +386,7 @@ WANT = r"(?:need|want|prefer|require|like|love|appreciate)"
 # The reader as subject: "I ... need", "we'd ... like", "I'm ... looking for".
 READER_WANTS = re.compile(
     r"(?:^|\b(?:and|but|so) )(?:(?:i|we) )?(?P<lead>(?:(?!(?:and|but|so)\b)\w+ )*?)(?:"
-    r"(?:need|want(?:ed)?|prefer|require|meant?|asked for)|"
+    r"(?:need|want(?:ed)?|prefer(?: \w+ing)?|require|meant?|asked for)|"
     rf"{WANT} (?:my|our) \w+ to (?:\w+ ){{0,2}}\w+|should (?:get|use)|"
     rf"(?:would|d) (?P<would>(?:\w+ )*?)(?:{WANT}|use|take|have|rather \w+|be (?:interested|\w+ (?:for|with|in|to \w+)))|"
     r"could (?P<could>(?:\w+ )*?)(?:use|do with)|"
@@ -398,7 +399,7 @@ GERMAN_WANTS = r"(?:brauchen?|bräuchten?|benötigen?|interessieren?|meinten?|wo
 GERMAN_READER_WANTS = re.compile(
     rf"(?:(?:ich|wir) (?:\w+ )?{GERMAN_WANTS}|(?:{GERMAN_WANTS}|finden?|(?:kann|können|könnten?|darf|dürfen|dürften?)) (?:ich|wir)|"
     # A dropped "ich" leaves the verb on its own. "Brauchen die Studierenden ..." has another subject.
-    rf"(?:^|\b(?:aber|und|sondern|also) ){GERMAN_WANTS}(?: (?:auch|bitte|eher|gerne?|lieber|noch|nur|stattdessen))*$|hatten? (?:ich |wir )?gerne?|"
+    rf"(?:^|\b(?:aber|und|sondern|also) ){GERMAN_WANTS}(?: (?:auch|bitte|eher|gerne?|lieber|noch|nur|stattdessen))*$|hatten? (?:ich |wir )?gerne?|(?:ich|wir) \w+ (?:das |es )?lieber|"
     r"mich interessiert|mir wären?|wie (?:komme|gelange) ich)\b"
 )
 # "Could you ...", "may I ..." and "do you have" address a request to the bot.
@@ -416,7 +417,7 @@ IMPERATIVE = re.compile(
 )
 AVAILABILITY = re.compile(
     rf"^{FRAGMENT}*(?:(?:(?:what|which|how|where) )?(?:is|are|s)|(?:wo|was|wie|welche) (?:ist|sind)|would|could|can|"
-    r"(?:is|are|would|could) (?:there|it|this|that)\b(?!.* (?:as|from|like|than)$).*|wie lautet|geht (?:das|es)|geht|liegt (?:das|es)|liegt|(?:what|how) about|gibt es\b.*|wie wäre es mit|am besten(?: wäre)?|"
+    r"(?:is|are|would|could) (?:there|it|this|that)\b(?!.* (?:as|from|like|than)$).*|wie lautet|geht (?:das|es)|geht|wäre es möglich|can (?:it|this|that) be|liegt (?:das|es)|liegt|(?:what|how) about|gibt es\b.*|wie wäre es mit|am besten(?: wäre)?|"
     r"does (?:it|this|that|forrt|the (?:entry|page|glossary))\b.*|(?:how|where) (?:is|are) (?:it|this|that)\b.*)$|"
     r"\b(?:it|that|es) (?:would|d|wäre)\b"
 )
@@ -480,6 +481,11 @@ def asks_for(left, right=""):
         return True
     # "Explain why the Chinese version differs" asks about it.
     if re.search(r"\b(?:why|how|when|what|which|warum|wie|wann)$", words):
+        return False
+    # "A student asked whether there is ..." reports someone else's question.
+    if re.search(r"\b(?:asked|wondered|fragten?)\b", words) and not re.search(
+        r"\b(?:i|we|ich|wir) (?:\w+ )?(?:asked|wondered|fragten?)\b|\bfragten? (?:ich|wir)\b", words
+    ):
         return False
     following = " ".join(re.findall(r"\w+", right.casefold()))
     if re.search(r"\b(?:if|whether|where|ob|wo)$", words):
@@ -561,7 +567,7 @@ def request_context(left, right=""):
         return False
     # "If possible, the ..." and "Great, now the ..." only lead in to the object.
     lead, comma, rest = left.rpartition(",")
-    if comma and len(lead.split()) <= 3 and not re.search(rf"{SUBJECT.pattern}|\b(?:ich|wir)\b", normalize(lead)) and not background(lead):
+    if comma and len(lead.split()) <= 3 and not re.search(rf"{SUBJECT.pattern}|\b(?:ich|wir|asked|wondered|fragten?)\b", normalize(lead)) and not background(lead):
         left = rest
     elif comma and re.match(r"\s*(?:is|are|do|does|have|can|could|would|may|where|what|please)\b", rest, re.I):
         left = rest  # "Unless I missed it, is there a ..."
@@ -594,6 +600,8 @@ def edition_target(right, link, clause, aliases):
     # A purpose is not generally the object ("version for my seminar").
     if re.match(r"\s+(?:for|für)\s+(?:the|die|den|das)\s+", right, re.I):
         qualifier += r"|for|für"
+    # "The Chinese page explaining X" names X like "the page on X".
+    qualifier += r"|explaining|defining|describing|covering|called|named"
     complement = re.match(rf"\s+(?:{qualifier})\s+(.+)", right, re.I)
     if not complement:
         return EditionTarget.IMPLICIT
@@ -806,18 +814,24 @@ def generic_reference(part):
     before, after = normalize(text[:marker.start()]), normalize(text[marker.end():])
     # "Where is X in the glossary?" names a term, known or not. Only a pronoun
     # or the words of a request leave the earlier lookup in place.
-    member = re.match(r"(.+?) ?\b(?:in|im|from|aus|according to)(?: (?:the|this|that|der|dem))?(?: forrt)?$", before)
-    if member and not re.search(r"\b(?:it|this|that|one|es|das|ihn|sie)$", member[1]) and not REFERENCE_WORDS.issuperset(member[1].split()):
+    member = re.match(
+        r"(.+?) ?\b(?:in|inside|within|on|of|to|through|via|from|im|auf|aus|uber|according to)"
+        r"(?: (?:an?|the|this|that|der|dem|das|die|eine[mr]?))?(?: forrt)?$", before
+    )
+    if member and not re.search(r"\b(?:it|this|that|es|das|ihn|sie)$", member[1]) and not REFERENCE_WORDS.issuperset(member[1].split()):
         return False
     if before and not re.search(r"(?:^| )(?:the|a|this|that|no|das|den|der|die|k?ein(?:e|en)?)(?: forrt)?$", before):
         return False
     return not after or bool(re.fullmatch(ENTRY_REFERENCE, after))
 
 
-# Matched after normalize(), which drops the dots in "enthält".
+# Matched after normalize(), which drops the dots in "enthält". What follows
+# "has" or "contains" could be a term, unless it is one of these words.
 DESCRIBES = re.compile(
-    r"^(?:is|are|was|were|has|have|had|does|did|will|contains?|explains?|helps?|looks?|mentions?|needs?|seems?|uses?|"
-    r"ist|sind|war|waren|hat|hatte|wird|wurde|enthalt|scheint|wirkt)\b"
+    r"^(?:is|are|was|were|looks?|seems?|ist|sind|war|waren|wird|wurde|scheint|wirkt)\b"
+    r"(?!.*\b(?:missing|lacking|without|ohne|um|entry|page|definition|eintrag|seite)\b)|"
+    r"^(?:has|have|had|contains?|needs?|hat|hatte|enthalt|braucht)\b.*"
+    r"\b(?:typos?|mistakes?|errors?|problems?|updates?|\w*fehler|probleme?|aktualisierung)\b"
 )
 
 
@@ -832,18 +846,24 @@ def describes_glossary(part, question=False):
         return False
     left = normalize(text[:marker.start()])
     right = re.sub(rf"^{ENTRY_OBJECT}\b ?", "", normalize(text[marker.end():]))
-    if re.match(r"(?:for|on|about|of|to|zu|zum|zur|fur|uber|von)\b", right):
+    if re.match(r"(?:for|on|about|of|to|zu|zum|zur|fur|uber|von|\w+ing)\b", right):
         return False
     article = r"(?:the|this|that|der|die|das|den|dem|dieser?|dieses)(?: forrt)?"
     # "Why does the Chinese page use a different term?"
     if editions and re.fullmatch(rf"(?:why|warum) \w+ {article}", left):
-        return True
+        return bool(re.search(r"\b(?:differ\w*|shorter|longer|less|fewer|more|outdated|anders|kurzer|langer|veraltet)\b", right))
     if question:
         return False
     # "The glossary was ..." and "The Chinese version in the glossary has ..."
     if re.fullmatch(rf"{article}(?: (?:in|im|from|aus)(?: {article})?)?", left) and DESCRIBES.match(right):
         return True
     return bool(re.fullmatch(rf"(?:he|she|they|someone|(?:my|our|mein\w*|unser\w*) \w+) \w+(?: (?:me|us|them))? {article}", left))
+
+
+SEARCHED = re.compile(
+    r"\b(?:i|we) (?:\w+ )?(?:searched|looked|checked|tried)\b|n t (?:see|spot)\b|"
+    r"\b(?:finde|sehe|fand|sah)\b.*\bnicht\b|(?:\bthere (?:is|are|s) no|^no|\bes gibt kein\w*)\b.* (?:for|on|about|zu|zum|zur|fur)\b"
+)
 
 
 def glossary_clause(query, aliases=None):
@@ -857,8 +877,10 @@ def glossary_clause(query, aliases=None):
     # targets so they can abstain instead of inheriting the previous page.
     for previous in reversed(matches[:-1]):
         question = bool(re.search(re.escape(parts[i]) + r"\s*[?؟？]", query))
-        # "Why isn't X in the glossary?" asks about X, despite the negation.
-        asks = question and re.match(r"(?:why|warum|(?:is|are|do|does|did)n?|ist|sind)\b", normalize(parts[i]))
+        # "Isn't X in the glossary?" and "I didn't see X in the glossary" ask
+        # about X. "I don't need ..." and "Don't I have ...?" don't.
+        words = normalize(parts[i])
+        asks = SEARCHED.search(words) or (question and not re.search(r"\b(?:i|we|ich|wir)\b", words))
         if background(parts[i]) and not asks:
             i = previous
             continue
@@ -982,3 +1004,34 @@ def requested_name(clause, pattern):
                 continue
             candidates.add(match[0])
     return next(iter(candidates)) if len(candidates) == 1 else None
+
+
+# In "What about X?" and "the entry for X", X can be a term of its own.
+FOLLOW_UP = re.compile(
+    r"\b(?:what about|how about|was ist mit|look up|say about|"
+    r"(?:entry|page|definition|eintrag|seite) (?:for|on|about|to|zu|zum|zur|fur|uber)) (?P<object>.+)|"
+    r"\b(?:the|an?|den|die|das|einen?) (?P<named>(?:(?!(?:and|or|und|oder|of|link|version)\b)\w+ )+)(?:entry|page)$"
+)
+FOLLOW_UP_WORDS = REFERENCE_WORDS | frozenset("""
+    now next then pull switch lets look at check read also schlag nach zeige noch dann jetzt und and about entry page
+    what how for on of von zu zum zur mir me please nicht not isn aren t
+""".split())
+
+
+def follow_up_term(text, pattern):
+    """The term that a follow-up names without repeating "glossary": a known name, other words, or None."""
+    for part in reversed(request_parts(text)):
+        # "Isn't there an entry for X?" asks. "I don't need X" doesn't.
+        if background(part) and re.search(r"\b(?:i|we|ich|wir)\b", normalize(part)):
+            continue
+        words = normalize(split_edition(PURPOSE_CLAUSE.split(part)[0])[0])
+        for match in pattern.finditer(words):
+            around = (words[:match.start()] + words[match.end():]).split()
+            if FOLLOW_UP_WORDS.issuperset(around):
+                return match[0]
+        asked = FOLLOW_UP.search(words)
+        if asked and FOLLOW_UP_WORDS.issuperset(words[:asked.start()].split()):
+            name = asked["object"] or asked["named"]
+            if not FOLLOW_UP_WORDS.issuperset(name.split()):
+                return name
+    return None

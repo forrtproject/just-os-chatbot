@@ -35,7 +35,7 @@ from just_os import forrt_checks as checks
 from just_os import messages as msg
 from just_os.decisions import DecisionClient
 from just_os.evidence import is_glossary_entry
-from just_os.glossary import (GLOSSARY, GLOSSARY_LANGUAGES, background, edition_request, glossary_clause,
+from just_os.glossary import (GLOSSARY, GLOSSARY_LANGUAGES, background, edition_request, follow_up_term, glossary_clause,
                               request_parts, requested_name, split_edition)
 from just_os.manifest import check_manifest, embedder_dimension, read_manifest
 from just_os import trace
@@ -375,6 +375,12 @@ class ForrtPages:
         clause = glossary_clause(question, aliases) or question
         # History concatenates turns. Only a request in the current turn can
         # replace a previous choice, whether or not it repeats "glossary".
+        if language_text != question and question.endswith(language_text) and not GLOSSARY.search(language_text):
+            # CONTEXT_METHOD=history joins the turns without a rewrite, so
+            # "What about X?" still has to replace the earlier term.
+            term = follow_up_term(language_text, aliases[1])
+            if term:
+                clause = f"glossary entry for {term}"
         target, editions = split_edition(clause)
         typed = clause
         if language_text != question:
