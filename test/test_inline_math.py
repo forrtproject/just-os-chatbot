@@ -95,7 +95,7 @@ def test_a_formula_directly_below_a_table_is_not_a_row(formula, line, framed):
     assert mask_math_bars(above + below) == above + below.replace("|", " ")
 
 
-@pytest.mark.parametrize("source", ["[1]", "([1])", "**[1]**", "([cite:1])", "**([1])**"])
+@pytest.mark.parametrize("source", ["[1]", "([1])", "**[1]**", "text __[1]__", "([cite:1])", "**([1])**"])
 def test_a_source_between_display_formulas_is_not_part_of_one(source):
     row = f"| a $$ {source} | $$|x| in [0, 1]$$ {source} | $$ plans {source} |"
     text = table(["A", "B", "C"]) + "\n" + row
@@ -119,6 +119,8 @@ def test_display_math_cannot_hide_a_table():
     assert mask_math_bars(tiers) == tiers
     windows = tiers.replace("\n", "\r\n")
     assert mask_math_bars(windows) == windows
+    priced = tiers.replace("is cheap", r"costs \$50 [1]").replace("is listed above", r"costs \$100 [2]")
+    assert mask_math_bars(priced) == priced
     escaped = r"Tier $$ costs \$50 [1] for a|b" + "\n" + r"and tier $$ costs \$100 [2]."
     assert mask_math_bars(escaped) == escaped
     for interval in ("$$\n|x| in [0, 1]\n$$", "$$\n|x| in   [0, 1]\n$$", "$$\n|x| in\n[0, 1]\n$$"):

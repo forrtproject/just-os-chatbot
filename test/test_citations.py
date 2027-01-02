@@ -1131,7 +1131,7 @@ def test_cited_papers_show_their_excerpts_for_either_marker(tmp_path, marker):
     "| A | B |\n| --- | --- |\n| $$x[3]$$ {} and $$y[4]$$ {} | C |",
     "The fee is $500 ({}), with $|x[3]| < 1$ {} and $|y| < 1$.", "The fee is $500 **{}**, with $(x[3] = 0)$ {} and $(y = 1)$.",
     "| A | B |\n| --- | --- |\n| A | Fee $500 ({}), $|r| > 0.3$ {}, and $(n = 50)$ |", "The fee is $500 ({}), where $|x[3]| < 1$ {} (in US$).",
-    "$2|x|${} and $-x[3]$ **{}**.", "A rate of $5/h, $|r| > 0.3$ **{}**, $(x[3] = 0)$ {}.", "$500 (n = 20) and $|r| > 0.3$ ({}) and US$600 {}.",
+    "$2|x|${} and $-x[3]$ **{}**.", "$2|x|${} $y[3]$ {}.", "Fee $500 {} $[3]$ and more {}.", "A rate of $5/h, $|r| > 0.3$ **{}**, $(x[3] = 0)$ {}.", "$500 (n = 20) and $|r| > 0.3$ ({}) and US$600 {}.",
     "Fees (in US$) and $|x[3]| < 1$ ({}) and $|r| > 0.3$ {}.",
 ])
 @pytest.mark.parametrize("markers", [("[cite:1]", "[cite:2]"), ("[1]", "[2]")])
