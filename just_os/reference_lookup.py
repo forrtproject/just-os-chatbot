@@ -253,16 +253,16 @@ def _title_candidates(question):
             yield series, title
 
 
-def _coordinated(question, candidate, references):
+def _coordinated(question, first, last, references):
     """Only a direct link to an identified reference makes a possible title a missing study."""
     for start, end in references:
-        if end <= candidate.start():
-            gap = question[end:candidate.start()]
-        elif start >= candidate.end():
-            gap = re.sub(r"^\s*\(?" + YEAR.pattern + r"\)?", "", question[candidate.end():start])
+        if end <= first:
+            gap = question[end:first]
+        elif start >= last:
+            gap = re.sub(r"^\s*\(?" + YEAR.pattern + r"\)?", "", question[last:start])
         else:
             continue
-        if JOIN.fullmatch(gap.strip()):
+        if JOIN.fullmatch(gap.strip(" \"“”‘’'?!.")):
             return True
     return False
 
@@ -273,9 +273,100 @@ def may_compare_studies(question: str) -> bool:
             or bool(QUOTED_TITLE.search(question) or SERIES.search(question) or COMPARISON.search(question)))
 
 
-def _mention(title):
-    """A title as typed in a question, whatever its quotes, dashes and spaces."""
-    return r"\b" + r"\W+".join(map(re.escape, re.findall(r"\w+", title))) + r"\b[?!.]?"
+@dataclass
+class Mention:
+    """A paper title as typed in the question. A short or generic one may only be a topic."""
+    start: int
+    end: int
+    papers: List[Paper]
+    clear: bool  # long and distinctive enough to name a paper without further cues
+    full: bool  # the whole title, not only the words before its colon
+
+
+TOKEN = re.compile(r"\w+")
+
+
+def _tokens(text: str) -> List[str]:
+    return TOKEN.findall(text.casefold())
+
+
+def _overlaps(a, b) -> bool:
+    return a[0] < b[1] and b[0] < a[1]
+
+
+def _places(part: List[str], typed: List[str]) -> List[Tuple[int, int]]:
+    return [(i, i + len(part)) for i in range(len(typed) - len(part) + 1) if typed[i:i + len(part)] == part]
+
+
+def _title_spans(title: List[str], title_words: set, typed: List[str]) -> List[Tuple[int, int]]:
+    """Where a title stands among the typed tokens: in full, or once with a few of its words missing."""
+    if (exact := _places(title, typed)) or len(title_words) < MIN_TITLE_WORDS:
+        return exact
+    best, run, allowed = None, [], set(title) | STOP
+    for i, token in enumerate([*typed, None]):
+        if token is None or token not in allowed:
+            found = {t for t in run if t in title_words}
+            if len(found) >= TITLE_COVERAGE * len(title_words) and (best is None or len(found) > best[0]):
+                # Shrink to the shortest stretch: the run can include words around the title.
+                start = i - len(run)
+                spans = [(a, b) for a in range(start, i) if typed[a] in found
+                         for b in [next((b for b in range(a + 1, i + 1) if found <= set(typed[a:b])), None)] if b]
+                best = len(found), min(spans, key=lambda span: span[1] - span[0])
+            run = []
+        if token is not None and token in allowed:
+            run.append(token)
+    return [best[1]] if best else []
+
+
+def _mentions(question: str, papers: List[Paper]) -> List[Mention]:
+    """Each stretch of the question names at most one title. The fullest match takes it, so a part of a title
+    never names another paper."""
+    text = DOI_PATTERN.sub(lambda m: " " * len(m.group()), question)
+    places = [m.span() for m in TOKEN.finditer(text)]
+    typed = [text[a:b].casefold() for a, b in places]
+    asked = words(text)
+    quotes = [(m.start() + 1, m.end() - 1) for m in QUOTED_TITLE.finditer(text)]
+    found = []
+    for p in papers:
+        if len(p.title_words & asked) >= TITLE_COVERAGE * len(p.title_words) and (
+                p.short_title or len(p.title_words) >= MIN_TITLE_WORDS):
+            title = _tokens(p.title)
+            for span in _title_spans(title, p.title_words, typed):
+                part = typed[span[0]:span[1]]
+                same = len(p.title_words.intersection(part))
+                clear = len(p.title_words) >= MIN_UNCUE_TITLE_WORDS and len(p.title_words - COMMON) >= 2
+                found.append(((same, len(set(title) & set(part)) / len(set(title) | set(part)), 1), span, p, clear))
+        if p.short_title and p.short_title.split()[0] in asked:
+            title = _tokens(re.split(r"[:?]", p.title, maxsplit=1)[0])
+            for span in _places(title, typed):
+                start = places[span[0]][0]
+                # Inside quotes, the words must begin the quoted title.
+                if not any(a <= start < b and text[a:start].strip() for a, b in quotes):
+                    found.append(((len(words(p.short_title) - STOP), 1, 0), span, p, title[-1].isdigit()))
+    taken: List[Tuple[Tuple[int, int], tuple, Mention]] = []
+    full = set()
+    for rank, span, p, clear in sorted(found, key=lambda hit: hit[0], reverse=True):
+        place = places[span[0]][0], places[span[1] - 1][1]
+        other = next((t for t in taken if _overlaps(span, t[0])), None)
+        if other is None:
+            taken.append((span, rank, Mention(*place, [p], clear, bool(rank[2]))))
+        # "Registered Reports" can be one paper's title and the start of another's.
+        elif span == other[0] and p.key not in full and (rank == other[1] or not rank[2]):
+            other[2].papers.append(p)
+        else:
+            continue
+        if rank[2]:
+            full.add(p.key)
+    for _, rank, m in taken:
+        if not rank[2]:  # a short form of a title that is also given in full
+            m.papers = [p for p in m.papers if p.key in full] or m.papers
+    return sorted((m for _, _, m in taken), key=lambda m: m.start)
+
+
+def _by_doi(papers: Iterable[Paper], dois) -> List[Paper]:
+    """Records of these DOIs and their copies without one. Another version only when nothing else is known."""
+    papers = list(papers)
+    return [p for p in papers if (p.doi or p.work_doi) in dois] or [p for p in papers if p.work_doi in dois]
 
 
 def _known(title, works):
@@ -284,71 +375,83 @@ def _known(title, works):
     return any(label.casefold() in title or title in label.casefold() for label in works)
 
 
-def _named_works(question, papers):
+def _named_works(question, papers, mentions=None):
     """Explicit identifiers, including missing ones. A shared short title may be ambiguous."""
-    works = {}
-    for doi in map(normalize_doi, DOI_PATTERN.findall(question)):
-        if doi:
-            works[doi] = [p for p in papers if p.doi == doi] or [p for p in papers if p.work_doi == doi]
-    # Full titles first, longest first. Their words are then used up: part of one can be another paper's
-    # short title, and papers in a series share the words before the colon.
-    phrase = _title_phrase(question)
-    full = {}
-    for p in papers:
-        if (p.short_title or len(p.title_words) >= MIN_TITLE_WORDS) and (title := _title_phrase(p.title)) in phrase:
-            full.setdefault(title, []).append(p)
-    asked, named = phrase, []
-    for title in sorted(full, key=len, reverse=True):
-        if title in phrase:
-            named.append(title)
-            phrase = phrase.replace(title, " | ")
-    for title in sorted(named, key=asked.index):
-        used = {p.key for group in (*works.values(), *(full[t] for t in named)) for p in group}
-        # A title can also be the short form of another ("Registered Reports" and "Registered Reports: ...").
-        works[full[title][0].title] = full[title] + [
-            p for p in papers if f" {p.short_title} " == title and p.key not in used]
-    for p in papers:
-        if _names_short(p, phrase):
-            works.setdefault(re.split(r"[:?]", p.title, maxsplit=1)[0].strip(), []).append(p)
+    works = {doi: _by_doi(papers, {doi}) for doi in map(normalize_doi, DOI_PATTERN.findall(question)) if doi}
+    for m in _mentions(question, papers) if mentions is None else mentions:
+        if not any({p.key for p in m.papers} == {p.key for p in group} for group in works.values()):
+            works[question[m.start:m.end]] = m.papers
     for candidate, title in _title_candidates(question):
-        if not _known(title, works):
-            matches = [p for p in papers if p.title.casefold() == title.casefold()]
-            before = question[:candidate.start()]
-            # In "Did Allen study 'X'?" the quoted term is a topic.
-            cue = re.search(rf"\b(?:(?!study\b)(?:{WORK_CUE})|(?:the|a|this|that) study|I mean(?:t)?)\s+$", before, re.I)
-            if matches or cue:
-                works[title] = matches
+        # In "Did Allen study 'X'?" the quoted term is a topic.
+        cue = re.search(rf"\b(?:(?!study\b)(?:{WORK_CUE})|(?:the|a|this|that) study|I mean(?:t)?)\s+$",
+                        question[:candidate.start()], re.I)
+        if cue and not _known(title, works):
+            works[title] = [p for p in papers if p.title.casefold() == title.casefold()]
     return works
+
+
+def _quoted(question, mention) -> bool:
+    return any(_overlaps((mention.start, mention.end), quote.span()) for quote in QUOTED_TITLE.finditer(question))
+
+
+def _studies_only(question, mentions, references, dated):
+    """Leave out titles used as a topic ("Compare Allen 2020 and Baker 2021 on registered reports")."""
+    kept, unsure = [], []
+    for m in mentions:
+        before, after = question[:m.start].rstrip("\"“‘' "), question[m.end:].lstrip("?!.\"”’' ")
+        cued = re.search(rf"\b(?:{WORK_CUE}|I mean(?:t)?)$|\($", before, re.I) or re.match(
+            rf"(?:{WORK_CUE})\b|\(|by\b|{YEAR.pattern}", after, re.I)
+        (kept if m.clear or cued else unsure).append(m)
+    for m in unsure:
+        typed = question[m.start:m.end]
+        named = _quoted(question, m) or all(w[0].isupper() for w in TOKEN.findall(typed) if w.casefold() not in STOP | {"of", "in", "a"})
+        topic = re.search(r"\b(?:about|on|regarding|concerning|around|towards?)\s+(?:the\s+)?[\"“‘']?$", question[:m.start], re.I)
+        linked = _coordinated(question, m.start, m.end, references + [
+            (k.start, k.end) for k in mentions if k is not m and (k in kept or k.full and m.full)])
+        if linked or (named and not topic and dated < 2):
+            kept.append(m)
+    return sorted(kept, key=lambda m: m.start)
 
 
 def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Paper]]:
     """Candidates per cited work, including explicit references with no matching evidence."""
     if not question:
         return {}
-    works = _named_works(question, papers)
-    if len(works) < 2 and not may_compare_studies(question):
+    mentions = _mentions(question, papers)
+    works = _named_works(question, papers, mentions)
+    if len(works) < 2 and not may_compare_studies(question) and not (works and YEAR.search(question)):
         return {}
+    # A parenthetical title can narrow an author citation even if that
+    # title isn't indexed. It needn't be a separate comparison row.
+    known = works
+    possible_titles = works.copy()
     # Mask the title and its own date together. Leaving "(2020)" behind can
     # turn the instruction before the title into a fictitious author.
-    references = []
+    spans = [(m.start, m.end) for m in mentions]
+    for title in works:
+        if not any(question[a:b] == title for a, b in spans):
+            spans += [m.span() for m in re.finditer(re.escape(title), question, re.I)]
     citations = question
-    for title in sorted(works, key=len, reverse=True):
-        mention = re.compile(r"""["“‘']?""" + _mention(title) + r"""["”’']?(?:\s*\(?""" + YEAR.pattern + r"\)?)?", re.I)
-        if works[title]:
-            references.extend(m.span() for m in mention.finditer(question))
-        citations = mention.sub(lambda m: " " * len(m.group()), citations)
+    masked = {}
+    for a, b in spans:
+        start = a - (question[a - 1:a] in tuple("\"“‘'"))
+        end = b + re.match(r"""[?!.]?["”’']?(?:\s*\(?""" + YEAR.pattern + r"\)?)?", question[b:]).end()
+        masked[a] = start, end
+        citations = citations[:start] + " " * (end - start) + citations[end:]
+    solid = [masked[a] for a, b in spans if works.get(question[a:b]) and all(a != m.start for m in mentions)]
+    cited = [m.span() for m in re.finditer(rf"[^\W\d_]{{3,}}(?:\s+et al\.?)?,?\s+\(?{YEAR.pattern}\)?", citations)]
+    studies = _studies_only(question, mentions, solid + cited, len(cited))
+    works = _named_works(question, papers, studies)
+    references = solid + [masked[m.start] for m in studies]
     citations = DOI_PATTERN.sub(lambda m: " " * len(m.group()), citations)
     orgs = sorted({org for p in papers for org in p.orgs}, key=len, reverse=True)
     groups = {}
     clarified = set()
     seen = set()
-    explicit = {p.key for candidates in works.values() for p in candidates}
-    # A parenthetical title can narrow an author citation even if that
-    # title isn't indexed. It needn't be a separate comparison row.
-    possible_titles = works.copy()
+    explicit = {p.key for candidates in possible_titles.values() for p in candidates}
     for candidate, title in _title_candidates(question):
         if short_title(title):
-            if not _known(title, works):
+            if not _known(title, known):
                 possible_titles.setdefault(title, [])
             # Leave the author and year visible in "Author (Title, 2020)"
             # even when the title has no catalog entry.
@@ -396,7 +499,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
         for title, candidates in possible_titles.items():
             # A title next to a citation can supply missing creator metadata.
             actor = rf"\b{re.escape(name)}(?:\s+et al\.?)?"
-            work = rf"""["“‘']?{_mention(title)}["”’']?"""
+            work = rf"""["“‘']?{re.escape(title)}[?!.]?["”’']?"""
             if re.search(
                 rf"{actor},?\s+(?:(?:\(?{year}\)?\s*,?\s*)?I\s+mean(?:t)?|\(?{year}\)?\s*[:—–(-])\s*{work}"
                 rf"|{actor}\s+\((?:{year}[,;]\s*{work}|{work}[,;]\s*{year})\)"
@@ -408,13 +511,16 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
                 break
         groups[f"{label} ({year})"] = _distinct(named or group)
 
-    linked = False
+    # "Summarise Allen (2020) and River Delta" names two, "River Delta, Allen (2020)" can be one.
+    linked = any(_coordinated(question.replace(",", " "), m.start, m.end, cited) for m in studies)
     for candidate, title in _title_candidates(question):
-        if not _coordinated(question, candidate, references):
+        if (not _coordinated(question, candidate.start(), candidate.end(), references)
+                or any(_overlaps(candidate.span(), (m.start, m.end)) for m in mentions)):
             continue
         linked = True
-        if short_title(title) and not _known(title, works):
-            works[title] = []
+        exact = [p for p in papers if p.title.casefold() == title.casefold()]
+        if (exact or short_title(title)) and not _known(title, known):
+            works[title] = exact
     # A single citation and a title can refer to the same paper even when
     # the catalog lacks its authors ("What did Smith (2020) find in ...?").
     if len(groups) == len(works) == 1 and not (linked or COMPARISON.search(question) or DOI_PATTERN.search(question)):
@@ -423,7 +529,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     grouped = [p for group in groups.values() for p in group]
     for label, candidates in works.items():
         free = [p for p in candidates if not any(same_work(p, q) for q in grouped)]
-        date = re.search(_mention(label) + r'["”’\']?\s*\(?' + YEAR.pattern, question, re.I)
+        date = re.search(re.escape(label) + r'[?!.]?["”’\']?\s*\(?' + YEAR.pattern, question, re.I)
         dated = [p for p in candidates if date and p.year == date[1]]
         if label in clarified or (not free and candidates) or (dated and not any(p in free for p in dated)):
             continue  # the same study is already in the comparison
@@ -454,19 +560,17 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
             return combined, "DOI"
         return combined, "authors" if YEAR.search(DOI_PATTERN.sub("", question)) else "title"
     if dois:
-        hit = _distinct(p for p in papers if p.doi in dois)
-        if not hit:
-            hit = _distinct(p for p in papers if p.work_doi in dois)
+        hit = _distinct(_by_doi(papers, dois))
         if hit:
             return hit[:MAX_MATCHES], "DOI"
     asked = words(question)
     years = set(YEAR.findall(question or ""))
     cue = bool(WORK.search(question or "")) or bool(years)
 
-    if QUOTED_TITLE.search(question):
-        named = _distinct(p for group in _named_works(question, papers).values() for p in group)
-        if 0 < len(named) <= MAX_MATCHES:
-            return named, "title"
+    mentions = _mentions(question, papers) if QUOTED_TITLE.search(question or "") else []
+    named = _distinct(p for m in mentions if m.clear for p in m.papers)
+    if 0 < len(named) <= MAX_MATCHES:
+        return named, "title"
 
     scored = [(len(p.title_words & asked) / len(p.title_words), p) for p in papers
               if len(p.title_words) >= MIN_TITLE_WORDS]
@@ -480,6 +584,9 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
         hit = [p for s, p in eligible if s == best]
         if len(hit) <= MAX_MATCHES:
             return hit, "title"
+    named = _distinct(p for group in _named_works(question, papers, mentions).values() for p in group) if mentions else []
+    if 0 < len(named) <= MAX_MATCHES:
+        return named, "title"
     phrase = _title_phrase(question or "")
     hit = [p for p in papers if _names_short(p, phrase) and (cue or p.names & asked or p.short_title[-1].isdigit())]
     if hit and len(hit) <= MAX_MATCHES:
@@ -581,7 +688,7 @@ class ReferenceLookup:
         if len(labels) != 1:
             return {}
         return {label: named if label == labels[0] else
-                [catalog[k] for k in study.get("keys", []) if k in catalog]
+                _distinct(catalog[k] for k in study.get("keys", []) if k in catalog)
                 for label, study in previous.items()}
 
     @trace.span("reference chunks")

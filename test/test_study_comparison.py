@@ -8,7 +8,7 @@ import pytest
 
 from just_os.qualle import QueryProcessor
 from just_os.reference_lookup import Paper, ReferenceLookup, comparison_groups, link_works, match
-from just_os.study_comparison import study_sources
+from just_os.study_comparison import comparison_retry, study_sources
 from test_qualle import FakeClient, completion, make_qualle, node
 from test_reference_lookup import paper
 from test_transform_followup import MemoryChatManager
@@ -2001,3 +2001,46 @@ def test_two_papers_of_a_series_keep_their_own_rows():
     for wrong in (good.replace("[0]", "[9]").replace("[1]", "[0]").replace("[9]", "[1]"), good.replace(" [1]", "")):
         q = conversation(question, UTOPIAS, wrong, good)
         assert q.chat_manager.messages[-1]["content"] == good
+
+
+def test_an_ambiguous_citation_to_a_series_offers_the_full_titles():
+    question = "Compare Nosek 2012 and Baker 2021"
+    for papers in (UTOPIAS + [BAKER], [BAKER] + UTOPIAS[::-1]):
+        studies = study_sources(question, question, papers, passages_of(*papers))
+        assert studies["Nosek (2012)"]["ambiguous"]
+        assert sorted(studies["Nosek (2012)"]["projects"]) == [p.title for p in UTOPIAS]
+        assert all(p.title in comparison_retry(studies) for p in UTOPIAS)
+
+
+DELPHI = [paper("p1", "Preregistering Qualitative Research: A Delphi Study", "10.1234/p1", "2020", "Haven"),
+          paper("p2", "Preregistering qualitative research", "10.1234/p2", "2019", "Haven")]
+
+
+@pytest.mark.parametrize("papers", [UTOPIAS, DELPHI, DELPHI[::-1]])
+def test_prose_about_titles_with_full_stops_or_inside_each_other(papers):
+    from just_os.study_comparison import check_answer
+
+    question = f'Compare "{papers[0].title}" and "{papers[1].title}"'
+    studies = study_sources(question, question, papers, passages_of(*papers))
+    one, two = studies
+    table = f"| Paper | Studies |\n|---|---|\n| {one} | 12 studies [cite:0] |\n| {two} | 30 studies [cite:1] |"
+    for good in (f"{one} reported 12 studies [cite:0].\n{two} reported 30 studies [cite:1].",
+                 f"**{one}** reported 12 studies [cite:0], whereas **{two}** reported 30 studies [cite:1].", table):
+        saved = check_answer(good, studies, {"0", "1"}, initial=True)
+        assert saved and "mark" not in saved[one]
+        assert check_answer(table, saved, {"0", "1"})
+        for bad in (good.replace("12", "30", 1), good.replace(" [cite:1]", "")):
+            assert not check_answer(bad, saved, {"0", "1"})
+        swapped = good.replace("cite:0", "cite:9").replace("cite:1", "cite:0").replace("cite:9", "cite:1")
+        assert not check_answer(swapped, studies, {"0", "1"}, initial=True)
+    assert check_answer(f"{one} discusses openness [cite:0].\n{two} discusses incentives [cite:1].", studies, {"0", "1"}, initial=True)
+
+
+def test_clarifying_one_study_keeps_every_record_of_the_others():
+    full = paper("full", ALLEN.title, ALLEN.doi, "2020", "Jane Allen")
+    other = paper("other", "Hidden Valley: Another study", "10.1234/valley", "2021", "Alex Baker")
+    lookup = lookup_of(ALLEN, full, BAKER, other)
+    question = "Compare Allen 2020 and Baker 2021"
+    studies = study_sources(question, question, lookup.papers, passages_of(ALLEN, full, BAKER, other))
+    clarified = lookup.clarify("I meant Forest Canopy.", studies)
+    assert set(clarified["Allen (2020)"][0].records) == {"a", "full"} and clarified["Baker (2021)"] == [BAKER]

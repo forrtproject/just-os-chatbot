@@ -29,9 +29,9 @@ def study_sources(question, rewrite, papers, nodes, clarified=None, years=None):
         return {}
     studies = {}
     # Papers of a series share the words before the colon, which then name none of them.
-    shared = Counter(title for candidates in groups.values() for title in {p.short_title for p in candidates})
+    shared = Counter(p.short_title for candidates in groups.values() for p in candidates)
     for label, candidates in groups.items():
-        keys = [p.key for p in candidates]
+        keys = [key for p in candidates for key in p.records or (p.key,)]
         ids = [str(i) for i, passage in enumerate(passages) if any(same_work(passage, p) for p in candidates)]
         projects = [p.title.partition(":")[0].strip() if p.short_title and shared[p.short_title] == 1 else p.title
                     for p in candidates if p.title]
@@ -288,11 +288,32 @@ def normalized_label(text):
     return " ".join(text.casefold().split())
 
 
+def _names(label, study):
+    return [*study.get("projects", []), re.sub(r" \(\d{4}\)$", "", label), *study.get("mark", "")]
+
+
+def _mark_names(text, studies):
+    """Put one sign in place of a name that contains a full stop or another study's name. Otherwise part of a
+    title could end a sentence or stand for the other study."""
+    owners = {}
+    for label, study in studies.items():
+        for name in _names(label, study):
+            owners.setdefault(name.casefold(), set()).add(label)
+    unclear = [name for name, labels in owners.items() if len(labels) == 1 and (
+        re.search(r"[.!?;](?=\s|$)", re.sub(r"\bet al\.$", "", name))
+        or any((name in other or other in name) and labels != owners[other] for other in owners))]
+    marks = {label: chr(0xF100 + i) for i, label in enumerate(studies)}
+    if unclear:
+        names = "|".join(map(re.escape, sorted(unclear, key=len, reverse=True)))
+        text = re.sub(rf"(?<!\w)(?:{names})(?!\w)", lambda m: marks[next(iter(owners[m.group().casefold()]))], text, flags=re.I)
+    return text, {label: dict(study, mark=marks[label]) for label, study in studies.items()}
+
+
 def _identity(label, study, *, any_year=False):
     """Match a saved alias. Capture explicit dates separately when checking for substitutions."""
     date = re.search(r" \((\d{4})\)$", label)
     year = date[1] if date else ""
-    names = list(study.get("projects", [])) + [label[:date.start()] if date else label]
+    names = _names(label, study)
     aliases = "|".join(re.escape(re.sub(r" et al\.?$", "", n, flags=re.I)) for n in sorted(names, key=len, reverse=True) if n)
     # An undated name is an alias, but a different explicit year
     # identifies a different study, even for the same author.
@@ -798,7 +819,8 @@ def _claims(prior, studies):
 def _records(table, studies):
     """Read the rendered grid in either orientation. Locate identities independently of column order."""
     grid = [[cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"])] for row in table.select("tr")]
-    labels = {normalized_label(label): label for label in studies}
+    labels = {normalized_label(name): label for label, study in studies.items()
+              for name in (label, study["mark"] + label[re.search(r"(?: \(\d{4}\))?$", label).start():])}
     if not grid or len(set(map(len, grid))) != 1:
         return
     if any(normalized_label(cell) in labels for cell in grid[0]):
@@ -997,6 +1019,7 @@ def check_answer(markdown, studies, chunks, *, initial=False):
     markdown = _readable(markdown)
     if initial:
         studies = {label: dict(study, claims=[], uncertain=False) for label, study in studies.items()}
+    markdown, studies = _mark_names(markdown, studies)
     soup = BeautifulSoup(render_answer(markdown), "html.parser")
     tables = soup.select("table")
     seen = set()
@@ -1035,4 +1058,4 @@ def check_answer(markdown, studies, chunks, *, initial=False):
         elif (not study.get("uncertain") and not study["ambiguous"]
               or NUMBER.search(_strip_names(CITE.sub("", prose), studies))):
             return False
-    return studies
+    return {label: {k: v for k, v in study.items() if k != "mark"} for label, study in studies.items()}
