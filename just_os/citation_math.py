@@ -62,11 +62,12 @@ INLINE = re.compile(
     # that cell even when there is no space before the next column.
     + r"|(?<![\\$])\$(?!(?<=(?-i:[A-Z])\$)[| \t*_]|[)）]|[.,;:!?][*_)]*(?:\s|$)|[*_]{1,3}(?:[\s.,;:!?)|(\[\ue002*_]|$))(?=[^$\n]*\w)"
     # Do not consume the opening dollar of a following formula or amount.
-    rf"(?![ \t]?{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?!{ATTACHED})(?=[^\W_]|[\\\[［({{|]|[+−-](?![A-Za-z]{{2}})|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
+    rf"(?![ \t]?{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?!{ATTACHED})(?=_?[^\W_]|[\\\[［({{|]|[+−-](?![A-Za-z]{{2}})|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
     rf"|{NEXT_PRICE}))"
     # After "$500", a dollar that follows a space opens a formula and does not close one,
     # as in "$500 (2024), with $|r| > .3$".
-    r"(?P<loose>(?![+−-]?[.,]?\d))?(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
+    rf"(?P<loose>(?![+−-]?[.,]?\d)|(?=[+−-]?[\d.,]+(?:{SOURCE})?[ \t]*[=^\\]))?"  # "$2[1] = x$" is no amount
+    r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     rf"{CLOSING}", re.I | re.S
 )
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
