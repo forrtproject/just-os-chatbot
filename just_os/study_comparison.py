@@ -102,7 +102,7 @@ MISSING = re.compile(
     r"(?<!\S)[-—–](?=\s*(?:$|[.,;!?]))|\b(?:unavailable|unknown|unclear|ambiguous|missing|uncertain|n/?a|"
     r"(?:not|never|\w+n['’]t)\s+(?:available|report(?:ed)?|provided?|disclosed?|stated?|"
     r"specif(?:y|ied)|given?|present(?:ed)?|suppl(?:y|ied))|no (?:data|rates?|results?|estimates?)|"
-    rf"no (?:[\w‐‑–-]+\s+){{0,5}}{METRIC_NOUN.pattern}\s+(?:(?:was|is|were|are)\s+)?"
+    rf"no (?:[\w‐‑–-]+\s+){{0,5}}(?:{METRIC_NOUN.pattern}|(?P<bare_p>p))\s+(?:(?:was|is|were|are)\s+)?"
     r"(?:reported|provided|disclosed|available)|"
     r"nicht verfügbar|unklar)\b", re.I,
 )
@@ -188,7 +188,7 @@ def _metric_nouns(text, *, stored=False):
     # Both prose and column labels are case-folded in the snapshot.
     # Only interpret bare p as a label, not a page or appendix reference.
     if stored:
-        if text.removeprefix("label:") == "p":
+        if re.search(r"\bp$", text):
             return {"p"}
         text = re.sub(r"\bor\b", "OR", text)
     text = re.sub(WORD_GAP, " ", text)
@@ -624,6 +624,12 @@ def _contradicts(values, caveat, header="", columns=None):
     # An actual odds ratio can have qualifiers on either side of OR.
     nouns = _metric_nouns(re.sub(r"\b((?i:data|results?|figures?|information|findings?|evidence))\s+OR\b",
                                  r"\1 or", caveat))
+    # A bare p must be the missing measurement ("no p was reported",
+    # "the p is unavailable"), not just a letter somewhere in the note.
+    missing = MISSING.search(caveat)
+    if missing and (missing["bare_p"] or re.fullmatch(
+            r"\s*(?:the\s+)?p(?:\s+(?:is|was))?\s*", caveat[:missing.start()], re.I)):
+        nouns.add("p")
     if nouns:
         conflict = any(nouns & _metric_nouns(v.measure, stored=True) for v in values)
         if conflict or role != "rate":
@@ -637,7 +643,7 @@ def _contradicts(values, caveat, header="", columns=None):
         # Missing values for a specific additional metric say nothing
         # about the other columns in this row.
         key = _specific_label(header).removeprefix("label:")
-        if missing := MISSING.search(caveat):
+        if missing:
             # MISSING includes contracted auxiliaries ("wasn't"). Strip
             # the equivalent separate auxiliary and article as well.
             subject = re.sub(r"\b(?:is|was|are|were|has been|have been)\s*$", "", caveat[:missing.start()], flags=re.I)
