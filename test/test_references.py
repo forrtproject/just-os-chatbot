@@ -717,6 +717,18 @@ def test_completed_calculation_keeps_its_first_operand_before_a_numeric_list(equ
             assert list(cited_clauses(text)) == [equation.replace("\n", " ") + ending, "7 [1]", "8 [2]"]
 
 
+@pytest.mark.parametrize("ending,first,second", [
+    (". [0]", "7 participants [1]", "8 participants [2]"),
+    (" [0]!", "7. [1]", "8. [2]"),
+    (" [0], as reported.", "7, in March [1]", "8, in April [2]"),
+])
+def test_a_closed_operand_stays_with_its_calculation_before_a_list(ending, first, second):
+    from just_os.claims import cited_clauses
+
+    text = f"The result is 4\n* 5{ending}\n* {first}\n* {second}"
+    assert list(cited_clauses(text)) == ["The result is 4 * 5" + ending, first, second]
+
+
 def test_qualified_values_under_a_numbered_heading_are_separate_items():
     from just_os.claims import cited_clauses
 
@@ -726,7 +738,9 @@ def test_qualified_values_under_a_numbered_heading_are_separate_items():
 
 @pytest.mark.parametrize("intro,first,second", [
     ("The survey [0] covered 2020", "2021, during the pandemic [1]", "2022, after reopening [2]"),
+    ("The survey [0] covered 2020", "2021 [1], during the pandemic", "2022 [2], after reopening"),
     ("The review [0] compared Group A", "B, which used preregistration [1]", "C, which did not [2]"),
+    ("The review [0] compared Group A", "B [1], which used preregistration", "C [2], which did not"),
     ("Key results from 2023", "12, mostly in psychology, replicated [1]", "8, mostly in economics, failed [2]"),
 ])
 def test_parallel_qualified_bullets_are_not_wrapped_operands(intro, first, second):
@@ -1060,11 +1074,17 @@ def test_framed_and_compact_rows_remain_in_the_table(table):
 
 @pytest.mark.parametrize("header,row", [
     (["Cost ($)", "Fee ($)"], ["10 [0]", "2 [1]"]),
+    (["Cost in $", "Fee in $"], ["10 [0]", "2 [1]"]),
+    (["Cost [$]", "Fee [$]"], ["10 [0]", "2 [1]"]),
     (["Revenue ($M)", "Profit ($M)"], ["10 [0]", "2 [1]"]),
     (["Cost ($/yr)", "Fee ($/yr)"], ["10 [0]", "2 [1]"]),
     (["Fee", "Unit"], ["$10 [0]", "($/yr) [1]"]),
     (["Fee", "Note"], ["$10 [0]", "Cost ($) [1]"]),
     (["Change A", "Change B"], ["$10 [0]", "$-5 [1]"]),
+    (["Fee", "Unit"], ["$10 [0]", "$ per year [1]"]),
+    (["Fee", "Unit"], ["$10 [0]", "Paid in $ [1]"]),
+    (["Fee", "Formula"], ["$10 [0]", "$x$ [1]"]),
+    (["Fee", "Formula"], ["$10 [0]", "$(x + 1)$ [1]"]),
     (["Field", "Value"], ["Use `$a` [0]", "`$b` [1]"]),
 ])
 def test_dollars_in_separate_cells_do_not_hide_columns(header, row):
@@ -1076,7 +1096,18 @@ def test_dollars_in_separate_cells_do_not_hide_columns(header, row):
         assert list(cited_clauses(table)) == row
 
 
-@pytest.mark.parametrize("example", ["Use `$$` for math.", "```\n$$\n```", "~~~\n$$\n\nExample\n~~~"])
+def test_price_before_a_formula_across_multiple_cells_preserves_cited_columns():
+    from just_os.claims import cited_clauses, separate_tables
+
+    table = "Fee|Source|Type|Formula\n---|---|---|---\n$500|Report [3]|APC|$x$ [2]"
+    assert separate_tables(table) == table
+    assert list(cited_clauses(table)) == ["Report [3]", "$x$ [2]"]
+
+
+@pytest.mark.parametrize("example", [
+    "Use `$$` for math.", "```\n$$\n```", "~~~\n$$\n\nExample\n~~~",
+    "```python\n$$\n````", "~~~python\n$$\n~~~~~",
+])
 def test_literal_display_delimiters_do_not_mask_a_later_table(example):
     from just_os.claims import cited_clauses, separate_tables
 
@@ -1085,6 +1116,21 @@ def test_literal_display_delimiters_do_not_mask_a_later_table(example):
     raw = f"{example}\n\n{table}\n{tail}"
     assert separate_tables(raw) == f"{example}\n\n{table}\n\n{tail}"
     assert list(cited_clauses(raw)) == ["A [0]", "Open [1]", "Trailing prose [2]."]
+
+
+@pytest.mark.parametrize("marker", ["~", "`"])
+def test_a_longer_closing_fence_keeps_literal_indices_out_of_cited_prose(marker):
+    from just_os.claims import cited_clauses
+
+    raw = f"Claim [1].\n\n{marker * 3}python\nz[2]\n{marker * 4}\n\nAnother claim [3]."
+    assert list(cited_clauses(raw)) == ["Claim [1].", "Another claim [3]."]
+
+
+def test_nested_and_inline_code_are_both_excluded_from_rendered_prose():
+    from just_os.citation_prose import rendered_prose
+
+    html = "<pre><code>array[2]</code></pre><p>Claim [1]. <code>array[3]</code></p>"
+    assert rendered_prose(html) == "Claim [1]."
 
 
 def test_rendered_table_delimiters_between_literal_backticks_still_separate_sources():

@@ -41,15 +41,25 @@ def mask_math_bars(text: str) -> str:
             # a complete column: US$|Plan|CA$ and |$|Plan [1]|$|.
             first = body.partition("|")[0].strip()
             last = body.rpartition("|")[2].strip()
-            # A span starting or ending inside a parenthesised price unit
-            # would run across the cells in "Cost ($) | Fee ($)".
-            if first.count(")") > first.count("(") or last.count("(") > last.count(")"):
+            # A span starting or ending inside a price unit would run
+            # across cells in "Cost ($) | Fee ($)" or "Cost [$] | Fee [$]".
+            if any(first.count(b) > first.count(a) or last.count(a) > last.count(b)
+                   for a, b in ("()", "[]")):
                 continue
             if not first or AMOUNT.match(first):
                 if NEXT_AMOUNT.match(text, right):
                     continue
+                # A lone separator between price cells cannot form paired
+                # absolute-value bars. Preserve conditionals such as 2 P(A|B).
+                if body.count("|") == 1 and not any(first.count(a) > first.count(b) for a, b in ("()", "[]")):
+                    continue
                 # A result such as 2|x| = Y ends in a variable, not a unit.
                 if CURRENCY.search(last) and not re.search(r"[=+<>≤≥≠≈±−×÷*/^_\\-]", last):
+                    continue
+                # In a compact row like $500|Plan [1]|$x[2]$, the
+                # second dollar opens a formula in the next cell.
+                following = DOLLARS.match(text, right - 1) if body.endswith("|") else None
+                if following and (text[right].strip() or CELL_END.match(text, following.end(1) + 1)):
                     continue
                 if body.endswith("|") and CELL_END.match(text, right) and (
                     before.rstrip().endswith("|") or re.search(r"\s\[\d+\]", body)

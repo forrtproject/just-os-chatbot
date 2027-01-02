@@ -6,6 +6,10 @@ from typing import Iterator
 from just_os.citation_prose import rendered_prose
 from just_os.inline_code import INLINE_CODE
 from just_os.inline_math import mask_math_bars
+from just_os.list_values import (
+    BINARY, CALCULATION, NUMBERED_HEADING, OPEN_EXPRESSION, OPERAND, PUNCTUATION, SCALAR, TERM, parallel_values,
+)
+from just_os.markdown_fences import FENCE, normalize_fences
 
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
@@ -29,22 +33,6 @@ REFERENCE_GROUP = re.compile(
 MARKER_PAIR = re.compile(rf"\s*\[\d+\](?P<gap>\s*(?P<sep>{SEPARATOR})\s*)\[\d+\]")
 LIST_PREFIX = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+")
 HEADING = re.compile(r"#{1,6}\s+.+|(\*\*|__|\*|_)(?:(?!\1).)+\1")
-NUMBERED_HEADING = re.compile(r"[^\W\d_]+\s+\d+")
-# A wrapped calculation can look like the first bullet. Check both operands
-# and allow a citation at the end without removing it from the actual claim.
-SCALAR = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+|[a-zA-Z])"
-BINARY = r"\s*[-+*/=−]\s*"
-TERM = rf"(?:{SCALAR}|\({SCALAR}(?:{BINARY}{SCALAR})*\))"
-OPERAND = re.compile(rf"(?<!\w){TERM}$")
-PUNCTUATION = r"[,.;:!?。！？：]?"
-EXPRESSION = rf"{TERM}(?:{BINARY}{TERM})*"
-# A qualifier can come before or after the source. Require a space
-# after its separator so a thousands separator stays part of the number.
-CALCULATION = re.compile(
-    rf"{EXPRESSION}{PUNCTUATION}(?:\s*{REFERENCE_GROUP.pattern}{PUNCTUATION})?(?:[,;]\s.*)?", re.I
-)
-OPEN_EXPRESSION = re.compile(rf"{EXPRESSION}[,;]?(?:\s*{REFERENCE_GROUP.pattern}[,;]?)?", re.I)
-QUALIFIED_VALUE = re.compile(rf"{SCALAR}[,;]\s.*[^\W\d_]")
 EXPRESSION_END = re.compile(rf"(?<!\w){TERM}{BINARY}{TERM}\s*$")
 CONTINUATION = re.compile(rf"(?:{BINARY}{TERM})+{PUNCTUATION}\s*")
 COEFFICIENT = r"[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
@@ -60,10 +48,8 @@ CLAIM_END = re.compile(
     rf"(?:[。！？؟।]|[.!?](?={CLOSERS}(?:\s|\[|$))){CLOSERS}(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
 TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
-FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-TABLE_CODE = re.compile(
-    r"^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n(?s:.*?)^ {0,3}(?P=fence)[ \t]*(?=\r?$)|" + INLINE_CODE.pattern, re.M
-)
+FENCE_START = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+TABLE_CODE = re.compile(FENCE + "|" + INLINE_CODE.pattern, re.M)
 CELL_BREAK = re.compile(r"(?<!\\)\|")
 PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
 ABSOLUTE_VALUE = re.compile(
@@ -140,7 +126,7 @@ def _table_lines(markdown: str, *, mask_code: bool = True) -> Iterator[tuple[str
     fence = None
     for i, raw in enumerate(lines):
         line = layout[i].strip()
-        marker = FENCE.match(raw)
+        marker = FENCE_START.match(raw)
         if fence or marker:
             if not fence:
                 if width:
@@ -194,17 +180,7 @@ def _cited_sibling(lines, i: int, indent: int, marker: str, first: str, prose: l
         # prose such as "The product is 2", a further factor can extend it.
         if len(prose) == 1 and NUMBERED_HEADING.fullmatch(prose[0]):
             return True
-        # Parallel descriptions such as "B, which ..." and "C, which ..."
-        # after Group A are independent items, even when A is a scalar.
-        if all(QUALIFIED_VALUE.match(REFERENCE_MARKER.sub(" ", value)) for value in (first, tail)):
-            return True
-        if not CITED_NUMBER.fullmatch(first):
-            return False
-        if not CITED_NUMBER.fullmatch(tail):
-            return not CALCULATION.fullmatch(tail)
-        # A completed calculation can be followed by plain numeric bullets.
-        # Matching punctuation on both values instead suggests parallel items.
-        return bool(OPEN_EXPRESSION.fullmatch(first) or not OPEN_EXPRESSION.fullmatch(tail))
+        return parallel_values(first, tail)
     return False
 
 
@@ -437,12 +413,12 @@ def _mask_code(answer: str) -> tuple[str, bool]:
     """Return the protected answer and whether it was rendered."""
     # A tick on a later line may close a span or belong to a different
     # heading or list item. Only the Markdown renderer knows which.
-    if any(FENCE.match(line) for line in answer.splitlines()) or any(
+    if any(FENCE_START.match(line) for line in answer.splitlines()) or any(
         "\n" in span[0] for span in INLINE_CODE.finditer(answer)
     ):
         from just_os.sanitize import render_markdown
 
-        protected = separate_tables(answer.replace(r"\[", "［"))
+        protected = separate_tables(normalize_fences(answer.replace(r"\[", "［")))
         return rendered_prose(render_markdown(protected, extensions=["tables", "fenced_code"])), True
     return INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), answer), False
 
