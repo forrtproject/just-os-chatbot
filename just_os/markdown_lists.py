@@ -26,6 +26,7 @@ _OPEN_EXPRESSION = re.compile(rf"{_EXPRESSION}[,;]?(?:\s*{_SOURCE}[,;]?)*")
 _CITED_NUMBER = re.compile(rf"{_NUMBER}{_PUNCTUATION}{_CITATION}+")
 _QUALIFIED_VALUE = re.compile(rf"{_SCALAR}[,;]\s.*[^\W\d_]")
 _SOURCE_MARKER = re.compile(rf"(?<!\\){_SOURCE}(?!\()")
+_DOTTED_VALUE = re.compile(rf"^(\d+)\.(?= +{_SOURCE_MARKER.pattern})")
 _VALUE = re.compile(r"[.,]?\d")
 
 
@@ -234,11 +235,9 @@ class NestedListProcessor(BlockProcessor):
             if not i and depth:
                 loose_child = True
                 padding = " " * (4 * depth - base)
-            # In "* 7. [1]" the value is the entire cited item. Markdown
-            # would otherwise turn "7." into a nested ordered-list marker.
-            item = line[marker.end():]
-            if _CITED_NUMBER.fullmatch(item.rstrip()):
-                line = line[:marker.end()] + re.sub(r"^(\d+)\. ", r"\1\\. ", item)
-            lines[i] = " " * (4 * depth) + line[indent:]
+            # Keep the cited value in "* 7. [1] participants" visible.
+            # Markdown would otherwise parse "7." as a nested list marker.
+            item = _DOTTED_VALUE.sub(r"\1\\.", line[marker.end():])
+            lines[i] = " " * (4 * depth) + line[indent:marker.end()] + item
         blocks[0] = "\n".join(lines)
         return False

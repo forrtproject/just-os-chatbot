@@ -191,6 +191,7 @@ def test_wrapped_calculation_keeps_links_before_a_list():
 @pytest.mark.parametrize("intro, first, second", [
     ("Round 2", "10? [0]", "20! [1]"),
     ("Round 2", "12. [0]", "No response [1]"),
+    ("Round 2", "7. [0] participants", "8. [1] participants"),
     ("Round 2", "12 [0]", "2 + 2 = 4 [1]."),
     ("Group 1", "2 + 2 = 4 [0].", "12 [1]"),
     ("The survey covered 2020", "2021, during the pandemic [0]", "2022, after reopening [1]"),
@@ -299,6 +300,12 @@ def test_parallel_cited_numbers_after_prose_stay_in_the_list(punctuation):
     assert soup.p.text == "The counts were 2"
     assert [li.text for li in soup.select("ul > li")] == [f"12{punctuation} [0]", f"13{punctuation} [1]"]
     assert not soup.ol
+
+
+def test_nested_ordered_item_with_a_numeric_link_is_not_a_cited_value():
+    soup = BeautifulSoup(render_markdown("* 7. [1](https://forrt.org/) participants"), "html.parser")
+    link = soup.select_one("ul > li > ol > li > a")
+    assert link.text == "1" and link["href"] == "https://forrt.org/"
 
 
 @pytest.mark.parametrize("gap", ["\n", "\n\n"])
