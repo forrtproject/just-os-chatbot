@@ -3,8 +3,10 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from just_os.reference_lookup import (
+    comparison_groups,
     STOP, Paper, ReferenceLookup, authors, match, name_words, org_phrases, short_title, words,
 )
 from test_qualle import make_qualle, node
@@ -292,3 +294,57 @@ def test_from_a_real_index_the_chunks_are_read_from_the_docstore_with_their_fais
     assert why == "DOI" and sorted(n.node.node_id for n in got) == ["fpp0", "fpp1", "fpp2"]
     assert {n.node.text for n in got} == {"FPP chunk 0", "FPP chunk 1", "FPP chunk 2"}
     assert all(abs(n.score) < 1e-5 for n in got)  # MockEmbedding: constant vectors, so cosine 1 → L2 distance 0
+
+
+UTOPIA = [paper("u1", "Scientific Utopia: I. Opening Scientific Communication", "10.1080/u1", "2012", "Brian Nosek"),
+          paper("u2", "Scientific Utopia: II. Restructuring Incentives and Practices", "10.1177/u2", "2012", "Brian Nosek")]
+SHORT = [paper("cancer", "Reproducibility in Cancer Biology: The challenges of replication", year="2017"),
+         paper("rr", "Registered Reports: A survey", year="2020"), paper("rr2", "Registered Reports: An example", year="2021")]
+FULL = [paper("open", "An open investigation of the reproducibility in cancer biology research", year="2014"),
+        paper("excess", "An Excess of Positive Results: Comparing the Standard Psychology Literature With Registered Reports",
+              year="2021")]
+
+
+@pytest.mark.parametrize("quotes", ['""', "“”", "‘’", ("", "")])
+@pytest.mark.parametrize("target", UTOPIA + FULL, ids=lambda p: p.key)
+def test_a_full_title_names_only_its_own_paper(target, quotes):
+    question = f"What did the paper {quotes[0]}{target.title}{quotes[1]} find?"
+    for papers in (UTOPIA + SHORT + FULL, (UTOPIA + SHORT + FULL)[::-1]):
+        assert match(question, papers) == ([target], "title")
+        assert not comparison_groups(question, papers)
+
+
+def test_papers_of_a_series_can_be_compared():
+    for one, two in (UTOPIA, UTOPIA[::-1]):  # in the order asked
+        groups = comparison_groups(f'Compare "{one.title}" and "{two.title}"', UTOPIA)
+        assert list(groups.values()) == [[one], [two]]
+    # The words outside the full title still count, and a shared short title stays ambiguous.
+    groups = comparison_groups(f'Compare "{FULL[1].title}" with the Registered Reports paper', SHORT + FULL)
+    assert list(groups.values()) == [[FULL[1]], SHORT[1:]]
+
+
+@pytest.mark.parametrize("title", ["EveryTool4U Helper: a tool", "Trial registration 10 years on"])
+def test_numbers_inside_a_short_title_do_not_hide_it(title):
+    assert [p.key for p in match(f"Summarise the paper {title.split(':')[0]}", [paper("n", title)])[0]] == ["n"]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_all_matched_records_of_a_work_supply_passages(order):
+    from llama_index.core.schema import TextNode
+
+    card = paper("card", "Estimating Replication in Economics", "10.1234/pub", "2020", "Ann Smith")
+    full = paper("full", card.title, "10.1234/pub", "2020", "Ann Smith")
+    other = paper("other", "Bayesian Evidence Synthesis", "10.1234/other", "2021", "Bo Baker")
+    titles = {"card": ["card"], "full": ["full 1", "full 2"], "other": ["other 1", "other 2"]}
+    nodes = {t: TextNode(id_=t, text=t) for ts in titles.values() for t in ts}
+    lookup = ReferenceLookup([card, full, other][::order], titles, {"card": [0], "full": [1, 2], "other": [3, 4]},
+                             FakeFaiss(np.array([[0, 1], [1, 0], [.6, .8], [.5, .5], [1, 0]], dtype=np.float32)),
+                             SimpleNamespace(get_query_embedding=lambda q: [1.0, 0.0]),
+                             SimpleNamespace(get_nodes=lambda ids: [nodes[i] for i in ids]))
+    for question in ("Summarise 10.1234/pub", f'Summarise "{card.title}"'):
+        found, _ = lookup.match(question)
+        assert {n.node.node_id for n in lookup.chunks(question, found, 7)} == {"card", "full 1", "full 2"}
+    found, _ = lookup.match("Compare Smith 2020 and Baker 2021")
+    assert len(found) == 2
+    got = [n.node.node_id for n in lookup.chunks("q", found, 4)]
+    assert sorted(got) == ["full 1", "full 2", "other 1", "other 2"]  # each work gets the same share

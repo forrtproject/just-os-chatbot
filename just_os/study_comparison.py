@@ -28,10 +28,13 @@ def study_sources(question, rewrite, papers, nodes, clarified=None, years=None):
     if not groups:
         return {}
     studies = {}
+    # Papers of a series share the words before the colon, which then name none of them.
+    shared = Counter(title for candidates in groups.values() for title in {p.short_title for p in candidates})
     for label, candidates in groups.items():
         keys = [p.key for p in candidates]
         ids = [str(i) for i, passage in enumerate(passages) if any(same_work(passage, p) for p in candidates)]
-        projects = [p.title.partition(":")[0].strip() if p.short_title else p.title for p in candidates if p.title]
+        projects = [p.title.partition(":")[0].strip() if p.short_title and shared[p.short_title] == 1 else p.title
+                    for p in candidates if p.title]
         studies[label] = dict(ids=ids, keys=keys, projects=projects, ambiguous=len(candidates) > 1)
     return studies
 
@@ -290,7 +293,7 @@ def _identity(label, study, *, any_year=False):
     date = re.search(r" \((\d{4})\)$", label)
     year = date[1] if date else ""
     names = list(study.get("projects", [])) + [label[:date.start()] if date else label]
-    aliases = "|".join(re.escape(re.sub(r" et al\.?$", "", n, flags=re.I)) for n in names if n)
+    aliases = "|".join(re.escape(re.sub(r" et al\.?$", "", n, flags=re.I)) for n in sorted(names, key=len, reverse=True) if n)
     # An undated name is an alias, but a different explicit year
     # identifies a different study, even for the same author.
     qualifier = r"(?:\s+et al\.?)?(?:['’]s)?"

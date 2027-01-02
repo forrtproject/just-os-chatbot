@@ -124,6 +124,7 @@ class Paper:
     short_title: str = ""  # the words before the colon, as a phrase ("false positive psychology")
     orgs: List[str] = field(default_factory=list)
     work_doi: str = ""  # optional catalog identity across versions, never a replacement citation link
+    records: Tuple[str, ...] = field(default=(), compare=False)  # keys of all matched records of this work
 
 
 def paper_from_metadata(key, meta, years):
@@ -177,19 +178,32 @@ def same_work(a: Paper, b: Paper) -> bool:
 
 
 def _distinct(papers: Iterable[Paper]) -> List[Paper]:
-    """One record per work, preferably one with its own DOI, whatever the order of copies and versions."""
+    """One record per work, preferably one with its own DOI, whatever the order of copies and versions.
+    It keeps the keys of the others, whose passages belong to the same work."""
     groups: List[List[Paper]] = []
     for p in papers:
-        group = next((g for g in groups if any(same_work(p, q) for q in g)), None)
+        group = next((g for g in groups if all(same_work(p, q) for q in g)), None)
         if group is None:
             groups.append([p])
         else:
             group.append(p)
-    return [next((p for p in g if p.doi), g[0]) for g in groups]
+    out = []
+    for g in groups:
+        p = next((p for p in g if p.doi), g[0])
+        keys = tuple(dict.fromkeys(key for q in g for key in q.records or (q.key,)))
+        out.append(replace(p, records=keys) if len(keys) > 1 else p)
+    return out
 
 
 def _title_phrase(text: str) -> str:
     return " " + " ".join(re.findall(r"[^\W\d_]{3,}|\d+", text.lower())) + " "
+
+
+def _names_short(p: Paper, phrase: str) -> bool:
+    """Numbers count only where the short title ends in one: "EveryTool4U", "Trial registration 10 years on"."""
+    if p.short_title and not p.short_title[-1].isdigit():
+        phrase = re.sub(r" \d+(?= )", "", phrase)
+    return bool(p.short_title) and f" {p.short_title} " in phrase
 
 
 INSTRUCTION = re.compile(r"^\s*(?:please\s+)?(?:compare|contrast|discuss|review|summari[sz]e|include|consider)\s+", re.I)
@@ -259,29 +273,45 @@ def may_compare_studies(question: str) -> bool:
             or bool(QUOTED_TITLE.search(question) or SERIES.search(question) or COMPARISON.search(question)))
 
 
+def _mention(title):
+    """A title as typed in a question, whatever its quotes, dashes and spaces."""
+    return r"\b" + r"\W+".join(map(re.escape, re.findall(r"\w+", title))) + r"\b[?!.]?"
+
+
+def _known(title, works):
+    """Whether a possible title repeats, extends or is part of one already found."""
+    title = title.casefold()
+    return any(label.casefold() in title or title in label.casefold() for label in works)
+
+
 def _named_works(question, papers):
     """Explicit identifiers, including missing ones. A shared short title may be ambiguous."""
     works = {}
     for doi in map(normalize_doi, DOI_PATTERN.findall(question)):
         if doi:
             works[doi] = [p for p in papers if p.doi == doi] or [p for p in papers if p.work_doi == doi]
+    # Full titles first, longest first. Their words are then used up: part of one can be another paper's
+    # short title, and papers in a series share the words before the colon.
     phrase = _title_phrase(question)
-    folded = question.casefold()
+    full = {}
     for p in papers:
-        if not p.title:
-            continue
-        prefix = p.title.partition(":")[0].partition("?")[0].strip()
-        if p.short_title and f" {p.short_title} " in phrase:
-            works.setdefault(prefix, []).append(p)
-        elif len(p.title_words) >= MIN_TITLE_WORDS and p.title.casefold() in folded:
-            works.setdefault(p.title, []).append(p)
-    # A subtitle can itself resemble a different paper's short title.
-    for label in list(works):
-        if any(label != other and p.title.casefold() in folded and label.casefold() in p.title.casefold()
-               for other, group in works.items() for p in group):
-            del works[label]
+        if (p.short_title or len(p.title_words) >= MIN_TITLE_WORDS) and (title := _title_phrase(p.title)) in phrase:
+            full.setdefault(title, []).append(p)
+    asked, named = phrase, []
+    for title in sorted(full, key=len, reverse=True):
+        if title in phrase:
+            named.append(title)
+            phrase = phrase.replace(title, " | ")
+    for title in sorted(named, key=asked.index):
+        used = {p.key for group in (*works.values(), *(full[t] for t in named)) for p in group}
+        # A title can also be the short form of another ("Registered Reports" and "Registered Reports: ...").
+        works[full[title][0].title] = full[title] + [
+            p for p in papers if f" {p.short_title} " == title and p.key not in used]
+    for p in papers:
+        if _names_short(p, phrase):
+            works.setdefault(re.split(r"[:?]", p.title, maxsplit=1)[0].strip(), []).append(p)
     for candidate, title in _title_candidates(question):
-        if not any(label.casefold() in title.casefold() for label in works):
+        if not _known(title, works):
             matches = [p for p in papers if p.title.casefold() == title.casefold()]
             before = question[:candidate.start()]
             # In "Did Allen study 'X'?" the quoted term is a topic.
@@ -303,7 +333,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     references = []
     citations = question
     for title in sorted(works, key=len, reverse=True):
-        mention = re.compile(r"""["“‘']?""" + re.escape(title) + r"""["”’']?(?:\s*\(?""" + YEAR.pattern + r"\)?)?", re.I)
+        mention = re.compile(r"""["“‘']?""" + _mention(title) + r"""["”’']?(?:\s*\(?""" + YEAR.pattern + r"\)?)?", re.I)
         if works[title]:
             references.extend(m.span() for m in mention.finditer(question))
         citations = mention.sub(lambda m: " " * len(m.group()), citations)
@@ -318,7 +348,8 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     possible_titles = works.copy()
     for candidate, title in _title_candidates(question):
         if short_title(title):
-            possible_titles.setdefault(title, [])
+            if not _known(title, works):
+                possible_titles.setdefault(title, [])
             # Leave the author and year visible in "Author (Title, 2020)"
             # even when the title has no catalog entry.
             if (question[:candidate.start()].rstrip().endswith("(")
@@ -365,7 +396,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
         for title, candidates in possible_titles.items():
             # A title next to a citation can supply missing creator metadata.
             actor = rf"\b{re.escape(name)}(?:\s+et al\.?)?"
-            work = rf"""["“‘']?{re.escape(title)}\b["”’']?"""
+            work = rf"""["“‘']?{_mention(title)}["”’']?"""
             if re.search(
                 rf"{actor},?\s+(?:(?:\(?{year}\)?\s*,?\s*)?I\s+mean(?:t)?|\(?{year}\)?\s*[:—–(-])\s*{work}"
                 rf"|{actor}\s+\((?:{year}[,;]\s*{work}|{work}[,;]\s*{year})\)"
@@ -382,7 +413,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
         if not _coordinated(question, candidate, references):
             continue
         linked = True
-        if short_title(title) and not any(label.casefold() in title.casefold() for label in works):
+        if short_title(title) and not _known(title, works):
             works[title] = []
     # A single citation and a title can refer to the same paper even when
     # the catalog lacks its authors ("What did Smith (2020) find in ...?").
@@ -392,7 +423,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     grouped = [p for group in groups.values() for p in group]
     for label, candidates in works.items():
         free = [p for p in candidates if not any(same_work(p, q) for q in grouped)]
-        date = re.search(re.escape(label) + r'["”’\']?\s*\(?' + YEAR.pattern, question, re.I)
+        date = re.search(_mention(label) + r'["”’\']?\s*\(?' + YEAR.pattern, question, re.I)
         dated = [p for p in candidates if date and p.year == date[1]]
         if label in clarified or (not free and candidates) or (dated and not any(p in free for p in dated)):
             continue  # the same study is already in the comparison
@@ -450,7 +481,7 @@ def match(question: str, papers: Iterable[Paper]) -> Tuple[List[Paper], str]:
         if len(hit) <= MAX_MATCHES:
             return hit, "title"
     phrase = _title_phrase(question or "")
-    hit = [p for p in papers if p.short_title and f" {p.short_title} " in phrase and (cue or p.names & asked or p.short_title[-1].isdigit())]
+    hit = [p for p in papers if _names_short(p, phrase) and (cue or p.names & asked or p.short_title[-1].isdigit())]
     if hit and len(hit) <= MAX_MATCHES:
         return hit, "title"
 
@@ -534,7 +565,7 @@ class ReferenceLookup:
         works = _named_works(question, self.papers)
         # A new question about one of the candidates need not discuss the other studies.
         subject = re.sub(r"^(?:what|how)\s+about\s+", "", question.strip(), flags=re.I).strip(" .!?\"“”")
-        if not any(subject.casefold() == title.casefold() for title in works) and not re.search(
+        if not any(subject.casefold() == title.casefold().strip(" .!?") for title in works) and not re.search(
                 r"\b(?:mean|meant|referring to|instead|clarify)\b", question, re.I):
             return {}
         named = _distinct(p for group in works.values() for p in group)
@@ -568,9 +599,10 @@ class ReferenceLookup:
         per_paper: List[List[Tuple[float, object]]] = []
         left_out = []
         for p in found:
-            vectors = np.stack([self._faiss.reconstruct(row) for row in self._rows[p.key]])
+            keys = p.records or (p.key,)  # e.g. an abstract card and the full text
+            vectors = np.stack([self._faiss.reconstruct(row) for key in keys for row in self._rows[key]])
             cosine = vectors @ q / np.maximum(np.linalg.norm(vectors, axis=1), 1e-9)
-            pairs = [(float(c), node) for c, node in zip(cosine, self._docstore.get_nodes(self._chunks[p.key]))]
+            pairs = [(float(c), node) for c, node in zip(cosine, self._docstore.get_nodes([i for key in keys for i in self._chunks[key]]))]
             if skip_reference_chunks:
                 kept = [(c, node) for c, node in pairs if not reference_chunk(node)]
                 if kept:  # a paper whose every chunk looks like a reference list keeps them all

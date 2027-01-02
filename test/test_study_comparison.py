@@ -1988,3 +1988,16 @@ def test_coordinated_objects_and_same_study_subjects_keep_their_table_rows(first
     assert q.chat_manager.messages[-1]["content"] == prior
     assert list(q.get_response(TABLE, "chat"))[-1]["outcome"] == "answered"
     assert q.chat_manager.messages[-1]["content"] == GOOD
+
+
+UTOPIAS = [paper("u1", "Scientific Utopia: I. Opening Scientific Communication", "10.1080/u1", "2012", "Brian Nosek"),
+           paper("u2", "Scientific Utopia: II. Restructuring Incentives, Promoting Truth", "10.1177/u2", "2012", "Brian Nosek")]
+
+
+def test_two_papers_of_a_series_keep_their_own_rows():
+    one, two = UTOPIAS
+    question = f'Compare "{one.title}" and "{two.title}" in a table.'
+    good = f"| Paper | Studies |\n|---|---|\n| {one.title} (2012) | 12 studies [0] |\n| {two.title} (2012) | 30 studies [1] |"
+    for wrong in (good.replace("[0]", "[9]").replace("[1]", "[0]").replace("[9]", "[1]"), good.replace(" [1]", "")):
+        q = conversation(question, UTOPIAS, wrong, good)
+        assert q.chat_manager.messages[-1]["content"] == good
