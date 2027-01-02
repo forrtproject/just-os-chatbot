@@ -299,12 +299,13 @@ def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[st
 # Plurals ("confidence intervals [1, 2]") discuss a concept and cite sources.
 INTERVAL = r"(?:\w*interval{1,2}o?|intervalle)\b"
 STATISTIC = r"(?-i:CI|CrI|HDI|KI|IC)\b"  # case matters: French "celles-ci"
-# "CI" also means continuous integration, so it needs a percentage or a value before it.
+# "CI" also means continuous integration, "KI" artificial intelligence and "HDI" a development index,
+# so an abbreviation needs a percentage or a value.
 ESTIMATE = (
     rf"(?:(?:%|\bper\s?cent\b|=\s*[+−-]?[\d.,]+[,;]?\s*\(?)[\s-]*{STATISTIC}"
-    r"|(?<![\w-])(?-i:CrI|HDI|(?:CI|KI|IC)(?:\s+(?:à|al|del))?\s*9\d)\b(?:\s*%)?)"
+    r"|(?<![\w-])(?-i:CI|CrI|HDI|KI|IC)(?:\s+(?:à|al|del))?\s*9\d\b(?:\s*%)?)"
 )
-SCALE = rf"(?:(?<![\w-]){STATISTIC}|\b(?:{INTERVAL}|range\b|scale\b|\w*s[kc]ala\b|escala\b|échelle\b))"
+SCALE = rf"(?:\b{INTERVAL}|(?<![\w-])(?:range|scale|escala|échelle)\b|\b\w*s[kc]ala\b)"  # not "large-scale"
 SAME_BLOCK = r"[^\S\n]*(?:\n[^\S\n]*)?"
 INTERVAL_CUE = re.compile(rf"\b{INTERVAL}(?:\s+(?:is|was|of|de\s+confiance))?[^\S\n]*[:：]?{SAME_BLOCK}$", re.I)
 WEAK_CUE = re.compile(rf"{SCALE}{SAME_BLOCK}$", re.I)
@@ -325,13 +326,25 @@ PERCENT_RANGE = (
 # These show that a bracketed pair gives the ends of a range. The noun alone does not
 # ("a wide range [1, 2]"), nor does a preposition or a colon ("Sources: [1, 2]").
 CLEAR_CUE = re.compile(
-    rf"(?:{ESTIMATE}(?: of)?|[=∈]|[(（](?:range|scale|interval)|\brang(?:e[sd]?|ing) (?:from|between)"
+    rf"(?:{ESTIMATE}(?:\s+{LINK})?|(?<![\w-]){STATISTIC}\s+(?:is|was|ist|war|est|es|era|è)|(?<!==)[=∈]|[(（](?:range|scale|interval)|\brang(?:e[sd]?|ing) (?:from|between)"
     rf"|(?:{PERCENT_RANGE}|{SCALE}(?: d[ei] confian[cz]a| de confiance| di confidenza)?)(?:\s*[:：]|\s+{LINK}))[\s:：]*$", re.I
 )
 PERCENT_INTERVAL = re.compile(rf"{PERCENT_RANGE}\s*$", re.I)
 SCALE_SOURCE = re.compile(r"(?:scale|s[kc]ala|escala|échelle)\s+(?:of|from|von|de|d[ia])\s*$", re.I)
 WITHIN = re.compile(r"\b(?:in|on|between|within|im|zwischen|entre|dans|en)\s*$", re.I)
-ARTICLE = re.compile(r"\b(?:an?|the|this|eine[rnms]?|de[rnms]|die|das|une?|una?|el|la)\s+$", re.I)
+# A capital article starts a sentence, unlike the letter in "Study A [1, 3]".
+ARTICLE = re.compile(
+    r"(?:\b(?:an?|the|this|eine[rnms]?|de[rnms]|die|das|une?|una?|el|la)|(?:^|[.!?:]\s)\s*(?:An?|The|This|Eine?|Die|Une?|Una?|El|La))\s+$"
+)
+SCALE_AFTER = re.compile(rf"[^\S\n]*-?(?:(?:likert|response|rating|answer|point|confidence|credible|closed)(?:-type)?[\s-])?{SCALE}", re.I)
+# "a scale from [1, 5]", but not "the scale from [1, 3]" or "adapted a scale from [1, 3]"
+NEW_SCALE = re.compile(r"\b(?:an?|eine[rnms]?|une?|una?)\s(?:[\w-]+\s){1,4}(?:of|from|von|de|d[ia])\s*$", re.I)
+ADAPTED = re.compile(r"\b(?:adapt|borrow|translat|modif|adatt|übersetz|übern[oa]mm)", re.I)
+# After a label, a verb makes the numbers its subject: "**95% CI:** [1, 3] recommend", not "95% CI: [1, 3] for d".
+SUBJECT = re.compile(
+    r"[^\S\n]*(?!(?:for|with|and|or|in|on|at|to|after|before|around|per|based|from|using|points?|p|n|für|mit|und|oder|bei|nach"
+    r"|pour|avec|et|ou|para|con|y|o|e)\b)[^\W\d_]", re.I
+)
 # A cue belongs to the paragraph of its numbers, not to a heading or a list item above it.
 NEW_BLOCK = re.compile(r"\n[^\S\n]*\n|\n(?=[^\S\n]*(?:[-*+]|\d{1,9}[.)])[^\S\n])|^[^\S\n]{0,3}#{1,6}.*\n", re.M)
 # Emphasis does not change the words: "**95% CI:** [1, 5]", "the 95% CI is **[1, 5]**"
@@ -343,7 +356,7 @@ def words_before(prose: str, start: int) -> str:
     """Return the end of the paragraph up to a position."""
     text = prose[max(0, start - 300):start]
     block = max((m.end() for m in NEW_BLOCK.finditer(text)), default=0)
-    return EMPHASIS.sub("", text[block:])[-80:]
+    return EMPHASIS.sub("", text[block:])[-120:]
 
 
 def interval_ends(prose: str, start: int, end: int, low: int, high: int) -> bool:
@@ -353,7 +366,9 @@ def interval_ends(prose: str, start: int, end: int, low: int, high: int) -> bool
     before, after = words_before(prose, start), EMPHASIS.sub("", prose[end:end + 80])
     consecutive = low > 0 and high == low + 1  # [0, 1] is a common scale in itself
     if CLEAR_CUE.search(before):
-        return not (consecutive and SCALE_SOURCE.search(before))  # "adapted the scale from [1, 2]"
+        if SCALE_SOURCE.search(before):
+            return not consecutive and bool(NEW_SCALE.search(before)) and not ADAPTED.search(before)
+        return not (before.rstrip().endswith((":", "：")) and SUBJECT.match(after))
     # A source follows, as in "the interval [1, 2] [3]".
     if re.match(r"[^\S\n]+\[\d", after) and (
             INTERVAL_CUE.search(before) or WEAK_CUE.search(before) or PERCENT_INTERVAL.search(before)):
@@ -361,7 +376,7 @@ def interval_ends(prose: str, start: int, end: int, low: int, high: int) -> bool
     if high > low + 1 and PERCENT_INTERVAL.search(before):
         return True
     # "on a [1, 7] scale", but not "both studies [1, 2] range from"
-    return bool(ARTICLE.search(before) and re.match(rf"[\s-]*(?:[\w-]+\s+)?{SCALE}", after, re.I))
+    return bool(ARTICLE.search(before) and SCALE_AFTER.match(after))
 
 
 INTERVAL_GAP = re.compile(r"[^\S\n]*(?:[,;:，；：،؛][^\S\n]*)?(?:\n[^\S\n]*)?")
@@ -390,7 +405,7 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None, *,
         if marked:
             text = read_marks(text, str, literal_numbers)
         text = text.replace(r"\[", "［").replace(r"\]", "］")
-        text = re.sub(r"=[\s*_]*\[[\d\s]+(?:,[\d\s]*)+\]", lambda m: literal_numbers(m[0]), text)
+        text = re.sub(r"(?<!==)=[\s*_]*\[[\d\s]+(?:,[\d\s]*)+\]", lambda m: literal_numbers(m[0]), text)
         text = PAIR.sub(lambda m: literal_numbers(m[0]) if interval_ends(m.string, *m.span(), int(m[1]), int(m[2])) else m[0], text)
         return edit(text) if edit else text
 
@@ -440,8 +455,10 @@ def bounded_answer(prose: str) -> str:
         complete = set(cited_clauses(prose, rendered=True, shared=True))
         # Drop the sources of a statement that the limit has cut short.
         while cut := [c for c in cited_clauses(bounded, rendered=True, shared=True) if c not in complete]:
-            sources = list(REFERENCE_GROUP.finditer(bounded))
-            bounded = bounded[:sources[-len(REFERENCE_GROUP.findall(cut[-1]))].start()].rstrip()
+            sources = list(REFERENCE_GROUP.finditer(bounded))[-len(REFERENCE_GROUP.findall(cut[-1])):]
+            if not sources:  # "[_1_]" is a number to cited_clauses only
+                break
+            bounded = bounded[:sources[0].start()].rstrip()
     return bounded
 
 

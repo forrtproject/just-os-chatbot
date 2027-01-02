@@ -1088,7 +1088,7 @@ def test_sources_after_a_plural_or_a_lookalike_are_not_the_ends_of_an_interval(c
     assert "［" not in qualle.protect_values(f"{cue} [1, 3].")
 
 
-@pytest.mark.parametrize("cue", ["95% CI", "95% CrI", "HDI", "95% CI:", "a 95% CI of", "M = 4, CI", "d = 3 (CI", "IC 95%", "CI95", "the range is", "ranged from", "scale:", "x ="])
+@pytest.mark.parametrize("cue", ["95% CI", "95% CrI", "95% HDI", "95% CI:", "a 95% CI of", "M = 4, CI", "d = 3 (CI", "IC 95%", "CI95", "the range is", "ranged from", "scale:", "x ="])
 @pytest.mark.parametrize("ends", ["[1, 2]", "[1, 7]"])
 def test_a_clear_cue_marks_the_ends_of_an_interval(cue, ends):
     assert qualle.source_markers(f"{cue} {ends}.", {"1"}, 1)[1] == []
@@ -1212,7 +1212,7 @@ def test_words_in_another_block_do_not_turn_sources_into_an_interval(text):
 
 
 @pytest.mark.parametrize("value", [
-    "A 95% bias-corrected and accelerated bootstrap confidence interval [1, 5].", "A 95% nonparametric confidence interval [1, 5].", "A 100% confidence interval [1, 5].", "A 95 percent confidence interval [1, 5].", "Ein 95-prozentiges Konfidenzintervall [1, 5].",
+    "A 95% bias-corrected and accelerated bootstrap confidence interval [1, 5].", "A 95 percent bias-corrected and accelerated nonparametric bootstrap confidence interval [1, 5].", "A 95% nonparametric confidence interval [1, 5].", "A 100% confidence interval [1, 5].", "A 95 percent confidence interval [1, 5].", "Ein 95-prozentiges Konfidenzintervall [1, 5].",
     "Ein 95% Bootstrap-Konfidenzintervall [1, 5].", "Un intervalle de confiance (IC) à 95 % [1, 5].", "The confidence interval (95%) [1, 5].", "The 95%\nconfidence interval was\n[1, 5].",
 ])
 def test_a_confidence_level_marks_an_interval(value):
@@ -1240,6 +1240,34 @@ def test_emphasis_does_not_turn_sources_into_an_interval(text):
 ])
 def test_sources_after_a_statement_about_an_interval_stay_sources(text):
     assert qualle.source_markers(qualle.source_prose(text), {"1", "2", "3"}, 1)[1] == ["1", "3"]
+
+
+@pytest.mark.parametrize("text", [
+    "- Study A [1, 3]\n- Scale validation [2]", "### Study A [1, 3]\nConfidence interval width was small [2].", "Study A [1, 3] examined range restriction.",
+    "Model A [1, 3] reports CI estimates.", "Forscher, die [1, 3] eine Skala entwickelten.", "Studien, die [1, 3] neue KI nutzen.", "Die Autoren geben an [1, 3]\n- Skala zur Messung [2]",
+    "- **KI:** [1, 3] untersuchen Sprachmodelle.", "Studien zur KI von [1, 3] zeigen Chancen.", "- **CI:** [1, 3] recommend automated testing.",
+    "- **Large-scale:** [1, 3] examine replications.", "Large-scale [1, 3] [2] projects.", "Overview\n========\n[1, 3] recommend it.", "Overview\n========\n[1, 2, 3] recommend it.",
+    "- **95% CI:** [1, 3] recommend it.", "- **Scale:** [1, 3] developed measures.", "**Confidence interval:** [1, 3] explain it.", "We adapted the scale from [1, 3].",
+    "We adapted a scale from [1, 3].", "The scale of [1, 3] measures trust.", "Country HDI [1, 3] matters.", "Reports on the HDI [1, 3] [2].", "Group A [1, 3] scale up their work.",
+    "Vitamin A [1, 3] interval training.", "Use of the KI [1, 3] [2].", "Authors of the [1, 3] studies used a scale.", "**Range:** [1, 3] Smith",
+])
+def test_a_label_or_a_noun_alone_does_not_turn_sources_into_an_interval(text):
+    assert "［1" not in qualle.source_markers(qualle.source_prose(text), {"1", "2", "3"}, 1)[0]
+
+
+@pytest.mark.parametrize("text", [
+    "On a [1, 7] scale.", "On a [1, 7] Likert scale.", "A [1, 7] response scale was used.", "Ratings. The [1, 7] scale was used.", "Auf einer [1, 7] Likert-Skala.",
+    "Auf einer [1, 7]-Skala.", "In the [1, 5] range.", "95% CI: [1, 3].", "95% CI: [1, 3] for d.", "**Scale:** [1, 7].", "**Range:** [1, 5]\n- next", "The 95% CI is [1, 3].",
+    "The CI was [1, 3].", "The HDI is [1, 3].", "95% HDI [1, 3].", "d = 0.4, CI [1, 3].", "d = 0.4 (95% CI: [1, 3]).", "We used a scale from [1, 7].", "a 7-point Likert scale from [1, 7].",
+    "x = [1, 3].", "A response scale ranging from [1, 7].", "(range [1, 5])", "Eine Skala von [1, 7].", "On a\n[1, 7] scale.", "The mean was 3 (95% CI [1, 5]) overall.",
+])
+def test_a_range_directly_beside_its_cue_is_not_a_source(text):
+    assert "［1" in qualle.source_markers(qualle.source_prose(text), {"1", "2", "3"}, 1)[0]
+
+
+def test_a_number_in_escaped_emphasis_does_not_stop_the_context_limit():
+    text = "word " * 1590 + r"Claim [\_1\_] extra tail that gets cut off " + "more " * 30 + "End [1]."
+    assert len(qualle.bounded_answer(qualle.source_prose(text))) <= 8000
 
 
 def test_an_interval_before_a_source_keeps_its_claim_after_a_special_space():
