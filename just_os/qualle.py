@@ -567,7 +567,8 @@ def prior_sources(
             # first page cited. A new list will instead show that page as [1].
             number = int(n) if discuss or snapshot.get("display_numbered") else len(cited) + 1
             clean_page = {"title": page["title"], "url": page["url"]}
-            display[n] = cited.setdefault(page["url"], (number, clean_page))[0]
+            key = paper_key(page_nodes([{**clean_page, "text": ""}])[0].metadata)
+            display[n] = cited.setdefault(key, (number, clean_page))[0]
         saved = {"kind": "forrt", "pages": {str(i): p for i, p in sorted(cited.values())}}
     elif snapshot["kind"] == "papers":
         # docs follows the displayed order, including FORRT nodes on mixed turns. Multiple

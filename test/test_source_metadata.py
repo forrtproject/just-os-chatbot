@@ -599,3 +599,17 @@ def test_named_glossary_terms_without_their_own_page_keep_separate_citations():
     # A page under two titles is one source: the landing page itself, and an entry with its own page
     assert keys[3] == keys[4] and keys[5] == keys[6]
     assert len(set(keys)) == 4
+
+
+@pytest.mark.parametrize("discuss", [False, True])
+def test_follow_ups_keep_glossary_terms_on_one_landing_page_apart(discuss):
+    from just_os.qualle import prior_sources
+
+    landing = "https://forrt.org/glossary/german/"
+    titles = [f"{t} (FORRT Glossary, German)" for t in ("Vorabdruck [Preprint]", "Offene Daten [Open data]")]
+    pages = {"1": {"title": titles[0], "url": landing}, "2": {"title": titles[1], "url": landing},
+             "3": {"title": "Glossar", "url": landing}, "4": {"title": "Glossary", "url": landing}}
+    answer = {"content": "First [1]. Second [2]. Both [3]. All [4].", "citations": {"kind": "forrt", "pages": pages}}
+    refs, _, _, saved = prior_sources(answer, discuss=discuss)
+    assert [r["title"] for r in refs] == [*titles, "Glossar"]
+    assert saved["source_context"]["answer"] == "First [1]. Second [2]. Both [3]. All [3]."
