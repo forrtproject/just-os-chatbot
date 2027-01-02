@@ -93,15 +93,17 @@ NUMBER = re.compile(r"[+−-]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?:[eE][+-]?\d+)?")
 # In a note without a corresponding column, only unambiguous measurement
 # names narrow a caveat. Capitalization and noun endings alone are unsafe
 # here ("DATA unavailable", "Information not provided").
+WORD_GAP = r"[-‐‑–—\s]+"
 METRIC_NOUN = re.compile(
-    r"\b(?:(effect size|correlation|variance|(?:odds|risk|hazard) ratio|delay)s?|"
-    r"power|sensitivity|specificity|latency|RMSE|MAE|AUC|(?-i:OR)|NNT|BF|R²|p(?: value)?)\b", re.I,
+    rf"\b(?:(effect{WORD_GAP}size|correlation|variance|(?:odds|risk|hazard){WORD_GAP}ratio|"
+    rf"delay|p{WORD_GAP}value)s?|power|sensitivity|specificity|latency|RMSE|MAE|AUC|(?-i:OR)|NNT|BF|R²)\b", re.I,
 )
 MISSING = re.compile(
     r"(?<!\S)[-—–](?=\s*(?:$|[.,;!?]))|\b(?:unavailable|unknown|unclear|ambiguous|missing|uncertain|n/?a|"
     r"(?:not|never|\w+n['’]t)\s+(?:available|report(?:ed)?|provided?|disclosed?|stated?|"
     r"specif(?:y|ied)|given?|present(?:ed)?|suppl(?:y|ied))|no (?:data|rates?|results?|estimates?)|"
-    rf"no (?:[\w‐‑–-]+\s+){{0,5}}{METRIC_NOUN.pattern}\s+(?:(?:was|is) )?(?:reported|provided|disclosed|available)|"
+    rf"no (?:[\w‐‑–-]+\s+){{0,5}}{METRIC_NOUN.pattern}\s+(?:(?:was|is|were|are)\s+)?"
+    r"(?:reported|provided|disclosed|available)|"
     r"nicht verfügbar|unklar)\b", re.I,
 )
 
@@ -181,13 +183,15 @@ def _metric(text):
     return " ".join(key.strip(" -–—\n").casefold().split())
 
 
-def _metric_nouns(text):
+def _metric_nouns(text, *, stored=False):
     """Identify the measure regardless of qualifiers or which side of 'unavailable' it occupies."""
-    # Stored labels are case-folded. In free text distinguish the
-    # abbreviation OR from the conjunction in "data or results".
-    if text.startswith("label:"):
+    # Both prose and column labels are case-folded in the snapshot.
+    # Only interpret bare p as a label, not a page or appendix reference.
+    if stored:
+        if text.removeprefix("label:") == "p":
+            return {"p"}
         text = re.sub(r"\bor\b", "OR", text)
-    text = re.sub(r"[-‐‑–—\s]+", " ", text)
+    text = re.sub(WORD_GAP, " ", text)
     return {"odds ratio" if m[0] == "OR" else (m[1] or m[0]).casefold().removesuffix(" value")
             for m in METRIC_NOUN.finditer(text)}
 
@@ -607,9 +611,19 @@ def _contradicts(values, caveat, header="", columns=()):
     # Keep qualifiers in the stored measurements. For a missing result,
     # retry conservatively on a conflicting value of the same kind even
     # if a qualifier was moved, spelled differently or omitted.
-    nouns = _metric_nouns(caveat)
-    if nouns and role != "rate":
-        return any(nouns & _metric_nouns(v.measure) for v in values)
+    # In "DATA OR RESULTS" the conjunction is capitalized too. Treat
+    # OR as an abbreviation only at the end of a noun phrase.
+    def disambiguate_or(match):
+        tail = caveat[match.end():].lstrip()
+        if re.match(r"\w", tail) and not (MISSING.match(tail) or re.match(r"(?:was|were|is|are)\b", tail, re.I)):
+            return "or"
+        return "OR"
+
+    nouns = _metric_nouns(re.sub(r"\bOR\b", disambiguate_or, caveat))
+    if nouns:
+        conflict = any(nouns & _metric_nouns(v.measure, stored=True) for v in values)
+        if conflict or role != "rate":
+            return conflict
     if SECONDARY.search(caveat):
         return False
     # Use the full column name for an empty cell under a named metric.
@@ -659,7 +673,7 @@ def _extra_result(body, original, label, study):
         else:
             name = _identity(label, study).search(original)
             if (not name or MISSING.search(original, name.end())
-                    or _contradicts(_measurements(body), NUMBER.split(body, maxsplit=1)[0])):
+                    or _contradicts(list(_measurements(body)), NUMBER.split(body, maxsplit=1)[0])):
                 return True
     text = _identity(label, study).sub("@", CITE.sub("", original.replace("@", "")))
     if _outside_source(text):
@@ -847,7 +861,7 @@ def _remember_caveat_titles(study, body):
         study["caveat_projects"] = sorted(set(study.get("caveat_projects", ())).union(projects))
 
 
-def _check_record(label, refs, fields, studies, chunks, initial):
+def _check_record(label, refs, fields, studies, chunks, initial, caveats):
     study = studies[label]
     allowed = set(study["ids"]).intersection(chunks)
     if not refs <= allowed or (allowed and not refs):
@@ -862,18 +876,17 @@ def _check_record(label, refs, fields, studies, chunks, initial):
         for _, cell in fields:
             _remember_caveat_titles(study, _strip_names(cell, {label: study}))
     values = []
-    caveats = []
+    columns = {_metric(header) for header, _ in fields}
     for header, cell in fields:
         body = _strip_names(cell, {label: study})
         measures = list(_measurements(body, header))
         if measures and _extra_result(body, cell, label, study):
             return False
         if not measures and MISSING.search(body):
-            caveats.append((header, CITE.sub("", body)))
+            caveats.append((CITE.sub("", body), header, columns))
         values.extend(measures)
-    columns = {_metric(header) for header, _ in fields}
     evidence = values if initial else [*values, *_facts(study, allowed)]
-    if any(_contradicts(evidence, caveat, header, columns) for header, caveat in caveats):
+    if any(_contradicts(evidence, *note) for note in caveats):
         return False
     if study["ambiguous"] or study.get("uncertain") or not allowed:
         if initial:
@@ -890,9 +903,8 @@ def _check_record(label, refs, fields, studies, chunks, initial):
     return _supported(values, study, refs)
 
 
-def _check_prose(text, studies, chunks, initial, seen):
+def _check_prose(text, studies, chunks, initial, seen, caveats):
     assigned = Counter()
-    caveats = {}
     for refs, claim in _claims(text, studies):
         if not refs or not refs.issubset(chunks):
             return False
@@ -927,7 +939,7 @@ def _check_prose(text, studies, chunks, initial, seen):
             return False
         if values and _extra_result(body, claim, label, study):
             return False
-        if values and any(_contradicts(values, note) for note in caveats.get(label, ())):
+        if values and any(_contradicts(values, *note) for note in caveats[label]):
             return False
         assigned.update(v.value for v in values)
         if values and (study["ambiguous"] or (study.get("uncertain") and not (initial and named))):
@@ -942,7 +954,7 @@ def _check_prose(text, studies, chunks, initial, seen):
             if _contradicts(existing, body):
                 return False
             if initial:
-                caveats.setdefault(label, []).append(body)
+                caveats[label].append((body, "", ()))
                 study["uncertain"] = not existing
         if initial:
             study["claims"].append(dict(refs=sorted(refs), facts=values))
@@ -964,6 +976,9 @@ def check_answer(markdown, studies, chunks, *, initial=False):
     soup = BeautifulSoup(render_markdown(markdown, extensions=["tables"]), "html.parser")
     tables = soup.select("table")
     seen = set()
+    # Validate prose against the same per-study caveats whether it
+    # appears before or after a table. Keep these local to this draft.
+    caveats = {label: [] for label in studies}
     for table in tables:
         try:
             records = list(_records(table, studies))
@@ -972,14 +987,14 @@ def check_answer(markdown, studies, chunks, *, initial=False):
         if not records:
             return False
         for label, refs, fields in records:
-            if label in seen or not _check_record(label, refs, fields, studies, chunks, initial):
+            if label in seen or not _check_record(label, refs, fields, studies, chunks, initial, caveats[label]):
                 return False
             seen.add(label)
         table.decompose()
     if tables and seen != set(studies):
         return False
     prose = soup.get_text("\n") if tables else markdown
-    if not _check_prose(prose, studies, chunks, initial, seen):
+    if not _check_prose(prose, studies, chunks, initial, seen, caveats):
         return False
     for label in studies.keys() - seen:
         study = studies[label]

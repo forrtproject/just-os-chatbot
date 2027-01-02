@@ -1408,6 +1408,8 @@ def test_unreported_or_foreign_measurement_never_seeds_a_followup(finding, initi
     "The paper did not provide data", "Source is ambiguous", "Status: Unavailable", "However, not reported",
     "Figures not reported", "Currently unavailable", "Information not provided", "DATA unavailable",
     "Data or results unavailable", "No data or results were provided",
+    "DATA OR RESULTS UNAVAILABLE", "NO DATA OR RESULTS AVAILABLE", "Results not reported (see p. iv)",
+    "Data unavailable (see Appendix P)", "Group P: data unavailable",
     "Baker (2021) tested 100 studies [1]. Baker (2021) reported no rate [1]. Baker (2021) found 86% [1].",
 ])
 def test_a_caveat_in_another_clause_or_column_cannot_be_lost_in_an_edit(draft):
@@ -1648,6 +1650,10 @@ def test_caveat_applies_to_its_own_column(metric):
     ("Follow-up sensitivity", "Sensitivity at follow-up was not provided"),
     ("Combined effect size", "No combined effect size was reported"),
     ("Weighted OR", "Weighted odds ratios were not reported"),
+    ("Weighted odds ratio", "WEIGHTED OR WAS NOT REPORTED"),
+    ("Adjusted effect size", "No adjusted effect sizes were reported"),
+    ("Adjusted effect size", "No adjusted effect-size was reported"),
+    ("P value", "No p-values are available"),
 ])
 def test_missing_qualified_metric_is_separate_from_rate_but_conflicts_with_its_value(metric, note):
     from just_os.study_comparison import check_answer
@@ -1668,21 +1674,45 @@ def test_missing_qualified_metric_is_separate_from_rate_but_conflicts_with_its_v
 
 
 @pytest.mark.parametrize("first", [True, False])
-def test_qualified_caveat_in_prose_is_checked_in_either_order_and_on_edits(first):
+@pytest.mark.parametrize("reported,missing", [
+    ("an adjusted effect size of 0.37", "the adjusted effect size"),
+    ("a weighted OR of 1.5", "the weighted odds ratio"),
+    ("an OR of 1.5", "the OR"),
+])
+def test_qualified_caveat_in_prose_is_checked_in_either_order_and_on_edits(first, reported, missing):
     from just_os.study_comparison import check_answer
 
     studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
                "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
     chunks = {"0", "1"}
     start = "Allen (2020) [0] found 14%.\n"
-    note = "Baker (2021) [1] did not report the adjusted effect size.\n"
-    for finding, valid in [("found 63%", True), ("reported an adjusted effect size of 0.37", False)]:
+    note = f"Baker (2021) [1] did not report {missing}.\n"
+    for finding, valid in [("found 63%", True), (f"reported {reported}", False)]:
         claim = f"Baker (2021) [1] {finding}.\n"
         draft = start + (note + claim if first else claim + note)
         saved = check_answer(start + claim, studies, chunks, initial=True)
         assert saved
         assert bool(check_answer(draft, studies, chunks, initial=True)) == valid
         assert bool(check_answer(draft, saved, chunks)) == valid
+        table = ("| Study | Result | Notes |\n|---|---|---|\n"
+                 f"| Allen (2020) [0] | 14% | — |\n| Baker (2021) [1] | — | Did not report {missing} |")
+        assert bool(check_answer(table, saved, chunks)) == valid
+
+
+@pytest.mark.parametrize("count", ["—", "21"])
+@pytest.mark.parametrize("missing", ["Unavailable", "Rate not reported", "—"])
+def test_table_caveats_apply_to_cited_prose_before_and_after_the_table(count, missing):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    table = ("| Study | Studies | Rate |\n|---|---|---|\n"
+             f"| Allen (2020) [0] | 100 | 14% |\n| Baker (2021) [1] | {count} | {missing} |")
+    claim = "Baker (2021) [1] found 63%."
+    for draft in (table + "\n\n" + claim, claim + "\n\n" + table):
+        assert not check_answer(draft, studies, {"0", "1"}, initial=True)
+        assert check_answer(draft.replace("Rate |", "Effect size |").replace("Rate not", "Effect size not"),
+                            studies, {"0", "1"}, initial=True)
 
 
 @pytest.mark.parametrize("initial_table", [False, True])
