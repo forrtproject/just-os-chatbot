@@ -44,20 +44,30 @@ NEXT_PRICE = (
 ATTACHED = (
     rf"[(（*_]{{0,3}}(?:{SOURCE}|\ue002\d+\ue003|\[ *cite:[^\]\n]*\])[)）*_]{{0,3}}(?!\$)(?![ \t]*[+*/=<>^−-](?!\$))"
 )
+# A dollar after a space or an opening mark, as in "with **$", opens a formula. It closes
+# one only after "$ " or "$x", and only if what follows cannot start another.
+BEFORE_MARK = r"[\s(（\[—–:/>~\u3000-\u9fff\uff00-\uffef]"
+CLOSING = (
+    r"""(?<![\\(\[{（“‘"])"""
+    + "".join(rf"""(?<!{BEFORE_MARK}[*_'"]{{{n}}})""" for n in (1, 2, 3))
+    # After an amount, the dollar must follow the end of a term.
+    + r"(?(loose)|(?<=[A-Za-z0-9\u0370-\u03ff_)\]}|'′%!*.≤≥≈\ue003]))\$(?!\$)"
+    rf"""(?!(?<=\s\$)(?!{ATTACHED}|\s|$|[*_'"”’»)）\]—]|</|[.,;:!?。，、；：！？](?!\d)|\|(?:\s|$)))"""
+)
 HTML_LITERAL = r"<(a|code|pre)\b[^>]*>.*?</\1>"
 LITERAL = rf"{HTML_LITERAL}|{DISPLAY.pattern}"
 INLINE = re.compile(
     LITERAL
     # In compact tables the dollar in a currency cell (US$|...) ends
     # that cell even when there is no space before the next column.
-    + r"|(?<![\\$])\$(?!(?<=[A-Za-z]\$)[| \t*_]|[)）]|[.,;:!?][*_)]*(?:\s|$))(?=[^$\n]*\w)"
+    + r"|(?<![\\$])\$(?!(?<=(?-i:[A-Z])\$)[| \t*_]|[)）]|[.,;:!?][*_)]*(?:\s|$)|[*_]{1,3}(?:[\s.,;:!?)|(\[\ue002*_]|$))(?=[^$\n]*\w)"
     # Do not consume the opening dollar of a following formula or amount.
-    rf"(?![ \t]?{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?!{ATTACHED})(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
+    rf"(?![ \t]?{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?!{ATTACHED})(?=[^\W_]|[\\\[［({{|]|[+−-](?![A-Za-z]{{2}})|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
     rf"|{NEXT_PRICE}))"
-    # A space before the closing dollar needs one after the opening dollar. Otherwise
-    # "$500 (2024), with $|r| > .3$" would take the opening dollar of the formula.
-    r"(?P<spaced>(?=[ \t]))?(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
-    rf"""(?<![\\(\[{{（“‘"])(?(spaced)|(?<![ \t]))\$(?!\$)(?!(?<=\s\$)(?!{ATTACHED})[\w\\|(\[{{~+−-])""", re.I | re.S
+    # After "$500", a dollar that follows a space opens a formula and does not close one,
+    # as in "$500 (2024), with $|r| > .3$".
+    r"(?P<loose>(?![+−-]?[.,]?\d))?(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
+    rf"{CLOSING}", re.I | re.S
 )
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
 

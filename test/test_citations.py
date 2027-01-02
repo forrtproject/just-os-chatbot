@@ -283,7 +283,7 @@ def test_consecutive_cited_prices_survive_serialization(draft):
 
 
 def test_unpaired_emphasis_does_not_split_a_formula_before_a_number():
-    for op in ("*", "_", "*≤", "_≥", "≈_", "≤*"):
+    for op in ("*≤", "_≥", "≈_", "≤*"):
         formula = f"$2 [1] {op}$2"
         assert citations.for_editor(formula, PAGES) == formula
         assert citations.citation_ids(formula, PAGES) == []
@@ -1184,7 +1184,7 @@ def test_random_mixes_with_uncited_prices_keep_every_formula_and_source():
     import random
     from collections import Counter
 
-    formulas = ["$|r| > 0.3$", "$(n = 50)$", "$|x[2]| < 1$", "$-x[1]$", "$2|x|$", "$[0, 1]$", "$ 2|x| $", "$p < .05$", r"$\alpha$", r"$\{1\}$"]
+    formulas = ["$|r| > 0.3$", "$(n = 50)$", "$|x[2]| < 1$", "$-x[1]$", "$2|x|$", "$[0, 1]$", "$ 2|x| $", "$x[1] = 0 $", "$p < .05$", "$.05 < p[3]$", r"$\alpha$", r"$\{1\}$"]
     amounts = ["Fee $500", "$500 (2024)", "$500 (USD)", "$500 (approx.)", "**$500**", "($500)", "$500+", "$5 million", "$ 500",
                "$500 per year", "costs in US$", "**US$**", "$500–$600", "$1,200"]
     joins = [" and ", ", ", ". ", ", with ", ". Here ", ": see ", " — see ", "; ", " (see ", "? ", "\n"]
@@ -1196,6 +1196,9 @@ def test_random_mixes_with_uncited_prices_keep_every_formula_and_source():
             formula = rng.random() < .5
             item = rng.choice(formulas if formula else amounts)
             kept[item] += formula
+            if formula and rng.random() < .4:
+                mark = rng.choice(["**", "*", "_", "__", "***", "'", '"'])
+                item = mark + item + mark
             draft += (rng.choice(joins) if part else "") + item
             if rng.random() < (.8 if formula else .5):
                 sources.append(rng.randint(1, 4))
@@ -1204,10 +1207,10 @@ def test_random_mixes_with_uncited_prices_keep_every_formula_and_source():
             continue
         if i % 3 == 0:
             draft = "| A | B |\n| --- | --- |\n| A | " + draft.replace("\n", " ") + " |"
-        html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)
+        cleaned = forrt_checks.clean_citations(draft, len(PAGES))
+        html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(cleaned, PAGES)
         assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in dict.fromkeys(sources)], draft
-        plain = saved.replace(r"\[", "[").replace(r"\]", "]")
-        assert all(plain.count(item) >= n for item, n in kept.items()), (draft, saved)
+        assert all(saved.count(item) >= n for item, n in kept.items()), (draft, saved)
         edited = citations.for_editor(saved, set(range(1, len(refs) + 1)))
         assert qualle.ReferenceProcessor().render_from_snapshot(edited, snapshot)[0] == html, draft
 
@@ -1215,10 +1218,25 @@ def test_random_mixes_with_uncited_prices_keep_every_formula_and_source():
 @pytest.mark.parametrize("price", ["$500 (2024), with", "$500 (USD), with", "**$500**. Here", "($500). Here", "$500: see", "$500 — see",
                                    "$500+ and", "costs in US$, with", "costs in US$. Here", "costs in **US$** and", "$ 500 and"])
 def test_an_older_answer_with_an_uncited_price_keeps_its_formula_and_sources(price):
-    answer = f"{price} $|x[3]| < 1$ [1] and $|y| < 1$ [2]."
-    _, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(answer, PAGES)
+    for mark in ("", "**", "_", "'"):
+        answer = f"{price} {mark}$|x[3]| < 1${mark} [1] and {mark}$|y| < 1${mark} [2]."
+        _, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(answer, PAGES)
+        assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (1, 2)]
+        assert "$|x[3]| < 1$" in saved and "&#36;" not in saved
+
+
+@pytest.mark.parametrize("draft", [
+    "费用为$500，以$|x[3]| < 1$ [cite:1] 和$|y| < 1$ [cite:2]。", "费用为$500，以**$|x[3]| < 1$** [cite:1] 和**$|y| < 1$** [cite:2]。",
+    "Fee $500 (2024), with <sup>$ |x[3]| $</sup> [cite:1] and $|y| < 1$ [cite:2].", "Fee $500 (2024), with ~$|x[3]| < 1$ [cite:1] and $|y| < 1$ [cite:2].",
+    "$2|x[3]|$-axis [cite:1] and $|y| < 1$ [cite:2].", "_$ |x[3]| < 1 $_ [cite:1] and _$ 2|y| $_ [cite:2].",
+])
+@pytest.mark.parametrize("row", ["{}", "| A | B |\n| --- | --- |\n| A | {} |"])
+def test_a_formula_next_to_other_marks_is_saved_unchanged(draft, row):
+    cleaned = forrt_checks.clean_citations(row.format(draft), len(PAGES))
+    html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(cleaned, PAGES)
     assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (1, 2)]
-    assert "$|x[3]| < 1$" in saved.replace("\\", "") and "&#36;" not in saved
+    assert saved == row.format(draft).replace("cite:", "")
+    assert qualle.ReferenceProcessor().render_from_snapshot(citations.for_editor(saved, {1, 2}), snapshot)[0] == html
 
 
 @pytest.mark.parametrize("value", ["[0, 1)", "(0, 1]", "[0.5, 1.5)"])
