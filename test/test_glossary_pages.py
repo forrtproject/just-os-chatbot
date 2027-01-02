@@ -621,6 +621,16 @@ def test_bare_and_explicit_editions_need_the_same_evidence(tmp_path, typed, expe
     "Magst du mir die chinesische Ausgabe schicken?",
     "Ich möchte, dass du mir die chinesische Version schickst.",
     "Mind sharing the Chinese version?",
+    "Bitte die chinesische Übersetzung dieses Eintrags anzeigen.",
+    "Gibt es diesen Eintrag auch auf Chinesisch?",
+    "Ist diese Seite auf Chinesisch verfügbar?",
+    "Hätten Sie diesen Eintrag auch auf Chinesisch?",
+    "Kann ich das auf Chinesisch sehen?",
+    "Liegt das auch auf Chinesisch vor?",
+    "Nochmal auf Chinesisch, bitte.",
+    "I'd rather read this in Chinese.",
+    "Would it be possible to view this in Chinese?",
+    "Same entry in Chinese, thanks.",
     "Sorry, meant to request the Chinese edition.",
 ])
 def test_natural_edition_requests(tmp_path, typed):
@@ -687,11 +697,15 @@ def test_natural_edition_requests(tmp_path, typed):
     "I wanted to thank you for the Chinese version.",
     "I need the Chinese link for our survey.",
     "I wanted to add that the Chinese version has a typo.",
+    "I want to add that the Chinese version has a typo.",
     "I meant to point out that the Chinese version is outdated.",
     "I wanted to comment on the Chinese version.",
     "Mind skipping the Chinese version?",
     "Ich wollte nur sagen, dass die chinesische Version veraltet ist.",
     "Ich wollte mich für die chinesische Version bedanken.",
+    "Die chinesische Version kann man aufrufen.",
+    "Die chinesische Version ist schwer zu finden.",
+    "Diese chinesische Version ist veraltet.",
     "Give me the English one rather than the Chinese one.",
     "Would you mind leaving out the Chinese version?",
 ])
@@ -1394,6 +1408,8 @@ def test_long_repetitive_messages_stay_fast(unit):
     "Why does the Chinese glossary page use a different term?",
     "She shared the Chinese glossary link in the Slack channel.",
     "Der chinesische Glossareintrag scheint weniger Quellen zu haben.",
+    "Das Glossar enthält Tippfehler.",
+    "Where is it in the glossary?",
 ])
 def test_a_comment_about_the_glossary_keeps_the_lookup(tmp_path, comment):
     pages = chat(tmp_path, "both").forrt_pages
@@ -1404,22 +1420,47 @@ def test_a_comment_about_the_glossary_keeps_the_lookup(tmp_path, comment):
 @pytest.mark.parametrize("question", [
     "Where is the glossary entry for quasar sparkle?",
     "The Chinese glossary entry for quasar sparkle please.",
+    "Where is quasar sparkle in the FORRT glossary?",
+    "How is quasar sparkle defined in the glossary?",
+    "Can I find quasar sparkle in the glossary?",
+    "Is there a quasar sparkle entry in the glossary?",
+    "The glossary explains quasar sparkle?",
+    "Why does the glossary define quasar sparkle?",
+    "Why doesn't the glossary include quasar sparkle?",
+    "Warum ist quasar sparkle nicht im Glossar?",
+    "My advisor needs the quasar sparkle glossary entry.",
+    "Define quasar sparkle according to the FORRT glossary.",
     "Is quasar sparkle in the glossary?",
     "Does the Chinese glossary page cover quasar sparkle?",
     "I wonder how the glossary defines quasar sparkle.",
 ])
 def test_an_absent_term_does_not_inherit_an_earlier_lookup(tmp_path, question):
     pages = chat(tmp_path, "both").forrt_pages
-    assert pages._prepare_pages(f"{DIRECT} {question}")[2][0]["url"] == INDEX
-    assert pages.extra_sources(f"{DIRECT} {question}", None)[0]["url"] == INDEX
+    for turn in (None, question):
+        assert pages._prepare_pages(f"{DIRECT} {question}", language_text=turn)[2][0]["url"] == INDEX
+        assert pages.extra_sources(f"{DIRECT} {question}", None, language_text=turn)[0]["url"] == INDEX
 
 
 @pytest.mark.parametrize("question,expected", [
     ("The study is old, but need the glossary entry for publication bias.", EN),
     ("The paper is old, but need the glossary entry for quasar sparkle.", INDEX),
+    ("The study is old, but need the Chinese glossary entry for publication bias.", ZH),
+    ("The study is old, but need the Chinese or German glossary entry for publication bias.", INDEX),
     ("The authors cited it, but prefer the FORRT glossary.", INDEX),
 ])
 def test_a_request_after_a_remark_about_a_paper(tmp_path, question, expected):
     pages = chat(tmp_path, "both").forrt_pages
     assert pages._prepare_pages(question)[2][0]["url"] == expected
     assert pages.extra_sources(question, None)[0]["url"] == expected
+
+
+@pytest.mark.parametrize("question", [
+    "Is there a citation bias entry in the glossary?",
+    "Look up citation bias in the glossary.",
+    "Define citation bias according to the FORRT glossary.",
+])
+def test_another_term_replaces_an_earlier_lookup(tmp_path, question):
+    pages = chat(tmp_path, "both").forrt_pages
+    for query, turn in [(question, None), (f"{DIRECT} {question}", None), (f"{DIRECT} {question}", question)]:
+        assert pages._prepare_pages(query, language_text=turn)[2][0]["url"] == OTHER
+        assert pages.extra_sources(query, None, language_text=turn)[0]["url"] == OTHER

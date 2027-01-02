@@ -371,8 +371,8 @@ class ForrtPages:
             return chosen
         aliases, _ = self.content.glossary_pages
         # "The study is old, but need the glossary entry ..." has no clause of
-        # its own. Look the term up in the whole question, without its edition.
-        clause = glossary_clause(question, aliases) or split_edition(question)[0]
+        # its own, so the whole question stands in for it.
+        clause = glossary_clause(question, aliases) or question
         # History concatenates turns. Only a request in the current turn can
         # replace a previous choice, whether or not it repeats "glossary".
         target, editions = split_edition(clause)
