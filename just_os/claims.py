@@ -87,9 +87,9 @@ EMPHASIS = (
     re.compile(r"(?<![\w\\])(_{1,3})(?=[^\s_])(.+?)(?<=[^\s_])\1(?!\w)"),
 )
 WORD = re.compile(r"[^\W\d_]+")
-CONTRAST = re.compile(r"[,，،]?\s*\b(?:whereas|while|but|although|(?<!\bnot )(?<!\bas )yet|however|nevertheless|nonetheless|conversely|compared (?:with|to)|versus)\b", re.I)
-COORDINATION = re.compile(r"(?:[,，،]|^)\s*(?:and|or)\b", re.I)
-ATTRIBUTION = re.compile(r"\s*(?:according to|as cited in|in|by|from|per)(?:\s+[^,，،;；؛\s]+){0,4}\s*", re.I)
+CONJUNCTION = re.compile(
+    r"[,，،]?\s*(?:and|or|whereas|while|but|although|yet|however|nevertheless|nonetheless|conversely|compared (?:with|to)|versus)\b", re.I
+)
 
 
 def unquoted(lines: Iterable[str]) -> Iterator[str]:
@@ -331,7 +331,7 @@ def _mixed_pair(markers: str, tail: str, *, after_period: bool = False) -> re.Ma
     """A semicolon or fresh capitalised clause can separate trailing and leading markers."""
     pair = MARKER_PAIR.fullmatch(markers)
     tail = tail.lstrip()
-    if not pair or not tail[:1].isalpha() or CONTRAST.match(tail) or COORDINATION.match(tail):
+    if not pair or not tail[:1].isalpha() or CONJUNCTION.match(tail):
         return None
     # Keep "The students [0], [1] took part" and "Claim. [0], [1] Next claim" joint.
     if pair["sep"] in ",，،" and (after_period or not tail[0].isupper()):
@@ -430,65 +430,6 @@ def _local_groups(sentence: str) -> Iterator[re.Match]:
             yield group
 
 
-def _clause_break(gap: str, prefix: str):
-    """Prefer explicit separators over a comma following a source attribution."""
-    boundary = (re.search(r"[;；؛]", gap) or CONTRAST.search(gap)
-                or COORDINATION.search(gap) or re.search(r"\s[—–]\s", gap))
-    if boundary:
-        return boundary
-    # A comma after an author name or introductory attribution can introduce
-    # the finding. Word counts cannot distinguish names from short or CJK prose.
-    if gap.strip() in {",", "，", "،"}:
-        return re.search(SEPARATOR, gap)
-    if not prefix.strip() or prefix.istitle() or prefix.rstrip().endswith("et al.") or ATTRIBUTION.fullmatch(prefix):
-        return None
-    return re.match(r"\s*[,，،]", gap)
-
-
-def _joint_gaps(sentence: str, groups: list[re.Match]) -> set[int]:
-    """Find sources that share a verb, as in "open data [0] and open code [1] are required".
-
-    Splitting there would attribute the whole statement to the last source. In a
-    list ("A [0], B [1], and C [2] reduce bias") the same applies to every item.
-    The verb can also come first ("requires both data [0] and code [1]").
-    """
-    gaps = [sentence[a.end():b.start()] for a, b in zip(groups, groups[1:])]
-    joint = set()
-    for i, gap in reversed(list(enumerate(gaps))):
-        conjunction = re.match(r"\s*(?:and|or|nor)\b", gap, re.I)
-        paired = re.search(r"\b(?:both|either|neither)\b[^.;,]*$", sentence[:groups[i].start()], re.I)
-        # "A [0] and B [1] and C [2] are required" continues a joint subject.
-        if conjunction and not CONTRAST.search(gap) and (paired or i + 1 in joint):
-            joint.add(i)
-        tail = re.sub(r"^\s*(?:\([^()]*\)|,[^,;.]{1,40},)", "", sentence[groups[i + 1].end():].lstrip("*_)"))
-        if re.search(r",\s*(?:which|who|whose|where)\b", gap):
-            tail = re.sub(r"^\s*,", "", tail)  # "code, which is open [1], is required"
-        if i not in joint and (not WORD.match(tail.lstrip()) or CONTRAST.match(tail) or COORDINATION.match(tail)):
-            continue
-        first = i
-        while first and re.match(r"\s*[,，،]", gaps[first - 1]) and not (
-                CONTRAST.search(gaps[first - 1]) or COORDINATION.search(gaps[first - 1])):
-            first -= 1
-        if conjunction or re.match(r"\s*[,，،]\s*(?:and|or)\b", gap, re.I):
-            joint.update(range(first, i + 1))
-    return joint
-
-
-def _cited_clauses(sentence: str) -> Iterator[str]:
-    """Either side of a boundary can have a leading or a trailing reference."""
-    start = 0
-    groups = list(_local_groups(sentence))
-    joint = _joint_gaps(sentence, groups)
-    for i, (previous, group) in enumerate(zip(groups, groups[1:])):
-        gap = sentence[previous.end():group.start()]
-        boundary = None if i in joint else _clause_break(gap, sentence[start:previous.start()])
-        if boundary:
-            yield sentence[start:previous.end() + boundary.start()]
-            start = previous.end() + boundary.end()
-    if groups:
-        yield sentence[start:]
-
-
 def _mask_code(answer: str) -> tuple[str, bool]:
     """Return the protected answer and whether it was rendered."""
     # A tick on a later line may close a span or belong to a different
@@ -504,35 +445,32 @@ def _mask_code(answer: str) -> tuple[str, bool]:
     return INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), answer), False
 
 
-def cited_clauses(answer: str, *, rendered: bool = False, whole: bool = False) -> Iterator[str]:
-    """Keep markers for downstream consumers, omitting ambiguous multi-claim spans.
+def cited_clauses(answer: str, *, rendered: bool = False, shared: bool = False) -> Iterator[str]:
+    """Yield cited sentences with their markers, omitting those that cite several works in turn.
 
-    With whole set, never divide a sentence. Grammar cannot be told reliably from
-    words, and dividing adds under 1% more single-source claims in saved answers.
+    In "Data [0] and code [1] help", words alone do not show reliably which part belongs
+    to which source, so a sentence is never divided. With shared set, these are kept whole.
     """
     # Mask literal indices before splitting lines, since code spans can wrap.
     # In rendered prose actual code is already gone and remaining ticks are literal.
     if not rendered and ("`" in answer or "~~~" in answer or HTML_CODE.search(answer)):
         answer, rendered = _mask_code(answer)
     for sentence in _answer_sentences(answer, rendered=rendered):
-        for clause in (_cited_clauses(sentence) if not whole else [sentence] if REFERENCE_GROUP.search(sentence) else []):
-            # Repeating one source before and after its claim is unambiguous.
-            groups = list(REFERENCE_GROUP.finditer(clause))
-            if not whole and len(groups) > 1 and len(set(REFERENCE_MARKER.findall(clause))) > 1:
-                # An operator and its operands between markers can belong to
-                # one calculation. Never present the final factor on its own.
-                calculation = EXPRESSION_END.search(clause, 0, groups[0].start()) and all(
-                    CONTINUATION.fullmatch(clause, a.end(), b.start()) for a, b in zip(groups, groups[1:])
-                )
-                # "Claim [0]. [1]" has no other text that either source could cite.
-                trailing = not re.search(r"[^\W_]", REFERENCE_GROUP.sub("", clause[groups[0].start():]))
-                if not calculation and not trailing:
-                    continue
-            clause = clause.strip()
-            # Numeric evidence can precede or follow the citations. Digits
-            # belonging only to the markers do not constitute a claim.
-            if re.search(r"[^\W_]", REFERENCE_GROUP.sub("", clause)):
-                yield clause
+        # Repeating one source before and after its claim is unambiguous.
+        groups = list(_local_groups(sentence))
+        if not shared and len(groups) > 1 and len(set(REFERENCE_MARKER.findall(sentence))) > 1:
+            # Several sources can support one calculation, such as "2 [0] * 3 [1]".
+            calculation = EXPRESSION_END.search(sentence, 0, groups[0].start()) and all(
+                CONTINUATION.fullmatch(sentence, a.end(), b.start()) for a, b in zip(groups, groups[1:])
+            )
+            # "Claim [0]. [1]" has no other text that either source could cite.
+            trailing = not re.search(r"[^\W_]", REFERENCE_GROUP.sub("", sentence[groups[0].start():]))
+            if not calculation and not trailing:
+                continue
+        # Numeric evidence can precede or follow the citations. Digits
+        # belonging only to the markers do not constitute a claim.
+        if groups and re.search(r"[^\W_]", REFERENCE_GROUP.sub("", sentence)):
+            yield sentence.strip()
 
 
 def cited_claims(answer: str) -> Iterator[tuple[str, list[int]]]:

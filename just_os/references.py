@@ -266,7 +266,7 @@ def _sentence_ends(text: str) -> Iterator[re.Match]:
     for end in SENTENCE_END.finditer(text):
         period = end.start() + 1
         start = re.match(r'\)\s+["“]?([^\W\d_])', text[period:])
-        if start and not start[1].isupper():
+        if start and start[1].islower():
             continue  # "(Smith et al.) found" continues
         if end.end() < len(text) and (
             ABBREVIATION.search(text, 0, period) or INLINE_ABBREVIATION.search(text, 0, period)
@@ -324,7 +324,7 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
     passage = SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), passage)
     # Line breaks may be flattened in previously saved chunks.
     passage = re.sub(r"<br\b(?:\s*/?>)?", " ", passage, flags=re.I)
-    passage = re.sub(r"[ \t]+(?=#{1,6} )", "\n", passage)
+    passage = re.sub(r"[ \t]+(?=#{1,6} )(?!# \d[\d.]*(?:[^\d.\s]|\s[^A-Z]|$))", "\n", passage)
     passage = re.sub(r"^#{1,6} +Abstract +", "\nAbstract: ", passage, flags=re.I | re.M)
     passage = re.sub(r"^(#{1,6} +\*\*([^*\n]+)\*\*) +(\S.*)$", _split_bold_heading, passage, flags=re.M)
     passage = re.sub(r" {2,}Abstract +(?=[A-Z])", "\nAbstract: ", passage)

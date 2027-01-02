@@ -1273,8 +1273,8 @@ def test_tight_bold_text_cannot_strand_a_citation():
     assert list(cited_clauses("研究表明**开放数据提高独立验证。**[0]预注册减少选择性报告。[1]")) == [
         "研究表明开放数据提高独立验证。[0]", "预注册减少选择性报告。[1]"
     ]
-    assert list(cited_clauses("Open data helps**[0]** and blinding helps**[1]**.")) == [
-        "Open data helps[0]", "blinding helps[1]."
+    assert list(cited_clauses("Open data helps**[0]**. Blinding helps**[1]**.")) == [
+        "Open data helps[0].", "Blinding helps[1]."
     ]
     assert list(cited_clauses("研究表明*开放数据提高独立验证。*[0]这是后续补充说明。")) == ["研究表明开放数据提高独立验证。[0]"]
 
@@ -1529,27 +1529,10 @@ def test_prose_after_bold_heading_survives_in_sources_and_popovers(evidence):
     "| Source | Practice | Source | Effect |\n|---|---|---|---|\n| [0] | {a} | [1] | {b} |",
     "| Practice | Source | Effect | Source |\n|---|---|---|---|\n| {a}. | ([0]). | {b} | [1]. |",
     "| Source | Practice | Source | Effect |\n|---|---|---|---|\n| [0]. | {a} | ([1]) | {b} |",
-    "{a} [0]; {b} [1].",
-    "{a} [0], whereas {b} [1].",
-    "{a} [0] but {b} [1].",
-    "{a} [0] while {b} [1].",
-    "[0] {a}; [1] {b}.",
     "[0] {a}. [1] {b}.",
     "1. [0] {a}.\n2. [1] {b}.",
     "{a} [0]. [1] {b}.",
-    "{a} [0]؛ {b} [1].",
-    "{a} [0]; [1] {b}.",
     "{a}. [0]; [1] {b}.",
-    "{a} [0], [1] {b}.",
-    "In summary, while {a} [0], {b} [1].",
-    "[0] {a}； {b} [1].",
-    "According to Allen [0], {a}; according to Baker [1], {b}.",
-    "Allen [0] reported {a}, whereas Baker [1] reported {b}.",
-    "According to the reference [0], {a}, and {b} [1].",
-    "{a} [0] compared with {b} [1].",
-    "**{a} [0]**, whereas **{b} [1]**.",
-    "{a} **[0]**, whereas {b} **[1]**.",
-    "{a} [0] (Allen), whereas {b} [1] (Baker).",
     "{a}. **[0]** {b}. _[1]_",
 ])
 def test_independent_claims_do_not_borrow_each_others_evidence(template):
@@ -1568,6 +1551,40 @@ def test_independent_claims_do_not_borrow_each_others_evidence(template):
         refs = processor.reference_list(nodes, used, answer=answer)
         assert [entry["snippet"] for entry in refs] == expected
         assert [data["text"] for _, data in links(html)] == passages
+
+
+# Words alone do not show reliably which part belongs to which source. No quote is better than a wrong one.
+@pytest.mark.parametrize("template", [
+    "{a} [0]; {b} [1].",
+    "{a} [0], whereas {b} [1].",
+    "{a} [0] but {b} [1].",
+    "{a} [0] while {b} [1].",
+    "[0] {a}; [1] {b}.",
+    "{a} [0]؛ {b} [1].",
+    "{a} [0]; [1] {b}.",
+    "{a} [0], [1] {b}.",
+    "In summary, while {a} [0], {b} [1].",
+    "[0] {a}； {b} [1].",
+    "According to Allen [0], {a}; according to Baker [1], {b}.",
+    "Allen [0] reported {a}, whereas Baker [1] reported {b}.",
+    "According to the reference [0], {a}, and {b} [1].",
+    "{a} [0] compared with {b} [1].",
+    "**{a} [0]**, whereas **{b} [1]**.",
+    "{a} **[0]**, whereas {b} **[1]**.",
+    "{a} [0] (Allen), whereas {b} [1] (Baker).",
+    "{a} [0], {b} [1].", "{a} [0], and {b} [1].", "{a} [0]; {b} [1]; and data are open [0].",
+])
+def test_a_sentence_with_different_sources_gives_no_quote(template):
+    from just_os.claims import cited_claims, cited_clauses
+
+    a = "Sharing materials enables independent verification"
+    b = "Blinding reduces observer bias in clinical trials"
+    sentence = template.format(a=a, b=b)
+    nodes = [chunk(str(i), f"10.1234/{i}", f"{a}. {b}.") for i in range(2)]
+    assert [entry["snippet"] for entry in qualle.ReferenceProcessor().reference_list(nodes, [0, 1], answer=sentence)] == ["", ""]
+    answer = f"Preregistration reduces bias [0]. {sentence} Replication takes longer [1]."
+    assert [refs for _, refs in cited_claims(answer)] == [[0], [1]]
+    assert len(list(cited_clauses(answer, shared=True))) == 3
 
 
 @pytest.mark.parametrize("answer", [
@@ -1600,11 +1617,11 @@ def test_shared_citations_retain_the_whole_claim(answer):
 def test_cited_clauses_retain_markers_for_their_local_claims():
     from just_os.claims import cited_clauses
 
-    answer = ("According to the reference [0], the centre offers fellowships and workshops, "
-              "and a community group runs reading sessions [1], and [2].")
+    answer = ("According to the reference [0], the centre offers fellowships and workshops. "
+              "A community group runs reading sessions [1], and [2].")
     assert list(cited_clauses(answer)) == [
-        "According to the reference [0], the centre offers fellowships and workshops",
-        "a community group runs reading sessions [1], and [2].",
+        "According to the reference [0], the centre offers fellowships and workshops.",
+        "A community group runs reading sessions [1], and [2].",
     ]
     repeated = "Reference [0] describes how sharing materials enables independent verification [0]."
     assert list(cited_clauses(repeated)) == [repeated]
@@ -1612,24 +1629,13 @@ def test_cited_clauses_retain_markers_for_their_local_claims():
     assert not list(cited_clauses("According to Allen [0], sharing materials helps independent verification [1]."))
 
 
-def test_short_claims_separated_by_a_comma_keep_their_own_evidence():
-    a = "Preregistration reduces selective reporting in published research."
-    b = "Open data supports independent verification of scientific results."
-    answer = "Preregistration reduces selective reporting [0], open data supports independent verification [1]."
-    for passages, expected in [([b, a], ["", ""]), ([b + " " + a, a + " " + b], [a, b])]:
-        nodes = [chunk(str(i), f"10.1234/{i}", text) for i, text in enumerate(passages)]
-        refs = qualle.ReferenceProcessor().reference_list(nodes, [0, 1], answer=answer)
-        assert [entry["snippet"] for entry in refs] == expected
-
-
-def test_comma_separates_unspaced_claims_and_keeps_joint_sources_together():
+def test_unspaced_sentences_keep_their_own_sources():
     from just_os.claims import cited_claims
 
     a = "开放数据允许其他研究人员独立验证研究结果"
     b = "预注册研究设计有助于减少选择性报告的风险"
-    assert list(cited_claims(f"{a}[0]，{b}[1]。")) == [(a, [0]), (b + "。", [1])]
-    answer = "Sharing enables verification [0]; [1], and blinding reduces bias [2]."
-    assert [refs for _, refs in cited_claims(answer)] == [[0, 1], [2]]
+    assert list(cited_claims(f"{a}[0]。{b}[1]。")) == [(a + "。", [0]), (b + "。", [1])]
+    assert list(cited_claims(f"{a}[0]，{b}[1]。")) == []
 
 
 def test_sentence_final_labels_are_distinct_from_initials():
@@ -1648,14 +1654,6 @@ def test_only_line_initial_list_markers_are_removed(prefix):
     assert list(cited_clauses(prefix + answer)) == [
         "Open data became mandatory in 2020. [0]", "Blinding reduces observer bias (version 2) [1]."
     ]
-
-
-@pytest.mark.parametrize("connector", ["and", "while", "compared with"])
-def test_shared_pair_before_a_connector_stays_with_the_first_claim(connector):
-    from just_os.claims import cited_claims
-
-    answer = f"Sharing enables verification [0], [1] {connector} blinding reduces bias [2]."
-    assert [refs for _, refs in cited_claims(answer)] == [[0, 1], [2]]
 
 
 @pytest.mark.parametrize("answer", [
@@ -1799,13 +1797,16 @@ def test_quotations_and_code_do_not_merge_or_add_sources(answer):
     ("Both data [0] and improved code [1] help.", []), ("Trust requires both data [0] and code that is documented [1].", []),
     ("Open data [0] and code, which is documented [1], are required.", []),
     ("Open data [0] and code, which is documented [1], improve reproducibility.", []),
-    # Words alone do not show whether the last part belongs to both.
     ("Data help [0] and code is rare [1] in practice.", []),
     ("Open data [0] and results not yet published [1] are required.", []),
     ("Data [0] and code [0] help.", [("Data  and code  help.", [0])]),
-    ("Data help [0] and code is rare [1].", [("Data help", [0]), ("code is rare .", [1])]),
-    ("Data help [0], and code is rare [1].", [("Data help", [0]), ("code is rare .", [1])]),
-    ("Bias falls [0], whereas data [1] and code [2] help.", [("Bias falls", [0])]),
+    ("According to Smith [0] and Jones [1], open data improves reproducibility.", []),
+    ("In psychology [0] and medicine [1], preregistration reduces reporting bias.", []),
+    ("When sharing data [0] and code [1], researchers should include a licence.", []),
+    ("Open data [0], which is widely available, and code [1] improve reproducibility.", []),
+    ("Open data [0] and code, documented openly [1], improve reproducibility.", []),
+    ("Data [0], and code [1], and preprints [2] help.", []), ("Neither data [0], nor code [1] helps.", []),
+    ("Open data [0]; open code [1]; and preprints [2] help.", []),
 ])
 def test_sources_that_share_a_verb_are_not_quoted_separately(answer, claims):
     from just_os.claims import cited_claims
@@ -1874,6 +1875,8 @@ def test_a_remaining_superscript_is_not_flattened_into_the_quote(passage):
      "2020–2024 studies showed that preregistration reduces reporting bias."),
     ("We ran three experiments. (Ek bölümüne bakınız.) İstanbul researchers found that preregistration reduces reporting bias.",
      "İstanbul researchers found that preregistration reduces reporting bias."),
+    ("We analyzed sample # 1 in our replication study of preregistration and reporting bias.",
+     "We analyzed sample 1 in our replication study of preregistration and reporting bias."),
     ("***Results***\n> 2020 studies showed that preregistration reduces reporting bias.",
      "2020 studies showed that preregistration reduces reporting bias."),
     ("We ran three experiments. (See Appendix A for details.) 2020–2024, a period of reform, saw preregistration reduce reporting bias.",
