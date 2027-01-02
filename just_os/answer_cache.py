@@ -88,9 +88,9 @@ NAMESPACE_KEYS = (
 )
 
 
-# Raised when stored answers change outside the settings above. Version 3 keeps
-# old HTML with collapsed lists or raw statistical notation out of replies.
-CACHE_VERSION = 3
+# Raised when stored answers change outside the settings above. Version 4 keeps answers
+# whose citations were numbered by title alone, or with collapsed lists, out of replies.
+CACHE_VERSION = 4
 
 
 def file_hash(path: Optional[str]) -> Optional[str]:

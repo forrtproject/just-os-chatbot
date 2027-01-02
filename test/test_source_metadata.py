@@ -548,3 +548,15 @@ def test_catalogue_and_page_copies_do_not_share_quotation_rights():
         entry, = processor.reference_list(nodes, used, {1}, answer)
         assert entry["snippet"] == (stored.text if stored in nodes else "")
         assert entry["unverified"]
+
+
+def test_answers_numbered_by_title_alone_are_not_replayed_from_the_cache(monkeypatch):
+    from just_os import answer_cache
+    from test_answer_cache import cache
+
+    current = cache()
+    with monkeypatch.context() as previous:
+        previous.setattr(answer_cache, "CACHE_VERSION", 3)
+        current.store("What is open data?", {"message": "Merged [1]"}, "Merged [1]")
+        assert current.lookup("What is open data?") is not None
+    assert current.lookup("What is open data?") is None
