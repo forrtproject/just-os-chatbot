@@ -1888,6 +1888,7 @@ def test_quotations_and_bracketed_sentences_keep_the_useful_sentence(passage, qu
 @pytest.mark.parametrize("answer,claims", [
     ("The review notes [0]:\n> 1) Data help [1]\n> 2) Code helps [2]",
      [("The review notes :", [0]), ("Data help", [1]), ("Code helps", [2])]),
+    ("Two points matter\n> 1) Data help [0]\n> 2) Code helps [1]", [("Data help", [0]), ("Code helps", [1])]),
     ("They agree. [0]\n> 2020 data help [1]", [("They agree.", [0]), ("2020 data help", [1])]),
     ("Bias falls for scores\n> 10 [0].", [("Bias falls for scores > 10 .", [0])]),
     ("Bias falls for scores (approx.\n> 10) [0].", [("Bias falls for scores (approx. > 10) .", [0])]),

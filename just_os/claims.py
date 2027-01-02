@@ -114,7 +114,9 @@ def unquoted(lines: Iterable[str]) -> Iterator[str]:
     previous = ""
     for line in lines:
         wrapped = COMPARISON.match(line) and previous.strip() and not (
-            QUOTE.match(previous) or HEADING.fullmatch(previous.strip()) or (
+            QUOTE.match(previous) or HEADING.fullmatch(previous.strip())
+            # "1)" numbers a list unless it closes a bracket, as in "(scores\n> 10)".
+            or (re.match(r"\s*>\s*\d{1,9}\)\s", line) and previous.count("(") <= previous.count(")")) or (
                 INTRODUCTION.match(previous) and not ABBREVIATION.search(previous.rstrip())
                 and not INLINE_ABBREVIATION.search(previous.rstrip())))
         yield line if wrapped else QUOTE.sub("", line)
