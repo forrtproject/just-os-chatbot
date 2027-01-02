@@ -1601,10 +1601,40 @@ def test_repetitive_answers_are_read_in_linear_time(answer):
     assert list(references.cited_claims(answer))
 
 
+@pytest.mark.parametrize("before,kept", [
+    # A title keeps its first word or is left out as a whole.
+    ("## Abstract Screening. ", ""), ("## Abstract Screening and Selection of Empirical Studies. ", ""), ("## Abstract Coding. ", ""),
+    ("## Abstract Coding of open answers. ", ""), ("## Abstract screening. ", ""), ("# Abstract Objective Bayesian Methods. ", ""),
+    ("# Abstract Objective\n", ""), ("# Abstract A Systematic Review\n", ""), ("# Abstract Results indicate\n", ""),
+    ("Methods  Abstract Coding. ", "Methods  Abstract Coding. "), ("Methods  Abstract Screening. ", "Methods  Abstract Screening. "),
+    # A label goes.
+    ("# Abstract ", ""), ("# ABSTRACT ", ""), ("# Abstract Objective: ", "Objective: "), ("# Abstract We found that\n", "We found that "),
+    ("Title of the Study  Abstract ", "Title of the Study|"), ("The study ends.  Abstract Objective: ", "The study ends.|Objective: "),
+])
+def test_abstract_is_removed_only_as_a_label(before, kept):
+    sentence = "Preregistration reduces reporting bias in empirical studies."
+    assert "|".join(references.passage_paragraphs(before + sentence)) == kept + sentence
+
+
+@pytest.mark.parametrize("passage", ["## Abstract Screening: Preregistration reduces reporting bias in empirical studies.", "## Abstract Screening: How Does It Reduce Reporting Bias in Studies?"])
+def test_a_title_with_a_colon_is_not_quoted(passage):
+    assert references.best_snippet("preregistration reduces reporting bias in studies", passage) == ""
+
+
+@pytest.mark.parametrize("sentence", [
+    "开放数据, etc. (Smith, 2020) 提高可重复性。", "Do researchers share data, code, etc. (Smith, 2020)?", "Practices, etc. (Smith, 2020) — all reduce bias.",
+    "Practices, etc. (Open Science Framework (OSF)) reduce bias.", "Practices, etc. (“open” ones) reduce bias.",
+])
+def test_a_sentence_continues_after_etc_and_a_parenthesis(sentence):
+    assert list(references.cited_claims(f"{sentence} [0]")) == [(sentence, [0])]
+
+
 def test_a_long_paragraph_is_read_in_linear_time():
     sentence = "Preregistration reduces reporting bias in empirical studies."
     assert references.best_snippet("preregistration reduces reporting bias", f"{sentence} " * 2000) == sentence
     assert references.best_snippet("preregistration reduces reporting bias", f"{' ' * 20_000}\n{sentence}") == sentence
+    assert references.best_snippet("preregistration reduces reporting bias", f"--- | ---{' ' * 20_000}x\n\n{sentence}") == sentence
+    assert references.best_snippet("preregistration reduces reporting bias", sentence.replace(" ", " " * 10_000, 2)) == sentence
 
 
 @pytest.mark.parametrize("before,after", [
@@ -1623,7 +1653,7 @@ def test_headings_and_tables_do_not_run_into_a_quote(before, after):
     ("Does It Work?  Abstract We show that preregistration reduces reporting bias.", "We show that preregistration reduces reporting bias."),
     ("Methods:  Abstract Screening revealed that preregistration reduces reporting bias.", "Methods: Abstract Screening revealed that preregistration reduces reporting bias."),
     ("We read 50 papers.<sup>1</sup>  Abstract Coding revealed that preregistration reduces reporting bias.", "Abstract Coding revealed that preregistration reduces reporting bias."),
-    ("# Abstract Screening tools show that preregistration reduces reporting bias.", "Screening tools show that preregistration reduces reporting bias."),
+    ("# Abstract Screening tools show that preregistration reduces reporting bias.", "Abstract Screening tools show that preregistration reduces reporting bias."),
     ("# Abstract We found that\nPreregistration reduces reporting bias in studies.", "We found that Preregistration reduces reporting bias in studies."),
     ("# Abstract We tested\nwhether preregistration reduces reporting bias in studies.", "We tested whether preregistration reduces reporting bias in studies."),
     ("| Method | Outcome |\n| --- | --- |\n| Preregistration | Reduces reporting bias in empirical studies. |", ""),

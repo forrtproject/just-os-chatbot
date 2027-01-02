@@ -334,20 +334,41 @@ def _split_bold_heading(match: re.Match) -> str:
 
 # A table has no sentence to quote. Its rows would run together with the prose around it.
 TABLE = re.compile(
-    r"^(?:[^\n|]*\|[^\n]*\n)?[ \t>]*+(?:\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?|\|[ \t]*:?-+:?[ \t]*\|)[ \t]*$(?:\n[^\n|]*\|[^\n]*)*", re.M
+    r"^(?:[^\n|]*\|[^\n]*\n)?[ \t>]*+(?:\|?[ \t]*+:?-+:?[ \t]*+(?:\|[ \t]*+:?-+:?[ \t]*+)+\|?|\|[ \t]*+:?-+:?[ \t]*+\|)[ \t]*+$(?:\n[^\n|]*\|[^\n]*)*", re.M
 )
-ABSTRACT_NOUN = r"(?:screen|select|sift|review|submi|book|length|format|text|level|quality|concept|reasoning|thinking|idea|art\b|algebra)"
-SENTENCE_START = re.compile(r"(?:we|our|this|these|the|in|here|it|an?|as|to|although|while|when|many|most|recent|background|objectives?|aims?|purpose)\b", re.I)
+# "Abstract Screening" and "abstract reasoning" are terms, so "Abstract" is no label before them.
+ABSTRACT_NOUN = re.compile(r"(?:screen|select|sift|review|submi|book|length|format|text|level|quality|concept|reasoning|thinking|idea|art\b|algebra)", re.I)
+SENTENCE_START = re.compile(r"(?:we|our|this|these|the|in|here|it|an?|as|to|although|while|when|many|most|recent)\b", re.I)
+ABSTRACT_PART = re.compile(r"(?:background|introduction|objectives?|aims?|purpose|methods?|results|conclusions?)\b\s*", re.I)
+ABSTRACT_LABEL = re.compile(ABSTRACT_PART.pattern + r"[:.–—-]\s*\S", re.I)
+SMALL_WORDS = frozenset("a an and as at by for from in of on or the to via vs with".split())
+
+
+def _abstract_role(tail: str, following: str = "") -> str:
+    """Tell a label before the text of an abstract from a title such as "Abstract Coding".
+
+    "text" means that the word may belong to the sentence, so it has to stay."""
+    if ABSTRACT_LABEL.match(tail):
+        return "label"
+    part = ABSTRACT_PART.match(tail)
+    first = re.split(r"[.:!?](?=\s|$)", tail[part.end():] if part else tail, maxsplit=1)[0]
+    words = first.split()
+    wrapped = following[:1].islower() and not re.search("[.:!?]", tail)
+    title = all(word.lower() in SMALL_WORDS or not word[0].islower() for word in words)
+    if ABSTRACT_NOUN.match(tail):
+        sentence = len(words) > 1 and words[1][0].islower() and words[1] not in SMALL_WORDS
+        return "text" if wrapped or sentence else "title"
+    if title:
+        return "title" if not wrapped else "label" if SENTENCE_START.match(tail) else "text"
+    sentence = len(words) > 6 or (len(words) > 3 and len(first) < len(tail) and words[1] not in SMALL_WORDS)
+    return "label" if wrapped or sentence or SENTENCE_START.match(tail) else "title"
 
 
 def _split_abstract(match: re.Match) -> str:
-    """Text can follow the heading on its line, but "Abstract Screening" is a heading of its own."""
+    """Text can follow the heading on its line."""
     tail = match[1]
-    wrapped = match.string[match.end() + 1:match.end() + 200].lstrip(" \t")[:1].islower() or SENTENCE_START.match(tail)
-    title = (len(tail.split()) <= 6 or re.match(ABSTRACT_NOUN, tail, re.I)) and not re.search("[.!?]", tail) and not wrapped
-    if title or tail[0].islower():
-        return match[0]
-    return f"\nAbstract: {tail}"
+    role = "title" if tail[0].islower() else _abstract_role(tail, match.string[match.end() + 1:match.end() + 200].lstrip(" \t"))
+    return {"label": f"\nAbstract: {tail}", "text": f"\nAbstract {tail}", "title": match[0]}[role]
 
 
 def passage_paragraphs(passage: str) -> Iterator[str]:
@@ -361,10 +382,12 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
     passage = re.sub(r"^[ \t]*(?:-{3,}|={3,})[ \t]*$", "", passage, flags=re.M)  # a rule or an underlined title
     passage = re.sub(r"^#{1,6} +Abstract +(\S.*)$", _split_abstract, passage, flags=re.I | re.M)
     passage = re.sub(r"^(#{1,6} +\*\*([^*\n]+)\*\*) +(\S.*)$", _split_bold_heading, passage, flags=re.M)
-    # After a sentence, only a typical first word shows that "Abstract" is a label.
+    # The line break before a label may be flattened too. After a sentence, only a typical first word shows a label.
     passage = re.sub(
-        rf"""(?:(?<![ .!?:,"”’)\]⁰¹²³⁴⁵⁶⁷⁸⁹]) {{2,}}Abstract +(?=[A-Z])(?!(?i:{ABSTRACT_NOUN}))|(?<! ) {{2,}}Abstract +(?=[A-Z])(?=(?i:{SENTENCE_START.pattern})))""",
-        "\nAbstract: ", passage)
+        r"(?<! )( {2,})Abstract +(?=([A-Z][^\n]{0,300}))",
+        lambda m: "\nAbstract: " if SENTENCE_START.match(m[2]) or ABSTRACT_LABEL.match(m[2]) or (
+            m.string[max(0, m.start() - 1):m.start()] not in tuple(".!?:,\"”’)]⁰¹²³⁴⁵⁶⁷⁸⁹") and _abstract_role(m[2]) == "label") else m[0],
+        passage)
     parts = re.split(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", passage, flags=re.I | re.M)
     if len(parts) > 1:
         parts[0] = _without_title_and_byline(parts[0])
@@ -421,7 +444,7 @@ def clean_markdown(text: str) -> str:
     # Markdown links keep their words and images go. An address can contain nested parentheses.
     address = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
     image = rf"!\[[^\]]*\]{address}"
-    text = re.sub(rf"\s*(?:\[{image}\]{address}|{image})(?P<word>(?=[\w(\[“‘«„]))?", lambda m: "" if m["word"] is None else " ", text)
+    text = re.sub(rf"(?:(?<!\s)\s++)?(?:\[{image}\]{address}|{image})(?P<word>(?=[\w(\[“‘«„]))?", lambda m: "" if m["word"] is None else " ", text)
     text = re.sub(rf"\[([^\]]*)\]{address}", r"\1", text)
     # A remaining <sup> is an exponent or broken markup. readable() rejects it.
     text = re.sub(r"</?(?:sub|i|em|b|strong|u|span)\b[^<>]*>", "", text, flags=re.I)
