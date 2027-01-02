@@ -394,6 +394,7 @@ def test_price_note_does_not_hide_the_cited_paper(note):
     "Fees were $500 [1]–$600 [2].",
     "Fees are **$500** [1] and **$600** [2].",
     "The fee is $500 [1] (~$600 [2]).",
+    "The fee is $500 [1] and **~$600** [2].",
     "The fee is $500 [1], see **$x[2]$** [2].",
     "A$500 [1], A$600 [2].",
     "|First|Second|\n|---|---|\n|$500 [1]|$600 [2]|",
@@ -401,7 +402,9 @@ def test_price_note_does_not_hide_the_cited_paper(note):
     "| Fee | Note |\n| --- | --- |\n| $500 [1]. | Paid in US$ [2] |",
     "Study | Fee | Note\n--- | --- | ---\n`Trial` | $500 [1] | Paid in US$ [2]",
     "Study | Result\n--- | ---\nA | Enrollment [1]\nThe model used $P(A | B[1])$ [2].",
+    "Study | Result\n--- | ---\nA | Enrollment [1]\nThe model used $E[X[1] | Y]$ [2].",
     "Study | Group | Data\n--- | --- | ---\nA | B | Values [1]\nSee $|x[1]|$ [2].",
+    "Study | Group | Data\n--- | --- | ---\nA | B | Values [1]\nSee $2|r[1]| > .6$ [2].",
     "Study | Result\n--- | ---\nA | Enrollment [1]\n~~~\n| foo |\n~~~\nThe norm is $|x[1]|$ [2].",
     "> Study | Result\n> --- | ---\n> A | Enrollment [1]\n> See <code>r|x[3]</code> [2].",
     "| Fee | Sources | Note | Currency |\n| --- | --- | --- | --- |\n| $500 | [1][2] | APC | US$ |",
@@ -597,6 +600,8 @@ def test_abbreviation_in_next_claim_does_not_break_a_joint_citation(subject):
      2, "The model used P(A | B) [2]."),
     ("Study | Result\n--- | ---\nA | Enrollment [0]\nThe model used P((A) | B) [1].",
      2, "The model used P((A) | B) [2]."),
+    ("Study | Result\n--- | ---\nA | Enrollment [0]\nThe model used $E[X | Y]$ [1].",
+     2, "The model used $E[X | Y]$ [2]."),
     ("Study | Group | N\n--- | --- | ---\nA | B | 25 [0]\nThe test used |r|>.3 [1].",
      2, "The test used |r|>.3 [2]."),
     ("Study | Group | N\n--- | --- | ---\nA | B | 25 [0]\n2|r| > .6 [1].",
@@ -612,10 +617,13 @@ def test_selected_source_retains_only_its_original_claim(answer, number, claim):
     q.chat_manager = MemoryChatManager()
     original = ask(q, "How did the study work?")
     assert len(original["metadata"]["references"]) == 2
-    assert claim in qualle.BeautifulSoup(original["message"], "html.parser").get_text()
+    # The renderer may remove math delimiters. Keep the same visible
+    # expression and source number when the next turn narrows the answer.
+    visible = qualle.BeautifulSoup(qualle.render_answer(claim), "html.parser").get_text()
+    assert visible in qualle.BeautifulSoup(original["message"], "html.parser").get_text()
     discuss(q, f"Just link {number}.", f"Here it is [{number}].")
     _, record = discuss(q, "What supported that?", f"See the citation [{number}].")
-    assert record["earlier_claims"] == claim
+    assert record["earlier_claims"] == visible
 
 
 def test_literal_backticks_in_saved_prose_do_not_hide_the_selected_source():
@@ -773,14 +781,19 @@ def test_legacy_interval_before_a_group_keeps_both_actual_citations():
     assert markers == ["0", "1", "2", "3"]
 
 
-def test_history_classifier_sees_display_numbers_on_the_first_followup():
+@pytest.mark.parametrize("answer,expected", [
+    ("Method [0]. Results [1]. Use `x[0]`.", "Method [1]. Results [2]. Use `x[0]`."),
+    ("Unmatched `tick\n## Method [0]\nResults [1]. Use `x[0]`.",
+     "Unmatched `tick ## Method [1] Results [2]. Use `x[0]`."),
+])
+def test_history_classifier_sees_display_numbers_on_the_first_followup(answer, expected):
     nodes = [node("First"), node("Second")]
-    q = make_qualle(True, nodes, nodes, "Method [0]. Results [1]. Use `x[0]`.")
+    q = make_qualle(True, nodes, nodes, answer)
     q.chat_manager = MemoryChatManager()
     ask(q, "What happened?")
     discuss(q, "Which work is [2]?", "Second [2].", "history")
     prompt = q.response_generator.client_manager.calls[0]["messages"][-1]["content"]
-    assert "Method [1]. Results [2]. Use `x[0]`." in prompt
+    assert expected in prompt
 
 
 def test_legacy_interval_cannot_add_an_unrelated_paper_to_a_claim():

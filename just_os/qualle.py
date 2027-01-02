@@ -26,6 +26,7 @@ from just_os import trace
 from just_os.chat_manager import ChatManager
 from just_os.citation_code import code_spans, render_answer
 from just_os.citation_math import INLINE, cell_breaks, price_with_source
+from just_os.citation_prose import CITATION_GROUP, rendered_prose
 from just_os.claims import REFERENCE_GROUP, REFERENCE_MARKER, cited_clauses, separate_tables
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
@@ -294,7 +295,6 @@ def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[st
              "unverified": False, "snippet": ""} for n, p in enumerate(pages, start=start)]
 
 
-CITATION_GROUP = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\](?!\()")
 INTERVAL_CUE = re.compile(r"\b\w*interval\w*(?:[ \t]+(?:is|was|of|de[ \t]+confiance))?[ \t:：]*$", re.I)
 INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
 # Dollars in separate R examples, code fences or link destinations are
@@ -349,36 +349,16 @@ def source_prose(content: str) -> str:
     # Legacy tables can split HTML code across cells and expose an index.
     # Keep the original pipes so the same trailing cells remain clipped.
     content = protect_values(content, html_edit=literal_numbers)
-    prose = _rendered_prose(content)
+    prose = rendered_prose(render_answer(content))
     if "|" in content:
         separated = separate_tables(content)
         if separated != content:
             # Recover literal pipes after a table only if the original renderer
             # showed exactly these citations. It can truncate extra cells.
-            recovered = _rendered_prose(separated)
+            recovered = rendered_prose(render_answer(separated))
             if CITATION_GROUP.findall(recovered) == CITATION_GROUP.findall(prose):
                 return recovered
     return prose
-
-
-def _rendered_prose(content: str) -> str:
-    soup = BeautifulSoup(render_answer(content), "html.parser")
-    for tag in soup.select("pre, code"):
-        tag.decompose()
-    for link in soup.select("a"):
-        link.replace_with(CITATION_GROUP.sub("", link.get_text()))
-    # A Markdown line break can come between a claim and its citation.
-    for br in soup.select("br"):
-        br.replace_with(" ")
-    for row in soup.select("tr"):
-        cells = [cell.get_text().strip().replace("|", r"\|") for cell in row.select("th, td")]
-        row.replace_with("| " + " | ".join(cells) + " |\n\n")
-    # A parent item's own text ends before the first nested item.
-    for nested in soup.select("li > ul, li > ol"):
-        nested.insert_before("\n\n")
-    for block in soup.select("p, li, h1, h2, h3, h4, h5, h6"):
-        block.append("\n\n")
-    return soup.get_text().strip()
 
 
 def bounded_answer(prose: str) -> str:

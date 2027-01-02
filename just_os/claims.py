@@ -3,13 +3,17 @@
 import re
 from typing import Iterator
 
+from just_os.citation_prose import rendered_prose
 from just_os.inline_code import INLINE_CODE
+from just_os.inline_math import mask_math_bars
 
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|pp?)\.$", re.I)
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
-REPLY_PREFIX = re.compile(r"or|is|was|are|were|be|been|remain(?:s|ed)?|say|says|said|answered|replied|respond(?:s|ed)?", re.I)
+REPLY_PREFIX = re.compile(
+    r"or|is|was|are|were|be|been|remain(?:s|ed)?|say|says|said|answered|replied|reported|respond(?:s|ed)?", re.I
+)
 CLOSING_MARK = r"""["'”’“‘»›«‹」』》】）)\]}]"""
 LABEL_BOUNDARY = re.compile(rf"""\s*(?:$|[\[,.;:!?，。；：！？])| [»›]|(?!["'’“‘«‹]\w){CLOSING_MARK}""")
 LABEL_CONNECTOR = re.compile(r"(?:in|on|at|of|for|to|by|from|with|as|under|during|before|after|and|or|is|was|has|had)\b")
@@ -33,7 +37,14 @@ BINARY = r"\s*[-+*/=−]\s*"
 TERM = rf"(?:{SCALAR}|\({SCALAR}(?:{BINARY}{SCALAR})*\))"
 OPERAND = re.compile(rf"(?<!\w){TERM}$")
 PUNCTUATION = r"[,.;:!?。！？：]?"
-CALCULATION = re.compile(rf"{TERM}(?:{BINARY}{TERM})*{PUNCTUATION}(?:\s*{REFERENCE_GROUP.pattern}{PUNCTUATION})?", re.I)
+EXPRESSION = rf"{TERM}(?:{BINARY}{TERM})*"
+# A qualifier can come before or after the source. Require a space
+# after its separator so a thousands separator stays part of the number.
+CALCULATION = re.compile(
+    rf"{EXPRESSION}{PUNCTUATION}(?:\s*{REFERENCE_GROUP.pattern}{PUNCTUATION})?(?:[,;]\s.*)?", re.I
+)
+OPEN_EXPRESSION = re.compile(rf"{EXPRESSION}[,;]?(?:\s*{REFERENCE_GROUP.pattern}[,;]?)?", re.I)
+QUALIFIED_VALUE = re.compile(rf"{SCALAR}[,;]\s.*[^\W\d_]")
 EXPRESSION_END = re.compile(rf"(?<!\w){TERM}{BINARY}{TERM}\s*$")
 CONTINUATION = re.compile(rf"(?:{BINARY}{TERM})+{PUNCTUATION}\s*")
 COEFFICIENT = r"[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
@@ -50,13 +61,13 @@ CLAIM_END = re.compile(
 )
 TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+TABLE_CODE = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n(?s:.*?)^ {0,3}(?P=fence)[ \t]*(?=\r?$)|" + INLINE_CODE.pattern, re.M
+)
 CELL_BREAK = re.compile(r"(?<!\\)\|")
 PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
 ABSOLUTE_VALUE = re.compile(
     rf"""(?:^|[\s"'‘“„«‹「『=<>≤≥≠+−:–-]){PAIRED_BARS}(?!\w)"""
-    # A formula can occupy a line after a table. A currency suffix or
-    # a second amount in a compact row (US$|A|$500) still denotes cells.
-    rf"|(?<![\w\\$])(?P<dollars>\${{1,2}})(?:{COEFFICIENT})?{PAIRED_BARS}(?P=dollars)(?![\w$]|[.,]\d)"
     rf"|(?<=\s){COEFFICIENT}{PAIRED_BARS}\s*[=<>≤≥≠]"
     # At line start, require an expression and a scalar comparison. A topic
     # or percentage can occupy a compact table cell (2024|Open data|> 5%).
@@ -102,7 +113,6 @@ def _table_claims(line: str) -> Iterator[str]:
 
 def _table_width(line: str) -> int:
     """Count unescaped column separators, excluding optional outer pipes."""
-    line = INLINE_CODE.sub("code", line).strip()
     framed = line.startswith("|") and line.endswith("|")
     if not framed and not TABLE_RULE.fullmatch(line) and ABSOLUTE_VALUE.search(line):
         return 0  # absolute values such as |x - y|, including adjacent operators
@@ -116,20 +126,27 @@ def _table_width(line: str) -> int:
     return len(cells)
 
 
-def _table_lines(markdown: str) -> Iterator[tuple[str, bool]]:
+def _table_lines(markdown: str, *, mask_code: bool = True) -> Iterator[tuple[str, bool]]:
     """An unframed table needs a header rule and a consistent column count."""
+    # Count columns on a copy with mathematical bars masked, including
+    # multi-line displays. Return the original lines to preserve the text.
     lines = markdown.splitlines(keepends=True)
+    if mask_code and "|" in markdown:
+        # A literal dollar in an example cannot open a formula in a later
+        # paragraph. Preserve line breaks so layout still indexes raw lines.
+        markdown = TABLE_CODE.sub(lambda m: re.sub(r"[^\s]", "x", m[0]), markdown)
+    layout = mask_math_bars(markdown).splitlines()
     width = 0
     fence = None
     for i, raw in enumerate(lines):
-        line = raw.strip()
+        line = layout[i].strip()
         marker = FENCE.match(raw)
         if fence or marker:
             if not fence:
                 if width:
                     yield "\n", False
                 fence = marker[1]
-            elif marker and line == marker[1] and line.startswith(fence):
+            elif marker and raw.strip() == marker[1] and marker[1].startswith(fence):
                 fence = None
             width = 0
             yield raw, False
@@ -141,7 +158,7 @@ def _table_lines(markdown: str) -> Iterator[tuple[str, bool]]:
                 yield "\n", False
             width = 0
         if not width and "|" in line and i + 1 < len(lines):
-            rule = lines[i + 1].strip()
+            rule = layout[i + 1].strip()
             if TABLE_RULE.fullmatch(rule):
                 columns = _table_width(rule)
                 if columns == _table_width(line):
@@ -175,9 +192,19 @@ def _cited_sibling(lines, i: int, indent: int, marker: str, first: str, prose: l
             return False
         # A numbered heading can introduce equations in either order. After
         # prose such as "The product is 2", a further factor can extend it.
-        return bool((len(prose) == 1 and NUMBERED_HEADING.fullmatch(prose[0])) or
-                    (CITED_NUMBER.fullmatch(first) and
-                     (CITED_NUMBER.fullmatch(tail) or not CALCULATION.fullmatch(tail))))
+        if len(prose) == 1 and NUMBERED_HEADING.fullmatch(prose[0]):
+            return True
+        # Parallel descriptions such as "B, which ..." and "C, which ..."
+        # after Group A are independent items, even when A is a scalar.
+        if all(QUALIFIED_VALUE.match(REFERENCE_MARKER.sub(" ", value)) for value in (first, tail)):
+            return True
+        if not CITED_NUMBER.fullmatch(first):
+            return False
+        if not CITED_NUMBER.fullmatch(tail):
+            return not CALCULATION.fullmatch(tail)
+        # A completed calculation can be followed by plain numeric bullets.
+        # Matching punctuation on both values instead suggests parallel items.
+        return bool(OPEN_EXPRESSION.fullmatch(first) or not OPEN_EXPRESSION.fullmatch(tail))
     return False
 
 
@@ -205,14 +232,15 @@ def _numeric_bullet(lines, i: int, indent: int, marker: str) -> bool:
     return False
 
 
-def _claim_blocks(answer: str) -> Iterator[str]:
+def _claim_blocks(answer: str, *, rendered: bool = False) -> Iterator[str]:
     """Keep prose wraps together, but separate paragraphs, list items and table cells."""
     prose = []
     # Nested lists have independent counters. Returning to the parent must
     # not attach its marker to the final child.
     next_items = {}
     wrapped = None
-    lines = list(_table_lines(answer))
+    # In rendered answers any remaining backticks are literal.
+    lines = list(_table_lines(answer, mask_code=not rendered))
     for i, (raw, row) in enumerate(lines):
         line = " ".join(raw.split())
         for emphasis in EMPHASIS:
@@ -250,7 +278,7 @@ def _claim_blocks(answer: str) -> Iterator[str]:
                     item = None
                 elif re.match(r"[.,]?\d", tail) and not _numeric_bullet(lines, i, indent, marker):
                     item = None
-        if continuation and "=" not in line and OPERAND.search(REFERENCE_GROUP.sub("", line).rstrip()):
+        if continuation and "=" not in line and OPEN_EXPRESSION.fullmatch(line.partition(" ")[2]):
             wrapped = indent
         # Plain-text lists can lose their bullets when rendered. Separate
         # independently cited lines, but keep a wrapped marker with its claim.
@@ -309,15 +337,13 @@ def _continues_label(label: re.Match, value: str) -> bool:
     # the quote introduces the next word rather than closing a label.
     tail = value[identifier.end():]
     name = label["name"]
-    # A cited subject can start the next sentence. In "reported: no. ML
-    # [1] failed" the reply ends even though ML is also a Roman numeral.
-    if len(identifier[0]) > 1 and not identifier["code"]:
+    if number == "no" and not name and label.string[:label.start()].rstrip().endswith((":", "：")):
+        return False  # An explicit reply, as in "reported: no. ML [1] failed."
+    # Preserve standalone letters and Roman numerals as identifiers.
+    if len(identifier[0]) > 1 and not identifier["code"] and not re.fullmatch(r"[IVXLCDM]+", identifier[0]):
         cited = REFERENCE_GROUP.match(tail.lstrip())
-        reply = number == "no" and not name and label.string[:label.start()].rstrip().endswith((":", "："))
-        if cited and (reply or not re.fullmatch(r"[IVXLCDM]+", identifier[0])):
-            after = cited.string[cited.end():].lstrip()
-            if WORD.match(after) or (reply and after.startswith((",", "("))):
-                return False
+        if cited and WORD.match(cited.string[cited.end():].lstrip()):
+            return False
     boundary = bool(LABEL_BOUNDARY.match(tail))
     if name and REPLY_PREFIX.fullmatch(name):
         # "The answer is no. OSF [1] ..." starts a separately cited sentence.
@@ -343,9 +369,9 @@ def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
         start = end.end()
 
 
-def _answer_sentences(answer: str) -> Iterator[str]:
+def _answer_sentences(answer: str, *, rendered: bool = False) -> Iterator[str]:
     """Keep trailing citation groups with their sentence, including after closing quotes."""
-    for block in _claim_blocks(answer):
+    for block in _claim_blocks(answer, rendered=rendered):
         start = 0
         for end in _claim_ends(block):
             stop = end.end()
@@ -407,13 +433,27 @@ def _cited_clauses(sentence: str) -> Iterator[str]:
         yield sentence[start:]
 
 
+def _mask_code(answer: str) -> tuple[str, bool]:
+    """Return the protected answer and whether it was rendered."""
+    # A tick on a later line may close a span or belong to a different
+    # heading or list item. Only the Markdown renderer knows which.
+    if any(FENCE.match(line) for line in answer.splitlines()) or any(
+        "\n" in span[0] for span in INLINE_CODE.finditer(answer)
+    ):
+        from just_os.sanitize import render_markdown
+
+        protected = separate_tables(answer.replace(r"\[", "［"))
+        return rendered_prose(render_markdown(protected, extensions=["tables", "fenced_code"])), True
+    return INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), answer), False
+
+
 def cited_clauses(answer: str, *, rendered: bool = False) -> Iterator[str]:
     """Keep markers for downstream consumers, omitting ambiguous multi-claim spans."""
     # Mask literal indices before splitting lines, since code spans can wrap.
     # In rendered prose actual code is already gone and remaining ticks are literal.
-    if not rendered:
-        answer = INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), answer)
-    for sentence in _answer_sentences(answer):
+    if not rendered and ("`" in answer or "~~~" in answer):
+        answer, rendered = _mask_code(answer)
+    for sentence in _answer_sentences(answer, rendered=rendered):
         for clause in _cited_clauses(sentence):
             # Repeating one source before and after its claim is unambiguous.
             groups = list(REFERENCE_GROUP.finditer(clause))

@@ -3,6 +3,8 @@
 import re
 from typing import Iterator
 
+from just_os.inline_math import CURRENCY, CURRENCY_CODE, DOLLAR_PREFIXES, SINGLE_CURRENCY, mask_math_bars
+
 
 AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
 # Require a complete amount, optionally a range, a rate or a prose description.
@@ -22,34 +24,34 @@ SEPARATOR = r"[—–,，、;:：。！？；…「/|.-]"
 PRICE_BREAK = (
     rf"{PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)(?:[^$\n]*(?:[ \t]|{SEPARATOR}))?"
     rf"|\|[^$\n]*\||{SEPARATOR})?"
-    r"[ \t]*(?:(?<=\s)'|[(（])?[~≈<>≥≤]?[*_]{0,3}"
+    r"[ \t]*(?:(?<=\s)'|[(（])?"
 )
-SINGLE_CURRENCY = "ABCHJLNRS"
+SIGN = r"[~≈<>≥≤]"
+# The sign may be inside or outside the emphasis. Require a matching
+# closer on the amount so an operator or subscript cannot open emphasis.
+NEXT_PRICE = (
+    rf"(?<![\]\ue003]){SIGN}?(?:(?P<em>\*{{1,3}}|_{{1,3}}){SIGN}?)?"
+    rf"(?-i:{CURRENCY_CODE})?\$[ \t]*"
+    rf"(?(em){PRICE}(?P=em)|{AMOUNT.pattern})"
+)
 LITERAL = r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
 INLINE = re.compile(
     LITERAL
     # In compact tables the dollar in a currency cell (US$|...) ends
     # that cell even when there is no space before the next column.
-    + r"|(?<![\\$])\$(?!\s)(?!(?<=[A-Za-z]\$)\|)(?=[^$\n]*\w)"
+    + r"|(?<![\\$])\$(?!(?<=[A-Za-z]\$)[| \t])(?=[^$\n]*\w)"
     # Do not consume the opening dollar of a following formula or amount.
-    rf"(?!{PRICE_BREAK}(?:\$(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$"
-    rf"|(?<![\]\ue003])(?-i:[{SINGLE_CURRENCY}])?\$(?:\d|[.,]\d)))"
+    rf"(?!{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
+    rf"|{NEXT_PRICE}))"
     r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
-    r"""(?<![\\\s(\[{（“‘"])\$(?!\$)""", re.I | re.S
+    r"""(?<![\\(\[{（“‘"])\$(?!\$)(?!(?<=\s\$)[\w\\])""", re.I | re.S
 )
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
-# Without prose, arbitrary upper-case words can be mathematical factors.
-DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex", "BR", "USD", "CAD", "AUD", "NZD"}
 
 
 TABLE_DIVIDER = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?")
 CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
-# Inside a display, HTML literal, absolute value or conditional probability
-# the bars are content. A second price in "$20|A|$30" starts another cell.
-BAR_LITERAL = re.compile(
-    LITERAL + r"|(?<![\\$])\$(?:[\d.]*\|[^$\n]+\||\w*\([^$\n()|]*\|[^$\n()]*\)[^$\n]*)\$(?!\d)",
-    re.I | re.S,
-)
+BAR_LITERAL = re.compile(LITERAL, re.I | re.S)
 
 
 def cell_breaks(text: str) -> Iterator[int]:
@@ -58,7 +60,8 @@ def cell_breaks(text: str) -> Iterator[int]:
         return
     # A follow-up can contain just a bordered row. For tables without
     # borders, use the separator row to distinguish pipes from math bars.
-    lines = BAR_LITERAL.sub(lambda m: m[0].replace("|", " "), text).splitlines(keepends=True)
+    masked = BAR_LITERAL.sub(lambda m: m[0].replace("|", " "), text)
+    lines = mask_math_bars(masked).splitlines(keepends=True)
     offset = 0
     in_table = False
     for i, line in enumerate(lines):
@@ -92,7 +95,7 @@ def price_with_source(value: str) -> bool:
     if "|" in prefix:
         # Column delimiters enclose any intervening cells. A trailing bar
         # after an operator can instead belong to an absolute value.
-        return prefix.startswith("|") and prefix.endswith("|")
+        return prefix.startswith("|") and prefix.endswith("|") and bool(CURRENCY.fullmatch(label[0]))
     if label[0] in DOLLAR_PREFIXES:
         return True
     # A parenthetical currency note closes after the dollar. A half-open
