@@ -1515,6 +1515,9 @@ def test_another_term_replaces_an_earlier_lookup(tmp_path, question):
     ("What about German or Chinese studies?", EN),
     ("What about the research?", EN),
     ("What about recent studies?", EN),
+    ("Was ist mit neueren Studien?", EN),
+    ("What about language?", INDEX),
+    ("Where is language in the glossary?", INDEX),
     ("What about grey literature?", INDEX),
     ("What about replication studies?", INDEX),
     ("What about a brief summary?", EN),
@@ -1570,6 +1573,7 @@ def test_history_follow_up_keeps_the_requested_edition(tmp_path, route, previous
     ("Schau bitte im FORRT-Glossar nach citation bias.", OTHER),
     ("Schlag bitte im FORRT-Glossar nach citation bias nach.", OTHER),
     ("Schlag citation bias im FORRT-Glossar nach.", OTHER),
+    ("Bitte schlag im FORRT-Glossar nach publication bias auf Chinesisch nach.", ZH),
     ("Schlag bitte quasar sparkle im FORRT-Glossar nach.", INDEX),
 ])
 def test_german_lookup_wordings(tmp_path, question, expected):
@@ -1591,6 +1595,23 @@ def test_german_lookup_wordings(tmp_path, question, expected):
     ("My students changed the language to Chinese last year.", EN),
     ("Die Sprache der Studie ist Chinesisch.", EN),
     ("Ändere die Sprache nicht auf Chinesisch.", EN),
+    ("Kannst du die Sprache auf Chinesisch ändern?", ZH),
+    ("Stellen Sie bitte die Sprache auf Chinesisch um.", ZH),
+    ("Überspring hier bitte die chinesische Version.", EN),
+    ("Lass hier bitte die chinesische Version weg.", EN),
+    ("Aber jetzt bitte: die chinesische Version ist ungenau.", EN),
+    ("Änderungen an der chinesischen Version wurden vorgenommen.", EN),
+    ("Ändert sich die chinesische Version regelmäßig?", EN),
+    ("Gibt es andere auf Chinesisch?", EN),
+    ("Is it set in Chinese?", EN),
+    ("Is the language of the study Chinese?", EN),
+    ("Return rates for the Chinese version were high.", EN),
+    ("Die chinesische Version lässt sich online abrufen.", EN),
+    ("Hier darf ich das auf Chinesisch lesen.", EN),
+    ("I want to change the language to Chinese.", ZH),
+    ("Lass mich raten: die chinesische Version ist veraltet.", EN),
+    ("Use of the Chinese version is rare.", EN),
+    ("Die chinesische Version könnte man ändern.", EN),
 ])
 def test_changing_the_language(tmp_path, typed, expected):
     pages = chat(tmp_path, "both").forrt_pages

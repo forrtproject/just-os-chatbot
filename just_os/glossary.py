@@ -46,7 +46,7 @@ COURTESY = r"please|instead|bitte|lütfen|моля|من فضلك|olarak|请给�
 
 # A German lookup can end with an infinitive after the title or the edition.
 GERMAN_ACTIONS = frozenset("""
-    zeigen geben schicken senden verlinken finden heraussuchen nennen anzeigen öffnen offnen wechseln umstellen umschalten aufrufen abrufen nachlesen bereitstellen teilen
+    zeigen geben schicken senden verlinken finden heraussuchen nennen anzeigen öffnen offnen wechseln umstellen umschalten ändern andern aufrufen abrufen nachlesen nachschlagen bereitstellen teilen
 """.split())
 
 EDITION_NAME = r"(?:(?:version|edition|translation)s?|(?:version|fassung|übersetzung)(?:en)?|varianten?|ausgaben?|sürüm|версия)"
@@ -77,10 +77,10 @@ BARE_REQUEST_WORDS = GERMAN_ACTIONS | frozenset("""
     switch back let s go try make actually wieder wechseln wechsle wechsel swap
     der die das den eine einen es ihn sie mir uns du ihr ich wir bitte lieber stattdessen
     be view rather same load change over geht haben hast hatten diese diesen dieser dieses sie nehmen sehen lesen
-    display jetzt hier dasselbe stell um lasst sich eventuell verfugbar vorhanden eher sooner url bitteschon wurdest konnte was mit
+    display jetzt hier dasselbe stell stellen um lasst sich eventuell verfugbar vorhanden eher sooner url bitteschon wurdest konnte was mit
     reading showing mind ist lese ware moglich zu bekommen ansehen anschauen
     mal doch noch nochmal einmal liegt vor hatte gern gerne brauche brauchen mochte mochten bevorzuge wurde wurden kann kannst konnen konnt konntest
-    konnten darf durfte durfen gib zeig schick sende eintrag seite fassung language sprache andere set
+    konnten darf durfte durfen gib zeig schick sende eintrag seite fassung
 """.split())
 
 
@@ -121,6 +121,8 @@ def edition_pattern():
 
 def split_edition(text, *, standalone=False):
     """Remove edition modifiers. A language in a subject like 'Chinese studies' is not a modifier."""
+    # "Schlag X im Glossar nach" ends with half of its verb.
+    text = re.sub(r"^(\W*(?:bitte\s+)?schlage?\b.*\S)\s+nach(?=\W*$)", r"\1", text, flags=re.I)
     pattern, names = edition_pattern()
     editions = set()
     spans = []
@@ -398,7 +400,7 @@ READER_WANTS = re.compile(
 )
 GERMAN_WANTS = r"(?:brauchen?|bräuchten?|benötigen?|interessieren?|meinten?|wollten?|bevorzugen?|suchen?|möchten?|will|wollen|hätten?|würden?|wären?)"
 GERMAN_READER_WANTS = re.compile(
-    rf"(?:(?:ich|wir) (?:\w+ )?{GERMAN_WANTS}|(?:{GERMAN_WANTS}|finden?|(?:kann|können|könnten?|darf|dürfen|dürften?)) (?:ich|wir)|"
+    rf"(?:(?:ich|wir) (?:\w+ )?{GERMAN_WANTS}|(?:{GERMAN_WANTS}|finden?|(?<!dort )(?<!hier )(?<!jetzt )(?:kann|können|könnten?|darf|dürfen|dürften?)) (?:ich|wir)|"
     # A dropped "ich" leaves the verb on its own. "Brauchen die Studierenden ..." has another subject.
     rf"(?:^|\b(?:aber|und|sondern|also) ){GERMAN_WANTS}(?: (?:auch|bitte|eher|gerne?|lieber|noch|nur|stattdessen))*$|hatten? (?:ich |wir )?gerne?|(?:ich|wir) \w+ (?:das |es )?lieber|"
     r"mich interessiert|mir wären?|wie (?:komme|gelange) ich)\b"
@@ -412,7 +414,7 @@ ADDRESSED = re.compile(
     r"do you mind \w+ing\b|do (?:i|we) (?:\w+ )?(?:get|find|access|open|reach|see)(?: to)?$|have you (?:\w+ )?got$)"
 )
 IMPERATIVE = re.compile(
-    rf"^{FRAGMENT}*(?:(?:send|show|give|share|provide|include|get|find|use|link|add|open|fetch|switch|try|check|display|look|pull|bring|pass|forward|grab|return|(?:change|set) (?:it|that|this|(?:the )?language)|änder\w*|load|lade\w*|"
+    rf"^{FRAGMENT}*(?:(?:send|show|give|share|provide|include|get|find|use(?! of)|link|add|open|fetch|switch|try|check|display|look|pull|bring|pass|forward|grab|(?:change|set) (?:it|that|this)|(?:ändere?|verwende?|nutze?)(?! ich)|ruf (?:bitte|hier|jetzt)|lass mich$|load|lade\w*|"
     r"make|nimm|öffne|stell\w*|wechs(?:le|el)|swap|schau\w*|führ\w*|mind \w+ing|schick\w*|zeig\w*|gib|send\w*|nenn\w*|verlink\w*|teil\w*|finde)\b|let s\b|\w+ (?:me|us|mir|uns)\b)|"
     r"\bback to$|\b(?:please|bitte) \w"
 )
@@ -466,17 +468,18 @@ def asks_for(left, right=""):
     """Whether the words before an edition ask for it. The last subject governs the object."""
     words = " ".join(re.findall(r"\w+", left.casefold()))
     words = re.sub(r"\bthank you\b", "thanks", words)
+    words = re.sub(r"\b(?:the )?language to$", "it to", words)
     words = OBJECT_LEAD.sub("", words).strip()
     if (unfocused := FOCUS.sub("", words)) != words:
         # "auch" can stand inside the object ("diesen Eintrag auch auf ...").
         words = OBJECT_LEAD.sub("", unfocused).strip()
     # "Wechsle bitte zur ..." and "Könnten Sie bitte die ..." keep their verb first.
     verb = re.sub(r"(?<=\w) (?:please|bitte)$", "", words)
-    only_verb = verb != words and re.fullmatch(r"(?!und$|aber$|oder$|dann$)\w+(?: (?:doch|hier|jetzt|mal|mich|mir|uns))?", verb) and not re.fullmatch(rf"{FRAGMENT}*", verb)
+    only_verb = verb != words and re.fullmatch(r"(?!und$|aber$|oder$|dann$)\w+", verb) and not re.fullmatch(rf"{FRAGMENT}*", verb)
     words = verb
     if re.search(r"\b(?:not|\w+n t|cannot) (?:\w+ )?(?:find|locate|access|open)$", words):
         return True
-    if re.search(r"\b(?:not|never|cannot|\w+n t|nicht|nie|kein\w*)\b|\b(?:ignor|skip|disregard|forget|omit|exclud|avoid|remov|delet|überspring|vergiss|vermeid|lösch|entfern|lass$)\w*$|\bleav\w* out$", words):
+    if re.search(r"\b(?:not|never|cannot|\w+n t|nicht|nichts|nie|kein\w*)\b|\b(?:ignor|skip|disregard|forget|omit|exclud|avoid|remov|delet|überspring|vergiss|vermeid|lösch|entfern|lass$)\w*$|\bleav\w* out$", words):
         return False
     if only_verb:
         return True
@@ -509,7 +512,7 @@ def asks_for(left, right=""):
             return not re.search(r"\w", right)
         # "Bitte die ... Version dieses Eintrags anzeigen" ends with its verb.
         *rest, last = following.split() or [""]
-        if last in GERMAN_ACTIONS and len(rest) < 4 and not re.search(r"\b(?:kann|können|lassen|muss|müssen|soll\w*|will|wollen|zu)\b", " ".join(rest)):
+        if last in GERMAN_ACTIONS and len(rest) < 4 and not re.search(r"\b(?:darf|dürfen|dürften?|kann|können|könnten?|lassen|lässt|möchten?|werden|wird|würden?|muss|müssen|müssten?|soll\w*|will|wollen|zu)\b", " ".join(rest)):
             return True
         return bool(OWN_PHRASE.match(right) or WELCOME.match(following))
     subjects = list(SUBJECT.finditer(words))
@@ -764,6 +767,9 @@ def phrase_editions(text, left, right, groups, clause, aliases):
     rest = re.sub(rf"\b{QUALIFIED_ENTRY}\b", "entry", rest, flags=re.I)
     rest = re.sub(rf"\b(?:either|entweder|in|auf|на)\b|{EDITION_JOINER}", " ", rest, flags=re.I)
     rest = re.sub(r"^(?:what about|how about|wie wäre es mit)\b", "", rest.strip(), flags=re.I)
+    # "Change the language to" means "change it to". On its own, "language" can be a term.
+    rest = re.sub(r"\b(?:the|die)\s+(?:language|sprache)\b|\blanguage(?=\s+to\b)", "it", rest, flags=re.I)
+    rest = re.sub(r"\b(?:set|ändere?)(?=\s+(?:bitte\s+)?(?:it|es|das|this|that)\b)", "change", rest, flags=re.I)
     # Check the object, not the adverbs in "I still need the German one".
     words = FIRST_PERSON.sub(r"\g<verb>", normalize(rest))
     if pronoun := EDITION_PRONOUN.match(text[after:right]):
@@ -964,7 +970,6 @@ def follows_marker(before, left, right, separated):
 def requested_name(clause, pattern):
     """Find one unambiguous indexed name anywhere in the navigation clause."""
     text, editions = split_edition(clause)
-    text = re.sub(r"^(\W*schlage?\b.*\S)\s+nach(?=\W*$)", r"\1", text, flags=re.I)  # "Schlag X ... nach"
     marker = GLOSSARY.search(text)
     if not marker or len(editions) > 1 or GLOSSARY.search(text, marker.end()):
         return None
@@ -1018,8 +1023,8 @@ FOLLOW_UP = re.compile(
 # "Grey literature" and "replication studies" can be terms. "Recent studies" can't.
 NO_TERM = re.compile(
     r"^(?:the|an?|my|our|your|der|die|das|eine?)\b|\b(?:it|this|that|them|es|people|students?|studierenden?)\b|"
-    r"^(?:(?:any|more|new|newer|other|recent|related|some|andere|neue|neuere|weitere) )*"
-    r"(?:articles?|evidence|literature|papers?|research|scales?|stud(?:y|ies)|surveys?|artikel|forschung|studien?)$"
+    r"^(?:(?:additional|any|current|earlier|more|new|newer|other|previous|published|recent|related|some|(?:ander|neu|neuer|weiter)e[nr]?) )*"
+    r"(?:articles?|evidence|literature|papers?|research|scales?|stud(?:y|ies)|surveys?|artikeln?|forschung|studien?)$"
 )
 FOLLOW_UP_WORDS = REFERENCE_WORDS | frozenset("""
     actually meant meinte eigentlich definition nachstes als bei sieht aus
