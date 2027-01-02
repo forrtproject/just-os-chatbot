@@ -1792,6 +1792,7 @@ def test_quotations_and_code_do_not_merge_or_add_sources(answer):
 
 @pytest.mark.parametrize("answer,claims", [
     ("Both open data [0] and open code [1] are required.", []), ("Data [0], code [1], and preprints [2] help.", []),
+    ("Data [0], and code [1] help.", []), ("Both data [0], and code [1] are required.", []),
     ("Data [0], code [1] and preprints [2] help.", []), ("Data [0] and code [1] and preprints [2] help.", []),
     ("Data [0] and code [1] (see Table 1) are required.", []), ("Trust requires both data [0] and code [1].", []),
     ("Data [0], code [1] and preprints [2] and reviews [3] help.", []),
