@@ -53,7 +53,7 @@ EDITION_NAME = r"(?:(?:version|edition|translation)s?|(?:fassung|übersetzung)(?
 EDITION_NOUN = re.compile(rf"(?:[- ]language)?(?:\s+{EDITION_NAME}\b|版本?)", re.I)
 # In a follow-up, "the German one" can stand for "the German version".
 # Require the end of the noun phrase so "one-page summary" stays a separate object.
-EDITION_PRONOUN = re.compile(r"\s+ones?(?=\s*(?:$|[,.;:!?])|\s+(?:if|when|unless|that|which|of|for|is|are|exists|would|could|will|can|too|also|as well|instead|please|now|right|next|and|but|or)\b)", re.I)
+EDITION_PRONOUN = re.compile(r"\s+ones?(?=\s*(?:$|[,.;:!?])|\s+(?:if|when|unless|that|which|of|for|rather|is|are|exists|would|could|will|can|too|also|as well|instead|please|now|right|next|and|but|or)\b)", re.I)
 # "The German term" requests vocabulary. "The German glossary term" and
 # "the German version of the term" explicitly refer to the glossary edition.
 TERM_NOUN = rf"(?:term|{GERMAN_TERM})"
@@ -74,6 +74,7 @@ BARE_REQUEST_WORDS = GERMAN_ACTIONS | frozenset("""
     a an the it that this one its link to for entry page version edition instead please just now same thanks thank danke also auch
     i we me us you d ll am m can could may would will like need want prefer have get use send give show
     provide share find include looking receive do does is available possible exist too see read well as gibt
+    switch back let s go try make actually wieder wechseln
     der die das den eine einen es ihn sie mir uns du ihr ich wir bitte lieber stattdessen
     hatte gern gerne brauche brauchen mochte mochten bevorzuge wurde wurden kannst konnt konntest
     konnten gib zeig schick sende eintrag seite fassung
@@ -86,7 +87,7 @@ def edition_pattern():
     from babel import Locale
     from lingua import Language
 
-    names = {"汉语": "chinese", "漢語": "chinese", "华语": "chinese"}
+    names = {"mandarin": "chinese", "汉语": "chinese", "漢語": "chinese", "华语": "chinese"}
     languages = {code: Locale.parse(code).languages for code in GLOSSARY_LANGUAGES}
     for lang in Language.all():
         edition = lang.name.lower()
@@ -273,8 +274,16 @@ def background(part):
     return bool(NON_REQUEST.search(words))
 
 
+CONTRAST = re.compile(r"\b(?:rather than|instead of|(?:an)?statt)(?=(?: (?:in|auf))?(?: (?:the|an?|die|der|das|den))? )", re.I)
+
+
 def request_parts(query):
     """Separate competing editions before deciding which one is requested."""
+    # "The Chinese one rather than the English one" rejects English, like "not".
+    language = edition_pattern()[0]
+    query = CONTRAST.sub(lambda m: "not" if language.match(
+        query, re.compile(r"(?: (?:in|auf|the|an?|die|der|das|den)\b)* ", re.I).match(query, m.end()).end()
+    ) else m[0], query)
     parts = []
     for sentence in split_questions(query, keep_question_mark=True):
         question = sentence.endswith(("?", "؟", "？"))
@@ -385,22 +394,23 @@ READER_WANTS = re.compile(
 )
 GERMAN_WANTS = r"(?:brauchen?|bräuchten?|benötigen?|interessieren?|meinten?|wollten?|bevorzugen?|suchen?|möchten?|will|wollen|hätten?|würden?|wären?)"
 GERMAN_READER_WANTS = re.compile(
-    rf"(?:(?:ich|wir) (?:\w+ )?{GERMAN_WANTS}|(?:{GERMAN_WANTS}|finden?|(?:kann|können|könnten?|dürften?)) (?:ich|wir)|"
-    rf"(?:^|\b(?:aber|und|sondern|also) ){GERMAN_WANTS}|hatten? (?:ich |wir )?gerne?|"
+    rf"(?:(?:ich|wir) (?:\w+ )?{GERMAN_WANTS}|(?:{GERMAN_WANTS}|finden?|(?:kann|können|könnten?|darf|dürfen|dürften?)) (?:ich|wir)|"
+    # A dropped "ich" leaves the verb on its own. "Brauchen die Studierenden ..." has another subject.
+    rf"(?:^|\b(?:aber|und|sondern|also) ){GERMAN_WANTS}(?: (?:auch|bitte|eher|gerne?|lieber|noch|nur|stattdessen))*$|hatten? (?:ich |wir )?gerne?|"
     r"mich interessiert|mir wären?|wie (?:komme|gelange) ich)\b"
 )
 # "Could you ...", "may I ..." and "do you have" address a request to the bot.
 ADDRESSED = re.compile(
-    r"^(?:(?:can|could|would|will|may|might|shall) (?:you|i|we)\b|if you (?:can|could|would|gave|sent|\w+ed)\b|"
+    r"^(?:(?:can|could|would|will|may|might|shall) (?:you|i|we)\b|if you (?:can|could|would)\b|"
     r"you (?:could|might) (?:\w+ )?(?:find|give|link|post|send|share|show)\b|should (?:i|we) (?:get|read|use)$|"
-    r"(?:kannst|könntest|könnten|können|würdest|würden) (?:du|sie|ihr)\b|(?:hast|habt|haben) (?:du|sie|ihr)$|"
+    r"(?:kannst|könntest|könnten|können|würdest|würden) (?:du|sie|ihr)\b|(?:hast|habt|haben|hättest|hättet|hätten) (?:du|sie|ihr)$|"
     r"(?:do|if|whether|chance) (?:you|we) (?:\w+ )*?(?:have|offer|provide|host|include)$|"
     r"do you mind \w+ing\b|do (?:i|we) (?:\w+ )?(?:get|find|access|open|reach|see)(?: to)?$|have you (?:\w+ )?got$)"
 )
 IMPERATIVE = re.compile(
-    rf"^{FRAGMENT}*(?:(?:send|show|give|share|provide|include|get|find|use|link|add|open|fetch|switch|try|check|display|look|pull|bring|pass|forward|(?:make|change) (?:it|that)|"
-    r"schick\w*|zeig\w*|gib|send\w*|nenn\w*|verlink\w*|teil\w*|finde)\b|let s\b|\w+ (?:me|us|mir|uns)\b)|"
-    r"\b(?:please|bitte) \w"
+    rf"^{FRAGMENT}*(?:(?:send|show|give|share|provide|include|get|find|use|link|add|open|fetch|switch|try|check|display|look|pull|bring|pass|forward|change (?:it|that)|"
+    r"make|nimm|öffne|wechsle|schick\w*|zeig\w*|gib|send\w*|nenn\w*|verlink\w*|teil\w*|finde)\b|let s\b|\w+ (?:me|us|mir|uns)\b)|"
+    r"\bback to$|\b(?:please|bitte) \w"
 )
 AVAILABILITY = re.compile(
     rf"^{FRAGMENT}*(?:(?:(?:what|which|how|where) )?(?:is|are|s)|(?:wo|was|wie|welche) (?:ist|sind)|would|could|can|"
@@ -413,7 +423,7 @@ WELCOME = re.compile(r"(?:would|could|might) (?:\w+ )?(?:be (?:\w+ )?(?:best|bet
                      r"(?:wären?|würden?) (?:\w+ )?(?:besser|gut|hilfreich|ideal|lieber|möglich|nett|nützlich|richtig|schön|super|toll|helfen|passen|reichen)\b")
 SUBJECT = re.compile(
     r"(?:\b(?:can|could|would|will|may|might|shall|should|do|does|did|if|whether|chance|have|"
-    r"kannst|könntest|könnten|können|würdest|würden|hast|habt|haben) )?\b(?:i|we|you|they|he|she|du|(?<=en )sie|(?<=[eb]t )ihr)\b"
+    r"kannst|könntest|könnten|können|würdest|würden|hättest|hättet|hätten|hast|habt|haben) )?\b(?:i|we|you|they|he|she|du|(?<=en )sie|(?<=[eb]t )ihr)\b"
 )
 # "I know the authors ... and need" keeps the authors as the subject.
 SHARED_REPORT = re.compile(r"\b(?:who|whose|which|where|that|they|he|she|think|believe|know|hear|heard|suspect|doubt)\b")
@@ -422,11 +432,18 @@ OTHER_CLAUSE = re.compile(
 )
 
 
+AVAILABLE = re.compile(
+    r"(?:(?:is|are|ist) )?(?:\w+ )?(?:available|online|possible|there|preferred|verfügbar|vorhanden)\b|(?:also )?exists?\b"
+)
 # With no request before it, "the Chinese version" asks only as a phrase of its
 # own. A following verb makes it the subject of a statement ("... is outdated").
+PHRASE_END = rf"\s*(?:$|[,.;:!?،؟。，)–—-]|(?:{COURTESY}|thanks?|if|when|unless|wenn|falls|and|or|but|not|und|oder|aber|nicht)\b)"
 OWN_PHRASE = re.compile(
-    rf"\s*(?:$|[,.;:!?،؟。，)(–—-]|(?:{COURTESY}|thanks?|instead|too|also|as well|now|right now|next|if|when|unless|for|of|about|on|to|"
-    r"in|from|and|or|but|not|is preferred|stattdessen|auch|wenn|falls|für|von|vom|zu|zum|zur|der|des|und|oder|aber|nicht)\b)|"
+    rf"(?!,?\s*(?:however|though|which|who|jedoch|aber)\b){PHRASE_END}|"
+    rf"\s*(?:instead|too|also|as well|now|right now|next|stattdessen|auch){PHRASE_END}|\s*is preferred\b|"
+    # "For my class" and "(from 2022)" can still lead to a verb.
+    r"\s*(?:\(|(?:for|of|about|on|to|in|from|für|von|vom|zu|zum|zur|der|des)\b)"
+    r"(?!(?:(?!\b(?:if|when|that|because|since|wenn|weil)\b)[^;.!?])*\b(?:is|are|was|were|has|had|ist|sind|war|waren|hat|hatte)\b)|"
     r"\s*[^\x00-\u024f]", re.I
 )
 
@@ -443,17 +460,25 @@ def asks_for(left, right=""):
     words = " ".join(re.findall(r"\w+", left.casefold()))
     words = re.sub(r"\bthank you\b", "thanks", words)
     words = FOCUS.sub("", OBJECT_LEAD.sub("", words).strip())
+    # "Wechsle bitte zur ..." and "Könnten Sie bitte die ..." keep their verb first.
+    verb = re.sub(r"(?<=\w) (?:please|bitte)$", "", words)
+    only_verb = verb != words and re.fullmatch(r"(?!und$|aber$|oder$|dann$)\w+", verb) and not re.fullmatch(rf"{FRAGMENT}*", verb)
+    words = verb
     if re.search(r"\b(?:not|\w+n t|cannot) (?:\w+ )?(?:find|locate|access|open)$", words):
         return True
-    if re.search(r"\b(?:not|never|cannot|\w+n t|nicht|nie|kein\w*)\b|\b(?:ignor|skip|disregard|forget|omit|exclud)\w*$", words):
+    if re.search(r"\b(?:not|never|cannot|\w+n t|nicht|nie|kein\w*)\b|\b(?:ignor|skip|disregard|forget|omit|exclud|avoid|remov|delet|überspring|vergiss|vermeid|lösch|entfern|lass$)\w*$|\bleav\w* out$", words):
         return False
+    if only_verb:
+        return True
     # "Explain why the Chinese version differs" asks about it.
     if re.search(r"\b(?:why|how|when|what|which|warum|wie|wann)$", words):
         return False
     following = " ".join(re.findall(r"\w+", right.casefold()))
     if re.search(r"\b(?:if|whether|where|ob|wo)$", words):
-        return bool(re.match(r"(?:(?:is|are|ist) ?(?:$|available|online|possible|there|verfügbar)|exists?\b)", following))
-    if re.search(r"\b(?:(?:if|whether) there (?:is|are|s)|ob es|any chance(?: of)?|"
+        return bool(AVAILABLE.match(following) or re.fullmatch(r"is|are|ist", following))
+    if re.fullmatch(rf"{FRAGMENT}*(?:is|are)", words):
+        return bool(AVAILABLE.match(following))
+    if re.search(r"\b(?:(?:if|whether) there (?:is|are|s)|(?:ob|falls|wenn) es|any chance(?: of)?|"
                  r"(?:assume|hear|heard|hope|hopefully|surely|told (?:me|us))(?: that)? (?:there (?:is|are|s)|you have))$", words):
         return True
     if re.search(r"\b(?:i|we) (?:think|guess|suppose|believe)(?: that)?$", words):
@@ -464,6 +489,9 @@ def asks_for(left, right=""):
     if re.match(r"(?:请|我需要|我想要)", words):
         return True
     if re.fullmatch(rf"{FRAGMENT}*", words):
+        # "In the Chinese version, ..." sets the scene for a statement.
+        if re.search(r"\b(?:in (?:the|der)|im)\s*$", left, re.I):
+            return not re.search(r"\w", right)
         return bool(OWN_PHRASE.match(right) or WELCOME.match(following))
     subjects = list(SUBJECT.finditer(words))
     polite = list(re.finditer(r"\b(?:please|bitte) \w", words))
@@ -478,6 +506,9 @@ def asks_for(left, right=""):
             return bool(re.search(
                 rf"\b(?:i|we) (?:\w+ ){{0,3}}?(?:{WANT}|ask|bother|trouble) you (?:for|to (?:\w+ ){{0,3}}\w+)$", words
             )) and not OTHER_CLAUSE.search(clause)
+        # "I would appreciate it if you sent ..." asks. "If you used ..." doesn't.
+        if re.match(r"if you (?:gave|sent|\w+ed)(?: me| us)?$", clause):
+            return bool(re.search(r"\b(?:would|d) (?:\w+ )+if you \w+(?: me| us)?$", words))
         return bool(ADDRESSED.match(clause)) and not OTHER_CLAUSE.search(clause, clause.index(" "))
     if polite:
         clause = words[polite[-1].start():]
@@ -519,6 +550,8 @@ def request_context(left, right=""):
     lead, comma, rest = left.rpartition(",")
     if comma and len(lead.split()) <= 3 and not SUBJECT.search(normalize(lead)) and not background(lead):
         left = rest
+    elif comma and re.match(r"\s*(?:is|are|do|does|have|can|could|would|may|where|what|please)\b", rest, re.I):
+        left = rest  # "Unless I missed it, is there a ..."
     return asks_for(left, right) and not re.search(r"\b(?:research|paper|studies|study|studie|artikel)\b", prefix)
 
 
@@ -606,13 +639,28 @@ def edition_phrases(text):
         yield left, len(text), groups
 
 
+def shared_statement(text, phrases):
+    """In "the Chinese version and the English one were updated" the verb follows the last edition."""
+    for left, _, groups in phrases:
+        if not re.fullmatch(rf"{FRAGMENT}*", FOCUS.sub("", OBJECT_LEAD.sub("", normalize(text[left:groups[0][0]])).strip())):
+            return False
+    if len(phrases) < 2:
+        return False
+    tail = text[phrases[-1][2][-1][1]:]
+    noun = EDITION_NOUN.match(tail) or ENTRY_NOUN.match(tail) or re.match(r"\s+ones?\b", tail, re.I)
+    return bool(noun) and not (OWN_PHRASE.match(tail, noun.end()) or WELCOME.match(normalize(tail[noun.end():])))
+
+
 def edition_request(text, clause="", aliases=None):
     """Resolve implicit editions after checking the objects of all coordinated requests."""
     if background(text):
         return set()
     editions, implicit = set(), set()
     active, other_object = True, False
-    for left, right, groups in edition_phrases(text):
+    phrases = list(edition_phrases(text))
+    if shared_statement(text, phrases):
+        return set()
+    for left, right, groups in phrases:
         first = groups[0][0]
         before = NOUN_BEFORE_LANGUAGE.search(text, left, first)
         prefix = text[left:before.start() if before else first]
@@ -679,6 +727,8 @@ def phrase_editions(text, left, right, groups, clause, aliases):
     rest = re.sub(rf"\b{QUALIFIED_ENTRY}\b", "entry", rest, flags=re.I)
     rest = re.sub(rf"\b(?:either|entweder|in|auf|на)\b|{EDITION_JOINER}", " ", rest, flags=re.I)
     rest = re.sub(r"^(?:what about|how about|wie wäre es mit)\b", "", rest.strip(), flags=re.I)
+    # "For my class" says what the edition is for.
+    rest = re.sub(r"\b(?:for|für) (?:my|our|mein\w*|unser\w*)\b.*$", "", rest, flags=re.I | re.S)
     # Check the object, not the adverbs in "I still need the German one".
     words = FIRST_PERSON.sub(r"\g<verb>", normalize(rest))
     after = groups[-1][1]
