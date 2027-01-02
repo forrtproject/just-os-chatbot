@@ -25,7 +25,7 @@ from just_os.answer_cache import AnswerCache
 from just_os import trace
 from just_os.chat_manager import ChatManager
 from just_os.citation_code import code_spans, render_answer
-from just_os.citation_math import INLINE, cell_breaks, price_with_source
+from just_os.citation_math import INLINE, SOURCE_MARK, cell_breaks, price_with_source, read_marks
 from just_os.citation_prose import CITATION_GROUP, rendered_prose
 from just_os.claims import REFERENCE_GROUP, REFERENCE_MARKER, cited_clauses, separate_tables
 from just_os.markdown_fences import normalize_fences
@@ -310,16 +310,37 @@ WEAK_CUE = re.compile(rf"{SCALE}[ \t]*$", re.I)
 # These show that a bracketed pair gives the ends of a range. The noun alone does not
 # ("a wide range [1, 2]"), nor does a preposition or a colon ("Sources: [1, 2]").
 CLEAR_CUE = re.compile(
-    rf"(?:{ESTIMATE}(?: of)?|[=∈]|\brang(?:e[sd]?|ing) (?:from|between)"
+    rf"(?:{ESTIMATE}(?: of)?|[=∈]|[(（](?:range|scale|interval)|\brang(?:e[sd]?|ing) (?:from|between)"
     rf"|{SCALE}(?:[ \t]*[:：]| (?:is|was|of|from|between)))[ \t:：]*$", re.I
 )
-PERCENT_INTERVAL = re.compile(rf"%[ \t-]*(?:\w+[ \t])?{INTERVAL}[ \t]*$", re.I)
-VALUES = re.compile(
-    r"(?P<vector>=\s*)\[[0-9, ]+,[0-9, ]+\]"
-    rf"|(?:(?P<percent>%[ \t-]*(?:\w+[ \t])?{INTERVAL}\s*)|{ESTIMATE}(?: of)?\s*[:：]?\s*"
-    rf"|{SCALE}(?:\s*[:：]\s*|\s*(?=\[[0-9, ]+\][ \t]+\[\d)))"
-    r"\[ *(?P<low>\d+) *, *(?P<high>\d+) *\]", re.I
+PERCENT_INTERVAL = re.compile(
+    rf"(?:%[ \t-]*(?:\w+[ \t])?{INTERVAL}|\b{INTERVAL}[ \t]+(?:\w+[ \t]+){{1,3}}[\d.,]+[ \t]*%)[ \t]*$", re.I
 )
+SCALE_SOURCE = re.compile(r"(?:scale|s[kc]ala|escala|échelle) (?:of|from)[ \t]*$", re.I)
+ARTICLE = re.compile(r"\b(?:an?|the|this|eine[rnms]?|de[rnms]|die|das|une?|una?|el|la)[ \t]+$", re.I)
+WITHIN = re.compile(r"\b(?:in|on|between|within|im|zwischen|entre|dans|en)[ \t]*$", re.I)
+PAIR = re.compile(r"(?<!\\)\[ *(\d+) *, *(\d+) *\](?!\()")
+
+
+def interval_ends(prose: str, pair: re.Match) -> bool:
+    """Tell the ends of a range from two sources by the words around them."""
+    low, high = int(pair[1]), int(pair[2])
+    if low >= high:
+        return False
+    before = prose[max(0, pair.start() - 80):pair.start()]
+    consecutive = low and high == low + 1
+    if CLEAR_CUE.search(before):
+        return not (consecutive and SCALE_SOURCE.search(before))  # "adapted the scale from [1, 2]"
+    # A source follows, as in "the interval [1, 2] [3]".
+    if re.compile(r"[ \t]+\[\d").match(prose, pair.end()) and (
+            INTERVAL_CUE.search(before) or WEAK_CUE.search(before) or PERCENT_INTERVAL.search(before)):
+        return True
+    if high > low + 1 and PERCENT_INTERVAL.search(before):
+        return True
+    # "on a [1, 7] scale", but not "both studies [1, 2] range from"
+    return bool(ARTICLE.search(before) and re.compile(rf"[ \t-]*(?:[\w-]+[ \t]+)?{SCALE}", re.I).match(prose, pair.end()))
+
+
 INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
 # Dollars in separate R examples, code fences or link destinations are
 # independent of the intervening prose, even before Markdown is rendered.
@@ -341,12 +362,15 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None, *,
 
     def prose(text):
         # Fullwidth brackets preserve closed endpoints without creating markers.
-        if "$" in text:
+        if "$" in text and not marked:
             text = INLINE.sub(protect_formula, text)
         text = text.replace(r"\[", "［").replace(r"\]", "］")
-        text = VALUES.sub(lambda m: literal_numbers(m[0]) if m["vector"] or int(m["high"]) - int(m["low"]) > bool(m["percent"]) else m[0], text)
+        text = re.sub(r"=\s*\[[0-9, ]+,[0-9, ]+\]", lambda m: literal_numbers(m[0]), text)
+        text = PAIR.sub(lambda m: literal_numbers(m[0]) if interval_ends(m.string, m) else m[0], text)
         return edit(text) if edit else text
 
+    marked = SOURCE_MARK in content
+    content = read_marks(content, str, literal_numbers)
     parts, start = [], 0
     # Find cells while the whole table is intact. A link or code span
     # earlier in a row can otherwise separate a fee from the header rule.
@@ -465,30 +489,23 @@ def source_markers(prose, available, first=0):
             pair = len(ids) == 2 and int(ids[0]) < int(ids[1])
             # As a citation, "[1, 5] [1]" would repeat the same work.
             following = re.compile(r"[ \t]+\[(\d+)\]").match(prose, match.end())
-            before = prose[:match.start()]
-            cues = [CLEAR_CUE]
-            if following and following[1] in available:
-                cues += [INTERVAL_CUE, WEAK_CUE]
-            elif pair and int(ids[1]) > int(ids[0]) + 1:
-                cues.append(PERCENT_INTERVAL)
-            if pair and (int(ids[0]) < first or any(cue.search(before) for cue in cues)
-                         # "on a [1, 7] scale", but not "both studies [1, 2] range from"
-                         or (re.search(r"\b(?:an?|the|this)[ \t]+$", before, re.I)
-                             and re.match(r"[ \t]*(?:scale|range|interval)\b", prose[match.end():], re.I))
-                         or (following and following[1] in ids and following[1] in available)):
+            repeated = following and following[1] in ids and following[1] in available
+            if pair and (int(ids[0]) < first or repeated or interval_ends(prose, PAIR.match(prose, match.start()))):
                 return f"［{match[1]}］"
             return match[0]
         # An interval's endpoints can coincide with two sources cited elsewhere.
         # Prefer a value when a separate citation follows, without removing a
         # work whose only citation is the group itself.
         if len(ids) == 2 and singles.issuperset(ids) and int(ids[0]) < int(ids[1]):
-            # Punctuation and line breaks also separate genuine groups of
-            # citations. Require a value cue and never cross a paragraph.
+            # Genuine groups of citations can follow one another too.
+            # Require a value cue and never cross a paragraph.
             gap = INTERVAL_GAP.match(prose, match.end())
             following = CITATION_GROUP.match(prose, gap.end())
             if not gap[0] or not following:
                 return match[0]
-            if gap[0].strip(" \t") and not INTERVAL_CUE.search(prose, 0, match.start()):
+            before = prose[max(0, match.start() - 80):match.start()]
+            if not INTERVAL_CUE.search(before) and (gap[0].strip(" \t") or not (
+                    WITHIN.search(before) or interval_ends(prose, PAIR.match(prose, match.start())))):
                 return match[0]
             if all(n.strip() in available for n in following[1].split(",")):
                 return f"［{match[1]}］"

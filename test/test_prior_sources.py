@@ -1,11 +1,14 @@
 """Listing earlier citations must never substitute the results of another search."""
 
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
 
 from just_os import messages, qualle
+from just_os.citation_math import SOURCE_MARK
+from just_os.claims import separate_tables
 from test_evidence_routing import default_chat
 from test_qualle import CONFIG, FakeClient, completion, make_qualle, node
 from test_transform_followup import MemoryChatManager
@@ -83,6 +86,7 @@ def test_mixed_sources_keep_cited_pages_but_not_legacy_suggestions(tmp_path):
 
 TEAMS = {"title": "Teams", "url": "https://forrt.org/about/teams/"}
 JOIN = {"title": "Join", "url": "https://forrt.org/about/get-involved/"}
+STATS = {"title": "Stats", "url": "https://forrt.org/stats/"}
 
 
 @pytest.mark.parametrize("content, pages", [
@@ -961,8 +965,6 @@ def test_discussion_keeps_a_paper_warning_separate_from_unrelated_excerpts(restr
 ])
 def test_source_list_includes_citations_beside_formulas_and_after_tables(answer):
     """The displayed answer separates tables from the text below, and the source list follows it."""
-    from just_os.claims import separate_tables
-
     q = make_qualle(True, [], [], "unused")
     q.chat_manager = MemoryChatManager()
     q.chat_manager.add_turn("chat", "Study?", separate_tables(answer), {
@@ -979,8 +981,6 @@ def test_source_list_includes_citations_beside_formulas_and_after_tables(answer)
 ])
 @pytest.mark.parametrize("separated", [True, False])
 def test_replay_shows_the_sources_that_the_reader_saw(answer, separated):
-    from just_os.claims import separate_tables
-
     q = make_qualle(True, [], [], "unused")
     q.chat_manager = MemoryChatManager()
     # Older answers were saved and shown without escaping the bars of a formula.
@@ -1099,10 +1099,62 @@ def test_a_percentage_marks_an_interval_unless_the_numbers_are_consecutive(cue):
     assert qualle.source_markers(f"{cue} [1, 2].", {"1"}, 1)[1] == ["1", "2"]
 
 
+RANGES = [
+    "the range is {}", "values ranged from {}", "the confidence interval is {}", "a 95% confidence interval of {}", "x ∈ {}", "the scale: {}",
+    "a {} scale", "ratings on the {} Likert scale", "a 95% CI of {}", "ratings (range {})",
+]
+
+
+@pytest.mark.parametrize("value", RANGES + ["a 95% confidence interval {} [3]", "a confidence interval {} [3]", "ein 95%-Konfidenzintervall {} [3]"])
+@pytest.mark.parametrize("ends", ["[0, 1]", "[1, 2]", "[1, 5]"])
+def test_the_ends_of_a_range_are_not_sources_even_if_both_numbers_are_cited(value, ends):
+    sentence = f"Study [3] reports {value.format(ends)}."
+    shown = sentence.replace(ends, f"［{ends[1:-1]}］")
+    for snapshot in ({"1", "2", "3"}, {"0", "1", "2", "3", "4", "5"}, {"3"}):
+        prose, ids = qualle.source_markers(qualle.source_prose(f"Plan [1]. Design [2]. {sentence}"), snapshot, 1)
+        assert prose.endswith(shown)
+        assert set(ids) == {"1", "2", "3"}
+        assert qualle.retained_claims(prose, {"3"}) == shown
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "How?", "Plan [1]. Teams [2]. Study [3].", {
+        "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS, "3": STATS}}})
+    result, record = discuss(q, "What did it find?", sentence)
+    assert [ref["url"] for ref in result["metadata"]["references"]] == [STATS["url"]]
+
+
+@pytest.mark.parametrize("text", [
+    "We adapted the scale from [1, 2].", "The studies [1, 2] range from small to large.", "Both studies [1, 2] scale well.",
+    "All pages discuss open research [1, 2] [3].", "A scale of [1, 2] was translated.",
+])
+def test_two_sources_near_a_word_for_a_range_stay_sources(text):
+    prose, ids = qualle.source_markers(qualle.source_prose(f"Plan [1]. Design [2]. {text}"), {"1", "2", "3"}, 1)
+    assert "［" not in prose
+    assert ids[2:4] == ["1", "2"]
+
+
+@pytest.mark.parametrize("cue", ["intervalle de confiance à 95 %", "intervalo de confianza del 95%", "intervallo di confidenza al 95%"])
+def test_a_percentage_after_the_noun_marks_an_interval(cue):
+    assert "［2, 5］" in qualle.protect_values(f"Un {cue} [2, 5].")
+    assert "［" not in qualle.protect_values(f"Un {cue} [1, 2].")
+
+
 @pytest.mark.parametrize("formula", ["$x[1]$", "$ x[1] $", "$x[1] $", "$|x[1]| < 2 $", "$-x[1] $"])
 @pytest.mark.parametrize("before", ["Here", "Fee $500 (2024), with", "Costs in US$. Here"])
 def test_an_index_in_a_formula_is_not_a_source(formula, before):
     assert qualle.source_markers(qualle.protect_values(f"{before} {formula} holds [2]."), {"1", "2"}, 1)[1] == ["2"]
+
+
+@pytest.mark.parametrize("text", [
+    "$0 < |x[1]| < ∞$ <1> (~$500) <2>.", "Bound $2|x[1]|$<1> - paid in US$ <2>.", "费用以US$，以$|x[1]| < 1$ <1>，以$500 <2>。",
+    "Fee $500 <1> = total, set [1, 2], paid in $ <2>.", "| A | B |\n| --- | --- |\n| $|x[1]| $ <1>, in US$ | $500 <2> |",
+])
+def test_an_answer_with_marked_sources_needs_no_reading_of_its_dollars(text):
+    saved = separate_tables(re.sub("<(.)>", rf"{SOURCE_MARK}[\1]", text))
+    prose, ids = qualle.source_markers(qualle.source_prose(saved), {"1", "2"}, 1)
+    assert ids == ["1", "2"]
+    assert SOURCE_MARK not in prose
+    assert SOURCE_MARK not in qualle.classifier_text({"content": saved})
 
 
 def test_a_damaged_snapshot_does_not_stop_the_classifier():

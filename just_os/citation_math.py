@@ -1,11 +1,24 @@
 """Distinguish math and other inline literals from prose containing cited prices."""
 
 import re
-from typing import Iterator
+from typing import Callable, Iterator
 
 from just_os.inline_math import (
     CELL_BREAK, CURRENCY, CURRENCY_CODE, DISPLAY, DOLLAR_PREFIXES, SINGLE_CURRENCY, TABLE_DIVIDER, mask_math_bars,
 )
+
+
+# Dollar signs can be prices or math, so [1] beside them can be a source or an index.
+# Saved answers settle this with an invisible word joiner before each source.
+SOURCE_MARK = "\u2060"
+MARKED = re.compile(rf"{SOURCE_MARK}(?P<sources>(?:\[\d+\])+)|\[\d+(?:\s*,\s*\d+)*\](?!\()")
+
+
+def read_marks(text: str, source: Callable[[str], str], literal: Callable[[str], str]) -> str:
+    """Rewrite marked sources and all other numbers, if the answer was saved with marks."""
+    if not re.search(rf"{SOURCE_MARK}\[\d+\]", text):
+        return text
+    return MARKED.sub(lambda m: source(m["sources"]) if m["sources"] else literal(m[0]), text)
 
 
 AMOUNT = re.compile(r"[+−-]?(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
