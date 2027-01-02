@@ -113,7 +113,8 @@ def _table_width(line: str) -> int:
 def _table_lines(markdown: str, *, mask_code: bool = True) -> Iterator[tuple[str, bool]]:
     """An unframed table needs a header rule and a consistent column count."""
     # Count columns on a copy with mathematical bars masked, including
-    # multi-line displays. Return the original lines to preserve the text.
+    # multi-line displays. Return the original text, with any bar that
+    # belongs to a formula inside a table cell escaped.
     lines = markdown.splitlines(keepends=True)
     if mask_code and "|" in markdown:
         # A literal dollar in an example cannot open a formula in a later
@@ -147,11 +148,15 @@ def _table_lines(markdown: str, *, mask_code: bool = True) -> Iterator[tuple[str
                 columns = _table_width(rule)
                 if columns == _table_width(line):
                     width = columns
+        if width and "|" in raw:
+            # The renderer splits cells before it reads formulas. Escape the
+            # bars that were masked above, leaving code (masked as x) alone.
+            raw = CELL_BREAK.sub(lambda bar: r"\|" if layout[i][bar.start()] == " " else "|", raw)
         yield raw, bool(width) or framed
 
 
 def separate_tables(markdown: str) -> str:
-    """Keep a Markdown table from swallowing following prose during rendering."""
+    """Keep tables from swallowing following prose or splitting formulas during rendering."""
     return "".join(line for line, _ in _table_lines(markdown))
 
 
@@ -434,9 +439,12 @@ def cited_clauses(answer: str, *, rendered: bool = False) -> Iterator[str]:
             if len(groups) > 1 and len(set(REFERENCE_MARKER.findall(clause))) > 1:
                 # An operator and its operands between markers can belong to
                 # one calculation. Never present the final factor on its own.
-                if not EXPRESSION_END.search(clause, 0, groups[0].start()) or not all(
+                calculation = EXPRESSION_END.search(clause, 0, groups[0].start()) and all(
                     CONTINUATION.fullmatch(clause, a.end(), b.start()) for a, b in zip(groups, groups[1:])
-                ):
+                )
+                # "Claim [0]. [1]" has no other text that either source could cite.
+                trailing = not re.search(r"[^\W_]", REFERENCE_GROUP.sub("", clause[groups[0].start():]))
+                if not calculation and not trailing:
                     continue
             clause = clause.strip()
             # Numeric evidence can precede or follow the citations. Digits

@@ -669,6 +669,33 @@ def test_new_answer_and_saved_followups_keep_the_statistic_after_a_table(forrt):
     assert record["original_question"] == "How was the threshold set?"
 
 
+@pytest.mark.parametrize("forrt", [False, True])
+@pytest.mark.parametrize("border", ["", "|"])
+def test_a_bar_in_a_formula_keeps_the_citation_in_its_table_cell(forrt, border):
+    def table(number):
+        rows = ("Study | Result", "--- | ---", f"A | $2|x|$-1 [{number}]")
+        return "\n".join(border + row + border for row in rows)
+
+    nodes = [node("Report")]
+    q = make_qualle(True, nodes, nodes, table(0))
+    q.chat_manager = MemoryChatManager()
+    if forrt:
+        q.route = lambda *a, **kw: "forrt"
+        q.forrt_pages = SimpleNamespace(answer=lambda *a, **kw: dict(text=table(1), sources=[{**JOIN, "n": 1}], found=True))
+    answer = ask(q, "What was the threshold?")
+    listing = ask(q, "Sources?")
+    assert len(listing["metadata"]["references"]) == 1
+    assert listing["metadata"] == answer["metadata"]
+    discussion, record = discuss(q, "Which source gives that threshold?", table(1))
+    for result in (answer, discussion):
+        cell = qualle.BeautifulSoup(result["message"], "html.parser").select_one("tbody td:last-child")
+        assert "2|x|-1 [1]" in cell.get_text().replace("$", "")
+        if result is discussion or not forrt:
+            assert cell.select_one("a.reference-link").text == "[1]"
+    assert "2|x|-1 [1]" in record["answer"].replace("\\", "").replace("$", "")
+    assert ask(q, "Sources?")["metadata"] == listing["metadata"]
+
+
 def test_table_example_in_fenced_code_is_not_rewritten():
     q = make_qualle(True, [], [], "unused")
     example = "~~~text\nStudy | Result\n--- | ---\nA | B\nP(A | B)\n~~~"

@@ -24,10 +24,14 @@ SOURCE = r"(?:\[(?:cite: *)?\d+(?:[,;] *(?:cite: *)?\d+)*\]|\ue002\d+\ue003)"
 SOURCE_MARKER = re.compile(source_group(rf"(?<!\\){SOURCE}(?!\()"))
 PUNCTUATION = r"[,.;:!?。！？：]?"
 CITATION = rf"(?:\s*{SOURCE_MARKER.pattern})"
+# A sentence ending can also fall between two markers, as in "3 [0]. [1]".
+CITATIONS = rf"{CITATION}(?:[.:!?。！？：]{CITATION})*{PUNCTUATION}"
+# In "12 [0], [1] participants" the comma separates sources, not an aside.
+ASIDE = rf"[,;]\s(?!\s*{SOURCE}).*"
 EXPRESSION = rf"{TERM}(?:{BINARY}{TERM})*"
-CALCULATION = re.compile(rf"{EXPRESSION}{PUNCTUATION}(?:{CITATION}{PUNCTUATION})?(?:[,;]\s.*)?")
+CALCULATION = re.compile(rf"{EXPRESSION}{PUNCTUATION}(?:{CITATIONS})?(?:{ASIDE})?")
 OPEN_EXPRESSION = re.compile(rf"{EXPRESSION}[,;]?(?:{CITATION}[,;]?)?")
-CITED_NUMBER = re.compile(rf"{NUMBER}{PUNCTUATION}{CITATION}{PUNCTUATION}")
+CITED_NUMBER = re.compile(rf"{NUMBER}{PUNCTUATION}{CITATIONS}")
 QUALIFIED_VALUE = re.compile(rf"{SCALAR}({CITATION}?)[,;]\s(.*)")
 
 

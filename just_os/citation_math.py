@@ -3,7 +3,9 @@
 import re
 from typing import Iterator
 
-from just_os.inline_math import CURRENCY, CURRENCY_CODE, DOLLAR_PREFIXES, SINGLE_CURRENCY, mask_math_bars
+from just_os.inline_math import (
+    CELL_BREAK, CURRENCY, CURRENCY_CODE, DOLLAR_PREFIXES, SINGLE_CURRENCY, TABLE_DIVIDER, mask_math_bars,
+)
 
 
 AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
@@ -49,8 +51,6 @@ INLINE = re.compile(
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
 
 
-TABLE_DIVIDER = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?")
-CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
 BAR_LITERAL = re.compile(LITERAL, re.I | re.S)
 
 

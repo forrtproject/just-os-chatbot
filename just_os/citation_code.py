@@ -5,6 +5,7 @@ from typing import Iterable
 
 from bs4 import BeautifulSoup
 
+from just_os.inline_math import mask_math_bars
 from just_os.markdown_fences import FENCE, normalize_fences
 from just_os.sanitize import render_markdown
 
@@ -17,20 +18,50 @@ PAGE_CODE = re.compile(
 INDENTED = re.compile(r"^(?: {0,3}> ?)*(?: {4}|\t)[^\r\n]+", re.M)
 
 
-def render_answer(text: str) -> str:
-    """Use the same block and list rules for identifying code and rendering citations."""
+# Dollars in code or a URL cannot delimit a formula.
+NOT_MATH = re.compile(
+    FENCE + r"|(?<![\\`])(?P<ticks>`+)(?!`)[^\n]*?(?<!`)(?P=ticks)(?!`)|https?://[^\s|<>]+", re.M
+)
+
+
+def unused_mark(text: str) -> str:
+    """A private-use marker that the text does not already contain."""
+    mark = "\ue000"
+    while mark in text:
+        mark += "\ue000"
+    return mark
+
+
+def _render(text: str) -> str:
     return render_markdown(normalize_fences(text), extensions=["tables", "fenced_code"])
+
+
+def render_answer(text: str) -> str:
+    """Use the same block and list rules for identifying code and rendering citations.
+
+    The Markdown table parser splits cells at every bar, including those in $2|x|$.
+    Hide bars inside formulas until the table has been built.
+    """
+    if "|" not in text or "$" not in text:
+        return _render(text)
+    visible = NOT_MATH.sub(lambda m: m[0].replace("$", " "), text)
+    bar = unused_mark(text)
+    masked = mask_math_bars(visible)
+    return _render("".join(
+        bar if old == "|" and new == " " else char for char, old, new in zip(text, visible, masked)
+    )).replace(bar, "|")
 
 
 def _inline_openings(text: str) -> set[int]:
     """Ask the renderer which backticks open code without changing any fences."""
-    def mark(m):
-        return m[0] if m["fence"] else f"{m[0]}\ue000{m.end()}\ue001"
+    tag = unused_mark(text)
 
-    tagged = re.sub(FENCE + r"|`+", mark, text, flags=re.M)
-    tree = BeautifulSoup(render_answer(tagged), "html.parser")
+    def mark(m):
+        return m[0] if m["fence"] else f"{m[0]}{tag}{m.end()}\ue001"
+
+    tree = BeautifulSoup(_render(re.sub(FENCE + r"|`+", mark, text, flags=re.M)), "html.parser")
     return {int(n) for code in tree.select("code")
-            for n in re.findall(r"^\ue000(\d+)\ue001", code.get_text())}
+            for n in re.findall(rf"^{tag}(\d+)\ue001", code.get_text())}
 
 
 def code_spans(text: str) -> Iterable[re.Match]:
@@ -52,10 +83,11 @@ def code_spans(text: str) -> Iterable[re.Match]:
         spans.append(match)
         start = match.end()
     if INDENTED.search(text):
-        tagged = INDENTED.sub(lambda m: f"{m[0]}\ue000{m.start()}", text)
-        tree = BeautifulSoup(render_answer(tagged), "html.parser")
+        tag = unused_mark(text)
+        tagged = INDENTED.sub(lambda m: f"{m[0]}{tag}{m.start()}", text)
+        tree = BeautifulSoup(_render(tagged), "html.parser")
         offsets = {int(n) for code in tree.select("pre code")
-                   for n in re.findall(r"\ue000(\d+)$", code.get_text(), re.M)}
+                   for n in re.findall(rf"{tag}(\d+)$", code.get_text(), re.M)}
         spans.extend(m for m in INDENTED.finditer(text) if m.start() in offsets)
         spans.sort(key=lambda m: m.start())
     return spans
