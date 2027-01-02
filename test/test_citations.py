@@ -1228,6 +1228,7 @@ def test_an_older_answer_with_an_uncited_price_keeps_its_formula_and_sources(pri
 @pytest.mark.parametrize("draft", [
     "费用为$500，以$|x[3]| < 1$ [cite:1] 和$|y| < 1$ [cite:2]。", "费用为$500，以**$|x[3]| < 1$** [cite:1] 和**$|y| < 1$** [cite:2]。",
     "Fee $500 (2024), with <sup>$ |x[3]| $</sup> [cite:1] and $|y| < 1$ [cite:2].", "Fee $500 (2024), with ~$|x[3]| < 1$ [cite:1] and $|y| < 1$ [cite:2].",
+    "Fee $500 [cite:1], $_x[2]$ and $|y| < 1$ [cite:2].", "费用为$500 [cite:1]，$2[1]=变量$ [cite:2]。",
     "$2|x[3]|$-axis [cite:1] and $|y| < 1$ [cite:2].", "_$ |x[3]| < 1 $_ [cite:1] and _$ 2|y| $_ [cite:2].",
 ])
 @pytest.mark.parametrize("row", ["{}", "| A | B |\n| --- | --- |\n| A | {} |"])
@@ -1237,6 +1238,12 @@ def test_a_formula_next_to_other_marks_is_saved_unchanged(draft, row):
     assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (1, 2)]
     assert saved == row.format(draft).replace("cite:", "")
     assert qualle.ReferenceProcessor().render_from_snapshot(citations.for_editor(saved, {1, 2}), snapshot)[0] == html
+
+
+@pytest.mark.parametrize("formula", ["$2[1]=变量$", "$2[1] = x$", "$_x[1]$"])
+def test_an_index_in_an_older_formula_is_not_a_source(formula):
+    assert citations.citation_ids(f"Fee $500 [2], {formula}.", PAGES) == [2]
+    assert citations.citation_ids(f"{formula} [2].", PAGES) == [2]
 
 
 @pytest.mark.parametrize("value", ["[0, 1)", "(0, 1]", "[0.5, 1.5)"])
