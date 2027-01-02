@@ -46,7 +46,7 @@ COURTESY = r"please|instead|bitte|lütfen|моля|من فضلك|olarak|请给�
 
 # A German lookup can end with an infinitive after the title or the edition.
 GERMAN_ACTIONS = frozenset("""
-    zeigen geben schicken senden verlinken finden heraussuchen nennen anzeigen öffnen offnen wechseln umstellen umschalten aufrufen bereitstellen teilen
+    zeigen geben schicken senden verlinken finden heraussuchen nennen anzeigen öffnen offnen wechseln umstellen umschalten aufrufen abrufen nachlesen bereitstellen teilen
 """.split())
 
 EDITION_NAME = r"(?:(?:version|edition|translation)s?|(?:version|fassung|übersetzung)(?:en)?|varianten?|ausgaben?|sürüm|версия)"
@@ -80,7 +80,7 @@ BARE_REQUEST_WORDS = GERMAN_ACTIONS | frozenset("""
     display jetzt hier dasselbe stell um lasst sich eventuell verfugbar vorhanden eher sooner url bitteschon wurdest konnte was mit
     reading showing mind ist lese ware moglich zu bekommen ansehen anschauen
     mal doch noch nochmal einmal liegt vor hatte gern gerne brauche brauchen mochte mochten bevorzuge wurde wurden kann kannst konnen konnt konntest
-    konnten gib zeig schick sende eintrag seite fassung
+    konnten darf durfte durfen gib zeig schick sende eintrag seite fassung language sprache andere set
 """.split())
 
 
@@ -412,7 +412,7 @@ ADDRESSED = re.compile(
     r"do you mind \w+ing\b|do (?:i|we) (?:\w+ )?(?:get|find|access|open|reach|see)(?: to)?$|have you (?:\w+ )?got$)"
 )
 IMPERATIVE = re.compile(
-    rf"^{FRAGMENT}*(?:(?:send|show|give|share|provide|include|get|find|use|link|add|open|fetch|switch|try|check|display|look|pull|bring|pass|forward|change (?:it|that|this)|load|lade\w*|"
+    rf"^{FRAGMENT}*(?:(?:send|show|give|share|provide|include|get|find|use|link|add|open|fetch|switch|try|check|display|look|pull|bring|pass|forward|grab|return|(?:change|set) (?:it|that|this|(?:the )?language)|änder\w*|load|lade\w*|"
     r"make|nimm|öffne|stell\w*|wechs(?:le|el)|swap|schau\w*|führ\w*|mind \w+ing|schick\w*|zeig\w*|gib|send\w*|nenn\w*|verlink\w*|teil\w*|finde)\b|let s\b|\w+ (?:me|us|mir|uns)\b)|"
     r"\bback to$|\b(?:please|bitte) \w"
 )
@@ -472,7 +472,7 @@ def asks_for(left, right=""):
         words = OBJECT_LEAD.sub("", unfocused).strip()
     # "Wechsle bitte zur ..." and "Könnten Sie bitte die ..." keep their verb first.
     verb = re.sub(r"(?<=\w) (?:please|bitte)$", "", words)
-    only_verb = verb != words and re.fullmatch(r"(?!und$|aber$|oder$|dann$)\w+", verb) and not re.fullmatch(rf"{FRAGMENT}*", verb)
+    only_verb = verb != words and re.fullmatch(r"(?!und$|aber$|oder$|dann$)\w+(?: (?:doch|hier|jetzt|mal|mich|mir|uns))?", verb) and not re.fullmatch(rf"{FRAGMENT}*", verb)
     words = verb
     if re.search(r"\b(?:not|\w+n t|cannot) (?:\w+ )?(?:find|locate|access|open)$", words):
         return True
@@ -922,7 +922,7 @@ GERMAN_SUBJECT = re.compile(
 # an explicit connection to the collection, e.g. "How is X described in ...".
 REQUEST = re.compile(
     r"\b(?:(?:(?:can|could|would|will|should|may) (?:you|i|we) (?:please )?|^(?:please|bitte|ich) |(?:\w+ing|like|want|need) to )"
-    r"(?:mind \w+ing|\w+(?: up| me)?)|(?:wie|was|wo) \w+|is|are|was|does|wird|ist|ich|du|man|me|mir|bitte|find|access|^(?:define|definiere|explain|look up)|is there(?: an?)?)(?: the)?$"
+    r"(?:mind \w+ing|\w+(?: up| me)?)|(?:wie|was|wo) \w+|is|are|was|does|wird|ist|ich|du|man|me|mir|bitte|find|access|^(?:define|definiere|explain|look up|schlage?)|is there(?: an?)?)(?: the)?$"
 )
 MEMBERSHIP = re.compile(
     r"(?:(?:mean )?according to|laut|(?:(?:entry|definition|\w+ed|(?:einen )?eintrag) )?"
@@ -964,6 +964,7 @@ def follows_marker(before, left, right, separated):
 def requested_name(clause, pattern):
     """Find one unambiguous indexed name anywhere in the navigation clause."""
     text, editions = split_edition(clause)
+    text = re.sub(r"^(\W*schlage?\b.*\S)\s+nach(?=\W*$)", r"\1", text, flags=re.I)  # "Schlag X ... nach"
     marker = GLOSSARY.search(text)
     if not marker or len(editions) > 1 or GLOSSARY.search(text, marker.end()):
         return None
@@ -1014,9 +1015,11 @@ FOLLOW_UP = re.compile(
     r"\b(?:the|an?|den|die|das|einen?) (?P<named>(?:(?!(?:and|or|und|oder|of|link|version)\b)\w+ )+)(?:entry|page)$"
 )
 # These words show that X is no glossary term ("the research", "teaching it").
+# "Grey literature" and "replication studies" can be terms. "Recent studies" can't.
 NO_TERM = re.compile(
-    r"^(?:the|an?|my|our|your|der|die|das|eine?)\b|\b(?:it|this|that|them|es|articles?|evidence|literature|papers?|people|research|"
-    r"scales?|stud(?:y|ies)|students?|surveys?|artikel|forschung|studien?|studierenden?)\b"
+    r"^(?:the|an?|my|our|your|der|die|das|eine?)\b|\b(?:it|this|that|them|es|people|students?|studierenden?)\b|"
+    r"^(?:(?:any|more|new|newer|other|recent|related|some|andere|neue|neuere|weitere) )*"
+    r"(?:articles?|evidence|literature|papers?|research|scales?|stud(?:y|ies)|surveys?|artikel|forschung|studien?)$"
 )
 FOLLOW_UP_WORDS = REFERENCE_WORDS | frozenset("""
     actually meant meinte eigentlich definition nachstes als bei sieht aus

@@ -1514,6 +1514,9 @@ def test_another_term_replaces_an_earlier_lookup(tmp_path, question):
     ("What about the Chinese one?", ZH),
     ("What about German or Chinese studies?", EN),
     ("What about the research?", EN),
+    ("What about recent studies?", EN),
+    ("What about grey literature?", INDEX),
+    ("What about replication studies?", INDEX),
     ("What about a brief summary?", EN),
     ("What about teaching it in Chinese?", EN),
     ("What does research say about citation bias?", EN),
@@ -1544,18 +1547,53 @@ def test_definition_of_an_edition_according_to_the_glossary(tmp_path):
     ("Where is the Chinese FORRT Glossary entry for publication bias?", "What about citation bias?"),
     (DIRECT, "What about citation bias in Chinese?"),
 ])
-def test_history_follow_up_keeps_the_requested_edition(tmp_path, previous, typed):
-    pages = chat(tmp_path, "both").forrt_pages
-    page = pages._prepare_pages(f"{previous} {typed}", language_text=typed)[2][0]
-    assert page["url"] == OTHER
+@pytest.mark.parametrize("route", ["forrt", "both"])
+def test_history_follow_up_keeps_the_requested_edition(tmp_path, route, previous, typed):
+    q = chat(tmp_path, route)
+    q.config["CONTEXT_METHOD"] = "history"
+    q.chat_manager.get_history = lambda _: [{"role": "user", "content": previous}]
+    q.forrt_pages.client_manager.create_chat_completion = lambda **kw: completion(content="See the entry [1].")
+    name = "_prepare_pages" if route == "forrt" else "extra_sources"
+    original, seen = getattr(q.forrt_pages, name), []
+    setattr(q.forrt_pages, name, lambda *a, **kw: seen.append(original(*a, **kw)) or seen[-1])
+    turn = {}
+    list(q.get_response(typed, "chat", evidence=turn))
+    selected = (turn["forrt"]["trace"]["selected"] if route == "forrt" else
+                [n.metadata["link_to_resource"] for n in turn["page_sources"]])
+    assert selected == [OTHER]
+    page = (seen[0][2] if route == "forrt" else seen[0])[0]
     assert "fallback, no indexed Chinese entry" in page["title"]
 
 
 @pytest.mark.parametrize("question,expected", [
     ("Definiere publication bias auf Chinesisch laut dem FORRT-Glossar.", ZH),
     ("Schau bitte im FORRT-Glossar nach citation bias.", OTHER),
+    ("Schlag bitte im FORRT-Glossar nach citation bias nach.", OTHER),
+    ("Schlag citation bias im FORRT-Glossar nach.", OTHER),
+    ("Schlag bitte quasar sparkle im FORRT-Glossar nach.", INDEX),
 ])
 def test_german_lookup_wordings(tmp_path, question, expected):
     pages = chat(tmp_path, "both").forrt_pages
     assert pages._prepare_pages(question)[2][0]["url"] == expected
     assert pages.extra_sources(question, None)[0]["url"] == expected
+
+
+@pytest.mark.parametrize("typed,expected", [
+    ("Please change the language to Chinese.", ZH),
+    ("Could you switch the language to Chinese?", ZH),
+    ("Ändere die Sprache bitte auf Chinesisch.", ZH),
+    ("Darf ich das auch auf Chinesisch haben?", ZH),
+    ("Ich würde das gern auf Chinesisch nachlesen.", ZH),
+    ("Lässt sich das auch auf Chinesisch abrufen?", ZH),
+    ("Lass mich bitte die chinesische Ausgabe sehen.", ZH),
+    ("Verwende hier bitte die chinesische Version.", ZH),
+    ("We set the language to Chinese in our survey.", EN),
+    ("My students changed the language to Chinese last year.", EN),
+    ("Die Sprache der Studie ist Chinesisch.", EN),
+    ("Ändere die Sprache nicht auf Chinesisch.", EN),
+])
+def test_changing_the_language(tmp_path, typed, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    for question, text in ((DIRECT, typed), (f"{DIRECT} {typed}", None)):
+        assert pages._prepare_pages(question, language_text=text)[2][0]["url"] == expected
+        assert pages.extra_sources(question, None, language_text=text)[0]["url"] == expected
