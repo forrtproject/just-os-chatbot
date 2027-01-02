@@ -1564,13 +1564,48 @@ def test_a_number_sign_does_not_cut_the_passage(passage):
     assert list(" ".join(p.split()) for p in references.passage_paragraphs(passage)) == [" ".join(passage.split())]
 
 
-@pytest.mark.parametrize("heading", ["# 1 Introduction", "# Introduction", "## 2. Methods", "### A Results"])
+@pytest.mark.parametrize("sentence", [
+    "Präregistrierung (z. B. auf OSF) reduziert Verzerrungen in empirischen Studien.", "Präregistrierung wird i. d. R. früh veröffentlicht und reduziert Verzerrungen.",
+    "Präregistrierung wird z. T. bereits vorab veröffentlicht und reduziert Verzerrungen.", "Präregistrierung, d. h. Festlegung der Analyse, reduziert Verzerrungen.",
+    "Präregistrierung bzw. Registrierung reduziert Verzerrungen in empirischen Studien.", "Am 19. Dezember 2020 hieß es, dass Präregistrierung Verzerrungen reduziert.",
+    "Wie Abb. 3 zeigt, reduziert Präregistrierung Verzerrungen in empirischen Studien.", "The results in Tab. 1 show that preregistration reduces reporting bias.",
+    "The results in Sec. 2 show that preregistration reduces reporting bias.", "See App. A for evidence that preregistration reduces reporting bias.",
+    "As Suppl. Table 1 shows, preregistration reduces reporting bias in studies.", "Preregistration, open data etc. together reduce reporting bias in studies.",
+    "Preregistration, e. g. Registered Reports, reduces reporting bias in studies.",
+])
+def test_an_abbreviation_or_an_ordinal_does_not_end_a_sentence(sentence):
+    claim = "Präregistrierung reduziert Verzerrungen" if "Prä" in sentence else "preregistration reduces reporting bias"
+    assert references.best_snippet(claim, f"Data help. {sentence} Data help.") == sentence
+    assert list(references.cited_claims(f"{sentence[:-1]} [0].")) == [(f"{sentence[:-1]} .", [0])]
+
+
+@pytest.mark.parametrize("first", ["We built an app.", "We ran one tab.", "This is their art.", "We shared data, code etc.", "Let us estimate x.", "It took place in May."])
+def test_a_sentence_still_ends_after_a_word_that_looks_like_an_abbreviation(first):
+    second = "Preregistration reduces reporting bias in empirical studies."
+    assert references.best_snippet("preregistration reduces reporting bias", f"{first} {second}") == second
+    assert [claim for claim, _ in references.cited_claims(f"{first[:-1]} [0]. {second[:-1]} [1].")] == [f"{first[:-1]} .", f"{second[:-1]} ."]
+
+
+def test_an_image_leaves_nothing_in_a_quote():
+    passage = "Preregistration ![icon](i.png) reduces reporting bias in empirical studies."
+    assert references.best_snippet("preregistration reduces reporting bias", passage) == "Preregistration reduces reporting bias in empirical studies."
+
+
+def test_a_long_sentence_without_spaces_is_cut_near_the_limit():
+    passage = "Open Science 开放数据提高了研究的可重复性" + "和透明度的研究" * 60 + "。"
+    assert len(references.best_snippet("开放数据提高可重复性", passage)) > references.SNIPPET_MAX - 5
+
+
+@pytest.mark.parametrize("heading", ["# 1 Introduction", "# Introduction", "## 2. Methods", "### A Results",
+                                     "# 1. **Introduction**", "# 1 **Introduction**", "# 1. _Introduction_", "# 1. Überblick", "# 1. 引言"])
 def test_a_flattened_heading_still_starts_a_new_paragraph(heading):
     assert list(references.passage_paragraphs(f"The first part ends. {heading}")) == ["The first part ends."]
 
 
 @pytest.mark.parametrize("before,sentence", [
     ("We ran three experiments. (See Appendix A for details.) ", "开放数据提高了研究的可重复性和透明度，也有助于其他研究人员独立验证研究结果。"),
+    ("我们进行了三项实验。(见附录。)", "开放数据提高了研究的可重复性和透明度，也有助于其他研究人员独立验证研究结果。"),
+    ("我们进行了三项实验。<sup>1</sup>", "开放数据提高了研究的可重复性和透明度，也有助于其他研究人员独立验证研究结果。"),
     ("我们进行了三项实验。（见附录。）", "开放数据提高了研究的可重复性和透明度，也有助于其他研究人员独立验证研究结果。"),
     ("We ran three experiments. (See Appendix A for details.) ", "البيانات المفتوحة تعزز إمكانية إعادة إنتاج نتائج البحوث العلمية."),
 ])

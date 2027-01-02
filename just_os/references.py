@@ -9,7 +9,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Union
 
-from just_os.claims import ABBREVIATION, INLINE_ABBREVIATION, NUMBER_LABEL, cited_claims as cited_claims, continues_label, unquoted
+from just_os.claims import ABBREVIATION, NUMBER_LABEL, abbreviated, cited_claims as cited_claims, continues_label, unquoted
 
 # A DOI is "10.<registrant>/<suffix>"; the suffix may contain almost anything
 DOI_PATTERN = re.compile(r"10\.\d{4,9}/[^\s\"'<>]+", re.IGNORECASE)
@@ -204,9 +204,9 @@ SUPERSCRIPT = re.compile(r"<sup(?:>|\s)\s*([+−-]?\d+(?:(?:\s*[,–-]\s*|\s+)\d
 RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
 # A citation after the full stop belongs to the sentence that precedes it. After a
 # bracketed sentence, a capital or a year starts the next one.
-SENTENCE_END = re.compile(r'[。！？؟।][）」』》】”’]*|[.!?](?:["”’]|\)(?=\s+["“]?(?:[^\W\d_]|(?:19|20)\d\d(?:s|[–-]\d{2,4})?,?\s)))?(?:[ \t]*[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
+SENTENCE_END = re.compile(r'[。！？؟।][）」』》】”’)"]*(?:[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:[,⁻–][⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?|[.!?](?:["”’]|\)(?=\s+["“]?(?:[^\W\d_]|(?:19|20)\d\d(?:s|[–-]\d{2,4})?,?\s)))?(?:[ \t]*[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
 # "sample # 1." and "condition # A" continue a sentence, unlike "... ends. # 1 Methods".
-NUMBER_SIGN = r"(?<=[\w,(][ \t])# +(?:\d|[A-Za-z]\b(?! [A-Z]))|# +\d[\d.]*(?:[^\d.\s]|\s[^A-Z]|$)"
+NUMBER_SIGN = r"(?<=[\w,(][ \t])# +(?:\d|[A-Za-z]\b(?! [A-Z]))|# +\d[\d.]*(?:[^\d.\s]|\s+[*_]*[a-zà-ÿ\d(=&–-]|$)"
 KEYWORD_LABEL = r"(?:key\s*words?|schlüsselwörter|palabras clave|mots[ -]clés)"
 KEYWORDS = re.compile(rf"^{KEYWORD_LABEL}\b" + r"(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}\s*[;·])", re.I)
 KEYWORD_HEADING = re.compile(KEYWORD_LABEL + r"\s*:?", re.I)
@@ -271,7 +271,8 @@ def _sentence_ends(text: str) -> Iterator[re.Match]:
         if start and start[1].islower():
             continue  # "(Smith et al.) found" continues
         if end.end() < len(text) and (
-            ABBREVIATION.search(text, 0, period) or INLINE_ABBREVIATION.search(text, 0, period)
+            ABBREVIATION.search(text, 0, period) or abbreviated(text, 0, period)
+            or text[end.end():].lstrip()[:1].islower()  # "data, materials etc. and code"
             # "Study No. 4" continues, but "The answer is no. We found" does not.
             or ((label := NUMBER_LABEL.search(text, 0, period)) and continues_label(label, text[period:].lstrip()))
         ):
@@ -384,8 +385,8 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
 def clean_markdown(text: str) -> str:
     """Plain text from converted-PDF Markdown: [text](link) -> text, no "( page-7-27)"
     anchors, no backslash escapes, single spaces."""
-    # Markdown links keep their words. An address can contain nested parentheses.
-    text = re.sub(r"\[([^\]]*)\]\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)", r"\1", text)
+    # Markdown links keep their words and images go. An address can contain nested parentheses.
+    text = re.sub(r"(!)?\[([^\]]*)\]\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)", lambda m: "" if m[1] else m[2], text)
     # A remaining <sup> is an exponent or broken markup. readable() rejects it.
     text = re.sub(r"</?(?:sub|i|em|b|strong|u|span)\b[^<>]*>", "", text, flags=re.I)
     text = re.sub(r"\(\s*#?page-[\d-]+\s*\)", "", text)  # page anchors from the PDF converter
@@ -475,7 +476,10 @@ def best_snippet(claim: str, passage: str, *, aliases: Optional[Dict[str, str]] 
                 if overlap > score:
                     best, score = sentence, overlap
             start = end.end()
-    return best if len(best) <= SNIPPET_MAX else best[:SNIPPET_MAX].rsplit(" ", 1)[0] + " …"
+    if len(best) <= SNIPPET_MAX:
+        return best
+    cut = best.rfind(" ", SNIPPET_MAX // 2, SNIPPET_MAX)  # Chinese has no spaces to cut at
+    return best[:cut if cut > 0 else SNIPPET_MAX] + " …"
 
 
 def load_publication_years(path: Optional[str]) -> Dict[str, str]:
