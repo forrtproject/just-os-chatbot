@@ -3,6 +3,7 @@
 import re
 from typing import Iterator
 
+from just_os.citation_prose import rendered_prose
 from just_os.inline_code import INLINE_CODE
 from just_os.inline_math import mask_math_bars
 
@@ -43,6 +44,7 @@ CALCULATION = re.compile(
     rf"{EXPRESSION}{PUNCTUATION}(?:\s*{REFERENCE_GROUP.pattern}{PUNCTUATION})?(?:[,;]\s.*)?", re.I
 )
 OPEN_EXPRESSION = re.compile(rf"{EXPRESSION}[,;]?(?:\s*{REFERENCE_GROUP.pattern}[,;]?)?", re.I)
+QUALIFIED_VALUE = re.compile(rf"{SCALAR}[,;]\s.*[^\W\d_]")
 EXPRESSION_END = re.compile(rf"(?<!\w){TERM}{BINARY}{TERM}\s*$")
 CONTINUATION = re.compile(rf"(?:{BINARY}{TERM})+{PUNCTUATION}\s*")
 COEFFICIENT = r"[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
@@ -59,6 +61,9 @@ CLAIM_END = re.compile(
 )
 TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+TABLE_CODE = re.compile(
+    r"^ {0,3}(?P<fence>`{3,}|~{3,})[^\n]*\n(?s:.*?)^ {0,3}(?P=fence)[ \t]*(?=\r?$)|" + INLINE_CODE.pattern, re.M
+)
 CELL_BREAK = re.compile(r"(?<!\\)\|")
 PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
 ABSOLUTE_VALUE = re.compile(
@@ -126,6 +131,10 @@ def _table_lines(markdown: str, *, mask_code: bool = True) -> Iterator[tuple[str
     # Count columns on a copy with mathematical bars masked, including
     # multi-line displays. Return the original lines to preserve the text.
     lines = markdown.splitlines(keepends=True)
+    if mask_code and "|" in markdown:
+        # A literal dollar in an example cannot open a formula in a later
+        # paragraph. Preserve line breaks so layout still indexes raw lines.
+        markdown = TABLE_CODE.sub(lambda m: re.sub(r"[^\s]", "x", m[0]), markdown)
     layout = mask_math_bars(markdown).splitlines()
     width = 0
     fence = None
@@ -137,13 +146,11 @@ def _table_lines(markdown: str, *, mask_code: bool = True) -> Iterator[tuple[str
                 if width:
                     yield "\n", False
                 fence = marker[1]
-            elif marker and line == marker[1] and line.startswith(fence):
+            elif marker and raw.strip() == marker[1] and marker[1].startswith(fence):
                 fence = None
             width = 0
             yield raw, False
             continue
-        if mask_code and "|" in line:
-            line = INLINE_CODE.sub("code", line)
         # Outer pipes mark a row even when a trailing cell was omitted.
         framed = line.startswith("|") and line.endswith("|") and not line.endswith(r"\|")
         if width and not framed and _table_width(line) != width:
@@ -187,6 +194,10 @@ def _cited_sibling(lines, i: int, indent: int, marker: str, first: str, prose: l
         # prose such as "The product is 2", a further factor can extend it.
         if len(prose) == 1 and NUMBERED_HEADING.fullmatch(prose[0]):
             return True
+        # Parallel descriptions such as "B, which ..." and "C, which ..."
+        # after Group A are independent items, even when A is a scalar.
+        if all(QUALIFIED_VALUE.match(REFERENCE_MARKER.sub(" ", value)) for value in (first, tail)):
+            return True
         if not CITED_NUMBER.fullmatch(first):
             return False
         if not CITED_NUMBER.fullmatch(tail):
@@ -221,16 +232,15 @@ def _numeric_bullet(lines, i: int, indent: int, marker: str) -> bool:
     return False
 
 
-def _claim_blocks(answer: str) -> Iterator[str]:
+def _claim_blocks(answer: str, *, rendered: bool = False) -> Iterator[str]:
     """Keep prose wraps together, but separate paragraphs, list items and table cells."""
     prose = []
     # Nested lists have independent counters. Returning to the parent must
     # not attach its marker to the final child.
     next_items = {}
     wrapped = None
-    # Code pipes are already escaped in raw answers. In rendered answers
-    # any remaining backticks are literal, even around a cell boundary.
-    lines = list(_table_lines(answer, mask_code=False))
+    # In rendered answers any remaining backticks are literal.
+    lines = list(_table_lines(answer, mask_code=not rendered))
     for i, (raw, row) in enumerate(lines):
         line = " ".join(raw.split())
         for emphasis in EMPHASIS:
@@ -359,9 +369,9 @@ def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
         start = end.end()
 
 
-def _answer_sentences(answer: str) -> Iterator[str]:
+def _answer_sentences(answer: str, *, rendered: bool = False) -> Iterator[str]:
     """Keep trailing citation groups with their sentence, including after closing quotes."""
-    for block in _claim_blocks(answer):
+    for block in _claim_blocks(answer, rendered=rendered):
         start = 0
         for end in _claim_ends(block):
             stop = end.end()
@@ -423,28 +433,8 @@ def _cited_clauses(sentence: str) -> Iterator[str]:
         yield sentence[start:]
 
 
-def rendered_prose(html: str) -> str:
-    """Keep the renderer's block boundaries and exclude code and linked markers."""
-    from bs4 import BeautifulSoup
-
-    soup = BeautifulSoup(html, "html.parser")
-    for tag in soup.select("pre, code"):
-        tag.decompose()
-    for link in soup.select("a"):
-        link.replace_with(re.sub(r"\[\d+(?:\s*,\s*\d+)*\](?!\()", "", link.get_text()))
-    for br in soup.select("br"):
-        br.replace_with(" ")
-    for row in soup.select("tr"):
-        cells = [cell.get_text().strip().replace("|", r"\|") for cell in row.select("th, td")]
-        row.replace_with("| " + " | ".join(cells) + " |\n\n")
-    for nested in soup.select("li > ul, li > ol"):
-        nested.insert_before("\n\n")
-    for block in soup.select("p, li, h1, h2, h3, h4, h5, h6"):
-        block.append("\n\n")
-    return soup.get_text().strip()
-
-
-def _mask_code(answer: str) -> str:
+def _mask_code(answer: str) -> tuple[str, bool]:
+    """Return the protected answer and whether it was rendered."""
     # A tick on a later line may close a span or belong to a different
     # heading or list item. Only the Markdown renderer knows which.
     if any(FENCE.match(line) for line in answer.splitlines()) or any(
@@ -453,8 +443,8 @@ def _mask_code(answer: str) -> str:
         from just_os.sanitize import render_markdown
 
         protected = separate_tables(answer.replace(r"\[", "［"))
-        return rendered_prose(render_markdown(protected, extensions=["tables", "fenced_code"]))
-    return INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), answer)
+        return rendered_prose(render_markdown(protected, extensions=["tables", "fenced_code"])), True
+    return INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), answer), False
 
 
 def cited_clauses(answer: str, *, rendered: bool = False) -> Iterator[str]:
@@ -462,8 +452,8 @@ def cited_clauses(answer: str, *, rendered: bool = False) -> Iterator[str]:
     # Mask literal indices before splitting lines, since code spans can wrap.
     # In rendered prose actual code is already gone and remaining ticks are literal.
     if not rendered and ("`" in answer or "~~~" in answer):
-        answer = _mask_code(answer)
-    for sentence in _answer_sentences(answer):
+        answer, rendered = _mask_code(answer)
+    for sentence in _answer_sentences(answer, rendered=rendered):
         for clause in _cited_clauses(sentence):
             # Repeating one source before and after its claim is unambiguous.
             groups = list(REFERENCE_GROUP.finditer(clause))

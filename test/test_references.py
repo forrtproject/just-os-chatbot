@@ -724,6 +724,20 @@ def test_qualified_values_under_a_numbered_heading_are_separate_items():
     assert list(cited_clauses(text)) == ["12, as reported above [0]", "7, as recorded below [1]"]
 
 
+@pytest.mark.parametrize("intro,first,second", [
+    ("The survey [0] covered 2020", "2021, during the pandemic [1]", "2022, after reopening [2]"),
+    ("The review [0] compared Group A", "B, which used preregistration [1]", "C, which did not [2]"),
+    ("Key results from 2023", "12, mostly in psychology, replicated [1]", "8, mostly in economics, failed [2]"),
+])
+def test_parallel_qualified_bullets_are_not_wrapped_operands(intro, first, second):
+    from just_os.claims import cited_clauses
+
+    for gap in ("\n", "\n\n"):
+        raw = f"{intro}\n- {first}{gap}- {second}"
+        expected = [intro, first, second] if "[0]" in intro else [first, second]
+        assert list(cited_clauses(raw)) == expected
+
+
 @pytest.mark.parametrize("heading", ["## Model 1", "**Group A**"])
 def test_a_heading_ending_with_a_scalar_is_separate_from_an_equation(heading):
     from just_os.claims import cited_clauses
@@ -985,6 +999,7 @@ def test_paired_bars_are_not_columns_even_when_their_count_matches(value):
     "$|x[1]|$", "$2|r[1]|$", "$|x[1] - y|$", "$$|x[1]|$$", "$E[X[1] | Y]$", "$r[1] = P(A|B)$",
     "$|x[1]| = 1$", "$2|r[1]| > .6$", "$|x[1]|^2$", "$|x[1]| + 1$", "$$|x[1]| = 1$$",
     "$|x[1]| - |y[1]|$", "$P(A|B) = P(B|A)P(A[1])/P(B)$",
+    "$ E[X | Y] $", "$ E[X[1] | Y] $", "$2|x| V$", "$2|x[1]| Hz$",
 ])
 @pytest.mark.parametrize("bridge", ["", "The results follow.\n"])
 def test_inline_math_after_a_table_keeps_bars_and_a_separate_source(formula, bridge):
@@ -1000,7 +1015,7 @@ def test_inline_math_after_a_table_keeps_bars_and_a_separate_source(formula, bri
     rendered = qualle.render_markdown(separated, extensions=qualle.MARKDOWN_EXTENSIONS)
     # The inline statistics renderer can remove paired dollar delimiters.
     visible = BeautifulSoup(rendered, "html.parser").p.get_text()
-    assert visible in (bridge + prose, bridge + prose.replace(formula, formula.strip("$")))
+    assert visible in (bridge + prose, bridge + prose.replace(formula, formula.strip("$").strip()))
     # Saved answers shield literal indices before extracting the cited prose.
     saved = answer.replace("[1]", "［1］")
     assert list(cited_clauses(saved, rendered=True)) == ["A " * count + "Values [2]", prose.replace("[1]", "［1］")]
@@ -1032,6 +1047,7 @@ def test_line_initial_absolute_value_comparison_ends_a_table(value):
     "N|Metric|Threshold|Outcome\n---|---|---|---\n100|p|< 0.05|Significant [0]\n200|p|< 0.01|Highly significant [1]",
     "N|Metric|Threshold\n---|---|---\n100|p | < 0.05 [0]\n200|p | < 0.01 [1]",
     "Fee|Study|Limit\n---|---|---\n$20|A|$30 [0]\nUS$|B|$500 [1]",
+    "Fee | Study | Unit\n--- | --- | ---\n$500 | A [0] | US$\n$ | B [1] | $",
 ])
 def test_framed_and_compact_rows_remain_in_the_table(table):
     from just_os.claims import cited_claims, separate_tables
@@ -1040,6 +1056,35 @@ def test_framed_and_compact_rows_remain_in_the_table(table):
     assert [refs for _, refs in cited_claims(table)] == [[0], [1]]
     rendered = qualle.render_markdown(separate_tables(table), extensions=qualle.MARKDOWN_EXTENSIONS)
     assert len(BeautifulSoup(rendered, "html.parser").select("tbody tr")) == 2
+
+
+@pytest.mark.parametrize("header,row", [
+    (["Cost ($)", "Fee ($)"], ["10 [0]", "2 [1]"]),
+    (["Revenue ($M)", "Profit ($M)"], ["10 [0]", "2 [1]"]),
+    (["Cost ($/yr)", "Fee ($/yr)"], ["10 [0]", "2 [1]"]),
+    (["Fee", "Unit"], ["$10 [0]", "($/yr) [1]"]),
+    (["Fee", "Note"], ["$10 [0]", "Cost ($) [1]"]),
+    (["Change A", "Change B"], ["$10 [0]", "$-5 [1]"]),
+    (["Field", "Value"], ["Use `$a` [0]", "`$b` [1]"]),
+])
+def test_dollars_in_separate_cells_do_not_hide_columns(header, row):
+    from just_os.claims import cited_clauses, separate_tables
+
+    for sep in ("|", " | "):
+        table = "\n".join([sep.join(["Study", *header]), sep.join(["---"] * 3), sep.join(["Alpha", *row])])
+        assert separate_tables(table + "\nProse follows.") == table + "\n\nProse follows."
+        assert list(cited_clauses(table)) == row
+
+
+@pytest.mark.parametrize("example", ["Use `$$` for math.", "```\n$$\n```", "~~~\n$$\n\nExample\n~~~"])
+def test_literal_display_delimiters_do_not_mask_a_later_table(example):
+    from just_os.claims import cited_clauses, separate_tables
+
+    table = "Study | Result\n--- | ---\nA [0] | Open [1]"
+    tail = "Trailing prose [2].\n\n$$x = 1$$"
+    raw = f"{example}\n\n{table}\n{tail}"
+    assert separate_tables(raw) == f"{example}\n\n{table}\n\n{tail}"
+    assert list(cited_clauses(raw)) == ["A [0]", "Open [1]", "Trailing prose [2]."]
 
 
 def test_rendered_table_delimiters_between_literal_backticks_still_separate_sources():
