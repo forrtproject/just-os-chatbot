@@ -671,11 +671,13 @@ def test_new_answer_and_saved_followups_keep_the_statistic_after_a_table(forrt):
 
 @pytest.mark.parametrize("forrt", [False, True])
 @pytest.mark.parametrize("border", ["", "|"])
-def test_a_bar_in_a_formula_keeps_the_citation_in_its_table_cell(forrt, border):
+@pytest.mark.parametrize("formula", ["2|x|", "E[X | Y]", r"E[X \| Y]"])
+def test_a_bar_in_a_formula_keeps_the_citation_in_its_table_cell(forrt, border, formula):
     def table(number):
-        rows = ("Study | Result", "--- | ---", f"A | $2|x|$-1 [{number}]")
+        rows = ("Study | Result", "--- | ---", f"A | ${formula}$-1 [{number}]")
         return "\n".join(border + row + border for row in rows)
 
+    shown = formula.replace("\\", "") + "-1 [1]"
     nodes = [node("Report")]
     q = make_qualle(True, nodes, nodes, table(0))
     q.chat_manager = MemoryChatManager()
@@ -689,11 +691,30 @@ def test_a_bar_in_a_formula_keeps_the_citation_in_its_table_cell(forrt, border):
     discussion, record = discuss(q, "Which source gives that threshold?", table(1))
     for result in (answer, discussion):
         cell = qualle.BeautifulSoup(result["message"], "html.parser").select_one("tbody td:last-child")
-        assert "2|x|-1 [1]" in cell.get_text().replace("$", "")
+        assert shown in cell.get_text().replace("$", "")
         if result is discussion or not forrt:
             assert cell.select_one("a.reference-link").text == "[1]"
-    assert "2|x|-1 [1]" in record["answer"].replace("\\", "").replace("$", "")
+    assert shown in record["answer"].replace("\\", "").replace("$", "")
     assert ask(q, "Sources?")["metadata"] == listing["metadata"]
+
+
+@pytest.mark.parametrize("answer, cited", [
+    ("Fees are **$500 [1]** and **$600 [2]**.", ["Join", "Teams"]),
+    ("Fees are **$500** [1] and *$600 [2]*.", ["Join", "Teams"]),
+    ("The fee is $500 [1] (+$100 [2]).", ["Join", "Teams"]),
+    ("|Fee|Study|Formula|\n|---|---|---|\n|$500|Plan [1]|$ x[3] $ [2]|", ["Join", "Teams"]),
+    ("Fee|Study|Formula\n---|---|---\n$500|Plan [1]|See $ x[3] $ [2]", ["Join", "Teams"]),
+    ("```x[2]``` [1].\n\nFormula $x[3]$ and claim [1].\n\n```python\ny = 1\n```", ["Join"]),
+    ("Claim [1].\n\n> ~~~python\n> z[3]\n> ~~~\n\nNext [2].", ["Join", "Teams"]),
+])
+def test_source_list_includes_cited_prices_and_excludes_formula_and_code_indices(answer, cited):
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    pages = {"1": JOIN, "2": TEAMS, "3": {"title": "Uncited", "url": "https://forrt.org/uncited/"}}
+    q.chat_manager.add_turn("chat", "What did you find?", answer, {"citations": {"kind": "forrt", "pages": pages}})
+    forbid_search(q)
+    result = ask(q, "Sources?")
+    assert [r["title"] for r in result["metadata"]["references"]] == cited
 
 
 def test_table_example_in_fenced_code_is_not_rewritten():
