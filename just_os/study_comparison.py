@@ -10,38 +10,26 @@ from markdown.blockprocessors import ReferenceProcessor
 
 from just_os import citations
 from just_os.citation_code import render_answer
-from just_os.reference_lookup import MONTHS, YEAR, comparison_groups, paper_from_metadata
-from just_os.references import _doi, normalize_doi, paper_key, plain_metadata
+from just_os.reference_lookup import MONTHS, YEAR, comparison_groups, paper_from_metadata, same_work
+from just_os.references import plain_metadata
 
 
 def study_sources(question, rewrite, papers, nodes, clarified=None, years=None):
     """Match against the final passage order, including when lookup is disabled."""
-    metadata = [plain_metadata(node.metadata) for node in nodes]
-    if not papers:
-        papers = [paper_from_metadata(str(i), meta, years or {}) for i, meta in enumerate(metadata)]
+    passages = []
+    for i, node in enumerate(nodes):
+        key = getattr(getattr(node, "node", node), "ref_doc_id", None) or str(i)
+        passages.append(paper_from_metadata(key, plain_metadata(node.metadata), years or {}))
+    papers = papers or passages
     groups = clarified or comparison_groups(question, papers)
     if not groups and rewrite != question:
         groups = comparison_groups(rewrite, papers)
     if not groups:
         return {}
-    title_ids = {}
-    for p in papers:
-        if p.work_doi or p.doi:
-            title_ids.setdefault(paper_key({"title": p.title}), set()).add(p.work_doi or p.doi)
     studies = {}
     for label, candidates in groups.items():
-        titles = {paper_key({"title": p.title}) for p in candidates if p.title} - {""}
-        dois = {p.work_doi or p.doi for p in candidates if p.work_doi or p.doi}
         keys = [p.key for p in candidates]
-        ids = []
-        for i, meta in enumerate(metadata):
-            doi = normalize_doi(meta.get("work_doi")) or _doi(meta)
-            title = paper_key({"title": meta.get("title")})
-            fallback = title in titles and len(title_ids.get(title, ())) <= 1
-            node = getattr(nodes[i], "node", nodes[i])
-            if (doi in dois or (not doi or not dois) and fallback
-                    or getattr(node, "ref_doc_id", None) in keys):
-                ids.append(str(i))
+        ids = [str(i) for i, passage in enumerate(passages) if any(same_work(passage, p, papers) for p in candidates)]
         projects = [p.title.partition(":")[0].strip() if p.short_title else p.title for p in candidates if p.title]
         studies[label] = dict(ids=ids, keys=keys, projects=projects, ambiguous=len(candidates) > 1)
     return studies
@@ -988,12 +976,13 @@ def _check_prose(text, studies, chunks, initial, seen, caveats):
 def _readable(markdown):
     """Tag the sources as the renderer does and keep the labels of links without their addresses."""
     def unlink(prose):
-        prose = citations.MD_LINK.sub(r"\1", prose)
+        # A label can itself be an address. The citation and punctuation after the link are not part of it.
+        prose = citations.MD_LINK.sub(lambda m: citations.URL_IN_TEXT.sub("", m[1]), prose)
         definitions = {citations.reference_id(m[1].strip()) for m in ReferenceProcessor.RE.finditer(prose)}
         prose = ReferenceProcessor.RE.sub("", prose)
         for label, _, _, end in reversed(list(citations.reference_links(prose, definitions))):
             prose = prose[:label.start()] + label[1] + prose[end:]
-        return citations.URL_IN_TEXT.sub("", citations.AUTOLINK.sub("", prose))
+        return citations.AUTOLINK.sub("", prose)
 
     tagged = citations.tag(markdown, range(1000))  # the checks below reject a source outside the passages
     return citations.edit_prose(tagged, unlink).replace("\\%", "%")

@@ -1,5 +1,6 @@
 """Regression for #102. The projects, cited passages and caveats must travel together."""
 
+import itertools
 import json
 
 from bs4 import BeautifulSoup
@@ -1385,15 +1386,40 @@ def test_a_literal_number_stays_with_its_result_in_a_table(note):
     assert len(q.response_generator.client_manager.calls) == 2
 
 
-@pytest.mark.parametrize("copies", [1, 2])
-@pytest.mark.parametrize("other_work", [False, True])
-def test_copy_without_a_doi_joins_the_audited_work(copies, other_work):
-    pub = Paper("pub", "Estimating Replication", doi="10.1037/pub", work_doi="10.1037/pub", year="2020", authors=["smith"])
-    papers = [pub, *(Paper(f"copy{i}", pub.title, year="2020", authors=["smith"]) for i in range(copies)), BAKER]
-    if other_work:  # the title alone no longer identifies the copy
-        papers.append(Paper("other", pub.title, doi="10.1037/other", work_doi="10.1037/other", year="2020", authors=["smith"]))
-    groups = comparison_groups("Compare Smith 2020 and Baker 2021", papers)
-    assert (len(groups["Smith (2020)"]) > 1) == other_work
+def same_title(key, author, year, work="", title="Estimating Replication"):
+    return Paper(key, title, doi=work, work_doi=work, year=year, authors=[author] if author else [])
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations(range(4))))
+def test_copy_without_a_doi_joins_the_audited_work_in_any_order(order):
+    records = [same_title("pub", "smith", "2020", "10.1037/pub"), same_title("copy", "smith", "2020"), BAKER,
+               same_title("preprint", "smith", "2020", "10.1037/pub", title="An Older Title")]
+    groups = comparison_groups("Compare Smith 2020 and Baker 2021", [records[i] for i in order])
+    smith, = groups["Smith (2020)"]
+    assert smith.work_doi == "10.1037/pub"  # its passages and link have the verified identity
+
+
+@pytest.mark.parametrize("identified", [("x", "y"), ("x",), ("y",), ()])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_shared_title_does_not_join_works_by_different_authors(identified, reverse):
+    smith, jones = (same_title(k, name, year, f"10.1037/{k}" if k in identified else "", title="Bayes Factors")
+                    for k, name, year in (("x", "smith", "2020"), ("y", "jones", "2021")))
+    papers = [jones, smith, BAKER] if reverse else [smith, jones, BAKER]
+    found, _ = match("Compare Smith 2020 and Jones 2021", papers)
+    assert {p.key for p in found} == {"x", "y"}
+    groups = comparison_groups('Compare Smith 2020 and "Bayes Factors" (2021)', papers)
+    assert [[p.key for p in group] for group in groups.values()] == [["x"], ["y"]]
+    lookup = ReferenceLookup(papers, {}, {}, None, None, None)
+    assert [p.key for p in lookup.match("Jones 2021", "Compare Smith 2020 and Baker 2021")[0]] == ["y"]
+
+
+@pytest.mark.parametrize("tail", [". ", "; ", ", while ", "[cite:0]. ", " [cite:0]. "])
+def test_text_after_a_link_labelled_with_its_address_is_kept(tail):
+    url = "https://doi.org/10.1234/delta"
+    lead = "Allen (2020) found 36%, see" if "cite" in tail else "Allen (2020) [cite:0] found 36%, see"
+    answer = f"{lead} [{url}]({url}){tail}Baker (2021) [cite:1] found 62%."
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], answer, answer)
+    assert len(q.response_generator.client_manager.calls) == 1
 
 
 @pytest.mark.parametrize("clause", [

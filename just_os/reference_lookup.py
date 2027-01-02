@@ -21,13 +21,14 @@ title and author matches still run the router so FORRT-org questions cannot be h
 import calendar
 import csv
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
 from just_os import trace
-from just_os.references import DOI_PATTERN, GLOSSARY_TYPE, is_reference_chunk, normalize_doi, paper_key, plain_metadata, publication_year
+from just_os.references import _doi, DOI_PATTERN, GLOSSARY_TYPE, is_reference_chunk, normalize_doi, paper_key, plain_metadata, publication_year
 
 TITLE_COVERAGE = 0.8
 MIN_TITLE_WORDS = 4
@@ -126,7 +127,7 @@ class Paper:
 
 
 def paper_from_metadata(key, meta, years):
-    doi = normalize_doi(meta.get("doi")) or normalize_doi(meta.get("link_to_resource")) or ""
+    doi = _doi(meta) or ""
     title = str(meta.get("title") or "")
     creators = str(meta.get("creators") or "")
     year = publication_year(meta, years)
@@ -135,35 +136,44 @@ def paper_from_metadata(key, meta, years):
                  short_title=short_title(title), orgs=org_phrases(creators), work_doi=normalize_doi(meta.get("work_doi")) or "")
 
 
-def _identifiers(p: Paper, collisions=()) -> set:
-    keys = {("key", p.key)}
-    if p.work_doi or p.doi:
-        keys.add(("doi", p.work_doi or p.doi))
-    if (title := paper_key({"title": p.title})) and title not in collisions:
-        keys.add(("title", title))
-    return keys
+def _surnames(p: Paper) -> set:
+    return {"".join(c for c in unicodedata.normalize("NFKD", a) if not unicodedata.combining(c)) for a in p.authors}
 
 
-def _colliding_titles(papers):
-    titles = {}
-    for p in papers:
-        if p.doi or p.work_doi:
-            titles.setdefault(paper_key({"title": p.title}), set()).add(p.work_doi or p.doi)
-    return {title for title, dois in titles.items() if len(dois) > 1}
+def _share_author(a: Paper, b: Paper) -> bool:
+    """Missing authors cannot tell two records apart."""
+    return not a.authors or not b.authors or not _surnames(a).isdisjoint(_surnames(b))
+
+
+def same_work(a: Paper, b: Paper, catalog: Iterable[Paper]) -> bool:
+    """Two identified records need the same work. A record without a DOI joins by title and author,
+    unless that title and author belong to several identified works in the catalog."""
+    if a.key == b.key:
+        return True
+    works = a.work_doi or a.doi, b.work_doi or b.doi
+    if all(works):
+        return works[0] == works[1]
+    title = paper_key({"title": a.title})
+    if not title or title != paper_key({"title": b.title}) or not _share_author(a, b):
+        return False
+    unidentified = [p for p, work in zip((a, b), works) if not work]
+    known = {p.work_doi or p.doi for p in catalog if (p.work_doi or p.doi) and paper_key({"title": p.title}) == title
+             and any(_share_author(p, copy) for copy in unidentified)}
+    return len(known) <= 1
 
 
 def _distinct(papers: Iterable[Paper]) -> List[Paper]:
-    """Different document IDs can be copies of one DOI or versions sharing a title."""
+    """One record per work, preferably one with a DOI, whatever the order of copies and versions."""
     papers = list(papers)
-    collisions = _colliding_titles(papers)
-    seen = set()
-    out = []
+    groups: List[List[Paper]] = []
     for p in papers:
-        keys = _identifiers(p, collisions)
-        if not seen.intersection(keys):
-            out.append(p)
-        seen.update(keys)
-    return out
+        same = [g for g in groups if any(same_work(p, q, papers) for q in g)]
+        if same:
+            same[0].extend([q for g in same[1:] for q in g] + [p])
+            groups = [g for g in groups if not any(g is other for other in same[1:])]
+        else:
+            groups.append([p])
+    return [next((p for p in g if p.work_doi or p.doi), g[0]) for g in groups]
 
 
 def _title_phrase(text: str) -> str:
@@ -367,10 +377,10 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     if len(groups) == len(works) == 1 and not (linked or COMPARISON.search(question) or DOI_PATTERN.search(question)):
         return {}
 
-    collisions = _colliding_titles(p for group in (*groups.values(), *works.values()) for p in group)
-    grouped = {key for group in groups.values() for p in group for key in _identifiers(p, collisions)}
+    catalog = [p for group in (*groups.values(), *works.values()) for p in group]
+    grouped = [p for group in groups.values() for p in group]
     for label, candidates in works.items():
-        candidates = _distinct(p for p in candidates if not grouped.intersection(_identifiers(p, collisions)))
+        candidates = _distinct(p for p in candidates if not any(same_work(p, q, catalog) for q in grouped))
         if label in clarified or (not candidates and works[label]):
             continue
         date = re.search(re.escape(label) + r'["”’\']?\s*\(?' + YEAR.pattern, question, re.I)
@@ -379,7 +389,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
         years = {p.year for p in candidates}
         year = date[1] if date else next(iter(years)) if len(years) == 1 else ""
         groups[label + (f" ({year})" if year else "")] = candidates
-        grouped.update(key for p in candidates for key in _identifiers(p, collisions))
+        grouped.extend(candidates)
     return groups if len(groups) >= 2 and any(groups.values()) else {}
 
 
@@ -496,7 +506,7 @@ class ReferenceLookup:
                 if (found and questions[-1] != question
                         and not comparison_groups(question, self.papers)):
                     comparison = _comparison_papers(questions[-1], self.papers)
-                    if any(_identifiers(p) & _identifiers(hit) for p in comparison for hit in found):
+                    if any(same_work(p, hit, self.papers) for p in comparison for hit in found):
                         return comparison, "authors"
                 if found:
                     return found, why
