@@ -46,11 +46,42 @@ def test_longer_rows_combine_prices_units_and_formulas(width, framed):
 @pytest.mark.parametrize("cells", [
     ["A", "$ per year", "Alpha", "$|x|$ [1]"], ["$10", "Alpha", "$ |x| $ [1]"], ["$10", "Plan [1]", "$|x|$ [2]"],
     ["$USD", "Plan [1]", "$EUR"], ["Cost $10", "Plan [1]", "Currency $"], ["$$", "Plan [1]", "$$"],
-    ["$", "Plan", "$|x|$"], ["$500", "2025", "$"], ["$", "$x_1$", "$"],
+    ["$US", "Plan [1]", "$CA [2]"], ["$", "Plan", "$|x|$"], ["$500", "2025", "$"], ["$", "$x_1$", "$"],
 ])
 @pytest.mark.parametrize("framed", [True, False])
 def test_compact_rows_with_several_readings(cells, framed):
     assert_columns(cells, framed, "|")
+
+
+NAMED = ["$|mean_1 - mean_2|$ [1]", "$|mean[1] - mean[2]|$ [3]", "$Var(Y | X) = R$ [1]", "$|beta|$", "$2|err| = N$ [1]",
+         "$1 - P(data | H_0) = R$", r"$|\mathbf{mean}|$", "$|AIC_1 - AIC_2| < 2$", "$0 < |SMD| < 1$", "$P(data|model)$"]
+
+
+@pytest.mark.parametrize("formula", NAMED)
+@pytest.mark.parametrize("framed", [True, False])
+def test_named_variables_in_a_formula_are_not_prose(formula, framed):
+    others = ["$10", "$10k", "$0", "$10 to $20", "$US", "$CA [2]", "A", "N/A", "p < 0.05", "-", "Plan [1]"]
+    for a, b in product(others, repeat=2):
+        for cells in [[a, formula], [formula, a], [a, b, formula], [a, formula, b]]:
+            assert_columns(cells, framed, " | ")
+    for other in ["$10", "$10k", "$US", "A", "Plan [1]"]:
+        assert_columns([other, formula], framed, "|")
+
+
+def test_a_table_can_have_one_column():
+    for formula in NAMED:
+        assert_columns([formula], True, " | ")
+
+
+@pytest.mark.parametrize("formula", ["$0 < |beta| < 1$", "$2|x| = N$", "$1 - P(data | H_0) < 0.05$", "$10 + |score| = 20$",
+                                     "$0.5 Var(Y | X)$", "$10 + x | score = 20$", "$|err|$", "$2|err|$"])
+@pytest.mark.parametrize("width", [2, 3, 4])
+@pytest.mark.parametrize("framed", [True, False])
+def test_named_variables_directly_below_a_table(formula, width, framed):
+    above = table([str(i) for i in range(width)], framed) + "\n"
+    for line in ("The cutoff is {} [1].", "{} [1]."):
+        below = line.format(formula)
+        assert mask_math_bars(above + below) == above + below.replace("|", " ")
 
 
 @pytest.mark.parametrize("formula", ["$2|x|$", "$|x|$", "$ 2|x| kg $", "$|x| = 1$", "$$|x|$$"])
@@ -73,10 +104,13 @@ def test_display_math_cannot_hide_a_table():
     assert mask_math_bars(tiers) == tiers
     display = "$$\n|a| = |b|\n$$"
     assert mask_math_bars(display) == display.replace("|", " ")
+    assert mask_math_bars("\0" + display) == "\0" + display.replace("|", " ")
 
 
 def test_a_long_line_of_dollars_finishes():
     text = "A|B\n---|---\n" + "$x|y|$ " * 150
     assert len(mask_math_bars(text)) == len(text)
+    row = "A|B\n---|---\n" + "$x|y|$ " * 5000
+    assert len(mask_math_bars(row)) == len(row)
     line = "$x|y|$ " * 5000
     assert mask_math_bars(line) == line.replace("|", " ")

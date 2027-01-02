@@ -9,7 +9,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Union
 
-from just_os.claims import ABBREVIATION, cited_claims as cited_claims
+from just_os.claims import ABBREVIATION, INLINE_ABBREVIATION, NUMBER_LABEL, cited_claims as cited_claims, continues_label
 
 # A DOI is "10.<registrant>/<suffix>"; the suffix may contain almost anything
 DOI_PATTERN = re.compile(r"10\.\d{4,9}/[^\s\"'<>]+", re.IGNORECASE)
@@ -263,8 +263,14 @@ def _front_matter(line: str) -> bool:
 def _sentence_ends(text: str) -> Iterator[re.Match]:
     """Do not strand the rest of a citation or a name as the next candidate."""
     for end in SENTENCE_END.finditer(text):
-        if end.end() == len(text) or not ABBREVIATION.search(text, 0, end.start() + 1):
-            yield end
+        period = end.start() + 1
+        if end.end() < len(text) and (
+            ABBREVIATION.search(text, 0, period) or INLINE_ABBREVIATION.search(text, 0, period)
+            # "Study No. 4" continues, but "The answer is no. We found" does not.
+            or ((label := NUMBER_LABEL.search(text, 0, period)) and continues_label(label, text[period:].lstrip()))
+        ):
+            continue
+        yield end
 
 
 def _author_line(line: str) -> bool:
@@ -372,7 +378,9 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
 def clean_markdown(text: str) -> str:
     """Plain text from converted-PDF Markdown: [text](link) -> text, no "( page-7-27)"
     anchors, no backslash escapes, single spaces."""
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)  # Markdown links keep their words
+    # Markdown links keep their words. An address can contain one level of parentheses.
+    text = re.sub(r"\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)", r"\1", text)
+    text = re.sub(r"</?(?:sub|sup|i|em|b|strong|u|span)\b[^<>]*>", "", text, flags=re.I)
     text = re.sub(r"\(\s*#?page-[\d-]+\s*\)", "", text)  # page anchors from the PDF converter
     text = re.sub(r"\\([\\()\[\]*_#.-])", r"\1", text)
     return " ".join(re.sub(r"[#*_|`]+", " ", text).split())

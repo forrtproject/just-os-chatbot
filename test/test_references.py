@@ -1725,7 +1725,7 @@ def test_an_open_code_block_still_hides_its_table(opening):
 @pytest.mark.parametrize("answer,refs", [
     ("Replication matters [0]. [1]. [2]", [[0, 1, 2]]), ("Replication matters. [0]. [1]. [2].", [[0, 1, 2]]),
     ("Replication matters [0]. Sharing helps [1]. [2]. [3]", [[0], [1, 2, 3]]),
-    ("Replication matters [0]. [1]. [2] Sharing helps.", [[0], [2]]), ("Replication matters [0]. [1]. [2]:", [[0, 1]]),
+    ("Replication matters [0]. [1]. [2] Sharing helps.", [[0, 1], [2]]), ("Replication matters [0]. [1]. [2]:", [[0, 1]]),
 ])
 def test_every_source_after_the_last_sentence_supports_it(answer, refs):
     from just_os.claims import cited_claims
@@ -1745,3 +1745,84 @@ def test_cached_answers_with_older_excerpts_are_not_sent_again(monkeypatch):
     current = cache()
     current.redis = older.redis
     assert current.lookup("What is open data?") is None
+
+
+@pytest.mark.parametrize("mark", ["```", "~~~"])
+@pytest.mark.parametrize("quote", ["> ", ">", " > "])
+def test_numbers_in_quoted_code_are_not_sources(mark, quote):
+    from just_os.claims import cited_claims
+
+    answer = f"Sharing helps [0].\n\n{quote}{mark}\n> x[1]\n{quote}{mark}\n\nReplication matters [2]."
+    assert [refs for _, refs in cited_claims(answer)] == [[0], [2]]
+
+
+@pytest.mark.parametrize("answer,expected", [
+    ("(Data help [0]. [1]) Code helps [2].", [[0, 1], [2]]), ("“Data help [0]. [1]” Code helps [2].", [[0, 1], [2]]),
+    ("(Data help [0]. [1]) Code helps.", [[0, 1]]), ("Data help [0]. [1]. Code helps [2].", [[0, 1], [2]]),
+    ("Data help [0]. [1]. [2]. Code helps [3].", [[0, 1, 2], [3]]), ("Data help [0]. [1]. Code helps.", [[0, 1]]),
+    ("Data help [0]! [1]! [2]!", [[0, 1, 2]]), ("Data help [0]. [1] Code helps.", [[0], [1]]),
+    ("「数据有用 [0]。[1]」代码有用 [2]。", [[0, 1], [2]]),
+])
+def test_a_source_that_ends_a_sentence_supports_it(answer, expected):
+    from just_os.claims import cited_claims
+
+    assert [refs for _, refs in cited_claims(answer)] == expected
+
+
+@pytest.mark.parametrize("answer", [
+    "> | Practice | Effect |\n> | --- | --- |\n> | Data help [0] | Code helps [1] |", "> - Data help [0]\n> - Code helps [1]",
+    "> ~~~python\n> x[5] = 1\n> ~~~\n\nData help [0].\n\nCode helps [1].",
+    "Data help [0].\n\n<code>x[5]</code>\n\nCode helps [1].",
+])
+def test_quotations_and_code_do_not_merge_or_add_sources(answer):
+    from just_os.claims import cited_claims
+
+    assert [refs for _, refs in cited_claims(answer)] == [[0], [1]]
+
+
+@pytest.mark.parametrize("answer,claims", [
+    ("Both open data [0] and open code [1] are required.", []), ("Data [0], code [1], and preprints [2] help.", []),
+    ("Data [0], code [1] and preprints [2] help.", []),
+    ("Data [0] and code [0] help.", ["Data  and code  help."]), ("Data help [0] and code is rare [1].", ["Data help", "code is rare ."]),
+    ("Data help [0], and code is rare [1].", ["Data help", "code is rare ."]),
+    ("Bias falls [0], whereas data [1] and code [2] help.", ["Bias falls"]),
+])
+def test_sources_that_share_a_verb_are_not_quoted_separately(answer, claims):
+    from just_os.claims import cited_claims
+
+    assert [claim for claim, _ in cited_claims(answer)] == claims
+
+
+@pytest.mark.parametrize("sentence", [
+    "Preregistration reduces reporting bias (see Fig. 1 for details across published studies).",
+    "Preregistration bias is computed from Eq. 2 using standard statistical power assumptions.",
+    "As shown in Figs. 2 and 3, preregistration bias decreased steadily after journal mandates.",
+    "Study No. 4 tested whether preregistration reduces selective reporting bias in clinical trials.",
+    "See pp. 10-15 for the full table of preregistration bias across psychology journals.",
+    "Dr. Nosek showed that preregistration reduces reporting bias in empirical psychology.",
+    "Preregistered studies vs. exploratory studies showed less preregistration bias overall.",
+    "Preregistration reduces bias in published research by approx. 20 percent overall.",
+])
+def test_an_abbreviation_does_not_cut_the_quoted_sentence(sentence):
+    from just_os.references import best_snippet
+
+    assert best_snippet("preregistration reduces bias", sentence) == sentence
+
+
+def test_a_reply_still_ends_before_the_next_quoted_sentence():
+    from just_os.references import best_snippet
+
+    passage = "The short answer is no. We found that preregistration reduces bias between fields of psychology."
+    assert best_snippet("preregistration reduces bias", passage) == passage.split("no. ")[1]
+
+
+@pytest.mark.parametrize("passage,quote", [
+    ("The parameter H<sub>0</sub> represents the <i>null</i> hypothesis in significance testing.",
+     "The parameter H0 represents the null hypothesis in significance testing."),
+    ("See [the null hypothesis](https://en.wikipedia.org/wiki/Null_(statistics)) for details on significance testing.",
+     "See the null hypothesis for details on significance testing."),
+])
+def test_markup_does_not_reach_the_quote(passage, quote):
+    from just_os.references import best_snippet
+
+    assert best_snippet("null hypothesis significance testing", passage) == quote
