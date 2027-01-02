@@ -5,11 +5,16 @@ import re
 
 # The closer may be longer, but must use the same character. Do not
 # backtrack into a shorter opener when there is no matching closer.
-# A fence inside a quotation must stay inside it.
+# A fence inside a quotation must stay inside it, but its lines can space
+# their markers differently. A marker can be followed by one extra space.
+QUOTE = r"(?: {0,3}>)+"
+INDENT = r"(?(quote) {0,4}| {0,3})"
 FENCE = (
-    r"^(?P<quote>(?: {0,3}>)*) {0,3}(?P<fence>(?P<mark>[`~])(?P=mark){2,})(?!(?P=mark))"
+    rf"^(?P<quote>{QUOTE})?{INDENT}"
+    r"(?P<fence>(?P<mark>[`~])(?P=mark){2,})(?!(?P=mark))"
     r"(?!(?<=`)[^\n]*`)"  # An inline backtick span cannot introduce a block.
-    r"(?P<body>[^\n]*\n(?:(?P=quote)[^\n]*\n)*?)(?P=quote) {0,3}(?P=fence)(?P=mark)*[ \t]*(?=\r?$)"
+    rf"(?P<body>[^\n]*\n(?:(?(quote){QUOTE})[^\n]*\n)*?)(?(quote){QUOTE}){INDENT}"
+    r"(?P=fence)(?P=mark)*[ \t]*(?=\r?$)"
 )
 
 
@@ -19,7 +24,8 @@ def _normalize(m: re.Match) -> str:
         return f"{m['fence']}{m['body']}{m['fence']}"
     # Python-Markdown reads fences only at the top level. Within a
     # quotation, show the same code as an indented block.
-    lines = [line[len(quote):].removeprefix(" ") for line in m["body"].splitlines()[1:]]
+    marker = re.compile(rf"(?: {{0,3}}>){{1,{quote.count('>')}}} ?")
+    lines = [marker.sub("", line, count=1) for line in m["body"].splitlines()[1:]]
     return "\n".join([quote, *(f"{quote}     {line}" for line in lines), quote])
 
 

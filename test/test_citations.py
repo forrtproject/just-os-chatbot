@@ -1042,6 +1042,18 @@ def test_fenced_code_in_a_quotation_stays_literal(quote, opener, closer):
     assert BeautifulSoup(html, "html.parser").select_one("blockquote pre code").text == f"z[2]\n\n{indent}y[2]\n"
 
 
+@pytest.mark.parametrize("lines", [
+    ["> {}", " > z[2]", "> {}"], ["> {}", ">z[2]", "> {}"], [">    {}", "> z[2]", ">    {}"],
+    [" > {}", "> z[2]", "  > {}"], ["> > {}", ">> z[2]", "> > {}"],
+])
+@pytest.mark.parametrize("mark", ["```", "~~~"])
+def test_quoted_fence_lines_can_space_their_markers_differently(lines, mark):
+    text = "Claim [1].\n\n" + "\n".join(lines).format(mark, mark) + "\n\nNext [3]."
+    assert citations.citation_ids(text, range(4)) == [1, 3]
+    html = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)[0]
+    assert BeautifulSoup(html, "html.parser").select_one("blockquote pre code").text == "z[2]\n"
+
+
 def test_fence_in_one_quotation_does_not_close_in_another():
     text = "> ~~~\n> a\n\nBetween [3].\n\n> b\n> ~~~\n\nNext [1]."
     assert citations.citation_ids(text, range(4)) == [3, 1]
@@ -1086,7 +1098,7 @@ def test_autolinks_are_recognized_in_any_case(scheme):
     pages = [PAGES[1]]
     html = qualle.render_markdown(forrt_checks.strip_unsupported_links(nested, pages)[0])
     assert len(BeautifulSoup(html, "html.parser").select("a")) == 1
-    assert "<" not in forrt_checks.strip_unsupported_links(f"See <{scheme}://evil.example/bad>.", pages)[0]
+    assert forrt_checks.strip_unsupported_links(f"See <{scheme}://evil.example/bad>.", pages)[0] == "See ."
 
 
 @pytest.mark.parametrize("marker", ["[cite: {}]", "[{}]"])
@@ -1102,3 +1114,24 @@ def test_cited_papers_show_their_excerpts_for_either_marker(tmp_path, marker):
               "Registered reports reduce publication bias {}.").format(*(marker.format(n) for n in (0, 1)))
     refs = qualle.ReferenceProcessor().reference_list(nodes, [0, 1], answer=answer)
     assert [ref["snippet"] for ref in refs] == passages
+
+
+@pytest.mark.parametrize("answer", [
+    "- Tier $$ is budget {}.\n- Tier $$ is premium {}.", "Tier $$ is budget {}, while tier $$ is premium {}.",
+    "$$ {} and $$ {}.", "Plans cost $$ (see {}) or $$ {}.",
+    "Fees are **$500 {}** and **$600 {}.**", "Fees are $500 {} and *$600 {}.*", "Fees are $500 {} and **$600 {} per year**.",
+    "The change was $-5 {} and $-10 {}.", "The fee was $10 {} with a $-5 {} discount.", "The change was $+5 {} and $+10 {}.",
+    "The fee is $500 {} and +$x[3]$ {}.", "The fee is $500 {} and -$x[3]$ {}.",
+])
+@pytest.mark.parametrize("markers", [("[cite:1]", "[cite:2]"), ("[1]", "[2]")])
+def test_price_tiers_signs_and_emphasis_keep_both_sources(answer, markers):
+    _, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(answer.format(*markers), PAGES)
+    assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (1, 2)]
+    assert "cite:" not in saved
+
+
+@pytest.mark.parametrize("formula", ["$$x = [1, 2]$$", "$$\nSMD = [1, 2]\n$$", "$$x[1] + y[2]$$", "$$ mean[1] - mean[2] $$",
+                                     r"$$\text{mean}[1]$$"])
+def test_display_math_keeps_its_brackets(formula):
+    _, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(f"{formula}\n\nResult [cite:3].", PAGES)
+    assert [r["url"] for r in refs] == [PAGES[3]["url"]]
