@@ -172,6 +172,7 @@ textarea#user-input {
     margin-left: 0;
     border-right: 3px solid #004055;
     align-self: flex-start;
+    overflow-wrap: anywhere;
 }
 
 .bot-message h1,
@@ -217,6 +218,7 @@ textarea#user-input {
 .sources {
     font-size: smaller;
     text-align: start;
+    overflow-wrap: anywhere;
 }
 
 #chat .form-control {
@@ -260,7 +262,15 @@ button#send-button:disabled {
 
 .reference-tooltip {
     position: absolute;
-    max-width: 500px;
+    top: 0;
+    left: 0;
+    margin: 0;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: min(532px, 100% - 16px);
+    max-height: calc(100% - 16px);
+    overflow-y: auto;
+    overflow-wrap: anywhere;
     border: 1px solid #e1e4e8;
     z-index: 1000;
     font-size: 14px;
@@ -850,6 +860,7 @@ button#send-button:disabled {
     display: block;
     max-width: 100%;
     overflow-x: auto;
+    overflow-wrap: normal;
     border-collapse: collapse;
     margin: 8px 0;
     font-size: smaller;
@@ -973,7 +984,6 @@ button#send-button:disabled {
 
 .source-list li {
     margin-bottom: 6px;
-    overflow-wrap: anywhere;
 }
 
 .source-title {
