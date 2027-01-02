@@ -22,7 +22,7 @@ import calendar
 import csv
 import re
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
@@ -136,44 +136,56 @@ def paper_from_metadata(key, meta, years):
                  short_title=short_title(title), orgs=org_phrases(creators), work_doi=normalize_doi(meta.get("work_doi")) or "")
 
 
-def _surnames(p: Paper) -> set:
-    return {"".join(c for c in unicodedata.normalize("NFKD", a) if not unicodedata.combining(c)) for a in p.authors}
+def _creators(p: Paper) -> set:
+    names = (*p.authors, *(org.lower() for org in p.orgs))
+    return {"".join(c for c in unicodedata.normalize("NFKD", n) if not unicodedata.combining(c)) for n in names}
 
 
 def _share_author(a: Paper, b: Paper) -> bool:
     """Missing authors cannot tell two records apart."""
-    return not a.authors or not b.authors or not _surnames(a).isdisjoint(_surnames(b))
+    return not (_creators(a) and _creators(b)) or not _creators(a).isdisjoint(_creators(b))
 
 
-def same_work(a: Paper, b: Paper, catalog: Iterable[Paper]) -> bool:
-    """Two identified records need the same work. A record without a DOI joins by title and author,
-    unless that title and author belong to several identified works in the catalog."""
-    if a.key == b.key:
-        return True
+def link_works(papers: Iterable[Paper], catalog: Iterable[Paper] = ()) -> List[Paper]:
+    """Settle identity once, against every known record. A record without a DOI takes the work that its
+    title and author point to. The year decides between several. It stays apart if that is still unclear."""
+    papers = list(papers)
+    identified: Dict[str, List[Paper]] = {}
+    for p in (*papers, *catalog):
+        if (p.work_doi or p.doi) and (title := paper_key({"title": p.title})):
+            identified.setdefault(title, []).append(p)
+    out = []
+    for p in papers:
+        if not (p.work_doi or p.doi):
+            same = [q for q in identified.get(paper_key({"title": p.title}), ()) if _share_author(p, q)]
+            works = {q.work_doi or q.doi for q in same}
+            if len(works) > 1:
+                works = {q.work_doi or q.doi for q in same if p.year and q.year == p.year}
+            if len(works) == 1:
+                p = replace(p, work_doi=works.pop())
+        out.append(p)
+    return out
+
+
+def same_work(a: Paper, b: Paper) -> bool:
+    """Compare records from link_works. Without a known work, a title and a shared author must do."""
     works = a.work_doi or a.doi, b.work_doi or b.doi
-    if all(works):
-        return works[0] == works[1]
+    if a.key == b.key or any(works):
+        return a.key == b.key or works[0] == works[1]
     title = paper_key({"title": a.title})
-    if not title or title != paper_key({"title": b.title}) or not _share_author(a, b):
-        return False
-    unidentified = [p for p, work in zip((a, b), works) if not work]
-    known = {p.work_doi or p.doi for p in catalog if (p.work_doi or p.doi) and paper_key({"title": p.title}) == title
-             and any(_share_author(p, copy) for copy in unidentified)}
-    return len(known) <= 1
+    return bool(title) and title == paper_key({"title": b.title}) and _share_author(a, b)
 
 
 def _distinct(papers: Iterable[Paper]) -> List[Paper]:
-    """One record per work, preferably one with a DOI, whatever the order of copies and versions."""
-    papers = list(papers)
+    """One record per work, preferably one with its own DOI, whatever the order of copies and versions."""
     groups: List[List[Paper]] = []
     for p in papers:
-        same = [g for g in groups if any(same_work(p, q, papers) for q in g)]
-        if same:
-            same[0].extend([q for g in same[1:] for q in g] + [p])
-            groups = [g for g in groups if not any(g is other for other in same[1:])]
-        else:
+        group = next((g for g in groups if any(same_work(p, q) for q in g)), None)
+        if group is None:
             groups.append([p])
-    return [next((p for p in g if p.work_doi or p.doi), g[0]) for g in groups]
+        else:
+            group.append(p)
+    return [next((p for p in g if p.doi), g[0]) for g in groups]
 
 
 def _title_phrase(text: str) -> str:
@@ -377,15 +389,14 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     if len(groups) == len(works) == 1 and not (linked or COMPARISON.search(question) or DOI_PATTERN.search(question)):
         return {}
 
-    catalog = [p for group in (*groups.values(), *works.values()) for p in group]
     grouped = [p for group in groups.values() for p in group]
     for label, candidates in works.items():
-        candidates = _distinct(p for p in candidates if not any(same_work(p, q, catalog) for q in grouped))
-        if label in clarified or (not candidates and works[label]):
-            continue
+        free = [p for p in candidates if not any(same_work(p, q) for q in grouped)]
         date = re.search(re.escape(label) + r'["”’\']?\s*\(?' + YEAR.pattern, question, re.I)
-        if date:
-            candidates = [p for p in candidates if p.year == date[1]]
+        dated = [p for p in candidates if date and p.year == date[1]]
+        if label in clarified or (not free and candidates) or (dated and not any(p in free for p in dated)):
+            continue  # the same study is already in the comparison
+        candidates = _distinct(p for p in free if not date or p.year == date[1])
         years = {p.year for p in candidates}
         year = date[1] if date else next(iter(years)) if len(years) == 1 else ""
         groups[label + (f" ({year})" if year else "")] = candidates
@@ -464,7 +475,8 @@ class ReferenceLookup:
 
     def __init__(self, papers: List[Paper], chunks: Dict[str, List[str]], rows: Dict[str, List[int]], faiss_index,
                  embed_model, docstore):
-        self.papers, self._chunks, self._rows, self._faiss, self._embed = papers, chunks, rows, faiss_index, embed_model
+        self.papers, self._chunks, self._rows = link_works(papers), chunks, rows
+        self._faiss, self._embed = faiss_index, embed_model
         self._docstore = docstore
 
     @classmethod
@@ -506,7 +518,7 @@ class ReferenceLookup:
                 if (found and questions[-1] != question
                         and not comparison_groups(question, self.papers)):
                     comparison = _comparison_papers(questions[-1], self.papers)
-                    if any(same_work(p, hit, self.papers) for p in comparison for hit in found):
+                    if any(same_work(p, hit) for p in comparison for hit in found):
                         return comparison, "authors"
                 if found:
                     return found, why
@@ -529,14 +541,14 @@ class ReferenceLookup:
         if len(named) > 1 or not works:
             return {}
         chosen = named[0] if named else None
+        catalog = {p.key: p for p in self.papers}
         labels = [label for label, study in previous.items()
                   if (study.get("ambiguous") or study.get("uncertain") or not study["ids"])
-                  and ((chosen and chosen.key in study.get("keys", [])) or
+                  and ((chosen and any(same_work(chosen, catalog[k]) for k in study.get("keys", []) if k in catalog)) or
                        (label.split()[0].casefold() in question.casefold()
                         and (not chosen or not chosen.year or label.endswith(f"({chosen.year})"))))]
         if len(labels) != 1:
             return {}
-        catalog = {p.key: p for p in self.papers}
         return {label: named if label == labels[0] else
                 [catalog[k] for k in study.get("keys", []) if k in catalog]
                 for label, study in previous.items()}

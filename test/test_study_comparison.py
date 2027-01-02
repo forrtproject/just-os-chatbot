@@ -7,7 +7,8 @@ from bs4 import BeautifulSoup
 import pytest
 
 from just_os.qualle import QueryProcessor
-from just_os.reference_lookup import Paper, ReferenceLookup, comparison_groups, match
+from just_os.reference_lookup import Paper, ReferenceLookup, comparison_groups, link_works, match
+from just_os.study_comparison import study_sources
 from test_qualle import FakeClient, completion, make_qualle, node
 from test_reference_lookup import paper
 from test_transform_followup import MemoryChatManager
@@ -33,7 +34,7 @@ def test_mixed_comparison_retains_group_author_and_distinct_works():
     # The second group has a different year. Don't attach either year to both authors.
     other = paper("other", "Another report", year="2018", creators="Open Science Collaboration")
     duplicate = paper("preprint", CAM.title.lower(), year="2018", creators="Camerer")
-    assert match("Compare Camerer 2018 with open science collaboration (2015)", [*CATALOG, other, duplicate]) == (
+    assert match("Compare Camerer 2018 with open science collaboration (2015)", link_works([*CATALOG, other, duplicate])) == (
         [CAM, OSC], "authors")
 
 
@@ -498,7 +499,6 @@ def test_dates_belong_to_the_named_work_and_not_the_opening_command():
 
 def test_audited_identity_beats_colliding_titles_and_preserves_original_doi():
     from just_os.reference_lookup import paper_from_metadata
-    from just_os.study_comparison import study_sources
 
     records = [
         dict(title="Bayes Factors", creators="Allen", pub_year="2020", doi="10.1234/one", work_doi="10.1234/one"),
@@ -597,7 +597,6 @@ def test_generic_catalog_prefixes_do_not_replace_a_group_author_or_name_studies(
 
 def test_wrapped_node_without_metadata_keeps_source_document_identity():
     from llama_index.core.schema import NodeRelationship, NodeWithScore, RelatedNodeInfo, TextNode
-    from just_os.study_comparison import study_sources
 
     catalog = [paper("a", "", year="2020", creators="Allen"), paper("b", "", year="2021", creators="Baker")]
     nodes = [NodeWithScore(node=TextNode(relationships={NodeRelationship.SOURCE: RelatedNodeInfo(node_id=x)}))
@@ -1390,13 +1389,70 @@ def same_title(key, author, year, work="", title="Estimating Replication"):
     return Paper(key, title, doi=work, work_doi=work, year=year, authors=[author] if author else [])
 
 
+def lookup_of(*papers):
+    return ReferenceLookup(list(papers), {}, {}, None, None, None)
+
+
+def passages_of(*papers):
+    nodes = []
+    for p in papers:
+        nodes.append(node(p.title))
+        nodes[-1].metadata = dict(title=p.title, creators=", ".join(p.authors), pub_year=p.year, doi=p.doi, work_doi=p.work_doi)
+    return nodes
+
+
+PUB, COPY = same_title("pub", "smith", "2020", "10.1037/pub"), same_title("copy", "smith", "2020")
+PREPRINT = same_title("preprint", "smith", "2020", "10.1037/pub", title="An Older Title")
+SMITH_BAKER = "Compare Smith 2020 and Baker 2021"
+
+
 @pytest.mark.parametrize("order", list(itertools.permutations(range(4))))
-def test_copy_without_a_doi_joins_the_audited_work_in_any_order(order):
-    records = [same_title("pub", "smith", "2020", "10.1037/pub"), same_title("copy", "smith", "2020"), BAKER,
-               same_title("preprint", "smith", "2020", "10.1037/pub", title="An Older Title")]
-    groups = comparison_groups("Compare Smith 2020 and Baker 2021", [records[i] for i in order])
-    smith, = groups["Smith (2020)"]
-    assert smith.work_doi == "10.1037/pub"  # its passages and link have the verified identity
+@pytest.mark.parametrize("lookup", [True, False])
+def test_versions_and_copies_of_a_work_are_one_study_in_any_order(order, lookup):
+    records = [[PUB, COPY, PREPRINT, BAKER][i] for i in order]
+    papers = lookup_of(*records).papers if lookup else None
+    for found in ([COPY, BAKER], [PREPRINT, BAKER]) if lookup else (records,):
+        smith = study_sources(SMITH_BAKER, SMITH_BAKER, papers, passages_of(*found))["Smith (2020)"]
+        assert not smith["ambiguous"]
+        assert smith["ids"] == [str(i) for i, p in enumerate(found) if p is not BAKER]
+    if lookup:
+        assert comparison_groups(SMITH_BAKER, papers)["Smith (2020)"][0].doi == "10.1037/pub"
+        both = f'Compare "{PREPRINT.title}" (2020) and "{PUB.title}" (2020)'
+        assert len(comparison_groups(both, papers)) < 2  # one work is not a comparison with itself
+
+
+@pytest.mark.parametrize("records, clarification", [
+    ([same_title("old", "smith", "2019", "10.1037/pub"), PUB], PUB.title),
+    ([PREPRINT, PUB], PUB.title),
+    ([PREPRINT, PUB], "10.1037/pub"),
+    ([PUB, PREPRINT], PREPRINT.title),
+    ([same_title("pub", "smith", "", "10.1037/pub"), COPY], PUB.title),
+    ([same_title("pub", "smith", "", "10.1037/pub"), COPY], "10.1037/pub"),
+])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_any_version_clarifies_an_ambiguous_study(records, clarification, reverse):
+    other = same_title("other", "smith", "2020", "10.1037/other", title="Quite Another Subject")
+    lookup = lookup_of(*(reversed(records) if reverse else records), other, BAKER)
+    studies = study_sources(SMITH_BAKER, SMITH_BAKER, lookup.papers, passages_of(*lookup.papers))
+    assert studies["Smith (2020)"]["ambiguous"]
+    smith, = lookup.clarify(f'I mean "{clarification}"', studies)["Smith (2020)"]
+    assert smith.work_doi == "10.1037/pub"
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations(range(4))))
+def test_year_decides_between_works_with_the_same_author_and_title(order):
+    records = [PUB, COPY, same_title("later", "smith", "2021", "10.1037/later"), BAKER]
+    papers = lookup_of(*(records[i] for i in order)).papers
+    for question in (SMITH_BAKER, f'Compare "{PUB.title}" (2020) and Baker 2021'):
+        studies = study_sources(question, question, papers, passages_of(COPY, BAKER))
+        baker, (smith,) = studies.pop("Baker (2021)"), studies.values()
+        assert (smith["ids"], smith["ambiguous"], baker["ids"]) == (["0"], False, ["1"])
+    assert comparison_groups(f'Compare Smith 2020 and "{PUB.title}" (2020)', papers) == {}
+
+
+def test_a_group_author_does_not_share_a_title_with_a_person():
+    group = Paper("osc", PUB.title, doi="10.1126/osc", year="2015", orgs=["Open Science Collaboration"])
+    assert [p.work_doi for p in lookup_of(group, COPY).papers] == ["", ""]
 
 
 @pytest.mark.parametrize("identified", [("x", "y"), ("x",), ("y",), ()])
@@ -1404,20 +1460,22 @@ def test_copy_without_a_doi_joins_the_audited_work_in_any_order(order):
 def test_a_shared_title_does_not_join_works_by_different_authors(identified, reverse):
     smith, jones = (same_title(k, name, year, f"10.1037/{k}" if k in identified else "", title="Bayes Factors")
                     for k, name, year in (("x", "smith", "2020"), ("y", "jones", "2021")))
-    papers = [jones, smith, BAKER] if reverse else [smith, jones, BAKER]
+    papers = lookup_of(*([jones, smith, BAKER] if reverse else [smith, jones, BAKER])).papers
     found, _ = match("Compare Smith 2020 and Jones 2021", papers)
     assert {p.key for p in found} == {"x", "y"}
     groups = comparison_groups('Compare Smith 2020 and "Bayes Factors" (2021)', papers)
     assert [[p.key for p in group] for group in groups.values()] == [["x"], ["y"]]
-    lookup = ReferenceLookup(papers, {}, {}, None, None, None)
-    assert [p.key for p in lookup.match("Jones 2021", "Compare Smith 2020 and Baker 2021")[0]] == ["y"]
+    assert [p.key for p in lookup_of(*papers).match("Jones 2021", "Compare Smith 2020 and Baker 2021")[0]] == ["y"]
 
 
 @pytest.mark.parametrize("tail", [". ", "; ", ", while ", "[cite:0]. ", " [cite:0]. "])
-def test_text_after_a_link_labelled_with_its_address_is_kept(tail):
+@pytest.mark.parametrize("target", ["(https://doi.org/10.1234/delta)", "[doi]", "[]"])
+def test_text_after_a_link_labelled_with_its_address_is_kept(tail, target):
     url = "https://doi.org/10.1234/delta"
     lead = "Allen (2020) found 36%, see" if "cite" in tail else "Allen (2020) [cite:0] found 36%, see"
-    answer = f"{lead} [{url}]({url}){tail}Baker (2021) [cite:1] found 62%."
+    answer = f"{lead} [{url}]{target}{tail}Baker (2021) [cite:1] found 62%."
+    if "(" not in target:
+        answer += f"\n\n[{target.strip('[]') or url}]: {url}"
     q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], answer, answer)
     assert len(q.response_generator.client_manager.calls) == 1
 

@@ -10,7 +10,7 @@ from markdown.blockprocessors import ReferenceProcessor
 
 from just_os import citations
 from just_os.citation_code import render_answer
-from just_os.reference_lookup import MONTHS, YEAR, comparison_groups, paper_from_metadata, same_work
+from just_os.reference_lookup import MONTHS, YEAR, comparison_groups, link_works, paper_from_metadata, same_work
 from just_os.references import plain_metadata
 
 
@@ -20,6 +20,7 @@ def study_sources(question, rewrite, papers, nodes, clarified=None, years=None):
     for i, node in enumerate(nodes):
         key = getattr(getattr(node, "node", node), "ref_doc_id", None) or str(i)
         passages.append(paper_from_metadata(key, plain_metadata(node.metadata), years or {}))
+    passages = link_works(passages, papers or ())
     papers = papers or passages
     groups = clarified or comparison_groups(question, papers)
     if not groups and rewrite != question:
@@ -29,7 +30,7 @@ def study_sources(question, rewrite, papers, nodes, clarified=None, years=None):
     studies = {}
     for label, candidates in groups.items():
         keys = [p.key for p in candidates]
-        ids = [str(i) for i, passage in enumerate(passages) if any(same_work(passage, p, papers) for p in candidates)]
+        ids = [str(i) for i, passage in enumerate(passages) if any(same_work(passage, p) for p in candidates)]
         projects = [p.title.partition(":")[0].strip() if p.short_title else p.title for p in candidates if p.title]
         studies[label] = dict(ids=ids, keys=keys, projects=projects, ambiguous=len(candidates) > 1)
     return studies
@@ -981,7 +982,7 @@ def _readable(markdown):
         definitions = {citations.reference_id(m[1].strip()) for m in ReferenceProcessor.RE.finditer(prose)}
         prose = ReferenceProcessor.RE.sub("", prose)
         for label, _, _, end in reversed(list(citations.reference_links(prose, definitions))):
-            prose = prose[:label.start()] + label[1] + prose[end:]
+            prose = prose[:label.start()] + citations.URL_IN_TEXT.sub("", label[1]) + prose[end:]
         return citations.AUTOLINK.sub("", prose)
 
     tagged = citations.tag(markdown, range(1000))  # the checks below reject a source outside the passages
