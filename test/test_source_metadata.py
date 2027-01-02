@@ -116,7 +116,7 @@ def test_registry_without_case_specific_rules_and_conflicts(tmp_path, monkeypatc
         ({"title": "A real title (2021). New results: Blue skies."}, "first author mismatch"),
         ({"title": row["title"].replace("Smith", "Smithson")}, "first author mismatch"),
         ({"title": row["title"].replace("skies", "skies revisited")}, "title mismatch"),
-        ({"creators": "Other Author"}, "check author order or spelling"),
+        ({"creators": "Other Author"}, "authors missing, added or different"),
         ({"title": row["title"].replace("Smith, A.", "Smith, B.")}, "first author mismatch"),
         ({"doi": ""}, "citation without DOI"),
         ({"pub_year": "2022"}, "year conflict"),
@@ -334,6 +334,137 @@ def test_curation_uses_clean_publisher_doi_and_replaces_fragment(tmp_path, monke
     prepared, = curate.read_rows(path)
     assert prepared["doi"] == doi and prepared["title"] == catalog()[doi]["title"]
     assert reg.audit({**row, "doi": doi + "#page2"}, catalog())[1]["doi"] == doi
+
+
+def author_audit(tmp_path, capsys, name="input", **change):
+    """Run the release check on one row with three registered authors. Return its exit error, output and audit row."""
+    doi = "10.1234/team"
+    work = {"title": "Sharing materials in small teams", "authors": ["Zoë A. Müller", "Brian Nosek", "Ana Smith Jr."],
+            "year": "2020", "url": "https://example.org/team"}
+    cache, path, out = (tmp_path / f"{name}{end}" for end in (".json", ".csv", "-reports"))
+    cache.write_text(json.dumps({doi: work}))
+    cli.write_csv(path, [{"title": work["title"], "doi": doi, "creators": ", ".join(work["authors"]), "pub_year": "2020",
+                          "link_to_resource": f"https://doi.org/{doi}", **change}])
+    error = None
+    try:
+        cli.main(["--csv", str(path), "--cache", str(cache), "--out", str(out), "--check"])
+    except SystemExit as err:
+        error = err
+    with (out / "audit.csv").open() as stream:
+        row, = csv.DictReader(stream)
+    with (out / "summary.csv").open() as stream:
+        summary, = csv.DictReader(stream)
+    assert summary["author warnings"] == str(int(bool(row["author warning"])))
+    return error, capsys.readouterr().out, row, (out / "review.csv").read_text()
+
+
+@pytest.mark.parametrize("creators", [
+    "Brian Nosek, Ana Smith Jr., Zoë A. Müller",       # order
+    "Dr. Zoe Muller, Brian A. Nosek & Ana Smith",      # title, accents, middle initials, suffix
+    "Z. A. Müller; B. Nosek; A. Smith",                # initials
+    "Müller, Z. A., Nosek, B., & Smith, A.",           # citation style
+    "Müller, Zoë A., Nosek, Brian, Smith, Ana",        # full given names after the family name
+    "Zoë Müller, Brian Nosek AND Ana Smith",           # uppercase conjunction
+    "Zoë A. Müllerb, Brian Nozek, Smith Ana",          # affiliation letter, typo, family name first
+])
+def test_author_spelling_and_order_are_counted_warnings(tmp_path, capsys, creators):
+    error, output, row, review = author_audit(tmp_path, capsys, creators=creators)
+    assert error is None
+    assert "0 unresolved checks, 1 author order or spelling warnings" in output
+    assert row["decision"] == reg.AUTHOR_WARNING and row["author warning"]
+    assert creators in review.replace('""', '"')
+
+
+@pytest.mark.parametrize("creators", [
+    "Zoë A. Müller, Brian Nosek",                      # missing
+    "Zoë A. Müller, Brian Nosek, Ana Smith, Eve Long", # added
+    "Zoë A. Müller, Brian Nosek, Eve Long",            # exchanged
+    "Zoë A. Müller, Brian Nosek, Brian Nosek",         # repeated
+    "Zoë A. Müller, Brian Nosek, Carl Smith",          # same family name only
+    "Zoë A. Müller, Brian Nosek, Amy Smyth",           # similar family name, same initial
+    "Zachary A. Müller, Brian Nosek, Ana Smith",       # same family name and initials
+])
+def test_missing_added_or_different_authors_still_fail(tmp_path, capsys, creators):
+    error, output, row, _ = author_audit(tmp_path, capsys, creators=creators)
+    assert error and "0 author order or spelling warnings" in output
+    assert row["decision"] == "review: authors missing, added or different"
+
+
+@pytest.mark.parametrize("creators,authors", [
+    ("Carl Smith Jr.", ["Ana Smith Jr."]),                                     # suffix in common
+    ("John Smith", ["Ana Smith Jr."]),
+    ("Ana Smith Jr., Ana Smith Jr.", ["Ana Smith Jr.", "Carl Smith Jr."]),
+    ("Carl van Grootel", ["Leonie van Grootel"]),                              # particle in common
+    ("Carl Smith-Jones", ["Ana Smith-Jones"]),                                 # first half of a double name in common
+    ("Carl Piñeiro Rodríguez", ["Rafael Piñeiro Rodríguez"]),
+    ("Other Collaboration", ["Open Science Collaboration"]),
+    ("Jane A. Smith", ["John A. Smith"]),                                      # middle initial in common
+    ("SMITH, ALICE JONES, BRIAN NOSEK", ["Ana Smith", "Brian Nosek"]),         # added author in capitals
+    ("Smith & A. B.", ["Ana Smith"]),                                          # two people, no comma
+    ("Smith; A.", ["Ana Smith"]),
+    ("Ana Smith, A. Smith", ["Ana Smith"]),
+    ("Ana Smith et al.", ["Ana Smith"]),
+    ("Brian Nosek, Ana Smith", ["Ana Smith"]),                                 # added author, not "Family, Given"
+    ("Brian Nosek, Ana Smith, Eve Long, Carl Jones", ["Ana Smith", "Carl Jones"]),
+    ("Ana Jones, Brian Smith", ["Brian Jones"]),
+    ("Ana Smith / Brian Nosek", ["Ana Smith"]),                                # other separators
+    ("Ana Smith\nBrian Nosek", ["Ana Smith"]),
+    ("Carl Smith | Ana Jones", ["Carl Jones"]),
+    ("Ana Smith Bob Brown", ["Ana Smith"]),
+    ("Ana Smith et. al.", ["Ana Smith"]),
+    ("Smith, A. et al.", ["Ana Smith"]),
+    ("Smith, A., Long, B. et. al.", ["Ana Smith", "Brian Long"]),
+    ("Smith, et al.", ["Ethan Smith"]),
+    ("Smith, A., ... & Long, B.", ["Ana Smith", "Brian Long"]),
+    ("Smith, A., . . . & Long, B.", ["Ana Smith", "Brian Long"]),
+    ("ana smith, brian smith", ["Brian Smith"]),                               # added author in lowercase
+    ("ana jones, brian smith", ["Brian Jones"]),
+    ("Ana Smith Jr.", ["Ana Smith Sr."]),                                      # contradicting suffix
+    ("Carl van Grootel", ["Carl de Grootel"]),
+    ("Thomas J. Smith", ["John Thomas"]),                                      # given name equal to a family name
+    ("Thomas Johnson", ["John Thomas"]),
+    ("John Paul Smith", ["John Paul"]),
+    ("Bo Wang", ["Ben Wang"]),                                                 # short names are not initials
+    ("AB Smith", ["AC Smith"]),
+    ("Maria Smith", ["Mario Smith"]),
+    ("Anna Smith", ["Hannah Smith"]),
+    ("Open Data Collaboration", ["Open Science Collaboration"]),               # contradicting middle words
+    ("American Heart Association", ["American Psychological Association"]),
+    ("Ana Brown-Jones", ["Ana Smith-Jones"]),
+    ("李明", ["王芳"]),
+    (", ;", ["Ana Smith"]),
+])
+def test_other_people_are_never_a_spelling_difference(creators, authors):
+    assert not reg.same_authors(creators, authors)
+
+
+@pytest.mark.parametrize("creators,author", [
+    ("LM Bouter", "Lex M. Bouter"), ("L.M. Bouter", "Lex Bouter"), ("Chris Hartgerink", "Christopher H. J. Hartgerink"),
+    ("Annayah MB Prosser", "Annayah Miranda Beatrice Prosser"), ("A. E. van ‘t Veer", "Anna Elisabeth van 't Veer"),
+    ("Jörg Peters", "Jörg Ankel-Peters"), ("Emmanual Zavalis", "Emmanuel A. Zavalis"), ("van Grootel, L.", "Leonie van Grootel"),
+    ("van Grootel, Leonie Maria", "Leonie Maria van Grootel"),
+    ("Reginald B. Adams", "Reginald B. Adams Jr."), ("the Reporting Bias Group", "Reporting Bias Group"),
+])
+def test_name_forms_of_one_person(creators, author):
+    assert reg.same_authors(creators, [author])
+
+
+def test_long_exact_bylines_do_not_need_fuzzy_matching(monkeypatch):
+    authors = [f"Given{i} Family{i}" for i in range(1000)]
+    monkeypatch.setattr(reg, "same_person", lambda *args: pytest.fail("fuzzy match on an exact name"))
+    assert reg.same_authors(", ".join(reversed(authors)), authors)
+
+
+@pytest.mark.parametrize("change,decision", [
+    ({"title": "An unrelated study of something else"}, "review: title mismatch"),
+    ({"pub_year": "2019"}, "review: year conflict"),
+    ({"link_to_resource": "https://doi.org/10.1234/other"}, "review: conflicting identifiers"),
+    ({"pub_year": ""}, "repair"),
+])
+def test_author_warning_does_not_hide_a_failing_check(tmp_path, capsys, change, decision):
+    error, output, row, _ = author_audit(tmp_path, capsys, creators="B. Nosek, A. Smith, Z. Müller", **change)
+    assert error and "1 author order or spelling warnings" in output
+    assert row["decision"] == decision
 
 
 def test_registered_title_takes_precedence_over_citation_warning(tmp_path):

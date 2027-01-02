@@ -4,9 +4,12 @@ import html
 import json
 import re
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
+from difflib import SequenceMatcher
 from pathlib import Path
 
 from just_os.references import FORRT_CONTENT_TYPES, is_forrt_url, normalize_doi, title_key
@@ -213,6 +216,88 @@ def registered(doi, records):
             return work
 
 
+AUTHOR_WARNING = "warning: author order or spelling"
+SHORTENED = re.compile(r"\bet\.?\s*al\b|…|\.\s*\.\s*\.", re.I)
+SUFFIX = re.compile(r"\b(?:Jr|Sr|II|III|IV)\b", re.I)
+PLAIN = str.maketrans({"ø": "o", "ł": "l", "æ": "ae", "œ": "oe", "đ": "d", "ð": "d", "ı": "i"})
+
+
+def name_parts(name):
+    """Words of a name without case, accents, punctuation, titles or suffixes. The last is the likely family name."""
+    name = re.sub(r"\b(?:Jr|Sr|II|III|IV|Dr|Prof|the)\b", " ", clean(name), flags=re.I) if " " in name.strip() else name
+    if not name.isupper():
+        name = re.sub(r"\b[A-Z]{2,3}\b", lambda m: " ".join(m[0]), name)  # "LM Bouter"
+    text = unicodedata.normalize("NFKD", clean(name).casefold().translate(PLAIN))
+    return re.findall(r"[^\W_]+", re.sub(r"['’ʼ]", "", "".join(c for c in text if not unicodedata.combining(c))))
+
+
+def typo(a, b, shortest):
+    return min(len(a), len(b)) >= shortest and SequenceMatcher(None, a, b).ratio() >= 0.8
+
+
+def same_given(a, b):
+    """An initial, a short form such as Chris for Christopher, or a typo in a longer name."""
+    return a.startswith(b) or b.startswith(a) or (a[0] == b[0] and typo(a, b, 6))
+
+
+def same_person(left, right):
+    """First and family names must agree. Middle names may be missing on one side but never contradict."""
+    if min(len(left), len(right)) < 2 or not same_given(left[0], right[0]):
+        return False
+    if left[-1] != right[-1] and not typo(left[-1], right[-1], 4):
+        return False
+    short, long = sorted((left[1:-1], right[1:-1]), key=len)
+    rest = iter(long)
+    return all(any(same_given(word, other) for other in rest) for word in short)
+
+
+def same_authors(creators, authors):
+    """The same people under different spellings, initials or order. Nobody missing, added or exchanged."""
+    text = html.unescape(str(creators))
+    suffixes = [sorted(x.lower() for x in SUFFIX.findall(names)) for names in (text, ", ".join(authors))]
+    if SHORTENED.search(text) or (all(suffixes) and suffixes[0] != suffixes[1]):
+        return False
+    groups = [[part for part in group.split(",") if name_parts(part)]
+              for group in re.split(r"[;&/|+\n]|\band\b", text, flags=re.I)]
+    people = [part for group in groups for part in group]
+    if len(people) == 2 * len(authors) and all(len(group) % 2 == 0 for group in groups):
+        # "Smith, A. B., Nosek, Brian" has the family and given names in separate parts.
+        pairs = [pair for group in groups for pair in zip(group[::2], group[1::2])]
+        # A lowercase start marks a family name such as "van Grootel", unless the whole list is in lowercase.
+        if any((family.islower() or not family.strip()[0].islower()) and len(name_parts(family)) > 1 and max(map(len, name_parts(given))) > 1 and len(name_parts(given)) > 1
+               for family, given in pairs):
+            return False  # Two full names, so two people.
+        people = [f"{given} {family}" for family, given in pairs]
+    if len(people) != len(authors):
+        return False
+    # Exact names first, so a loose match cannot claim someone else's entry.
+    left, right = Counter(tuple(sorted(name_parts(p))) for p in people), []
+    for author in authors:
+        words = name_parts(author)
+        if left[tuple(sorted(words))]:
+            left[tuple(sorted(words))] -= 1
+        else:
+            right.append(words)
+    for person in (name_parts(p) for p in people):
+        if not left[tuple(sorted(person))]:
+            continue
+        left[tuple(sorted(person))] -= 1
+        match = next((i for i, other in enumerate(right) if other and same_person(person, other)), None)
+        if match is None:
+            return False
+        right.pop(match)
+    return True
+
+
+def author_warning(meta, records):
+    """Whether the byline differs from the registry in spelling or order alone."""
+    ids = identifiers(meta)
+    work = registered(ids[0], records) if ids and meta.get("material_type") not in FORRT_CONTENT_TYPES else None
+    creators = str(meta.get("creators") or "")
+    return bool(work and creators and key(creators) != key(", ".join(work["authors"])) and
+                same_authors(creators, work["authors"]))
+
+
 def audit(meta, records):
     """Return (decision, fields to update). Preserve unverified records and all non-bibliographic fields."""
     title = str(meta.get("title") or "").strip()
@@ -250,8 +335,9 @@ def audit(meta, records):
         return "review: year conflict", {}
     if not title:
         return "review: missing title", {}
-    if meta.get("creators") and key(str(meta["creators"])) != key(creators):
-        return "review: check author order or spelling", {}
+    warned = author_warning(meta, records)
+    if meta.get("creators") and key(str(meta["creators"])) != key(creators) and not warned:
+        return "review: authors missing, added or different", {}
     patch = {}
     if key(title) != key(canonical):
         # Require the complete registered title at the start of the cited work, not a
@@ -281,7 +367,7 @@ def audit(meta, records):
         patch["doi"] = doi
     if not meta.get("link_to_resource"):
         patch["link_to_resource"] = f"https://doi.org/{doi}"
-    return ("repair" if patch else "verified"), patch
+    return ("repair" if patch else AUTHOR_WARNING if warned else "verified"), patch
 
 
 def same_byline(left, right):
@@ -355,6 +441,6 @@ def assess(meta, records, identities):
         same_title = key(patch.get("title", meta.get("title"))) == key(work["title"])
         if work_id and work["title"] and same_title and meta.get("work_doi") != work_id:
             patch["work_doi"] = work_id
-            if decision == "verified":
+            if decision in ("verified", AUTHOR_WARNING):
                 decision = "repair"
     return decision, patch
