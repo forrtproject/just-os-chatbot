@@ -263,6 +263,25 @@ def test_successive_prices_keep_each_source_during_edits(text):
     assert citations.for_editor(text, PAGES) == explicit
 
 
+@pytest.mark.parametrize("draft", [
+    "Fee $500 for *members* [cite:1]—$600 for *others* [cite:2] in US$.",
+    "Fee $500 (n = 20) [cite:1]—$600 (n = 30) [cite:2] in US$.",
+    "Cost $500 [cite:1] per student →$600 [cite:2] A$.",
+    "Cost $500 (n = 20) [cite:1]—$600 (n = 30) [cite:2]—$x[3]$.",
+])
+def test_consecutive_cited_prices_survive_serialization(draft):
+    processor = qualle.ReferenceProcessor()
+    text = forrt_checks.clean_citations(draft, len(PAGES))
+    result = processor.render_forrt_answer(text, PAGES)
+    for _ in range(2):
+        html, _, refs, saved, snapshot = result
+        assert [r["title"] for r in refs] == ["Page 1", "Page 2"]
+        assert len(BeautifulSoup(html, "html.parser").select(".reference-link")) == 2
+        edited = citations.for_editor(saved, {1, 2})
+        assert edited.replace("&#36;", "$") == draft
+        result = processor.render_from_snapshot(edited, snapshot)
+
+
 def test_unpaired_emphasis_does_not_split_a_formula_before_a_number():
     for op in ("*", "_", "*≤", "_≥", "≈_", "≤*"):
         formula = f"$2 [1] {op}$2"
@@ -315,6 +334,28 @@ def test_table_price_and_source_in_different_columns(row):
     assert [a.text for a in soup.select("td .reference-link")] == ["[1]"]
     assert saved == text.replace("[3]", "[1]")
     assert processor.render_from_snapshot(citations.for_editor(saved, {1}), snapshot)[0] == html
+
+
+@pytest.mark.parametrize("middle", [[], ["Report [3]"], ["Report [3]", "APC"]])
+@pytest.mark.parametrize("sep", ["|", " | "])
+@pytest.mark.parametrize("unit", ["$ per year", "$ x[2] $", "$x[2]$", "note $ x[2] $",
+                                  "Note—$x[2]$", "**$x[2]$**", "$ x[2] $ note"])
+def test_cited_fee_and_unit_cells_keep_distinct_sources(middle, sep, unit):
+    row = ["$10", *middle, f"{unit} [1]"] if middle else ["$10 [3]", f"{unit} [1]"]
+    text = "\n".join(sep.join(cells) for cells in [
+        ["Study", "Cost in $", *["Source", "Type"][:len(middle)], "Unit in $"],
+        ["---"] * (len(row) + 1), ["Alpha", *row],
+    ])
+    assert list(cell_breaks(text)) == [i for i, char in enumerate(text) if char == "|"]
+    assert citations.citation_ids(text, PAGES) == [3, 1]
+    processor = qualle.ReferenceProcessor()
+    html, _, refs, saved, snapshot = processor.render_forrt_answer(text, PAGES)
+    assert [r["title"] for r in refs] == ["Page 3", "Page 1"]
+    soup = BeautifulSoup(html, "html.parser")
+    assert [a.text for a in soup.select("td .reference-link")] == ["[1]", "[2]"]
+    edited = citations.for_editor(saved, {1, 2})
+    assert edited == text.replace("[1]", "[cite:2]").replace("[3]", "[cite:1]")
+    assert processor.render_from_snapshot(edited, snapshot)[0] == html
 
 
 @pytest.mark.parametrize("border", ["", "|"])
@@ -514,14 +555,32 @@ def test_unmatched_backtick_before_a_block_does_not_hide_its_source(boundary):
 @pytest.mark.parametrize("start", ["Start", "- Start", "1. Start"])
 def test_multiline_code_follows_actual_list_item_boundaries(start):
     text = f"{start} `example\n- Hidden [3] example` end [1]."
-    tree = BeautifulSoup(qualle.citation_code.render_answer(text), "html.parser")
     # A marker-looking line inside one code span stays literal. A separate
     # list item has a visible citation even if the previous tick never closed.
-    expected = [1] if tree.select_one("code") else [3, 1]
+    # Shared list normalization decides which applies, so ask the site renderer.
+    html = qualle.render_markdown(text, extensions=["tables", "fenced_code"])
+    code = BeautifulSoup(html, "html.parser").select_one("code")
+    expected = [1] if code and "[3]" in code.text else [3, 1]
     if start == "Start":
         assert expected == [1]
     assert citations.citation_ids(text, range(4)) == expected
     assert citations.for_editor(text, PAGES).count("[cite:") == len(expected)
+
+
+def test_inline_backticks_do_not_open_a_later_fenced_block():
+    draft = "``` `a` ``` [cite:1].\n\nProse [cite:2].\n\n```python\nx[cite:3]\n```"
+    prefix = ""
+    for end in range(1, len(draft) + 1):
+        preview = citations.preview(draft[:end])
+        assert preview.startswith(prefix)
+        prefix = preview
+    assert citations.citation_ids(draft, PAGES) == [1, 2]
+    html, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)
+    assert [r["title"] for r in refs] == ["Page 1", "Page 2"]
+    soup = BeautifulSoup(html, "html.parser")
+    assert [a.text for a in soup.select(".reference-link")] == ["[1]", "[2]"]
+    assert soup.select_one("pre code").get_text().strip() == "x[cite:3]"
+    assert citations.for_editor(saved, {1, 2}) == draft
 
 
 @pytest.mark.parametrize("mark", ["~", "`"])
@@ -889,3 +948,61 @@ def test_same_paper_cited_twice_retains_both_chunks(tmp_path):
     soup = BeautifulSoup(result["message"], "html.parser")
     assert [a.text for a in soup.select(".reference-link")] == ["[1]", "[1]"]
     assert list(q.chat_manager.messages[-1]["citations"]["chunks"]) == ["0", "1"]
+
+
+def test_private_use_characters_in_an_answer_are_not_read_as_code_offsets():
+    text = "A `tick\n\n```\n`\ue0003\ue001\n```\n## Title [3]\nThe `other` paragraph [1]."
+    assert citations.citation_ids(text, range(4)) == [3, 1]
+
+
+@pytest.mark.parametrize("term", ["**open_science**", "_open_science_", "***open_science***"])
+def test_underscores_inside_emphasis_do_not_hide_grouped_sources(term):
+    assert citations.citation_ids(f"See {term} [1, 2].", range(4)) == [1, 2]
+
+
+def rendered_table(rows, framed=True, separator=" | "):
+    def line(cells):
+        row = separator.join(cells)
+        return f"|{row}|" if framed else row
+
+    width = len(rows[0])
+    return "\n".join(map(line, [rows[0], ["---"] * width, *rows[1:]]))
+
+
+@pytest.mark.parametrize("separator", ["|", " | "])
+@pytest.mark.parametrize("framed", [True, False])
+@pytest.mark.parametrize("formula", ["$2|x|$", "$E[X | Y]$", "$2|x[1]|$", "$|x[2]|$", "$$2|x|$$", "$2|X|$"])
+@pytest.mark.parametrize("suffix", ["", "-1", " + 1"])
+def test_formula_bars_inside_a_table_cell_do_not_split_it(formula, suffix, framed, separator):
+    text = rendered_table([["Study", "Result"], ["A", "Control [1]"], ["B", f"{formula}{suffix} [3]"]],
+                          framed, separator)
+    processor = qualle.ReferenceProcessor()
+    html, _, refs, saved, snapshot = processor.render_forrt_answer(text, PAGES)
+    assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (1, 3)]
+    soup = BeautifulSoup(html, "html.parser")
+    assert [[c.text for c in row.select("td")] for row in soup.select("tbody tr")] == [
+        ["A", "Control [1]"], ["B", f"{formula}{suffix} [2]"]]
+    assert [a.text for a in soup.select(".reference-link")] == ["[1]", "[2]"]
+    # Reopening or editing the saved answer shows the same table and links.
+    assert processor.render_from_snapshot(citations.for_editor(saved, {1, 2}), snapshot)[0] == html
+
+
+@pytest.mark.parametrize("separator", ["|", " | "])
+@pytest.mark.parametrize("framed", [True, False])
+@pytest.mark.parametrize("cells", [
+    ["$10", "Plan", "$-5 [3]"], ["$20", "A", "$-5 [3]"], ["$500", "Plan [3]", "$"],
+    ["$", "Plan [3]", "$"], ["$500", "Plan [3]", "$x[2]$"], ["`$a|b`", "Plan [3]", "`c$`"],
+    ["https://forrt.org/$a", "Plan [3]", "https://forrt.org/b$"],
+])
+def test_dollars_in_cells_do_not_join_the_columns(cells, framed, separator):
+    text = rendered_table([["Fee", "Plan", "Change"], cells], framed, separator)
+    html, _, refs, *_ = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)
+    assert [r["url"] for r in refs] == [PAGES[3]["url"]]
+    shown = [c.text for c in BeautifulSoup(html, "html.parser").select("tbody td")]
+    assert shown == [cell.replace("[3]", "[1]").replace("`", "") for cell in cells]
+
+
+def test_hidden_formula_bars_return_inside_code_and_prose():
+    text = "Prose $|x|$.\n\n    | $|x|$ |\n\n`$|x|$` [1]"
+    html = qualle.citation_code.render_answer(text)
+    assert html.count("$|x|$") == 3 and "\ue000" not in html

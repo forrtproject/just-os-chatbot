@@ -10,7 +10,7 @@ from typing import Callable, Collection, List, Optional
 from markdown.blockprocessors import ReferenceProcessor
 from markdown.inlinepatterns import ReferenceInlineProcessor
 
-from just_os.citation_code import code_spans
+from just_os.citation_code import code_spans, unused_mark
 from just_os.citation_math import AMOUNT, INLINE, cell_breaks, price_with_source
 
 
@@ -91,26 +91,24 @@ def protect_references(prose, definitions, hide, valid_ids):
     return "".join(parts) + prose[start:]
 
 
-def sub_inline(edit: Callable[[re.Match], str], text: str) -> str:
+def edit_cells(edit: Callable[[str], str], text: str) -> str:
     """A currency sign in one Markdown cell cannot close a span in another."""
     if "$" not in text:
-        return INLINE.sub(edit, text)
+        return edit(text)
     parts = []
     start = 0
     for end in cell_breaks(text):
-        parts.append(INLINE.sub(edit, text[start:end]))
+        parts.append(edit(text[start:end]))
         parts.append("|")
         start = end + 1
-    parts.append(INLINE.sub(edit, text[start:]))
+    parts.append(edit(text[start:]))
     return "".join(parts)
 
 
 def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
                valid_ids: Optional[Collection[int]] = None, mask_inline: bool = True) -> str:
     saved = []
-    prefix = "\ue000"
-    while prefix in text:
-        prefix += "\ue000"
+    prefix = unused_mark(text)
 
     def hide(value: str, kind: str = "") -> str:
         token = f"{prefix}{kind}{len(saved)}\ue001"
@@ -152,7 +150,7 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
             # in its path cannot start or end a formula in adjacent prose.
             dollar = hide("$")
             prose = URL_IN_TEXT.sub(lambda m: m[0].replace("$", dollar), prose)
-    prose = edit(sub_inline(inline, prose) if mask_inline else prose)
+    prose = edit(edit_cells(lambda cell: INLINE.sub(inline, cell), prose) if mask_inline else prose)
     # A link label can itself contain protected inline code.
     for token, value in reversed(saved):
         prose = prose.replace(token, value)
@@ -176,7 +174,7 @@ VALUE_CUE = re.compile(
     r"(?:\[[^]\n]*\]\s*(?:,|and|or|to|vs\.?)\s*)*$", re.I
 )
 SOURCE_CUE = re.compile(r"\b(?:see|cf\.?|sources?|references?|pages?)\s*:?\s*$", re.I)
-EMPHASIS = re.compile(r"(?<![\w\\*_])(\*{1,3}|_{1,3})(?!\s)([^*_\n]+?)(?<!\s)\1(?![\w*_])")
+EMPHASIS = re.compile(r"(?<![\w\\*_])(\*{1,3}|_{1,3})(?!\s)([^*\n]+?)(?<!\s)\1(?![\w*_])")
 
 
 def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> bool:
@@ -223,17 +221,23 @@ def markdown(tagged: str, remap: Optional[dict] = None) -> str:
     # save the literal dollars as Markdown entities. Leave real formulas alone.
     def dollars(m: re.Match) -> str:
         if m["math"] and TAG.search(m["math"]) and not price_with_source(TAG.sub(r"[\1]", m["math"])):
-            # An unfamiliar fee description may precede a complete formula.
-            # Preserve that formula's opener so its indices stay literal.
+            # The closing dollar may open another cited fee or a formula.
             following = INLINE.match(m.string, m.end() - 1)
             closing = "$" if following and following["math"] else "&#36;"
             return f"&#36;{m['math']}{closing}"
         return m[0]
 
+    def serialize_cell(cell: str) -> str:
+        # Escaping one price can leave a newly adjacent pair of delimiters.
+        # Each changing pass removes at least one literal dollar.
+        while (updated := INLINE.sub(dollars, cell)) != cell:
+            cell = updated
+        return cell
+
     if "$" in tagged and TAG.search(tagged):
         # Only serialization needs entities. Protect code and links, then
         # inspect the dollar spans ourselves before restoring those literals.
-        tagged = edit_prose(tagged, lambda prose: sub_inline(dollars, prose), links=True, mask_inline=False)
+        tagged = edit_prose(tagged, lambda prose: edit_cells(serialize_cell, prose), links=True, mask_inline=False)
     if remap is None:
         return TAG.sub(r"[\1]", tagged)
     return re.sub(r"(\ue002([0-9]+)\ue003)(?:\1)*",

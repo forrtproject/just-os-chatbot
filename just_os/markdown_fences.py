@@ -7,6 +7,7 @@ import re
 # backtrack into a shorter opener when there is no matching closer.
 FENCE = (
     r"^ {0,3}(?P<fence>(?P<mark>[`~])(?P=mark){2,})(?!(?P=mark))"
+    r"(?!(?<=`)[^\n]*`)"  # An inline backtick span cannot introduce a block.
     r"(?P<body>[^\n]*\n(?s:.*?))^ {0,3}(?P=fence)(?P=mark)*[ \t]*(?=\r?$)"
 )
 
