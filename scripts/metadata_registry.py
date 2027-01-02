@@ -8,6 +8,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -220,40 +221,59 @@ PLAIN = str.maketrans({"ø": "o", "ł": "l", "æ": "ae", "œ": "oe", "đ": "d", 
 
 
 def name_parts(name):
-    """Words of a name without case, accents or punctuation, and the word most likely to be the family name."""
+    """Words of a name without case, accents, punctuation, titles or suffixes. The last is the likely family name."""
     text = unicodedata.normalize("NFKD", clean(name).casefold().translate(PLAIN))
     words = re.findall(r"[^\W_]+", re.sub(r"['’ʼ]", "", "".join(c for c in text if not unicodedata.combining(c))))
-    return words, next((w for w in reversed(words) if w not in ("jr", "sr", "ii", "iii", "iv")), "")
+    return [w for w in words if w not in ("dr", "prof", "the", "jr", "sr", "ii", "iii", "iv")] or words
 
 
-def same_person(listed, name):
-    """A close family name and a shared first letter among the other names. Spelling only, never identity."""
-    (left, _), (right, family) = listed, name
-    if sorted(left) == sorted(right):
-        return True
-    close = [w for w in left if w == family or
-             (len(w) > 3 and len(family) > 3 and SequenceMatcher(None, w, family).ratio() >= 0.8)]
-    return any({w[0] for w in left if w != match} & {w[0] for w in right if w != family} for match in close)
+def close(a, b):
+    """Equal, or a typo apart in words of four letters or more."""
+    short, long = sorted((len(a), len(b)))
+    return a == b or (short > 3 and short / long >= 2 / 3 and SequenceMatcher(None, a, b).ratio() >= 0.8)
+
+
+def same_person(left, right):
+    """A close family name and a compatible first given name. Initials fit a full name, two full names must agree."""
+    family, given = right[-1], right[:-1]
+    for match in left:
+        ours = [w for w in left if w != match]
+        # A family name listed twice means two people in one part.
+        if not ours or not given or len(left) - len(ours) != right.count(family) or not close(match, family):
+            continue
+        a, b = ours[0], given[0]
+        # One or two letters are initials ("LM Bouter"). Short forms such as Chris and Christopher share a start.
+        if (a[0] == b[0] if min(len(a), len(b)) < 3 else a.startswith(b) or b.startswith(a) or close(a, b)):
+            return True
+    return False
 
 
 def same_authors(creators, authors):
     """The same people under different spellings, initials or order. Nobody missing, added or exchanged."""
-    people = []
-    for part in re.split(r"\s*(?:[,;&]|\band\b)\s*", clean(creators)):
-        words, _ = name_parts(part)
-        # "Smith, A. B." puts the initials in a part of their own.
-        if people and words and len(people[-1].split()) == 1 and re.fullmatch(r"(?:[A-Z]\.?[\s-]*)+", part):
-            people[-1] += f" {part}"
-        elif words:
-            people.append(part)
-    left, right = [name_parts(p) for p in people], [name_parts(a) for a in authors]
-    if len(left) != len(right):
+    text = clean(creators)
+    if re.search(r"\bet al\b", text, re.I):
+        return False
+    groups = [[part for part in group.split(",") if name_parts(part)]
+              for group in re.split(r"[;&]|\band\b", text, flags=re.I)]
+    people = [part for group in groups for part in group]
+    if len(people) == 2 * len(authors) and all(len(group) % 2 == 0 for group in groups):
+        # "Smith, A. B., Nosek, Brian" has the family and given names in separate parts.
+        people = [f"{given} {family}" for group in groups for family, given in zip(group[::2], group[1::2])]
+    if len(people) != len(authors):
         return False
     # Exact names first, so a loose match cannot claim someone else's entry.
-    exact = [sorted(words) for words, _ in right]
-    for person in sorted(left, key=lambda p: sorted(p[0]) not in exact):
-        same = [i for i, other in enumerate(right) if sorted(person[0]) == sorted(other[0])]
-        match = next(iter(same), next((i for i, other in enumerate(right) if same_person(person, other)), None))
+    left, right = Counter(tuple(sorted(name_parts(p))) for p in people), []
+    for author in authors:
+        words = name_parts(author)
+        if left[tuple(sorted(words))]:
+            left[tuple(sorted(words))] -= 1
+        else:
+            right.append(words)
+    for person in (name_parts(p) for p in people):
+        if not left[tuple(sorted(person))]:
+            continue
+        left[tuple(sorted(person))] -= 1
+        match = next((i for i, other in enumerate(right) if other and same_person(person, other)), None)
         if match is None:
             return False
         right.pop(match)

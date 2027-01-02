@@ -352,14 +352,19 @@ def author_audit(tmp_path, capsys, name="input", **change):
         error = err
     with (out / "audit.csv").open() as stream:
         row, = csv.DictReader(stream)
+    with (out / "summary.csv").open() as stream:
+        summary, = csv.DictReader(stream)
+    assert summary["author warnings"] == str(int(bool(row["author warning"])))
     return error, capsys.readouterr().out, row, (out / "review.csv").read_text()
 
 
 @pytest.mark.parametrize("creators", [
     "Brian Nosek, Ana Smith Jr., Zoë A. Müller",       # order
-    "Zoe Muller, Brian A. Nosek & Ana Smith",          # accents, middle initials, suffix
+    "Dr. Zoe Muller, Brian A. Nosek & Ana Smith",      # title, accents, middle initials, suffix
     "Z. A. Müller; B. Nosek; A. Smith",                # initials
     "Müller, Z. A., Nosek, B., & Smith, A.",           # citation style
+    "Müller, Zoë A., Nosek, Brian, Smith, Ana",        # full given names after the family name
+    "Zoë Müller, Brian Nosek AND Ana Smith",           # uppercase conjunction
     "Zoë A. Müllerb, Brian Nozek, Smith Ana",          # affiliation letter, typo, family name first
 ])
 def test_author_spelling_and_order_are_counted_warnings(tmp_path, capsys, creators):
@@ -376,11 +381,40 @@ def test_author_spelling_and_order_are_counted_warnings(tmp_path, capsys, creato
     "Zoë A. Müller, Brian Nosek, Eve Long",            # exchanged
     "Zoë A. Müller, Brian Nosek, Brian Nosek",         # repeated
     "Zoë A. Müller, Brian Nosek, Carl Smith",          # same family name only
+    "Zoë A. Müller, Brian Nosek, Amy Smyth",           # similar family name, same initial
+    "Zachary A. Müller, Brian Nosek, Ana Smith",       # same family name and initials
 ])
 def test_missing_added_or_different_authors_still_fail(tmp_path, capsys, creators):
     error, output, row, _ = author_audit(tmp_path, capsys, creators=creators)
     assert error and "0 author order or spelling warnings" in output
     assert row["decision"] == "review: authors missing, added or different"
+
+
+@pytest.mark.parametrize("creators,authors", [
+    ("Carl Smith Jr.", ["Ana Smith Jr."]),                                     # suffix in common
+    ("John Smith", ["Ana Smith Jr."]),
+    ("Ana Smith Jr., Ana Smith Jr.", ["Ana Smith Jr.", "Carl Smith Jr."]),
+    ("Carl van Grootel", ["Leonie van Grootel"]),                              # particle in common
+    ("Carl Smith-Jones", ["Ana Smith-Jones"]),                                 # first half of a double name in common
+    ("Carl Piñeiro Rodríguez", ["Rafael Piñeiro Rodríguez"]),
+    ("Other Collaboration", ["Open Science Collaboration"]),
+    ("Jane A. Smith", ["John A. Smith"]),                                      # middle initial in common
+    ("SMITH, ALICE JONES, BRIAN NOSEK", ["Ana Smith", "Brian Nosek"]),         # added author in capitals
+    ("Smith & A. B.", ["Ana Smith"]),                                          # two people, no comma
+    ("Smith; A.", ["Ana Smith"]),
+    ("Ana Smith, A. Smith", ["Ana Smith"]),
+    ("Ana Smith et al.", ["Ana Smith"]),
+    ("李明", ["王芳"]),
+    (", ;", ["Ana Smith"]),
+])
+def test_other_people_are_never_a_spelling_difference(creators, authors):
+    assert not reg.same_authors(creators, authors)
+
+
+def test_long_exact_bylines_do_not_need_fuzzy_matching(monkeypatch):
+    authors = [f"Given{i} Family{i}" for i in range(1000)]
+    monkeypatch.setattr(reg, "same_person", lambda *args: pytest.fail("fuzzy match on an exact name"))
+    assert reg.same_authors(", ".join(reversed(authors)), authors)
 
 
 @pytest.mark.parametrize("change,decision", [
