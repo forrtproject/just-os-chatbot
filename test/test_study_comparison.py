@@ -1654,6 +1654,14 @@ def test_caveat_applies_to_its_own_column(metric):
     ("Adjusted effect size", "No adjusted effect sizes were reported"),
     ("Adjusted effect size", "No adjusted effect-size was reported"),
     ("P value", "No p-values are available"),
+    ("Baseline OR", "OR at baseline was not provided"),
+    ("Sample OR", "OR in the sample was not reported"),
+    ("Weighted OR", "OR across studies was not reported"),
+    ("Weighted OR", "No weighted OR reported"),
+    ("Weighted OR", "No weighted OR available"),
+    ("Weighted OR", "NO WEIGHTED OR PROVIDED"),
+    ("Follow-up OR", "OR at follow-up was not provided"),
+    ("Weighted OR", "Weighted OR results not reported"),
 ])
 def test_missing_qualified_metric_is_separate_from_rate_but_conflicts_with_its_value(metric, note):
     from just_os.study_comparison import check_answer
@@ -1695,24 +1703,60 @@ def test_qualified_caveat_in_prose_is_checked_in_either_order_and_on_edits(first
         assert bool(check_answer(draft, studies, chunks, initial=True)) == valid
         assert bool(check_answer(draft, saved, chunks)) == valid
         table = ("| Study | Result | Notes |\n|---|---|---|\n"
-                 f"| Allen (2020) [0] | 14% | — |\n| Baker (2021) [1] | — | Did not report {missing} |")
+                 f"| Allen (2020) [0] | 14% | — |\n| Baker (2021) [1] | {finding} | Did not report {missing} |")
+        assert check_answer(table.replace(f"Did not report {missing}", "—"), saved, chunks)
         assert bool(check_answer(table, saved, chunks)) == valid
 
 
 @pytest.mark.parametrize("count", ["—", "21"])
-@pytest.mark.parametrize("missing", ["Unavailable", "Rate not reported", "—"])
-def test_table_caveats_apply_to_cited_prose_before_and_after_the_table(count, missing):
+@pytest.mark.parametrize("header,missing", [
+    ("Rate", "Unavailable"), ("Rate", "Rate not reported"), ("Rate", "—"), ("Result", "—"),
+    ("Findings", "—"), ("Replication success", "—"), ("Study results", "—"),
+])
+def test_table_caveats_apply_to_cited_prose_before_and_after_the_table(count, header, missing):
     from just_os.study_comparison import check_answer
 
     studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
                "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
-    table = ("| Study | Studies | Rate |\n|---|---|---|\n"
+    table = (f"| Study | Studies | {header} |\n|---|---|---|\n"
              f"| Allen (2020) [0] | 100 | 14% |\n| Baker (2021) [1] | {count} | {missing} |")
     claim = "Baker (2021) [1] found 63%."
+    saved = check_answer(table.replace(f"{count} | {missing}", f"{count} | 63%"), studies, {"0", "1"}, initial=True)
+    assert saved and not check_answer(table, saved, {"0", "1"})
     for draft in (table + "\n\n" + claim, claim + "\n\n" + table):
         assert not check_answer(draft, studies, {"0", "1"}, initial=True)
-        assert check_answer(draft.replace("Rate |", "Effect size |").replace("Rate not", "Effect size not"),
+        assert check_answer(draft.replace(f"{header} |", "Effect size |").replace("Rate not", "Effect size not"),
                             studies, {"0", "1"}, initial=True)
+
+
+@pytest.mark.parametrize("finding", ["63%", "Effect size: 0.37"])
+def test_combined_caveat_conflicts_with_either_measurement(finding):
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    table = ("| Study | Result | Notes |\n|---|---|---|\n"
+             f"| Allen (2020) [0] | 14% | — |\n| Baker (2021) [1] | {finding} | — |")
+    saved = check_answer(table, studies, {"0", "1"}, initial=True)
+    assert saved
+    bad = table.replace(f"{finding} | —", f"{finding} | Rate and effect size unavailable")
+    assert not check_answer(bad, studies, {"0", "1"}, initial=True)
+    assert not check_answer(bad, saved, {"0", "1"})
+
+
+def test_blank_result_is_allowed_when_the_same_value_has_a_dedicated_column():
+    from just_os.study_comparison import check_answer
+
+    studies = {"Allen (2020)": {"ids": ["0"], "ambiguous": False},
+               "Baker (2021)": {"ids": ["1"], "ambiguous": False}}
+    chunks = {"0", "1"}
+    prior = "Allen (2020) [0] found 14%.\nBaker (2021) [1] found 63%."
+    saved = check_answer(prior, studies, chunks, initial=True)
+    table = ("| Study | Result | Replication rate |\n|---|---|---|\n"
+             "| Allen (2020) [0] | — | 14% |\n| Baker (2021) [1] | — | 63% |")
+    assert saved and check_answer(table, saved, chunks)
+    assert check_answer(table, studies, chunks, initial=True)
+    assert not check_answer(table.replace("63%", "—"), saved, chunks)
 
 
 @pytest.mark.parametrize("initial_table", [False, True])

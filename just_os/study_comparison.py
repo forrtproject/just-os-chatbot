@@ -147,8 +147,8 @@ SUMMARY_LABEL = re.compile(
 )
 GENERIC_COLUMN = re.compile(
     r"(?:(?:key|main|primary|overall|reported|principal|study)\s+)*"
-    r"(?:results?|findings?|outcomes?|values?|measures?|metrics?|notes?|details?|summary|scope|evidence|status|sources?|"
-    r"ergebnis(?:se)?|replication success|counts? and rates?)", re.I,
+    r"(?:(?P<result>results?|findings?|outcomes?|values?|measures?|metrics?|summary|evidence|"
+    r"ergebnis(?:se)?|replication success|counts? and rates?)|notes?|details?|scope|status|sources?)", re.I,
 )
 SIGNIFICANCE = re.compile(r"\b(?:statistically\s+significant|statistical\s+significance)\b", re.I)
 SIGNIFICANCE_OUTCOME = re.compile(
@@ -598,8 +598,17 @@ def _outside_source(text):
     return bool(re.search(r"\b(?:registry|survey|study|trial|project) estimate of\s+\d", text, re.I))
 
 
-def _contradicts(values, caveat, header="", columns=()):
+def _contradicts(values, caveat, header="", columns=None):
     """A missing rate rules out a rate, but not a separately reported count."""
+    columns = columns or {}
+    if not re.search(r"\w", caveat) and (column := GENERIC_COLUMN.fullmatch(_metric(header))):
+        # A dash in Notes is just padding. In Results it rules out an
+        # outcome unless the row gives that measure its own column.
+        reported = [fact for cell in columns.values() for fact in cell]
+        return bool(column["result"]) and any(
+            v.measure not in {"studies", "sample"} and not any(v.matches(fact) for fact in reported)
+            for v in values
+        )
     # The paper referred to as "this study" is not a study count.
     # Likewise the first letter of N/A is not a sample-size label.
     terms = re.sub(r"\b(?:study|n/a)\b", "", caveat.casefold())
@@ -611,15 +620,10 @@ def _contradicts(values, caveat, header="", columns=()):
     # Keep qualifiers in the stored measurements. For a missing result,
     # retry conservatively on a conflicting value of the same kind even
     # if a qualifier was moved, spelled differently or omitted.
-    # In "DATA OR RESULTS" the conjunction is capitalized too. Treat
-    # OR as an abbreviation only at the end of a noun phrase.
-    def disambiguate_or(match):
-        tail = caveat[match.end():].lstrip()
-        if re.match(r"\w", tail) and not (MISSING.match(tail) or re.match(r"(?:was|were|is|are)\b", tail, re.I)):
-            return "or"
-        return "OR"
-
-    nouns = _metric_nouns(re.sub(r"\bOR\b", disambiguate_or, caveat))
+    # Exclude conjunctions between generic nouns ("DATA OR RESULTS").
+    # An actual odds ratio can have qualifiers on either side of OR.
+    nouns = _metric_nouns(re.sub(r"\b((?i:data|results?|figures?|information|findings?|evidence))\s+OR\b",
+                                 r"\1 or", caveat))
     if nouns:
         conflict = any(nouns & _metric_nouns(v.measure, stored=True) for v in values)
         if conflict or role != "rate":
@@ -876,10 +880,13 @@ def _check_record(label, refs, fields, studies, chunks, initial, caveats):
         for _, cell in fields:
             _remember_caveat_titles(study, _strip_names(cell, {label: study}))
     values = []
-    columns = {_metric(header) for header, _ in fields}
+    columns = {}
     for header, cell in fields:
         body = _strip_names(cell, {label: study})
         measures = list(_measurements(body, header))
+        column = _metric(header)
+        if not GENERIC_COLUMN.fullmatch(column):
+            columns.setdefault(column, []).extend(measures)
         if measures and _extra_result(body, cell, label, study):
             return False
         if not measures and MISSING.search(body):
@@ -954,7 +961,7 @@ def _check_prose(text, studies, chunks, initial, seen, caveats):
             if _contradicts(existing, body):
                 return False
             if initial:
-                caveats[label].append((body, "", ()))
+                caveats[label].append((body,))
                 study["uncertain"] = not existing
         if initial:
             study["claims"].append(dict(refs=sorted(refs), facts=values))
