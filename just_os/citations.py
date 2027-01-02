@@ -11,7 +11,7 @@ from markdown.blockprocessors import ReferenceProcessor
 from markdown.inlinepatterns import ReferenceInlineProcessor
 
 from just_os.citation_code import code_spans, unused_mark
-from just_os.citation_math import AMOUNT, INLINE, LITERAL, cell_breaks, price_with_source
+from just_os.citation_math import AMOUNT, INLINE, SOURCE_MARK, cell_breaks, price_with_source, read_marks
 
 
 def nested(atom: str, delimiters: str) -> str:
@@ -173,6 +173,7 @@ VALUE_CUE = re.compile(
     r"(?:\s+(?:of|from))?|is|are|was|were|equals?|approximately|about)\b[\s*:=]*"
     r"(?:\[[^]\n]*\]\s*(?:,|and|or|to|vs\.?)\s*)*$", re.I
 )
+DOLLAR = re.compile("\\$|math[0-9]+\ue001")  # edit_prose may have paired a dollar already
 SOURCE_CUE = re.compile(r"\b(?:see|cf\.?|sources?|references?|pages?)\s*:?\s*$", re.I)
 EMPHASIS = re.compile(r"(?<![\w\\*_])(\*{1,3}|_{1,3})(?!\s)([^*\n]+?)(?<!\s)\1(?![\w*_])")
 
@@ -198,7 +199,8 @@ def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
     """Resolve explicit citations and conservatively read older writer output."""
     def resolve(prose: str) -> str:
         prose = re.sub(r" *\[(?:no|without|not)\b[^\]\n]{0,40}\b(?:page|citation|source|number)s?\b[^\]\n]{0,20}\]", "", prose, flags=re.I)
-        explicit = any(m["cite"] for m in MARKER.finditer(prose))
+        cited = [int(n) for m in MARKER.finditer(prose) for n in re.findall("[0-9]+", m["cite"] or "")]
+        explicit, marked = bool(cited), any(n in valid_ids for n in cited)
 
         def marker(m: re.Match) -> str:
             key = m["cite"] or m["plain"] or m["wide"]
@@ -206,57 +208,30 @@ def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
             if m["plain"]:
                 if explicit or (history and not all(i in valid_ids for i in ids)) or (
                         len(ids) > 1 and not legacy_group(m, ids, valid_ids)):
+                    # A possible formula stays as it is. The saved sources carry a mark.
+                    line = prose.rfind("\n", 0, m.start()) + 1, (prose.find("\n", m.end()) + 1 or len(prose) + 1) - 1
+                    if marked and DOLLAR.search(prose, line[0], m.start()) and DOLLAR.search(prose, m.end(), line[1]):
+                        return m[0]
                     return r"\[" + m[0][1:-1] + r"\]"
             return "".join(f"\ue002{i}\ue003" for i in ids if i in valid_ids)
 
         return MARKER.sub(marker, prose)
 
+    text = read_marks(text, lambda sources: re.sub(r"\[(\d+)", r"[cite:\1", sources), lambda number: number)
     return edit_prose(text.replace("\ue002", "").replace("\ue003", ""), resolve, links=True, valid_ids=valid_ids)
-
-
-# Literal price tiers around a source, which would read as display math once it is [n].
-# The dollars that close a real formula are part of the literal before them.
-PARAGRAPH = r"(?:(?!\n[ \t]*\r?\n)(?:\\\$|[^$\ue002]))*"
-TIERS = re.compile(
-    rf"{LITERAL}|(?P<tier>(?<![\\$])\$\$(?!\$)(?={PARAGRAPH}\ue002(?:{PARAGRAPH}\ue002)*{PARAGRAPH}\$\$(?!\$)))",
-    re.I | re.S,
-)
 
 
 def markdown(tagged: str, remap: Optional[dict] = None) -> str:
     """Write stable source numbers, collapsing adjacent repeated page markers."""
-    # Explicit markers disambiguate a pair of dollar signs in the draft.
-    # If writing [n] would hide a known source inside math on the next read,
-    # save the literal dollars as Markdown entities. Leave real formulas alone.
-    def escape_prices(cell: str) -> str:
-        start = 0
-        while m := INLINE.search(cell, start):
-            start = m.end()
-            if m["math"] and TAG.search(m["math"]) and not price_with_source(TAG.sub(r"[\1]", m["math"])):
-                # The closing dollar may open another cited fee or a formula. Read on from there.
-                following = INLINE.match(cell, m.end() - 1)
-                closing = "$" if following and following["math"] else "&#36;"
-                done = f"{cell[:m.start()]}&#36;{m['math']}"
-                start = len(done) if closing == "$" else len(done + closing)
-                cell = done + closing + cell[m.end():]
-        return cell
+    mark = SOURCE_MARK if "$" in tagged else ""
 
-    def serialize_cell(cell: str) -> str:
-        # Escaping one price can leave a newly adjacent pair of delimiters.
-        # Each changing pass removes at least one literal dollar.
-        cell = TIERS.sub(lambda m: "&#36;&#36;" if m["tier"] else m[0], cell)
-        while (updated := escape_prices(cell)) != cell:
-            cell = updated
-        return cell
+    def write(run: re.Match) -> str:
+        ids = [int(n) for n in TAG.findall(run[0])]
+        if remap is not None:
+            ids = [remap[n] for i, n in enumerate(ids) if n in remap and (not i or ids[i - 1] != n)]
+        return mark + "".join(f"[{n}]" for n in ids) if ids else ""
 
-    if "$" in tagged and TAG.search(tagged):
-        # Only serialization needs entities. Protect code and links, then
-        # inspect the dollar spans ourselves before restoring those literals.
-        tagged = edit_prose(tagged, lambda prose: edit_cells(serialize_cell, prose), links=True, mask_inline=False)
-    if remap is None:
-        return TAG.sub(r"[\1]", tagged)
-    return re.sub(r"(\ue002([0-9]+)\ue003)(?:\1)*",
-                  lambda m: f"[{remap[int(m[2])]}]" if int(m[2]) in remap else "", tagged)
+    return re.sub(rf"(?:{TAG.pattern})+", write, tagged)
 
 
 def citation_ids(text: str, valid_ids: Collection[int]) -> List[int]:

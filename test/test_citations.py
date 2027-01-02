@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 import pytest
 
 from just_os import citations, forrt_checks, qualle
-from just_os.citation_math import cell_breaks
+from just_os.citation_math import SOURCE_MARK, cell_breaks
 from test_forrt_pages import make_pages
 from test_qualle import FakeClient, completion
 from test_query_embeddings import CountingEmbed, full_turn_qualle
@@ -14,6 +14,11 @@ from test_transform_followup import MemoryChatManager
 
 
 PAGES = {n: {"title": f"Page {n}", "url": f"https://forrt.org/{n}/"} for n in range(1, 5)}
+
+
+def shown(saved):
+    """Saved sources beside a dollar sign carry an invisible mark."""
+    return saved.replace(SOURCE_MARK, "")
 
 
 @pytest.mark.parametrize("marker", ["[3][1]", "[ 3, 1 ]", "[3; 1]", "【3, 1】", "【3†source】[1]",
@@ -119,7 +124,7 @@ def test_rebased_source_does_not_turn_a_formula_index_into_a_link(formula):
     html, _, refs, saved, snapshot = processor.render_forrt_answer(f"{formula} [2].", PAGES)
     assert [r["title"] for r in refs] == ["Page 2"]
     assert len(BeautifulSoup(html, "html.parser").select(".reference-link")) == 1
-    assert saved == f"{formula} [1]."
+    assert shown(saved) == f"{formula} [1]."
     edited = citations.for_editor(saved, {1})
     assert edited == f"{formula} [cite:1]."
     assert processor.render_from_snapshot(edited, snapshot)[0] == html
@@ -193,13 +198,13 @@ def test_price_keeps_both_adjacent_sources(text):
 def test_dollars_in_code_and_links_stay_literal_during_citation_cleanup(example):
     processor = qualle.ReferenceProcessor()
     clean = forrt_checks.clean_citations(example, len(PAGES))
-    assert clean == example.replace("[cite:3]", "[3]")
+    assert shown(clean) == example.replace("[cite:3]", "[3]")
     result = processor.render_forrt_answer(clean, PAGES)
     for _ in range(3):
         html, _, refs, saved, snapshot = result
         assert [r["title"] for r in refs] == ["Page 3"]
         assert "&#36;" not in html and "&amp;#36;" not in html
-        assert saved == example.replace("[cite:3]", "[1]")
+        assert shown(saved) == example.replace("[cite:3]", "[1]")
         edited = citations.for_editor(saved, {1})
         assert edited == example.replace("[cite:3]", "[cite:1]")
         result = processor.render_from_snapshot(edited, snapshot)
@@ -259,7 +264,7 @@ def test_saved_price_range_retains_its_source_but_subtraction_keeps_literal_indi
 def test_successive_prices_keep_each_source_during_edits(text):
     explicit = text.replace("[1]", "[cite:1]").replace("[2]", "[cite:2]")
     assert citations.citation_ids(text, PAGES) == [1, 2]
-    assert forrt_checks.clean_citations(explicit, len(PAGES)) == text
+    assert shown(forrt_checks.clean_citations(explicit, len(PAGES))) == text
     assert citations.for_editor(text, PAGES) == explicit
 
 
@@ -278,7 +283,7 @@ def test_consecutive_cited_prices_survive_serialization(draft):
         assert [r["title"] for r in refs] == ["Page 1", "Page 2"]
         assert len(BeautifulSoup(html, "html.parser").select(".reference-link")) == 2
         edited = citations.for_editor(saved, {1, 2})
-        assert edited.replace("&#36;", "$") == draft
+        assert edited == draft
         result = processor.render_from_snapshot(edited, snapshot)
 
 
@@ -302,7 +307,7 @@ def test_followup_protection_keeps_the_price_citation_on_every_pass(separator):
             edited = citations.for_editor(saved, {1})
             assert edited == text.replace("[1]", "[cite:1]")
             result = processor.render_from_snapshot(edited, snapshot)
-            assert result[3] == text
+            assert shown(result[3]) == text
             assert [r["url"] for r in result[2]] == [PAGES[1]["url"]]
 
 
@@ -332,7 +337,7 @@ def test_table_price_and_source_in_different_columns(row):
     soup = BeautifulSoup(html, "html.parser")
     assert len(soup.select("tbody td")) == 4
     assert [a.text for a in soup.select("td .reference-link")] == ["[1]"]
-    assert saved == text.replace("[3]", "[1]")
+    assert shown(saved) == text.replace("[3]", "[1]")
     assert processor.render_from_snapshot(citations.for_editor(saved, {1}), snapshot)[0] == html
 
 
@@ -368,7 +373,7 @@ def test_table_cells_cannot_share_dollar_delimiters(row, border):
     text = "\n".join(border + line + border for line in ("Fee | Note", "--- | ---", row))
     explicit = text.replace("[3]", "[cite:3]").replace("[2]", "[cite:2]")
     expected = [3, 2] if "[2]" in text else [3]
-    assert forrt_checks.clean_citations(explicit, len(PAGES)) == text
+    assert shown(forrt_checks.clean_citations(explicit, len(PAGES))) == text
     assert citations.citation_ids(text, PAGES) == expected
     assert citations.for_editor(text, PAGES) == explicit
     processor = qualle.ReferenceProcessor()
@@ -390,7 +395,7 @@ def test_literal_bars_are_not_cell_boundaries(literal):
     assert citations.citation_ids(text, PAGES) == [2]
     edited = citations.for_editor(text, PAGES)
     assert edited == literal + "\n\nDetails [cite:2]."
-    assert forrt_checks.clean_citations(edited, len(PAGES)) == text
+    assert shown(forrt_checks.clean_citations(edited, len(PAGES))) == text
 
 
 @pytest.mark.parametrize("gap", ["", "The results follow.\n", "~~~\nexample\n~~~\n", "\n"])
@@ -668,7 +673,7 @@ def test_dollar_in_bare_url_survives_serialization_and_link_checks():
     url = "https://forrt.org/df$score"
     text = f"See {url} [cite:3] (APC in US$)."
     saved = forrt_checks.clean_citations(text, len(PAGES))
-    assert saved == text.replace("[cite:3]", "[3]")
+    assert shown(saved) == text.replace("[cite:3]", "[3]")
     assert citations.for_editor(saved, PAGES) == text
     checked, removed = forrt_checks.strip_unsupported_links(saved, [{"url": url}], strict=True)
     assert not removed and checked == saved.replace(url, f"<{url}>")
@@ -1229,6 +1234,12 @@ def test_an_older_answer_with_an_uncited_price_keeps_its_formula_and_sources(pri
     "费用为$500，以$|x[3]| < 1$ [cite:1] 和$|y| < 1$ [cite:2]。", "费用为$500，以**$|x[3]| < 1$** [cite:1] 和**$|y| < 1$** [cite:2]。",
     "Fee $500 (2024), with <sup>$ |x[3]| $</sup> [cite:1] and $|y| < 1$ [cite:2].", "Fee $500 (2024), with ~$|x[3]| < 1$ [cite:1] and $|y| < 1$ [cite:2].",
     "Fee $500 [cite:1], $_x[2]$ and $|y| < 1$ [cite:2].", "费用为$500 [cite:1]，$2[1]=变量$ [cite:2]。",
+    "$0 < |x[3]| < ∞$ [cite:1] (~$500) [cite:2].", "$2|x[3]| $ [cite:1], costs in US$ [cite:2].",
+    "$2|x[3]| = Maß$ [cite:1], in US$ [cite:2].", "$2|x[3]| = 变量$ [cite:1]，费用以US$计 [cite:2]。",
+    "Bound $2|x[3]|$[cite:1] - paid in US$ [cite:2].", "Bound $ 2|x[3]| $ [cite:1]/US$500 [cite:2].",
+    "费用以US$，以$|x[3]| < 1$ [cite:1]，以$500 [cite:2]。", "Fees in US$/year—$|x[3]| > 0.3$ [cite:1] in US$ [cite:2].",
+    "„$ |x[3]| < 1 $“ [cite:1], in US$ [cite:2].", "Fee $500[cite:1] = total, paid in $ [cite:2].",
+    "the $ 2|x[3]| $ threshold [cite:1] vs. US$ [cite:2].", "“'$|x[3]| < 1$'” [cite:1] costs $5 or $6 [cite:2].",
     "$2|x[3]|$-axis [cite:1] and $|y| < 1$ [cite:2].", "_$ |x[3]| < 1 $_ [cite:1] and _$ 2|y| $_ [cite:2].",
 ])
 @pytest.mark.parametrize("row", ["{}", "| A | B |\n| --- | --- |\n| A | {} |"])
@@ -1236,7 +1247,7 @@ def test_a_formula_next_to_other_marks_is_saved_unchanged(draft, row):
     cleaned = forrt_checks.clean_citations(row.format(draft), len(PAGES))
     html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(cleaned, PAGES)
     assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (1, 2)]
-    assert saved == row.format(draft).replace("cite:", "")
+    assert shown(saved) == row.format(draft).replace("cite:", "")
     assert qualle.ReferenceProcessor().render_from_snapshot(citations.for_editor(saved, {1, 2}), snapshot)[0] == html
 
 
@@ -1256,4 +1267,4 @@ def test_one_source_between_price_tiers_keeps_the_answer():
     html, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)
     assert [r["url"] for r in refs] == [PAGES[1]["url"]]
     assert BeautifulSoup(html, "html.parser").get_text().strip() == "Tier $$ is budget ([1]) vs tier $$."
-    assert saved == "Tier &#36;&#36; is budget ([1]) vs tier $$."
+    assert shown(saved) == "Tier $$ is budget ([1]) vs tier $$."
