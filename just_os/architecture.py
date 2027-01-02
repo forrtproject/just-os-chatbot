@@ -264,11 +264,11 @@ def constants(config: Dict[str, Any]) -> SimpleNamespace:
     """Fixed numbers and lists that live in the code, not in the settings."""
     from llama_index.core.node_parser import SentenceSplitter
 
-    from just_os import answer_cache, hybrid, messages, qualle, reference_lookup, references
+    from just_os import answer_cache, evidence, hybrid, messages, qualle, reference_lookup, references
 
     return SimpleNamespace(
         rephrase_answer_chars=qualle.REPHRASE_ANSWER_CHARS, rewrite_max_added_words=qualle.REWRITE_MAX_ADDED_WORDS,
-        history_turns=qualle.HISTORY_TURNS, intents=qualle.INTENTS, glossary_languages=qualle.GLOSSARY_LANGUAGES,
+        history_turns=qualle.HISTORY_TURNS, intents=qualle.INTENTS, glossary_languages=evidence.GLOSSARY_LANGUAGES,
         local_word_rule=qualle.LOCAL_WORD_RULE, citations_per_100_words=references.CITATIONS_PER_100_WORDS,
         min_words=references.MIN_WORDS, glossary_type=references.GLOSSARY_TYPE, rrf_k=hybrid.RRF_K,
         title_coverage=reference_lookup.TITLE_COVERAGE, min_title_words=reference_lookup.MIN_TITLE_WORDS,
