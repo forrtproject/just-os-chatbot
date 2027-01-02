@@ -1767,6 +1767,8 @@ def test_numbers_in_quoted_code_are_not_sources(mark, quote):
     ("Data help [0]. [1] »Code helps.«", [[0], [1]]), ("« Data help [0]. [1] », Code helps [2].", [[0, 1], [2]]),
     ("(Data help. [0]. [1]) Code helps.", [[0, 1]]), ("“Data help. [0]. [1]” Code helps [2].", [[0, 1], [2]]),
     ("« Data help. [0]. [1] » Code helps [2].", [[0, 1], [2]]), ("(Data help [0]. [1]. [2]) Code helps [3].", [[0, 1, 2], [3]]),
+    ("(“Data help. [0]. [1]”) Code helps.", [[0, 1]]), ("“They say ‘data help. [0]. [1]’” Code helps [2].", [[0, 1], [2]]),
+    ("Data help. [0] “‘Open’ code helps” [1].", [[0], [1]]),
     ("(Data help. [0]. [1])", [[0, 1]]), ("“Data help. [0]. [1]”", [[0, 1]]), ("« Data help. [0]. [1] ».", [[0, 1]]),
 ])
 def test_a_source_that_ends_a_sentence_supports_it(answer, expected):
@@ -1792,6 +1794,7 @@ def test_quotations_and_code_do_not_merge_or_add_sources(answer):
     ("Both open data [0] and open code [1] are required.", []), ("Data [0], code [1], and preprints [2] help.", []),
     ("Data [0], code [1] and preprints [2] help.", []), ("Data [0] and code [1] and preprints [2] help.", []),
     ("Data [0] and code [1] (see Table 1) are required.", []), ("Trust requires both data [0] and code [1].", []),
+    ("Data [0], code [1] and preprints [2] and reviews [3] help.", []),
     ("Data [0] and code [0] help.", [("Data  and code  help.", [0])]),
     ("Data help [0] and code is rare [1].", [("Data help", [0]), ("code is rare .", [1])]),
     ("Data help [0], and code is rare [1].", [("Data help", [0]), ("code is rare .", [1])]),
@@ -1856,6 +1859,14 @@ def test_a_remaining_superscript_is_not_flattened_into_the_quote(passage):
      "2020 studies showed that preregistration reduces reporting bias across fields."),
     ("We ran three experiments. (See Appendix A for details.) Preregistration reduces reporting bias in empirical studies.",
      "Preregistration reduces reporting bias in empirical studies."),
+    ("We ran three experiments. (See Appendix A for details.) 2020 studies showed that preregistration reduces reporting bias.",
+     "2020 studies showed that preregistration reduces reporting bias."),
+    ("We ran three experiments. (Siehe Anhang.) Änderungen zeigen, dass preregistration reduces reporting bias.",
+     "Änderungen zeigen, dass preregistration reduces reporting bias."),
+    ("The authors discussed this finding.\n> 2020 studies showed that preregistration reduces reporting bias.",
+     "2020 studies showed that preregistration reduces reporting bias."),
+    ("The authors note:\n> 2020 studies showed that preregistration reduces reporting bias.",
+     "The authors note: 2020 studies showed that preregistration reduces reporting bias."),
     ("Preregistration reduces bias in studies with scores\n> 10 on the reporting scale.",
      "Preregistration reduces bias in studies with scores > 10 on the reporting scale."),
 ])
@@ -1863,3 +1874,15 @@ def test_quotations_and_bracketed_sentences_keep_the_useful_sentence(passage, qu
     from just_os.references import best_snippet
 
     assert best_snippet("preregistration reduces reporting bias", passage) == quote
+
+
+@pytest.mark.parametrize("answer,claims", [
+    ("The review notes [0]:\n> 1) Data help [1]\n> 2) Code helps [2]",
+     [("The review notes :", [0]), ("Data help", [1]), ("Code helps", [2])]),
+    ("They agree. [0]\n> 2020 data help [1]", [("They agree.", [0]), ("2020 data help", [1])]),
+    ("Bias falls for scores\n> 10 [0].", [("Bias falls for scores > 10 .", [0])]),
+])
+def test_a_quotation_directly_below_text_is_not_a_comparison(answer, claims):
+    from just_os.claims import cited_claims
+
+    assert list(cited_claims(answer)) == claims
