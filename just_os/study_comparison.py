@@ -1,15 +1,17 @@
 """Study identity and cited measurements carried by the paper citation snapshot."""
 
+import html
 import re
 from collections import Counter
 from typing import NamedTuple
 
 from bs4 import BeautifulSoup
+from markdown.blockprocessors import ReferenceProcessor
 
-from just_os.citation_math import SOURCE_MARK
+from just_os import citations
+from just_os.citation_code import render_answer
 from just_os.reference_lookup import MONTHS, YEAR, comparison_groups, paper_from_metadata
 from just_os.references import _doi, normalize_doi, paper_key, plain_metadata
-from just_os.sanitize import render_markdown
 
 
 def study_sources(question, rewrite, papers, nodes, clarified=None, years=None):
@@ -84,7 +86,7 @@ def comparison_retry(studies):
     return "\n" + "\n".join(lines)
 
 
-CITE = re.compile(r"\[(\d+)\](?!\()")
+CITE = citations.TAG  # never an index in a formula or code, or a literal [n]
 CITE_GROUP = re.compile(rf"(?:{CITE.pattern}[ \t]*)+")
 CAPTION_LABEL = re.compile(
     r"^\s*(?:#{1,6}\s+)?[*_]*(?:table|figure|section|appendix)\s+\d+[*_]*(?:[.:][*_]*(?=\s|$)|(?=\s+\w)|$)",
@@ -357,7 +359,7 @@ def _claim_lines(prior, studies):
         # Exclude them from both citation placement and the tally of results.
         line = CAPTION_LABEL.sub("", line.rstrip())
         start = 0
-        for boundary in re.finditer(r"(?<!\b(?:al|vs))[.!?;](?=\s|\[)[ \t]*", line):
+        for boundary in re.finditer(r"(?<!\b(?:al|vs))[.!?;](?=\s|\[|\ue002)[ \t]*", line):
             stop = boundary.end()
             if not CITE.search(line, stop):
                 continue
@@ -796,8 +798,8 @@ def _claims(prior, studies):
         # Any unassigned figures fail the final count check.
         if _continues_claim(parts[-1], tail, refs[-1], studies):
             parts[-1] += " " + _claim_tail(tail)
-        for citations, text in zip(refs, parts):
-            yield citations, " ".join(pending + [text])
+        for sources, text in zip(refs, parts):
+            yield sources, " ".join(pending + [text])
             pending.clear()
 
 
@@ -983,14 +985,26 @@ def _check_prose(text, studies, chunks, initial, seen, caveats):
     return True
 
 
+def _readable(markdown):
+    """Tag the sources as the renderer does and keep the labels of links without their addresses."""
+    def unlink(prose):
+        prose = citations.MD_LINK.sub(r"\1", prose)
+        definitions = {citations.reference_id(m[1].strip()) for m in ReferenceProcessor.RE.finditer(prose)}
+        prose = ReferenceProcessor.RE.sub("", prose)
+        for label, _, _, end in reversed(list(citations.reference_links(prose, definitions))):
+            prose = prose[:label.start()] + label[1] + prose[end:]
+        return citations.URL_IN_TEXT.sub("", citations.AUTOLINK.sub("", prose))
+
+    tagged = citations.tag(markdown, range(1000))  # the checks below reject a source outside the passages
+    return citations.edit_prose(tagged, unlink).replace("\\%", "%")
+
+
 def check_answer(markdown, studies, chunks, *, initial=False):
     """Capture original measurements once. Check every edit, regardless of request wording."""
-    # Saved Markdown separates formulas from sources with an invisible mark and
-    # formulas escape the percent sign. Neither is part of a name or a unit.
-    markdown = markdown.replace(SOURCE_MARK, "").replace("\\%", "%")
+    markdown = _readable(markdown)
     if initial:
         studies = {label: dict(study, claims=[], uncertain=False) for label, study in studies.items()}
-    soup = BeautifulSoup(render_markdown(markdown, extensions=["tables"]), "html.parser")
+    soup = BeautifulSoup(render_answer(markdown), "html.parser")
     tables = soup.select("table")
     seen = set()
     # Validate prose against the same per-study caveats whether it
@@ -1010,7 +1024,7 @@ def check_answer(markdown, studies, chunks, *, initial=False):
         table.decompose()
     if tables and seen != set(studies):
         return False
-    prose = soup.get_text("\n") if tables else markdown
+    prose = soup.get_text("\n") if tables else html.unescape(markdown)
     if not _check_prose(prose, studies, chunks, initial, seen, caveats):
         return False
     for label in studies.keys() - seen:

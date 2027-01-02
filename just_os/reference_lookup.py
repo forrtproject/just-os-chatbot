@@ -139,7 +139,7 @@ def _identifiers(p: Paper, collisions=()) -> set:
     keys = {("key", p.key)}
     if p.work_doi or p.doi:
         keys.add(("doi", p.work_doi or p.doi))
-    if not p.work_doi and (title := paper_key({"title": p.title})) and title not in collisions:
+    if (title := paper_key({"title": p.title})) and title not in collisions:
         keys.add(("title", title))
     return keys
 

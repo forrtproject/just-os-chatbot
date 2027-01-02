@@ -6,7 +6,7 @@ from bs4 import BeautifulSoup
 import pytest
 
 from just_os.qualle import QueryProcessor
-from just_os.reference_lookup import ReferenceLookup, comparison_groups, match
+from just_os.reference_lookup import Paper, ReferenceLookup, comparison_groups, match
 from test_qualle import FakeClient, completion, make_qualle, node
 from test_reference_lookup import paper
 from test_transform_followup import MemoryChatManager
@@ -1340,6 +1340,60 @@ def test_explicit_citation_tokens_keep_results_with_their_study(token, finding, 
     assert [bool(row.select("a")) for row in rows] == [True, True]
     assert "cite" not in BeautifulSoup(result["message"], "html.parser").get_text()
     assert q.chat_manager.messages[-1]["content"].replace("\u2060", "") == table
+
+
+@pytest.mark.parametrize("line", [
+    "{name} reported {value} [cite:{own}] (table [{other}]).",
+    "{name} reported {value} [cite:{own}] (table \\[{other}\\]).",
+    "{name} reported $x[{other}]$ = {value} [cite:{own}].",
+    "{name} used `x[{other}]` and found {value} [cite:{own}].",
+    "[{name} [cite:{own}]](https://doi.org/10.1000/{own}) found {value}.",
+    "[{name} [preprint]](https://example.org/{own}) found {value} [cite:{own}].",
+    "{name} found {value} ([Table [a]](https://example.org/2024/{other})) [cite:{own}].",
+    "[{name}][s{own}] found {value} [cite:{own}].",
+    "{name} found {value} [cite:{own}], see https://example.org/10.1000/{other}.",
+])
+@pytest.mark.parametrize("transposed", [False, True])
+def test_brackets_and_links_are_not_sources_of_a_comparison(line, transposed):
+    def prose(first, second):
+        text = "- " + line.format(name="Allen (2020)", value=first, own=0, other=1)
+        text += "\n- " + line.format(name="Baker (2021)", value=second, own=1, other=0)
+        return text + ("\n\n[s0]: https://example.org/10\n[s1]: https://example.org/11" if "][s" in line else "")
+
+    def table(first, second, source="[cite:0]"):
+        rows = [["Study", f"Allen (2020) {source}", "Baker (2021) [cite:1]"], ["Result", first, second]]
+        rows = rows if transposed else list(zip(*rows))
+        lines = ["| " + " | ".join(row) + " |" for row in rows]
+        return "\n".join([lines[0], "|" + "---|" * len(rows[0]), *lines[1:]])
+
+    for wrong in (table("62%", "36%"), table("36%", "62%", "(note [0])"), table("36%", "62%", "`a[0]`")):
+        q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prose("36%", "62%"),
+                         wrong, table("36%", "62%"), modes=[("transform_only", "table")])
+        client = q.response_generator.client_manager
+        assert len(client.calls) == 1
+        result = list(q.get_response("Put the results in a table", "chat"))[-1]
+        assert result["outcome"] == "answered" and len(client.calls) == 3
+        assert len(result["metadata"]["references"]) == 2
+
+
+@pytest.mark.parametrize("note", ["(table [1])", "&#124; 100 studies", r"\| 100 studies", r"(table \[1\])", "`x[1]`", "$x[1]$"])
+def test_a_literal_number_stays_with_its_result_in_a_table(note):
+    prose = f"- Allen (2020) reported 36% {note} [cite:0].\n- Baker (2021) reported 62% [cite:1]."
+    table = f"| Study | Result |\n|---|---|\n| Allen (2020) [cite:0] | 36% {note} |\n| Baker (2021) [cite:1] | 62% |"
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], prose, table, modes=[("transform_only", "table")])
+    assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
+    assert len(q.response_generator.client_manager.calls) == 2
+
+
+@pytest.mark.parametrize("copies", [1, 2])
+@pytest.mark.parametrize("other_work", [False, True])
+def test_copy_without_a_doi_joins_the_audited_work(copies, other_work):
+    pub = Paper("pub", "Estimating Replication", doi="10.1037/pub", work_doi="10.1037/pub", year="2020", authors=["smith"])
+    papers = [pub, *(Paper(f"copy{i}", pub.title, year="2020", authors=["smith"]) for i in range(copies)), BAKER]
+    if other_work:  # the title alone no longer identifies the copy
+        papers.append(Paper("other", pub.title, doi="10.1037/other", work_doi="10.1037/other", year="2020", authors=["smith"]))
+    groups = comparison_groups("Compare Smith 2020 and Baker 2021", papers)
+    assert (len(groups["Smith (2020)"]) > 1) == other_work
 
 
 @pytest.mark.parametrize("clause", [
