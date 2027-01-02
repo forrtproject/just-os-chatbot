@@ -40,18 +40,24 @@ NEXT_PRICE = (
     rf"(?-i:{CURRENCY_CODE})?\$(?:[ \t]*(?![+−-])|(?<=[\s*_(–—]\$)(?=[+−-]))"
     rf"(?(em){PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)[ \t]*)*[^$\n*_|=\\]*(?P=em)|{AMOUNT.pattern})"
 )
+# A source directly after a dollar closes its formula. A formula can also start with an index.
+ATTACHED = (
+    rf"[(（*_]{{0,3}}(?:{SOURCE}|\ue002\d+\ue003|\[ *cite:[^\]\n]*\])[)）*_]{{0,3}}(?!\$)(?![ \t]*[+*/=<>^−-](?!\$))"
+)
 HTML_LITERAL = r"<(a|code|pre)\b[^>]*>.*?</\1>"
 LITERAL = rf"{HTML_LITERAL}|{DISPLAY.pattern}"
 INLINE = re.compile(
     LITERAL
     # In compact tables the dollar in a currency cell (US$|...) ends
     # that cell even when there is no space before the next column.
-    + r"|(?<![\\$])\$(?!(?<=[A-Za-z]\$)[| \t]|[)）])(?=[^$\n]*\w)"
+    + r"|(?<![\\$])\$(?!(?<=[A-Za-z]\$)[| \t*_]|[)）]|[.,;:!?][*_)]*(?:\s|$))(?=[^$\n]*\w)"
     # Do not consume the opening dollar of a following formula or amount.
-    rf"(?!{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?!{SOURCE}(?!\$)[ \t]*(?![ \t+*/=<>^−-]))(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
+    rf"(?![ \t]?{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?!{ATTACHED})(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
     rf"|{NEXT_PRICE}))"
-    r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
-    r"""(?<![\\(\[{（“‘"])\$(?!\$)(?!(?<=\s\$)[\w\\])""", re.I | re.S
+    # A space before the closing dollar needs one after the opening dollar. Otherwise
+    # "$500 (2024), with $|r| > .3$" would take the opening dollar of the formula.
+    r"(?P<spaced>(?=[ \t]))?(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
+    rf"""(?<![\\(\[{{（“‘"])(?(spaced)|(?<![ \t]))\$(?!\$)(?!(?<=\s\$)(?!{ATTACHED})[\w\\|(\[{{~+−-])""", re.I | re.S
 )
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
 

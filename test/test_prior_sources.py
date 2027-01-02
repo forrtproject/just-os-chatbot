@@ -562,9 +562,10 @@ def test_context_limit_does_not_cut_a_joint_citation_in_half():
 
 def test_the_length_limit_does_not_halve_a_shared_statement():
     first, shared = "Data help [1]. " * 530, "Both data [1] and " + "very " * 20 + "open code [2] are required."
-    for answer in (f"{first}\n\n{shared}", f"{first}\n{shared}"):
+    for answer in (f"{first}\n\n{shared}", f"{first}\n{shared}", first + shared, f"{first}\n\n{shared.replace(' and ', chr(10) + 'and ')}"):
         assert "Both data [1]" in answer[:8000] and "[2]" not in answer[:8000]
-        assert "Both" not in qualle.bounded_answer(answer) and "Data help [1]." in qualle.bounded_answer(answer)
+        bounded = qualle.bounded_answer(answer)
+        assert "Both data [1]" not in bounded and bounded.count("Data help [1].") == 530
 
 
 @pytest.mark.parametrize("answer", [
@@ -1045,7 +1046,8 @@ def test_narrowing_keeps_separate_sentences_around_a_shared_one():
     answer = "Preregistration reduces bias [1]. It helps [1], but takes time [2]. Replication takes longer [2]."
     assert qualle.retained_claims(answer, {"1"}) == "Preregistration reduces bias [1]."
     assert qualle.retained_claims(answer, {"2"}) == "Replication takes longer [2]."
-    assert qualle.retained_claims(answer, {"1", "2"}).count("[1]") == 2
+    assert qualle.retained_claims(answer, {"1", "2"}).split("\n\n") == [
+        "Preregistration reduces bias [1].", "It helps [1], but takes time [2].", "Replication takes longer [2]."]
 
 
 @pytest.mark.parametrize("snapshot", [["bad"], "bad", 3])

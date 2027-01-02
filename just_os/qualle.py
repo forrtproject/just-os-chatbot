@@ -386,15 +386,14 @@ def source_prose(content: str) -> str:
 def bounded_answer(prose: str) -> str:
     """Do not turn a joint citation into a single citation at the context limit."""
     limit = 8000
+    bounded = prose[:limit]
     if len(prose) > limit:
-        # Part of a line could lack the second source of its statement.
-        line_end = prose.rfind("\n", 0, limit + 1)
-        if line_end > 0:
-            return prose[:line_end].rstrip()
-        for group in REFERENCE_GROUP.finditer(prose):
-            if group.start() < limit < group.end():
-                return prose[:group.start()].rstrip()
-    return prose[:limit]
+        complete = set(cited_clauses(prose, rendered=True, whole=True))
+        # Drop the sources of a statement that the limit has cut short.
+        while cut := [c for c in cited_clauses(bounded, rendered=True, whole=True) if c not in complete]:
+            sources = list(REFERENCE_GROUP.finditer(bounded))
+            bounded = bounded[:sources[-len(REFERENCE_GROUP.findall(cut[-1]))].start()].rstrip()
+    return bounded
 
 
 def retained_claims(prose: str, ids: set) -> str:

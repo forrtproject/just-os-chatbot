@@ -469,7 +469,7 @@ def _joint_gaps(sentence: str, groups: list[re.Match]) -> set[int]:
         while first and re.match(r"\s*[,，،]", gaps[first - 1]) and not (
                 CONTRAST.search(gaps[first - 1]) or COORDINATION.search(gaps[first - 1])):
             first -= 1
-        if conjunction or (first < i and re.match(r"\s*[,，،]\s*(?:and|or)\b", gap, re.I)):
+        if conjunction or re.match(r"\s*[,，،]\s*(?:and|or)\b", gap, re.I):
             joint.update(range(first, i + 1))
     return joint
 
@@ -515,7 +515,7 @@ def cited_clauses(answer: str, *, rendered: bool = False, whole: bool = False) -
     if not rendered and ("`" in answer or "~~~" in answer or HTML_CODE.search(answer)):
         answer, rendered = _mask_code(answer)
     for sentence in _answer_sentences(answer, rendered=rendered):
-        for clause in ([sentence] if whole else _cited_clauses(sentence)):
+        for clause in (_cited_clauses(sentence) if not whole else [sentence] if REFERENCE_GROUP.search(sentence) else []):
             # Repeating one source before and after its claim is unambiguous.
             groups = list(REFERENCE_GROUP.finditer(clause))
             if not whole and len(groups) > 1 and len(set(REFERENCE_MARKER.findall(clause))) > 1:
