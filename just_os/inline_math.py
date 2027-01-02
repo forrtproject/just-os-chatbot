@@ -120,7 +120,7 @@ def _formulas(line: str, width: int | None, header: bool, style: tuple[bool, boo
     dollars = list(DOLLAR.finditer(line))
     row = line.strip(" \t>\r\n")
     separators = [m.end() - 1 for m in CELL_BREAK.finditer(line)]
-    if len(dollars) > 200 or len(dollars) * len(separators) > 10_000:
+    if len(dollars) > 200 or len(dollars) * len(separators) > 100_000:
         width = None  # No real row needs this many. Counting cells takes quadratic time.
     framed = row.startswith("|")
     closed = len(row) > 1 and bool(separators) and line[separators[-1]:].strip() == "|"

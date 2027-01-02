@@ -32,10 +32,11 @@ NUMBERED = re.compile(r"\s*(?:[A-Za-z]?\d|(?:[VX]|I[IVX])[IVX]*\b)")
 LETTERED = re.compile(r"\s*(?:\d|[A-Z]{1,3}\b|[^\W\d_](?:\d|\b))")
 MORE_ABBREVIATIONS = re.compile(r"\b(?:suppl|bzw|vgl|ggf|inkl|sog|evtl|insb|bspw|Hrsg)\.$", re.I)
 AND_SO_ON = re.compile(r"\b(?:etc|usw)\.$", re.I)
-# "am 19. Dezember", "vom 3. bis 5. Mai"
-ORDINAL = re.compile(r"(?:(?<!\bI )\b(?:am|im|vom|zum|zur|beim|de[rmns]|die|das)|\d\.\s+(?:bis|und|oder))\s+\d{1,2}\.$", re.I)
+# "am 19. Dezember", "vom 3. bis 5. Mai", "am 3.–5. Mai"
+ORDINAL = re.compile(r"(?:(?<!\bI )\b(?:am|im|vom|zum|zur|beim|de[rmns]|die|das)|\d\.\s+(?:bis|und|oder))\s+\d{1,2}\.$|\d\.\s*[–—-]\s*\d{1,2}\.$", re.I)
+MONTH = r"(?:Januar|Jänner|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)"
 FIRST_ORDINAL = re.compile(r"(?<![\w.,])\d{1,2}\.$")
-SECOND_ORDINAL = re.compile(r"\s+(?:bis|und|oder)\s+\d{1,2}\.\s+[^\W\d_]")
+SECOND_ORDINAL = re.compile(rf"\s+(?:{MONTH}\b|(?:bis|und|oder)\s+\d{{1,2}}\.\s+[^\W\d_])")
 # These introduce a source, as in "As shown in Ref. [0], ...".
 LEADS_TO_SOURCE = re.compile(r"\b(?:refs?|cf|vgl|bzw|bspw|ggf|insb|inkl|sog|evtl|z\.\s*B|d\.\s*h|e\.\s*g|i\.\s*e|p\.\s*ex)\.$", re.I)
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
@@ -71,7 +72,8 @@ CITED_NUMBER = re.compile(
 CLOSERS = rf"(?:{CLOSING_MARK}| [»›])*"
 CITED = re.compile(rf"\s*{REFERENCE_MARKER.pattern}")
 SOURCE_OR_CLOSER = re.compile(rf"\s+|{REFERENCE_GROUP.pattern}|{CLOSING_MARK}", re.I)
-MORE_OF_SENTENCE = re.compile(r"[,;:，；：、–—-]|[(（]\d")
+# "etc. (such as preregistration)" and "etc. (Smith, 2020)" go on, "etc. (See the appendix.)" does not.
+MORE_OF_SENTENCE = re.compile(r"[,;:，；：、–—.!?。！？-]|[(（](?:[\da-zà-ÿ]|[^()（）]{1,80}\b(?:19|20)\d\d)")
 CLAIM_END = re.compile(
     rf"(?:[。！？؟।]|[.!?](?={CLOSERS}(?:\s|\[|$))){CLOSERS}(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
@@ -84,7 +86,7 @@ CLOSER = rf"(?:[)\]}}）」』》】]|(?![)\]}}）」』》】])(?:{CLOSING_MARK
 # Each gap has a single reading, or a long run of sources would take exponential time.
 REMAINING_SOURCES = re.compile(
     rf"{CLOSER}*{STOPS}?\s*{REFERENCE_GROUP.pattern}(?:(?:{CLOSER}+{STOPS}?|{STOPS})\s*{REFERENCE_GROUP.pattern})*"
-    rf"{CLOSER}*{STOPS}?{CLOSER}*\s*", re.I
+    rf"{CLOSER}*(?:{STOPS}{CLOSER}*)?\s*", re.I
 )
 # A source followed by a closing mark, a full stop or nothing cannot introduce the
 # next claim: "(Claim [0]. [1]) Next." or "Claim [0]. [1]. [2]. Next."
