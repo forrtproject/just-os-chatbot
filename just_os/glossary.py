@@ -51,6 +51,9 @@ GERMAN_ACTIONS = frozenset("""
 
 EDITION_NAME = r"(?:(?:version|edition|translation)s?|(?:fassung|übersetzung)(?:en)?|ausgaben?|sürüm|версия)"
 EDITION_NOUN = re.compile(rf"(?:[- ]language)?(?:\s+{EDITION_NAME}\b|版本?)", re.I)
+# In a follow-up, "the German one" can stand for "the German version".
+# Require the end of the noun phrase so "one-page summary" stays a separate object.
+EDITION_PRONOUN = re.compile(r"\s+one(?=\s*(?:$|[,.;:!?])|\s+(?:if|when|unless|that|which|of|for)\b)", re.I)
 # "The German term" requests vocabulary. "The German glossary term" and
 # "the German version of the term" explicitly refer to the glossary edition.
 TERM_NOUN = rf"(?:term|{GERMAN_TERM})"
@@ -479,6 +482,13 @@ def phrase_editions(text, left, right, groups, clause, aliases):
         # "The Chinese entry" and "the entry in Chinese" share the same checks.
         link = ENTRY_NOUN.match(text[end:right])
         noun = link or EDITION_NOUN.match(text[end:right])
+        if not noun and (pronoun := EDITION_PRONOUN.match(text[end:right])):
+            # Keep the stricter bare-request check for statements such as
+            # "I teach the German one". An addressed question can contain
+            # an indirect request. request_context checks who has the item.
+            prefix = FIRST_PERSON.sub(r"\g<verb>", normalize(text[left:start])).split()
+            if prefix[-1:] == ["the"] and ("you" in prefix or BARE_REQUEST_WORDS.issuperset(prefix)):
+                noun = pronoun
         before = NOUN_BEFORE_LANGUAGE.search(text, left, start)
         if noun or before:
             if before:

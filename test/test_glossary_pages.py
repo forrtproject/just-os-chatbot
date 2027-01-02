@@ -460,6 +460,35 @@ def test_followup_distinguishes_the_speakers_preference_from_a_report(tmp_path, 
     assert pages.extra_sources(DIRECT, None, language_text=typed)[0]["url"] == expected
 
 
+@pytest.mark.parametrize("noun", ["one", "version", "glossary entry"])
+@pytest.mark.parametrize("instruction,expected", [
+    ("I wonder if you have the Chinese {}?", ZH),
+    ("Can you check whether you have the Chinese {}?", ZH),
+    ("Could you tell me whether my students have the Chinese {}?", EN),
+    ("Do you know if the authors have the Chinese {}?", EN),
+    ("I need the Chinese {} if available.", ZH),
+    ("Please send the Chinese {} if you can find it.", ZH),
+])
+def test_indirect_requests_keep_the_same_edition(tmp_path, noun, instruction, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    typed = instruction.format(noun)
+    for query, turn in [(DIRECT, typed), (f"{DIRECT} {typed}", None)]:
+        assert pages._prepare_pages(query, language_text=turn)[2][0]["url"] == expected
+        assert pages.extra_sources(query, None, language_text=turn)[0]["url"] == expected
+
+
+@pytest.mark.parametrize("typed", [
+    "I teach the Chinese one.",
+    "Can you send the Chinese one-page summary?",
+    "I wonder if you have the Chinese one of the questionnaire?",
+    "I need the Chinese one if available and the German version of the paper.",
+])
+def test_pronoun_does_not_turn_another_object_into_a_glossary_edition(tmp_path, typed):
+    pages = chat(tmp_path, "both").forrt_pages
+    assert pages._prepare_pages(DIRECT, language_text=typed)[2][0]["url"] == EN
+    assert pages.extra_sources(DIRECT, None, language_text=typed)[0]["url"] == EN
+
+
 def test_missing_edition_and_missing_concept_are_distinct(tmp_path):
     pages = chat(tmp_path, "both").forrt_pages
     fallback = pages.extra_sources("Where is the Chinese FORRT Glossary entry for citation bias?", None)
