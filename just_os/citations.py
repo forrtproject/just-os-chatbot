@@ -55,6 +55,14 @@ def literal_label(label: str) -> str:
     return re.sub(r"\\?([\[\]])", lambda m: f"&#{ord(m[1])};", label)
 
 
+def split_label(label: str) -> tuple[str, str]:
+    """Take citations out of a link label: [Study [cite:1]](url) is a link and a citation."""
+    cited = [m[0] for m in MARKER.finditer(label) if m["cite"]]
+    for marker in cited:
+        label = label.replace(marker, "")
+    return label.strip() if cited else label, "".join(f" {marker}" for marker in cited)
+
+
 def reference_links(prose, definitions):
     """Consume a second bracket only if it names a definition. In [1] [guide][2],
     [guide] can still start a link even though it follows another bracket."""
@@ -133,10 +141,13 @@ def edit_prose(text: str, edit: Callable[[str], str], *, links: bool = False,
         def inline_link(m: re.Match) -> str:
             # An autolink or a shortcut reference inside a label must not
             # create a second anchor on routes without an allowlist check.
-            label = AUTOLINK.sub(r"\1", m[1])
+            label, cited = AUTOLINK.sub(r"\1", m[1]), ""
             if valid_ids is not None:
+                label, cited = split_label(label)
                 label = literal_label(label)
-            return hide(f"[{label}]" + m[0][m.end(1) - m.start() + 1:])
+            if cited and not label:
+                return cited.strip()
+            return hide(f"[{label}]" + m[0][m.end(1) - m.start() + 1:]) + cited
 
         prose = MD_LINK.sub(inline_link, prose)
         definitions = {reference_id(m[1].strip()) for m in ReferenceProcessor.RE.finditer(prose)}
@@ -182,7 +193,8 @@ def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> boo
     """Accept complete groups only. Older writers put ascending pairs after
     claims or links, while the same digits in a formula or interval are data.
     """
-    before = m.string[m.string.rfind("\n", 0, m.start()) + 1:m.start()]
+    # The words that decide are close by. Reading a whole line for each group takes quadratic time.
+    before = m.string[max(m.string.rfind("\n", 0, m.start()) + 1, m.start() - 300):m.start()]
     before = EMPHASIS.sub(r"\2", before)
     if not all(i in valid_ids for i in ids) or VALUE_CUE.search(before) or before.rstrip().endswith("="):
         return False

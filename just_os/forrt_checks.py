@@ -130,18 +130,20 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
 
     def md(m: re.Match) -> str:
         # An autolink inside a link label would render a nested anchor, leaving an empty one in browsers.
-        label = AUTOLINK.sub(r"\1", m.group(1))
+        label, cited = citations.split_label(AUTOLINK.sub(r"\1", m.group(1)))
         url = (m.group(2) if m.group(2) is not None else m.group(3)).strip()
         supported = url.lower().startswith(("http://", "https://", "mailto:"))
         if not supported or not ok(url):
             if supported:
                 removed.append(clean_url(url))
-            return "" if label.lower().startswith(("http", "www.")) else edit_prose(label, citations.literal_label)
+            return ("" if label.lower().startswith(("http", "www.")) else edit_prose(label, citations.literal_label)) + cited
+        if cited and not label:
+            return cited.strip()
         url = clean_url(url)
         if re.search(r"[\s()]", url):
             url = f"<{url}>"
         kept.append(f"[{label}]({url})")  # title dropped
-        return f"\x00{len(kept) - 1}\x00"
+        return f"\x00{len(kept) - 1}\x00{cited}"
 
     def remaining(m: re.Match) -> str:
         # Prefer the whole destination, then the longest allowed path before

@@ -23,13 +23,13 @@ def read_marks(text: str, source: Callable[[str], str], literal: Callable[[str],
 AMOUNT = re.compile(r"[+−-]?(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
 # Require a complete amount, optionally a range, a rate or a prose description.
 # Attached variables and operators (2xy, 2(x+y), 2 * beta) indicate a formula.
+# Each space and closing mark has a single reading. With several, a padded table
+# cell such as "$500 per year      |" takes cubic time.
 PRICE = (
     rf"{AMOUNT.pattern}(?:[^\S\r\n]*[-–—][^\S\r\n]*{AMOUNT.pattern})?"
     r"(?:(?:/[A-Za-z]{1,2}\b|[ \t]*[(（][nN][ \t]*=[ \t]*[\d.,]+[)）])[.,;]?)?"  # $5/h, $500 (n = 20)
-    r"(?:[*_)]*"
-    r"(?:[\u3400-\u9fff]+|(?:[;,]?[ \t]+|/)(?:[+][ \t]*|[aA] )?[^\W\d_]{2}[^$\n\[\ue002|=+*\\]*"
-    r"|[ \t]*[(（](?:\d{4}|[\d.,% \t]*[^\W\d_]{2}[^()（）$\n\[\ue002|=+*\\]*)[)）]))?"
-    r"[+*_)]*[ \t]*"
+    r"(?:[*_)]*(?:[;,]?[ \t]+|/)(?:[+][ \t]*|[aA] )?[^\W\d_]{2}[^$\n\[\ue002|=+*\\]*(?:[+*][+*_)]*[ \t]*)?"
+    r"|(?:[*_)]*(?:[\u3400-\u9fff]+|[ \t]*[(（](?:\d{4}|[\d.,% \t]*[^\W\d_]{2}[^()（）$\n\[\ue002|=+*\\]*)[)）]))?[+*_)]*[ \t]*)"
 )
 SOURCE = r"\[ *\d{1,3}(?:[ \t]*[,;][ \t]*\d{1,3})* *\]"
 # A cited fee can have a description before the next amount or formula.
@@ -38,8 +38,8 @@ SOURCE = r"\[ *\d{1,3}(?:[ \t]*[,;][ \t]*\d{1,3})* *\]"
 SEPARATOR = r"[—–,，、;:：。！？；…「/|.-]"
 PRICE_BREAK = (
     rf"{PRICE}(?:[(（*_]{{0,3}}(?:{SOURCE}|\ue002\d+\ue003)(?:[^$\n]*(?:[ \t]|{SEPARATOR}))?"
-    rf"|\|[^$\n]*\||{SEPARATOR})?"
-    r"[ \t]*(?:(?<=\s)'|[(（])?"
+    rf"|(?:\|[^$\n]*\||{SEPARATOR})[ \t]*)?"
+    r"(?:(?<=\s)'|[(（])?"
 )
 SIGN = r"(?:[~≈<>≥≤]|(?<![\]\ue003])[+±−-])"
 # The sign may be inside or outside the emphasis. Require a matching

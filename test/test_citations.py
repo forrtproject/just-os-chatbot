@@ -1312,3 +1312,24 @@ def test_deeply_nested_quotes_do_not_stall_the_search_for_code():
     # Two readings of each space doubled the time with every level.
     quoted = "> " * 300
     assert [m[0] for m in qualle.citation_code.code_spans(f">     x[1]\n\n{quoted}Claim [1].")] == [">     x[1]"]
+
+
+def test_a_padded_table_cell_does_not_stall_the_search_for_formulas():
+    # Each space once had several readings, so 300 spaces took more than a second and 3,000 would take minutes.
+    padded = " " * 3000
+    table = f"| A | B |\n| - | - |\n| Fee [cite:1] | $500 per year{padded} |\n"
+    assert citations.citation_ids(table, {1}) == [1]
+    assert citations.citation_ids(f"$500 aa{padded}[1]{padded}**$500 aa{padded}x [cite:1]", {1}) == [1]
+
+
+@pytest.mark.parametrize("link,shown", [
+    ("[[cite:1]](https://forrt.org/a/)", "[1]"), ("[Study [cite:1]](https://forrt.org/a/)", "[Study](https://forrt.org/a/) [1]"),
+    ("[Study [cite:1][cite:2]](https://forrt.org/a/)", "[Study](https://forrt.org/a/) [1] [2]"),
+])
+def test_a_citation_inside_a_link_label_follows_the_link(link, shown):
+    assert citations.markdown(citations.tag(f"See {link} and more [cite:2].", {1, 2})) == f"See {shown} and more [2]."
+    pages = [{"url": "https://forrt.org/a/", "title": "A", "text": "x"}]
+    checked = forrt_checks.strip_unsupported_links(f"See {link} and more [cite:2].", pages)[0]
+    assert citations.markdown(citations.tag(checked, {1, 2})) == f"See {shown} and more [2]."
+    removed = forrt_checks.strip_unsupported_links("See [Study [cite:1]](https://example.org/b).", pages)[0]
+    assert removed == "See Study [cite:1]."
