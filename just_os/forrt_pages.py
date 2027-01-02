@@ -227,6 +227,7 @@ def news_or_event(rec):
 
 class ForrtPages:
     content = None  # ForrtContent, set at start: its stored pages are not fetched, and questions search them too
+    named_entries = staticmethod(lambda question, typed: [])  # Qualle.named_glossary_entries, set at start
 
     def __init__(self, config: Dict[str, Any], embed_model, client_manager, decisions: Optional[DecisionClient] = None):
         self.config = config
@@ -586,8 +587,12 @@ class ForrtPages:
             vector = query_vector if query_vector is not None else self.embed_model.get_query_embedding(question)
             urls = {r["url"] for r in chosen}
             chosen = chosen + [hit for hit in self.content.search(vector) if hit["url"] not in urls]
+        entries = self.named_entries(question, language_text or question)
+        if entries:  # in place of the entries the search found
+            chosen = [r for r in chosen if not re.search(r"/glossary/[^/]+/[^/]+", r["url"])]
         with ThreadPoolExecutor(max(1, len(chosen))) as pool:
             fetched = list(pool.map(lambda r: {**self.fetch(r["url"]), "rec": r}, chosen))
+        fetched = [{"markdown": e["text"], "status": "stored", "rec": e} for e in entries] + fetched
         pages = []
         for f in fetched:
             excerpt = trim(f["markdown"], question, self.config.get("FORRT_MAX_CHARS_PER_PAGE", 12000))
@@ -599,7 +604,7 @@ class ForrtPages:
             if all(hit["url"] != p["url"] for p in pages):
                 pages.append({"n": len(pages) + 1, "url": hit["url"], "title": hit["title"], "date": None,
                               "excerpt": hit["text"], "status": "atlas"})
-        page_trace = {"candidates": [c["rec"]["url"] for c in candidates], "selected": [r["url"] for r in chosen],
+        page_trace = {"candidates": [c["rec"]["url"] for c in candidates], "selected": [r["url"] for r in [*entries, *chosen]],
                       "fetched": [f"{p['url']} ({p['status']})" for p in pages], "language": language}
         return language_code, language, pages, page_trace
 

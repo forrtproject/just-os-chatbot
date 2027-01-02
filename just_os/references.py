@@ -159,13 +159,19 @@ def forrt_citation_type(metadata: Dict) -> Optional[str]:
     return None
 
 
+# Entries keep this title suffix when they are passed on as live pages.
+GLOSSARY_ENTRY = re.compile(r"\(FORRT Glossary, [^)]*\)")
+GLOSSARY_LANDING = re.compile(r"//(?:www\.)?forrt\.org/glossary(?:/[^/?#]+)?$")
+
+
 def paper_key(metadata: Dict) -> str:
     """Prefer the audited version group. Distinct unaudited DOIs always retain distinct keys."""
     if kind := forrt_citation_type(metadata):
         # Several glossary terms may share a language's landing page.
         title = title_key(metadata.get("title"))
         link = normalize_url(metadata.get("link_to_resource"))
-        if kind == GLOSSARY_TYPE:
+        if kind == GLOSSARY_TYPE or (
+                GLOSSARY_LANDING.search(link) and GLOSSARY_ENTRY.search(str(metadata.get("title") or ""))):
             return f"{kind}:{link}:{title}"
         return f"{kind}:{link or _doi(metadata) or title}"
     if work := normalize_doi(metadata.get("work_doi")) or _doi(metadata):

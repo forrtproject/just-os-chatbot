@@ -32,7 +32,8 @@ from just_os.markdown_fences import normalize_fences
 from just_os.clusters import ClusterBoost, document_clusters
 from just_os.decisions import (DECISION_ROUTERS, DEFAULT_BASE_URL, PUBLIC_OPENROUTER_RULES, DecisionClient,
                                evidence_routing, is_unigpt_model, origin, routes_for)
-from just_os.evidence import asks_for_definition, mixed_context, requested_definitions, with_definitions
+from just_os.evidence import (GLOSSARY, asks_for_definition, glossary_language, mixed_context, requested_definitions,
+                              with_definitions)
 from just_os.forrt_lookup import ForrtLookup, plain as plain_title
 from just_os import forrt_checks as checks
 from just_os.forrt_pages import ForrtPages
@@ -79,10 +80,6 @@ def excluded_documents(path: Optional[str]) -> set:
             return {d.lower() for d in json.load(f).get("exclude", {})}
     except (OSError, ValueError):
         return set()
-
-
-# question language (messages.confident_language) -> language of the FORRT glossary entry to keep
-GLOSSARY_LANGUAGES = {"en": "english", "de": "german", "tr": "turkish", "zh": "chinese", "ar": "arabic"}
 
 
 def glossary_term(title: str) -> str:
@@ -1152,7 +1149,7 @@ class DocumentRetriever:
                 (GLOSSARY_TYPE, "FORRT abstract card")) or not is_reference_chunk(n.text)]
         glossary = [n for n in nodes if plain_metadata(n.metadata).get("material_type") == GLOSSARY_TYPE]
         if glossary:
-            wanted = GLOSSARY_LANGUAGES.get(msg.confident_language(query) if query else None, "english")
+            wanted = glossary_language(query)
             if self.config.get("GLOSSARY_BY_CONCEPT", DEFAULT_CONFIG["GLOSSARY_BY_CONCEPT"]):
                 nodes = self.select_glossary_concepts(nodes, wanted)
             else:
@@ -2345,6 +2342,7 @@ class Qualle:
                 docs = index.docstore.docs
             by_concept = config.get("GLOSSARY_BY_CONCEPT", DEFAULT_CONFIG["GLOSSARY_BY_CONCEPT"])
             self.document_retriever.glossary_terms = glossary_entries(docs, by_concept)
+            self.glossary_concepts = glossary_entries(docs)
             self.reference_processor.set_glossary_terms(self.document_retriever.glossary_terms)
         except Exception as e:  # no docstore (tests, other retrievers): keep the entry the search found
             logger.warning(f"Glossary terms not loaded ({e})")
@@ -2378,6 +2376,7 @@ class Qualle:
         if config.get("FORRT_PAGES"):
             try:
                 self.forrt_pages = ForrtPages(config, embed_model, self.client_manager, self.decisions)
+                self.forrt_pages.named_entries = self.named_glossary_entries
             except Exception as e:  # missing or broken index: start without the FORRT route, never crash
                 logger.error(f"FORRT_PAGES is on but the page index could not be loaded ({e}); "
                              "run scripts/build_forrt_pages.py. FORRT questions use the other routes.")
@@ -2488,6 +2487,17 @@ class Qualle:
             return 1
         return min(3, self.config.get("GLOSSARY_MAX_CONCEPTS", 3))
 
+    def named_glossary_entries(self, query, user_query):
+        """[{title, url, text}] of the entries a question about the glossary names, in the language it asks for."""
+        if not GLOSSARY.search(query):
+            return []
+        language = glossary_language(user_query, query)
+        found = requested_definitions(query, getattr(self, "glossary_concepts", {}), language, 3)
+        return [{"url": m["link_to_resource"], "text": n.text, "title": m["title"] + (
+            "" if m.get("language") == language else f" - there is no {language.title()} entry")}
+            for n in self.document_retriever.without_excluded(found)
+            if (m := plain_metadata(n.metadata)).get("link_to_resource")]
+
     def decide_turn(self, query, user_query, router, vectors, found, matched_by, turn):
         """Classify a turn once. A named paper is evidence, even when a tool is also needed."""
         strategy = router or self.config.get("ROUTER")
@@ -2502,7 +2512,7 @@ class Qualle:
         if intent in ("open_science", "both", "forrt", "forrt_lookup"):
             definitions = requested_definitions(
                 query, getattr(self.document_retriever, "glossary_terms", {}),
-                GLOSSARY_LANGUAGES.get(msg.confident_language(user_query), "english"),
+                glossary_language(user_query, query),
                 self.glossary_limit(),
             )
             definitions = self.document_retriever.without_excluded(definitions)
@@ -2674,7 +2684,7 @@ class Qualle:
                 return
 
             # A first question very close to a recent one gets the stored answer
-            use_cache = self.answer_cache is not None and not conversation_history
+            use_cache = self.answer_cache is not None and not conversation_history and not GLOSSARY.search(query)  # near-equal: "in German"
             if use_cache:
                 cached = self.answer_cache.lookup(query, model, router=router, **with_vector(vectors.get_or_none(query)))
                 if cached:
@@ -2923,12 +2933,16 @@ class Qualle:
                     ranked_nodes = merged
                 page_sources = self.forrt_in_papers_result(pages_job, timings)
             missing = []
-            if separate_evidence and not (found and ref_mode == "exclusive"):
+            entries = self.named_glossary_entries(query, user_query) if intent == "both" else []
+            if separate_evidence and not entries and not (found and ref_mode == "exclusive"):
                 ranked_nodes = with_definitions(ranked_nodes, definitions, max_chunks, self.glossary_limit(), glossary_term)
+            if entries:  # in place of the entries the search found, with the link: the prompt shows only title and text
+                ranked_nodes = [n for n in ranked_nodes if plain_metadata(n.metadata).get("material_type") != GLOSSARY_TYPE]
+                page_sources = page_nodes([{**e, "text": f"URL: {e['url']}\n{e['text']}"} for e in entries]) + page_sources
             if mixed:
                 ranked_nodes, page_sources = mixed_context(
                     ranked_nodes, page_sources, self.config.get("MIXED_CONTEXT_CHARS", 14000),
-                    self.document_retriever.node_to_text,
+                    self.document_retriever.node_to_text, reserve_pages=len(entries) or 1,
                 )
                 if not ranked_nodes:
                     missing.append("library")

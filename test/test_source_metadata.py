@@ -584,3 +584,18 @@ def test_article_list_keeps_a_forrt_page_apart_from_the_paper_its_address_names(
     monkeypatch.chdir(tmp_path)
     index, _, kinds, _, _ = fal.have()
     assert "10.1234/example" not in index and "10.1234/example" not in kinds
+
+
+def test_named_glossary_terms_without_their_own_page_keep_separate_citations():
+    from just_os.qualle import citation_keys, page_nodes
+
+    landing = "https://forrt.org/glossary/german/"
+    preprint, data = (f"{t} (FORRT Glossary, German)" for t in ("Vorabdruck [Preprint]", "Offene Daten [Open data]"))
+    pages = [(preprint, landing), (data, landing), (preprint, landing.rstrip("/")),
+             ("Glossar", landing), ("FORRT glossary in German", landing),
+             (preprint, landing + "preprint/"), ("Vorabdruck", landing + "preprint/")]
+    keys = citation_keys(page_nodes([{"title": t, "url": u, "text": "Definition"} for t, u in pages]))
+    assert keys[0] == keys[2] != keys[1]
+    # A page under two titles is one source: the landing page itself, and an entry with its own page
+    assert keys[3] == keys[4] and keys[5] == keys[6]
+    assert len(set(keys)) == 4
