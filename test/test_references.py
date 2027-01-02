@@ -1556,11 +1556,12 @@ def test_independent_claims_do_not_borrow_each_others_evidence(template):
 # Words alone do not show reliably which part belongs to which source. No quote is better than a wrong one.
 @pytest.mark.parametrize("passage", [
     "We tested hypothesis # 1. Preregistration reduces bias. Open data helps verification.",
-    "The dataset contains items # 1 through # 10. Preregistration reduces bias.", "We analyzed condition # A in our study. Data help.",
+    "The dataset contains items # 1 through # 10. Preregistration reduces bias.", "We analyzed condition  # A in our study. Data help.", "We analyzed sample \t#  1 in our study. Data help.",
+    "We analyzed condition # A in our study. Data help.",
     "We ran study # 2.1. Results were mixed.", "Answers to questions (see item # 3) were mixed.",
 ])
 def test_a_number_sign_does_not_cut_the_passage(passage):
-    assert list(references.passage_paragraphs(passage)) == [passage]
+    assert list(" ".join(p.split()) for p in references.passage_paragraphs(passage)) == [" ".join(passage.split())]
 
 
 @pytest.mark.parametrize("heading", ["# 1 Introduction", "# Introduction", "## 2. Methods", "### A Results"])

@@ -206,7 +206,7 @@ RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻"
 # bracketed sentence, a capital or a year starts the next one.
 SENTENCE_END = re.compile(r'[。！？؟।][）」』》】”’]*|[.!?](?:["”’]|\)(?=\s+["“]?(?:[^\W\d_]|(?:19|20)\d\d(?:s|[–-]\d{2,4})?,?\s)))?(?:[ \t]*[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
 # "sample # 1." and "condition # A" continue a sentence, unlike "... ends. # 1 Methods".
-NUMBER_SIGN = r"(?<=[\w,(][ \t])# (?:\d|[A-Za-z]\b(?! [A-Z]))|# \d[\d.]*(?:[^\d.\s]|\s[^A-Z]|$)"
+NUMBER_SIGN = r"(?<=[\w,(][ \t])# +(?:\d|[A-Za-z]\b(?! [A-Z]))|# +\d[\d.]*(?:[^\d.\s]|\s[^A-Z]|$)"
 KEYWORD_LABEL = r"(?:key\s*words?|schlüsselwörter|palabras clave|mots[ -]clés)"
 KEYWORDS = re.compile(rf"^{KEYWORD_LABEL}\b" + r"(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}\s*[;·])", re.I)
 KEYWORD_HEADING = re.compile(KEYWORD_LABEL + r"\s*:?", re.I)
@@ -326,6 +326,7 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
     passage = SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), passage)
     # Line breaks may be flattened in previously saved chunks.
     passage = re.sub(r"<br\b(?:\s*/?>)?", " ", passage, flags=re.I)
+    passage = re.sub(r"(?<=\S)[ \t]{2,}(?=#)", " ", passage)
     passage = re.sub(rf"[ \t]+(?=#{{1,6}} )(?!{NUMBER_SIGN})", "\n", passage)
     passage = re.sub(r"^#{1,6} +Abstract +", "\nAbstract: ", passage, flags=re.I | re.M)
     passage = re.sub(r"^(#{1,6} +\*\*([^*\n]+)\*\*) +(\S.*)$", _split_bold_heading, passage, flags=re.M)
