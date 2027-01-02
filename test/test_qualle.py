@@ -113,6 +113,7 @@ def make_qualle(classification, ranked, all_nodes, answer):
         classify_query=lambda query: classification,
         classify_intent=lambda query: {True: "open_science", False: "off_topic", None: None}[classification],
         rephrase_query=lambda query, chat_id: query,
+        classify_source_request=lambda query, previous: "retrieve",
     )
     retriever = object.__new__(qualle.DocumentRetriever)
     retriever.retrieve_and_rerank = lambda query, *timings: (ranked, all_nodes)
