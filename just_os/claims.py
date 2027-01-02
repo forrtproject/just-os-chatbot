@@ -22,16 +22,22 @@ SPACED_START = re.compile(rf"{LETTER}$")
 SPACED_REST = re.compile(rf"\s*{LAST_PART}(?!\w)")
 SPACED_END = re.compile(rf"{LETTER}\s*{LAST_PART}$")
 # These end a sentence unless a number or a letter follows, as in "Tab. 1" or "App. A".
-ITEM_LABEL = re.compile(r"\b(?:tabs?|tbl|secs?|sect|chs?|chaps?|exps?|núm|cap|págs?)\.$", re.I)
+ITEM_LABEL = re.compile(r"\b(?:tabs?|tbls?|secs?|sect|chs?|chaps?|exps?|núm|cap|págs?)\.$", re.I)
 TITLE_LABEL = re.compile(r"\b(?:Tab|Sec|Sect|Ch|Chap|Exp|App|Abb|Kap|Nr|Bd|Art|Abs)\.$")
-NUMBERED = re.compile(r"\s*(?:[A-Za-z]?\d|[IVX]+\b)")
+# "see tab. A" names a table, while "Open the tab. A study" and "5 sec. A" are two sentences.
+REFERRED_LABEL = re.compile(
+    r"(?:(?:\b(?:in|see|as|from|to|of|and|or|by|under|per|en|ver|voir|siehe)\s+|[(\[])(?:tabs?|secs?|sect|chs?|chaps?|exps?|apps?|cap)|\btbls?)\.$", re.I
+)
+NUMBERED = re.compile(r"\s*(?:[A-Za-z]?\d|(?:[VX]|I[IVX])[IVX]*\b)")
 LETTERED = re.compile(r"\s*(?:\d|[A-Z]{1,3}\b|[^\W\d_](?:\d|\b))")
 MORE_ABBREVIATIONS = re.compile(r"\b(?:suppl|bzw|vgl|ggf|inkl|sog|evtl|insb|bspw|Hrsg)\.$", re.I)
 AND_SO_ON = re.compile(r"\b(?:etc|usw)\.$", re.I)
 # "am 19. Dezember", "vom 3. bis 5. Mai"
 ORDINAL = re.compile(r"(?:(?<!\bI )\b(?:am|im|vom|zum|zur|beim|de[rmns]|die|das)|\d\.\s+(?:bis|und|oder))\s+\d{1,2}\.$", re.I)
+FIRST_ORDINAL = re.compile(r"(?<![\w.,])\d{1,2}\.$")
+SECOND_ORDINAL = re.compile(r"\s+(?:bis|und|oder)\s+\d{1,2}\.\s+[^\W\d_]")
 # These introduce a source, as in "As shown in Ref. [0], ...".
-LEADS_TO_SOURCE = re.compile(r"\b(?:refs?|cf|vgl)\.$", re.I)
+LEADS_TO_SOURCE = re.compile(r"\b(?:refs?|cf|vgl|bzw|bspw|ggf|insb|inkl|sog|evtl|z\.\s*B|d\.\s*h|e\.\s*g|i\.\s*e|p\.\s*ex)\.$", re.I)
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
 REPLY_PREFIX = re.compile(
     r"or|is|was|are|were|be|been|remain(?:s|ed)?|say|says|said|answered|replied|reported|respond(?:s|ed)?", re.I
@@ -63,6 +69,9 @@ CITED_NUMBER = re.compile(
 # Only a closing guillemet conventionally has a space before it. A space
 # before an opening quote belongs to the next sentence.
 CLOSERS = rf"(?:{CLOSING_MARK}| [»›])*"
+CITED = re.compile(rf"\s*{REFERENCE_MARKER.pattern}")
+SOURCE_OR_CLOSER = re.compile(rf"\s+|{REFERENCE_GROUP.pattern}|{CLOSING_MARK}", re.I)
+MORE_OF_SENTENCE = re.compile(r"[,;:，；：、–—-]|[(（]\d")
 CLAIM_END = re.compile(
     rf"(?:[。！？؟।]|[.!?](?={CLOSERS}(?:\s|\[|$))){CLOSERS}(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
@@ -70,10 +79,12 @@ CLAIM_END = re.compile(
 # French puts a space before the closing mark in "« Claim [0]. [1] »".
 LEADS_ON = re.compile(rf"\s+(?![»›]{CLOSING_MARK}*(?:\s|$|[.!?,;:]))\S|(?!{CLOSING_MARK})[^\s.!?。！？؟।]")
 STOPS = r"[.!?。！？؟।]"
-CLOSER = rf"(?:[)\]}}）」』》】]|(?:{CLOSING_MARK}|[ \u00a0\u202f][»›])(?={CLOSING_MARK}*(?:\s|$|{STOPS}|[,;:])))"
+CLOSER = rf"(?:[)\]}}）」』》】]|(?![)\]}}）」』》】])(?:{CLOSING_MARK}|[ \u00a0\u202f][»›])(?={CLOSING_MARK}*(?:\s|$|{STOPS}|[,;:])))"
 # Sources after the last sentence, as in "Claim [0]. [1]. [2].", have no other claim.
+# Each gap has a single reading, or a long run of sources would take exponential time.
 REMAINING_SOURCES = re.compile(
-    rf"(?:{CLOSER}*{STOPS}?\s*{REFERENCE_GROUP.pattern})+{CLOSER}*{STOPS}?{CLOSER}*\s*", re.I
+    rf"{CLOSER}*{STOPS}?\s*{REFERENCE_GROUP.pattern}(?:(?:{CLOSER}+{STOPS}?|{STOPS})\s*{REFERENCE_GROUP.pattern})*"
+    rf"{CLOSER}*{STOPS}?{CLOSER}*\s*", re.I
 )
 # A source followed by a closing mark, a full stop or nothing cannot introduce the
 # next claim: "(Claim [0]. [1]) Next." or "Claim [0]. [1]. [2]. Next."
@@ -388,34 +399,53 @@ def continues_label(label: re.Match, value: str) -> bool:
     return number[0].isupper() or bool(LABEL_CONNECTOR.match(tail.lstrip()))
 
 
+def _goes_on(text: str, position: int) -> bool:
+    """Check whether a sentence continues after any sources and closing marks."""
+    while skipped := SOURCE_OR_CLOSER.match(text, position):
+        position = skipped.end()
+    return text[position:position + 1].islower() or bool(MORE_OF_SENTENCE.match(text, position))
+
+
+def last_words(start: int, period: int) -> int:
+    """Labels and abbreviations are short. Searching from here keeps long paragraphs fast."""
+    return max(start, period - 100)
+
+
 def abbreviated(text: str, start: int, period: int) -> bool:
     """Tell a full stop after an abbreviation or an ordinal from the end of a sentence."""
+    start = last_words(start, period)
     if (INLINE_ABBREVIATION.search(text, start, period) or MORE_ABBREVIATIONS.search(text, start, period)
-            or ORDINAL.search(text, start, period)):
+            or ORDINAL.search(text, start, period)
+            or FIRST_ORDINAL.search(text, start, period) and SECOND_ORDINAL.match(text, period)):
         return True
     if AND_SO_ON.search(text, start, period):
-        return text[period:].lstrip()[:1].islower()
+        return _goes_on(text, period)
     if SPACED_END.search(text, start, period) or (
             SPACED_START.search(text, start, period) and SPACED_REST.match(text, period)):
         return True
-    return bool(ITEM_LABEL.search(text, start, period) and NUMBERED.match(text, period)
-                or TITLE_LABEL.search(text, start, period) and LETTERED.match(text, period))
+    item, title = ITEM_LABEL.search(text, start, period), TITLE_LABEL.search(text, start, period)
+    # "Wie in Abb. [0], ..." has only the source after its label.
+    if (item or title) and CITED.match(text, period):
+        return _goes_on(text, period)
+    return bool(item and NUMBERED.match(text, period)
+                or (title or REFERRED_LABEL.search(text, start, period)) and LETTERED.match(text, period))
 
 
 def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
     """Skip abbreviations both when splitting a block and when looking ahead."""
     for end in CLAIM_END.finditer(block, start):
         period = end.start() + 1
+        recent = last_words(start, period)
         if abbreviated(block, start, period):
             following = block[end.end():].lstrip()[:1]
             # "See approx. [0] Data help" can only be read as two sentences.
             if not end["after"] or following and (
-                    LEADS_TO_SOURCE.search(block, start, period) or following.islower() or following in ",;:.!?)]}»”’–—-"):
+                    LEADS_TO_SOURCE.search(block, recent, period) or _goes_on(block, end.end()) or following in ".!?)]}»”’。！？）」』】》"):
                 continue
-        label = NUMBER_LABEL.search(block, start, period)
+        label = NUMBER_LABEL.search(block, recent, period)
         if label and continues_label(label, block[period:].lstrip()):
             continue
-        if ABBREVIATION.search(block, start, period) and not (end["after"] and CITED_LABEL.search(block, start, period)):
+        if ABBREVIATION.search(block, recent, period) and not (end["after"] and CITED_LABEL.search(block, recent, period)):
             continue
         yield end
         start = end.end()

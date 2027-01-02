@@ -309,11 +309,17 @@ SAME_BLOCK = r"[^\S\n]*(?:\n[^\S\n]*)?"
 INTERVAL_CUE = re.compile(rf"\b{INTERVAL}(?:\s+(?:is|was|of|de\s+confiance))?[^\S\n]*[:：]?{SAME_BLOCK}$", re.I)
 WEAK_CUE = re.compile(rf"{SCALE}{SAME_BLOCK}$", re.I)
 LINK = r"(?:is|was|of|from|between|von|ist|war|zwischen|de|est|entre|es|era|d[ia]|è|tra)"
-# "a 95% bootstrap confidence interval", but not "20% report a confidence interval"
-FUNCTION_WORD = r"(?:an?|the|th[ioe]se?|that|same|one|no|any|each|of|in|for|with|and|or|de[rmns]?|die|das|eine?[nmrs]?|und|une?|una?|la|le|el)"
+# "a 95% bootstrap confidence interval", but not "20% report a confidence interval" or "the
+# interval shrank by 30%". Only a level and the vocabulary for it mark an interval.
+LEVEL = r"(?<![\d.,])[5-9]\d(?:[.,]\d+)?[\s-]*(?:%(?:ige[rnms]?\b)?|(?:per\s?cento?|pour\scent|por\sciento|prozent(?:ige[rnms]?)?)\b)"
+INTERVAL_KIND = (
+    r"(?:confidence|credib(?:le|ility)|predicti(?:on|ve)|tolerance|compatibility|uncertainty|probability|highest|posterior|density"
+    r"|(?:one|two)-sided|equal|tailed|central|bayesian|bootstrap(?:ped)?|bias|corrected(?:\sand)?|accelerated|bca|percentile|profile"
+    r"|likelihood|wald|wilson|exact|simultaneous|asymptotic|robust|pooled|adjusted)"
+)
 PERCENT_RANGE = (
-    rf"(?:%[\s-]*(?:(?!{FUNCTION_WORD}\b)[\w-]+\s){{0,3}}{INTERVAL}|\b{INTERVAL}\s+(?:\w+\s+){{1,3}}[\d.,]+\s*%)"
-    rf"(?:\s*\({STATISTIC}\))?"
+    rf"(?:{LEVEL}[\s-]*(?:{INTERVAL_KIND}[\s-]+){{0,6}}{INTERVAL}|\b{INTERVAL}(?:\s+d[ei]\s+\w+)?(?:\s*\({STATISTIC}\))?\s+"
+    rf"(?:\({LEVEL}\)|(?:at|of|à|au|al?|d[eiu]l?|von)\s+(?:the\s+)?{LEVEL}))(?:\s*\({STATISTIC}\))?"
 )
 # These show that a bracketed pair gives the ends of a range. The noun alone does not
 # ("a wide range [1, 2]"), nor does a preposition or a colon ("Sources: [1, 2]").
@@ -325,14 +331,23 @@ PERCENT_INTERVAL = re.compile(rf"{PERCENT_RANGE}\s*$", re.I)
 SCALE_SOURCE = re.compile(r"(?:scale|s[kc]ala|escala|échelle)\s+(?:of|from|von|de|d[ia])\s*$", re.I)
 WITHIN = re.compile(r"\b(?:in|on|between|within|im|zwischen|entre|dans|en)\s*$", re.I)
 ARTICLE = re.compile(r"\b(?:an?|the|this|eine[rnms]?|de[rnms]|die|das|une?|una?|el|la)\s+$", re.I)
+# A cue belongs to the paragraph of its numbers, not to a heading or a list item above it.
+NEW_BLOCK = re.compile(r"\n[^\S\n]*\n|\n(?=[^\S\n]*(?:[-*+]|\d{1,9}[.)])[^\S\n])|^[^\S\n]{0,3}#{1,6}[^\S\n].*\n", re.M)
 PAIR = re.compile(r"(?<!\\)\[\s*(\d+)\s*,\s*(\d+)\s*\](?!\()")
+
+
+def words_before(prose: str, start: int) -> str:
+    """Return the end of the paragraph up to a position."""
+    text = prose[max(0, start - 300):start]
+    block = max((m.end() for m in NEW_BLOCK.finditer(text)), default=0)
+    return text[block:][-80:]
 
 
 def interval_ends(prose: str, start: int, end: int, low: int, high: int) -> bool:
     """Tell the ends of a range from two sources by the words around them."""
     if low >= high:
         return False
-    before = prose[max(0, start - 80):start]
+    before = words_before(prose, start)
     consecutive = low > 0 and high == low + 1  # [0, 1] is a common scale in itself
     if CLEAR_CUE.search(before):
         return not (consecutive and SCALE_SOURCE.search(before))  # "adapted the scale from [1, 2]"
@@ -346,7 +361,7 @@ def interval_ends(prose: str, start: int, end: int, low: int, high: int) -> bool
     return bool(ARTICLE.search(before) and re.compile(rf"[\s-]*(?:[\w-]+\s+)?{SCALE}", re.I).match(prose, end))
 
 
-INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
+INTERVAL_GAP = re.compile(r"[^\S\n]*(?:[,;:，；：،؛][^\S\n]*)?(?:\n[^\S\n]*)?")
 # Dollars in separate R examples, code fences or link destinations are
 # independent of the intervening prose, even before Markdown is rendered.
 PROSE_BOUNDARY = re.compile(
@@ -372,7 +387,7 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None, *,
         if marked:
             text = read_marks(text, str, literal_numbers)
         text = text.replace(r"\[", "［").replace(r"\]", "］")
-        text = re.sub(r"=\s*\[[\d,\s]+,[\d,\s]+\]", lambda m: literal_numbers(m[0]), text)
+        text = re.sub(r"=\s*\[[\d\s]+(?:,[\d\s]*)+\]", lambda m: literal_numbers(m[0]), text)
         text = PAIR.sub(lambda m: literal_numbers(m[0]) if interval_ends(m.string, *m.span(), int(m[1]), int(m[2])) else m[0], text)
         return edit(text) if edit else text
 
@@ -512,8 +527,8 @@ def source_markers(prose, available, first=0):
             following = CITATION_GROUP.match(prose, gap.end())
             if not gap[0] or not following:
                 return match[0]
-            before = prose[max(0, match.start() - 80):match.start()]
-            if not INTERVAL_CUE.search(before) and (gap[0].strip(" \t") or not (
+            before = words_before(prose, match.start())
+            if not INTERVAL_CUE.search(before) and (gap[0].strip(" \t\u00a0\u202f") or not (
                     WITHIN.search(before) or interval_ends(prose, *match.span(), *ends))):
                 return match[0]
             if all(n.strip() in available for n in following[1].split(",")):

@@ -1188,10 +1188,40 @@ def test_special_spaces_and_longer_names_do_not_hide_an_interval(value):
     assert set(ids) <= {"1", "3"}
 
 
-@pytest.mark.parametrize("text", ["Only 20% report a confidence interval [1, 3].", "80% of studies in this interval [1, 3].", "Bei 20% fehlt ein Konfidenzintervall [1, 3].",
-                                  "Papers on the range\n\n[1, 3] [2] agree.", "Adattato dalla scala da [1, 2]."])
+@pytest.mark.parametrize("text", [
+    "Only 20% report a confidence interval [1, 3].", "80% of studies in this interval [1, 3].", "Bei 20% fehlt ein Konfidenzintervall [1, 3].",
+    "About 90% report their confidence interval [1, 3].", "Seulement 20% mentionnent cet intervalle [1, 3].", "Solo el 20% reporta este intervalo [1, 3].",
+    "The confidence interval shrank by 30% [1, 3].", "The confidence interval covers 95% [1, 3].", "Das Konfidenzintervall deckt 95% [1, 3].",
+    "Adattato dalla scala da [1, 2].",
+])
 def test_a_percentage_of_something_else_does_not_turn_sources_into_an_interval(text):
     assert "［" not in qualle.source_markers(qualle.source_prose(text), {"1", "2", "3"}, 1)[0]
+
+
+@pytest.mark.parametrize("text", [
+    "About the 95% CI\n\n[1, 3] discuss this.", "- 95% CI\n- [1, 3] discuss this.", "Use a 95% confidence interval\n\n[1, 3] [2] agree.",
+    "### Confidence interval:\n[1, 3] report this.", "### 95% CI\n[1, 3] report this.", "Agreement was 95%\n\nConfidence interval [1, 3].",
+    "- Agreement was 95%\n- Bootstrap interval [1, 3].", "Papers on the range\n\n[1, 3] [2] agree.",
+])
+def test_words_in_another_block_do_not_turn_sources_into_an_interval(text):
+    assert "［" not in qualle.source_markers(qualle.source_prose(f"Plan [1]. {text}" if text[0] not in "-#" else text), {"1", "2"}, 1)[0]
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.chat_manager.add_turn("chat", "How?", f"Plan [1].\n\n{text}", {"outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS}}})
+    assert messages.message("sources_unavailable", "Sources?") in ask(q, "Sources?")["message"]
+
+
+@pytest.mark.parametrize("value", [
+    "A 95% bias-corrected and accelerated bootstrap confidence interval [1, 5].", "A 95 percent confidence interval [1, 5].", "Ein 95-prozentiges Konfidenzintervall [1, 5].",
+    "Ein 95% Bootstrap-Konfidenzintervall [1, 5].", "Un intervalle de confiance (IC) à 95 % [1, 5].", "The confidence interval (95%) [1, 5].", "The 95%\nconfidence interval was\n[1, 5].",
+])
+def test_a_confidence_level_marks_an_interval(value):
+    assert qualle.source_markers(qualle.source_prose(f"Plan [1]. {value}"), {"1"}, 1)[1] == ["1"]
+
+
+def test_an_interval_before_a_source_keeps_its_claim_after_a_special_space():
+    for gap in (" ", "\u00a0", ",\u00a0"):
+        assert "［1, 2］" in qualle.source_markers(f"A [1]. B [2]. The interval [1, 2]{gap}[3].", {"1", "2", "3"}, 1)[0]
 
 
 def test_deeply_nested_quotes_do_not_stall_the_search_for_code():
