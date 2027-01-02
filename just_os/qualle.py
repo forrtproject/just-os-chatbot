@@ -418,13 +418,16 @@ def source_metadata(snapshot):
     return refs, "\n".join(f"[{n}] {doc['source_body']}" for n, doc in docs.items())
 
 
+BRACKETED_YEAR = re.compile(r"(?:1[5-9]|20)\d\d")
+
+
 def source_markers(prose, available):
     """Identify visible citation markers against the saved page or passage IDs."""
     singles = set(REFERENCE_MARKER.findall(prose))
 
     def citation_or_interval(match):
         if "," not in match[1]:
-            if match[1] not in available and re.fullmatch(r"(?:1[5-9]|20)\d\d", match[1]):
+            if match[1] not in available and BRACKETED_YEAR.fullmatch(match[1]):
                 return f"［{match[1]}］"
             return match[0]
         ids = [n.strip() for n in match[1].split(",")]
@@ -2980,7 +2983,8 @@ class Qualle:
             refs = []
         if not refs:
             content = previous.get("content") or ""
-            notice = "sources_unavailable" if not content or CITATION_GROUP.search(source_prose(content)) else "no_prior_citations"
+            cited = any(not BRACKETED_YEAR.fullmatch(n) for n in CITATION_GROUP.findall(source_prose(content)))
+            notice = "sources_unavailable" if not content or cited else "no_prior_citations"
             text = msg.message(notice, user_query)
             remember(text, outcome="no_sources")
             yield {"status": "complete", "outcome": "no_sources", "message": render_markdown(text)}

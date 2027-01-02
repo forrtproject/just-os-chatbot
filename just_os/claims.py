@@ -7,7 +7,8 @@ from just_os.citation_prose import rendered_prose
 from just_os.inline_code import INLINE_CODE
 from just_os.inline_math import mask_math_bars
 from just_os.list_values import (
-    BINARY, CALCULATION, NUMBERED_HEADING, OPEN_EXPRESSION, OPERAND, PUNCTUATION, SCALAR, TERM, parallel_values,
+    BINARY, CALCULATION, NUMBERED_HEADING, OPEN_EXPRESSION, OPERAND, PUNCTUATION, SCALAR, SEPARATOR, TERM,
+    parallel_values, source_group,
 )
 from just_os.markdown_fences import FENCE, normalize_fences
 
@@ -26,10 +27,7 @@ IDENTIFIER = re.compile(r"(?P<code>[A-Za-z]+[-/]?\d\w*)|[A-Z]+\b")
 CITED_LABEL = re.compile(r"(?:^|(?<![.,])\s|\b(?i:nos?)\.\s+)[A-Z]\.$")
 REFERENCE_MARKER = re.compile(r"(?<!\\)\[(\d+)\](?!\()")
 # Keep a complete marker list together, including within parentheses and quotes.
-SEPARATOR = r"[,，،;；؛]"
-REFERENCE_GROUP = re.compile(
-    rf"{REFERENCE_MARKER.pattern}(?:\s*(?:(?:{SEPARATOR}|[、–-])\s*)?(?:(?:and|or)\s+)?{REFERENCE_MARKER.pattern})*", re.I
-)
+REFERENCE_GROUP = re.compile(source_group(REFERENCE_MARKER.pattern))
 MARKER_PAIR = re.compile(rf"\s*\[\d+\](?P<gap>\s*(?P<sep>{SEPARATOR})\s*)\[\d+\]")
 LIST_PREFIX = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+")
 HEADING = re.compile(r"#{1,6}\s+.+|(\*\*|__|\*|_)(?:(?!\1).)+\1")

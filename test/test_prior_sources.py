@@ -149,6 +149,9 @@ def test_classifier_lists_only_sources_retained_by_last_edit():
     ({"content": "Hi!", "outcome": "small_talk"}, "no_prior_citations"),
     ({"content": "No cites.", "citations": {"kind": "papers", "chunks": {}, "docs": {}}}, "no_prior_citations"),
     ({"content": "No cites.", "citations": {"kind": "forrt", "pages": {"1": JOIN}}}, "no_prior_citations"),
+    ({"content": "Report [2024].", "citations": {"kind": "forrt", "pages": {"1": JOIN}}}, "no_prior_citations"),
+    ({"content": "Report [2024]."}, "no_prior_citations"),
+    ({"content": "Report [2024] found this [1]."}, "sources_unavailable"),
 ])
 def test_missing_or_uncited_answer_never_searches_or_uses_an_older_turn(previous, notice):
     q = make_qualle(True, [], [], "unused")
@@ -692,7 +695,8 @@ def test_missing_joint_paper_prevents_partial_attribution(missing, question):
     assert "metadata" not in result
 
 
-@pytest.mark.parametrize("line", ["The test used |r| > .3 [2].", "See <code>a|x[2]|b</code> [2]."])
+@pytest.mark.parametrize("line", ["The test used |r| > .3 [2].", "See <code>a|x[2]|b</code> [2].",
+                                  "| B | $2|x|$-1 [2] |"])
 def test_recovering_prose_after_a_table_does_not_surface_clipped_citations(line):
     answer = f"Study | Result\n--- | ---\nA | Enrollment [1]\n{line}"
     q = make_qualle(True, [], [], "unused")
