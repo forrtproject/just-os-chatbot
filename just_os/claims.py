@@ -45,6 +45,8 @@ CLOSERS = rf"(?:{CLOSING_MARK}| [»›])*"
 CLAIM_END = re.compile(
     rf"(?:[。！？؟।]|[.!?](?={CLOSERS}(?:\s|\[|$))){CLOSERS}(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
+# A source can introduce a list, symbols or code that was removed, as in "[1]:".
+LEADS_ON = re.compile(rf"\s+\S|(?!{CLOSING_MARK})[^\s.!?。！？؟।]")
 TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
 FENCE_START = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 TABLE_CODE = re.compile(FENCE + "|" + INLINE_CODE.pattern, re.M)
@@ -358,7 +360,8 @@ def _answer_sentences(answer: str, *, rendered: bool = False) -> Iterator[str]:
             # prose belongs to the next sentence ("[0] A. [1] B.").
             if end["after"]:
                 if REFERENCE_MARKER.search(block, start, end.start()) and (
-                        WORD.search(block, stop) or COEFFICIENT_START.match(block, stop)):
+                        WORD.search(block, stop) or COEFFICIENT_START.match(block, stop)
+                        or LEADS_ON.match(block, stop)):
                     stop = end.start("after")
                 elif pair := _mixed_pair(end["after"], block[stop:], after_period=True):
                     # Keep the pair joint if the next sentence has its own source.

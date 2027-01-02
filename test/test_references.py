@@ -702,11 +702,28 @@ def test_a_jointly_cited_factor_keeps_the_expression_and_both_sources(sources):
     ("The product is 2\n* 3 [0]. [1]\n* 7 [2]\n* 8 [4]",
      [("The product is 2 * 3 .", [0, 1]), ("7", [2]), ("8", [4])]),
     ("Replication matters [0]. [1]\n\nSharing helps [2].", [("Replication matters .", [0, 1]), ("Sharing helps .", [2])]),
+    ("The counts were 2\n- 12 [0], and [1] participants\n- 13 [2] participants",
+     [("12  participants", [0, 1]), ("13  participants", [2])]),
+    ("The counts were 2\n- 12 [0], [1], or [2] participants\n- 13 [3] participants",
+     [("12  participants", [0, 1, 2]), ("13  participants", [3])]),
+    ("The result is 4\n* 5 [0], and [1].\n* 6 [2], as reported",
+     [("The result is 4 * 5 .", [0, 1]), ("6 , as reported", [2])]),
 ])
 def test_punctuation_between_sources_does_not_lose_their_claim(answer, expected):
     from just_os.claims import cited_claims
 
     assert list(cited_claims(answer)) == expected
+
+
+@pytest.mark.parametrize("answer", [
+    "Replication matters [0]. [1]:\n- First point\n- Second point",
+    "Replication matters [0]. [1] → ∞",
+    "```python\nx = 1\n```\n\nReplication matters [0]. [1] `osf.io`.",
+])
+def test_a_source_introducing_other_content_is_not_given_to_the_previous_claim(answer):
+    from just_os.claims import cited_claims
+
+    assert list(cited_claims(answer)) == [("Replication matters .", [0])]
 
 
 def test_a_parenthesised_list_item_is_not_necessarily_an_operand():
