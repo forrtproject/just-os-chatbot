@@ -1099,6 +1099,12 @@ def test_a_percentage_marks_an_interval_unless_the_numbers_are_consecutive(cue):
     assert qualle.source_markers(f"{cue} [1, 2].", {"1"}, 1)[1] == ["1", "2"]
 
 
+@pytest.mark.parametrize("formula", ["$x[1]$", "$ x[1] $", "$x[1] $", "$|x[1]| < 2 $", "$-x[1] $"])
+@pytest.mark.parametrize("before", ["Here", "Fee $500 (2024), with", "Costs in US$. Here"])
+def test_an_index_in_a_formula_is_not_a_source(formula, before):
+    assert qualle.source_markers(qualle.protect_values(f"{before} {formula} holds [2]."), {"1", "2"}, 1)[1] == ["2"]
+
+
 def test_a_damaged_snapshot_does_not_stop_the_classifier():
     for snapshot in ({"docs": ["bad"], "chunks": ["bad"]}, {"docs": {"a": {}}, "chunks": ["bad"]}):
         message = {"role": "assistant", "content": "Claim [0].", "citations": {"kind": "papers", **snapshot}}

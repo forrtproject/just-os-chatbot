@@ -54,10 +54,10 @@ INLINE = re.compile(
     # Do not consume the opening dollar of a following formula or amount.
     rf"(?![ \t]?{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?!{ATTACHED})(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
     rf"|{NEXT_PRICE}))"
-    # A space before the closing dollar needs one after the opening dollar. Otherwise
-    # "$500 (2024), with $|r| > .3$" would take the opening dollar of the formula.
-    r"(?P<spaced>(?=[ \t]))?(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
-    rf"""(?<![\\(\[{{（“‘"])(?(spaced)|(?<![ \t]))\$(?!\$)(?!(?<=\s\$)(?!{ATTACHED})[\w\\|(\[{{~+−-])""", re.I | re.S
+    # After "$500", a dollar that follows a space opens a formula and does not close one,
+    # as in "$500 (2024), with $|r| > .3$".
+    r"(?P<loose>(?![+−-]?[.,]?\d))?(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
+    rf"""(?<![\\(\[{{（“‘"])(?(loose)|(?<![ \t]))\$(?!\$)(?!(?<=\s\$)(?!{ATTACHED})[\w\\|(\[{{~+−-])""", re.I | re.S
 )
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
 
