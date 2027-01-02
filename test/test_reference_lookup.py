@@ -3,8 +3,10 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from just_os.reference_lookup import (
+    comparison_groups,
     STOP, Paper, ReferenceLookup, authors, match, name_words, org_phrases, short_title, words,
 )
 from test_qualle import make_qualle, node
@@ -292,3 +294,160 @@ def test_from_a_real_index_the_chunks_are_read_from_the_docstore_with_their_fais
     assert why == "DOI" and sorted(n.node.node_id for n in got) == ["fpp0", "fpp1", "fpp2"]
     assert {n.node.text for n in got} == {"FPP chunk 0", "FPP chunk 1", "FPP chunk 2"}
     assert all(abs(n.score) < 1e-5 for n in got)  # MockEmbedding: constant vectors, so cosine 1 → L2 distance 0
+
+
+UTOPIA = [paper("u1", "Scientific Utopia: I. Opening Scientific Communication", "10.1080/u1", "2012", "Brian Nosek"),
+          paper("u2", "Scientific Utopia: II. Restructuring Incentives and Practices", "10.1177/u2", "2012", "Brian Nosek")]
+SHORT = [paper("cancer", "Reproducibility in Cancer Biology: The challenges of replication", year="2017"),
+         paper("rr", "Registered Reports: A survey", year="2020"), paper("rr2", "Registered Reports: An example", year="2021")]
+FULL = [paper("open", "An open investigation of the reproducibility in cancer biology research", year="2014"),
+        paper("excess", "An Excess of Positive Results: Comparing the Standard Psychology Literature With Registered Reports",
+              year="2021")]
+
+
+@pytest.mark.parametrize("quotes", ['""', "“”", "‘’", ("", "")])
+@pytest.mark.parametrize("target", UTOPIA + FULL, ids=lambda p: p.key)
+def test_a_full_title_names_only_its_own_paper(target, quotes):
+    question = f"What did the paper {quotes[0]}{target.title}{quotes[1]} find?"
+    for papers in (UTOPIA + SHORT + FULL, (UTOPIA + SHORT + FULL)[::-1]):
+        assert match(question, papers) == ([target], "title")
+        assert not comparison_groups(question, papers)
+
+
+def test_papers_of_a_series_can_be_compared():
+    for one, two in (UTOPIA, UTOPIA[::-1]):  # in the order asked
+        groups = comparison_groups(f'Compare "{one.title}" and "{two.title}"', UTOPIA)
+        assert list(groups.values()) == [[one], [two]]
+    # The words outside the full title still count, and a shared short title stays ambiguous.
+    groups = comparison_groups(f'Compare "{FULL[1].title}" with the Registered Reports paper', SHORT + FULL)
+    assert list(groups.values()) == [[FULL[1]], SHORT[1:]]
+
+
+@pytest.mark.parametrize("title", ["EveryTool4U Helper: a tool", "Trial registration 10 years on"])
+def test_numbers_inside_a_short_title_do_not_hide_it(title):
+    assert [p.key for p in match(f"Summarise the paper {title.split(':')[0]}", [paper("n", title)])[0]] == ["n"]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_all_matched_records_of_a_work_supply_passages(order):
+    from llama_index.core.schema import TextNode
+
+    card = paper("card", "Estimating Replication in Economics", "10.1234/pub", "2020", "Ann Smith")
+    full = paper("full", card.title, "10.1234/pub", "2020", "Ann Smith")
+    other = paper("other", "Bayesian Evidence Synthesis", "10.1234/other", "2021", "Bo Baker")
+    titles = {"card": ["card"], "full": ["full 1", "full 2"], "other": ["other 1", "other 2"]}
+    nodes = {t: TextNode(id_=t, text=t) for ts in titles.values() for t in ts}
+    lookup = ReferenceLookup([card, full, other][::order], titles, {"card": [0], "full": [1, 2], "other": [3, 4]},
+                             FakeFaiss(np.array([[0, 1], [1, 0], [.6, .8], [.5, .5], [1, 0]], dtype=np.float32)),
+                             SimpleNamespace(get_query_embedding=lambda q: [1.0, 0.0]),
+                             SimpleNamespace(get_nodes=lambda ids: [nodes[i] for i in ids]))
+    for question in ("Summarise 10.1234/pub", f'Summarise "{card.title}"'):
+        found, _ = lookup.match(question)
+        assert {n.node.node_id for n in lookup.chunks(question, found, 7)} == {"card", "full 1", "full 2"}
+    found, _ = lookup.match("Compare Smith 2020 and Baker 2021")
+    assert len(found) == 2
+    got = [n.node.node_id for n in lookup.chunks("q", found, 4)]
+    assert sorted(got) == ["full 1", "full 2", "other 1", "other 2"]  # each work gets the same share
+
+
+CATALOG = UTOPIA + SHORT + FULL + [
+    paper("effects", "Interpreting Effect Sizes: Toward a cumulative science", year="2014"),
+    paper("sizes", "Effect Sizes: Why, When, and How to Use Them", year="2009"),
+    paper("plans", "Pre-analysis Plans: A Stocktaking", year="2021"),
+    paper("plans2", "Pre-Analysis Plans: An Early Stocktaking", year="2020"),
+    paper("qa", "Registered Reports Q&A", year="2018"), paper("os", "Open Science", year="2019"),
+    paper("nosek", "Promoting a culture of transparency in research", year="2015", creators="Brian Nosek"),
+    paper("ioannidis", "Why most published findings are false", year="2005", creators="John Ioannidis")]
+
+
+@pytest.mark.parametrize("order", [1, -1])
+@pytest.mark.parametrize("question,keys", [
+    # A short title inside another, and one in two spellings
+    ("What did the Interpreting Effect Sizes paper find?", None),
+    ("What did the Pre-analysis Plans paper find?", {"plans", "plans2"}),
+    # A title with a word missing
+    ('What did "An open investigation of reproducibility in cancer biology research" find?', {"open"}),
+    ('What did "An Excess of Positive Results: Comparing Standard Psychology Literature With Registered Reports" find?', {"excess"}),
+    # A title as a topic
+    ("How did an 'open science' ethos emerge in the historical development of institutions?", set()),
+    ('What did Nosek (2015) say about "open science"?', {"nosek"}),
+    ("What did Nosek (2015) say about registered reports?", None),
+])
+def test_questions_about_one_paper_or_topic_are_no_comparison(question, keys, order):
+    assert not comparison_groups(question, CATALOG[::order])
+    if keys is not None:
+        assert {p.key for p in match(question, CATALOG[::order])[0]} == keys
+
+
+@pytest.mark.parametrize("topic", ['on "open science"', "on registered reports", "on Registered Reports", "in terms of \"Effect Sizes\"",
+                                   "with respect to Registered Reports",
+                                   "on Registered Reports (RRs)", "on Registered Reports studies", "on Registered Reports by field",
+                                   'in terms of "Effect Sizes" and "Registered Reports"'])
+def test_a_topic_is_no_further_study_in_a_comparison(topic):
+    groups = comparison_groups(f"Compare Nosek (2015) and Ioannidis (2005) {topic}", CATALOG)
+    assert {k: [p.key for p in v] for k, v in groups.items()} == {"Nosek (2015)": ["nosek"], "Ioannidis (2005)": ["ioannidis"]}
+
+
+def test_titles_with_short_words_and_dates_name_one_study():
+    qa, rr = CATALOG[11], SHORT[1]
+    assert list(comparison_groups(f'Compare "{qa.title}" and "{rr.title}"', CATALOG).values()) == [[qa], [rr]]
+    groups = comparison_groups("Compare Nosek (2015) with the Registered Reports (2020) paper", CATALOG)
+    assert list(groups) == ["Nosek (2015)", "Registered Reports (2020)"]
+    assert groups["Registered Reports (2020)"] == [rr]
+
+
+def test_a_doi_finds_the_copy_without_one():
+    card, copy = paper("card", "Estimating Replication", "10.1234/pub", "2020"), paper("copy", "Estimating Replication", year="2020")
+    found, why = match("Summarise 10.1234/pub", ReferenceLookup([copy, card], {}, {}, None, None, None).papers)
+    assert ([p.key for p in found], why, set(found[0].records)) == (["card"], "DOI", {"card", "copy"})
+
+
+@pytest.mark.parametrize("question,keys", [
+    ("Summarise Nosek (2015) and Interpreting Effect Sizes: Toward a cumulative science", ["nosek", "effects"]),
+    (f"{FULL[0].title} versus Nosek (2015)", ["nosek", "open"]),
+    (f'Summarise "{FULL[0].title}." and {UTOPIA[0].title}', ["open", "u1"]),
+])
+def test_linked_titles_and_citations_are_compared_without_the_word_compare(question, keys):
+    assert [[p.key for p in group] for group in comparison_groups(question, CATALOG).values()] == [[key] for key in keys]
+
+
+@pytest.mark.parametrize("question", [
+    "Compare Registered Reports and Pre-analysis Plans",
+    "How do Effect Sizes differ from Registered Reports?",
+    "How does Nosek (2015) compare Registered Reports to standard publishing?",
+    f'What does "{FULL[0].title}" say in comparison with others about Effect Sizes?',
+    "What are the differences between Registered Reports (RRs) and Pre-analysis Plans (PAPs)?",
+    "What is the difference between open science and registered reports?",
+    'What did Nosek (2015) say about "Registered Reports" and "Effect Sizes"?',
+    "Compare developments since 2015, Registered Reports, and Effect Sizes",
+    "Compare my top 3, Registered Reports and Effect Sizes",
+    "How do researchers study Registered Reports and Effect Sizes?",
+])
+def test_capitalized_concepts_are_no_studies(question):
+    assert not comparison_groups(question, CATALOG)
+
+
+@pytest.mark.parametrize("question", [
+    "Compare the Registered Reports and Effect Sizes papers",
+    "Compare the Registered Reports paper with Effect Sizes (2009)",
+    "Compare the Registered Reports paper, Effect Sizes and Nosek (2015)",
+])
+def test_cued_or_quoted_short_titles_are_studies(question):
+    groups = comparison_groups(question, CATALOG)
+    expected = {"rr", "rr2", "sizes"} | ({"nosek"} if "Nosek" in question else set())
+    assert {p.key for group in groups.values() for p in group} == expected
+
+
+def test_swapped_small_words_and_closing_years_belong_to_the_title():
+    papers = CATALOG + [paper("years", "An analysis of the transparency of cohort studies between 2010 and 2015", year="2018")]
+    groups = comparison_groups('Compare "An open investigation in reproducibility of cancer biology research" and Nosek (2015)', papers)
+    assert sorted(p.key for group in groups.values() for p in group) == ["nosek", "open"]
+    groups = comparison_groups('Compare "An analysis of transparency in cohort studies between 2010 and 2015" and Ioannidis (2005)', papers)
+    assert sorted(p.key for group in groups.values() for p in group) == ["ioannidis", "years"]
+
+
+def test_a_title_does_not_reach_across_vs():
+    papers = [paper("one", "Transparent Reporting: A survey", year="2018"), paper("two", "Cohort Designs: A guide", year="2019"),
+              paper("both", "Transparent reporting in cohort designs", year="2020")]
+    groups = comparison_groups("Compare the paper Transparent Reporting vs Cohort Designs (2019)", papers)
+    assert [[p.key for p in group] for group in groups.values()] == [["one"], ["two"]]

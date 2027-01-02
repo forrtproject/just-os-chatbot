@@ -22,7 +22,8 @@ from sentence_transformers import CrossEncoder
 
 from config.settings import DEFAULT_CONFIG
 from just_os.answer_cache import AnswerCache
-from just_os import trace
+from just_os.reference_lookup import may_compare_studies
+from just_os import trace, study_comparison
 from just_os.chat_manager import ChatManager
 from just_os.citation_code import code_spans, render_answer
 from just_os.citation_math import INLINE, SOURCE_MARK, cell_breaks, price_with_source, read_marks
@@ -1038,6 +1039,13 @@ Return your answer as a valid JSON object with a single string entry "category"
             lines.append(f"{'User' if message['role'] == 'user' else 'Assistant'}: {text}")
         prompt = REPHRASE_PROMPT.format(conversation="\n".join(lines), question=query)
 
+        snapshot = (conversation_history[-1].get("citations") or {}) if conversation_history else {}
+        studies = snapshot.get("studies") or {}
+        if studies:
+            prompt += ("\nReformatting the comparison (e.g. one row per study) is transform_only. "
+                       "Clarifying a study's identity needs retrieval. Keep the other requested studies: "
+                       + ", ".join(studies))
+
         def _valid_rephrase(obj: Dict[str, Any]) -> bool:
             q = obj.get("reformulated_query")
             if not isinstance(q, str) or not q.strip():
@@ -1061,8 +1069,12 @@ Return your answer as a valid JSON object with a single string entry "category"
         if mode != "retrieve":
             return query, mode
         result = parsed["reformulated_query"].strip()
+        # Restoring the requested labels in a short clarification can exceed the
+        # normal rewrite allowance even without adding any facts from the answer.
+        normalized = study_comparison.normalized_label(result)
+        restored = sum(len(label.split()) for label in studies if study_comparison.normalized_label(label) in normalized)
         typed, rewritten = len(query.split()), len(result.split())
-        if rewritten > max(2 * typed, typed + REWRITE_MAX_ADDED_WORDS):
+        if rewritten - restored > max(2 * typed, typed + REWRITE_MAX_ADDED_WORDS):
             logger.warning(f"Rewrite of {typed} words grew to {rewritten}, using the question as typed: "
                            f"{loggable(result, self.config)}")
             return query, "retrieve"
@@ -2690,8 +2702,12 @@ class Qualle:
                 yield from self._source_followup(conversation_history, user_query, remember, timings)
                 return
 
-            # A first question very close to a recent one gets the stored answer
-            use_cache = self.answer_cache is not None and not conversation_history and not GLOSSARY.search(query)  # near-equal: "in German"
+            # A first question very close to a recent one gets the stored answer. Similar wording can
+            # name different studies, even when reference lookup is off, or another glossary language.
+            use_cache = (self.answer_cache is not None and not conversation_history
+                         and not GLOSSARY.search(query)  # near-equal: "in German"
+                         and not may_compare_studies(query)
+                         and not (hasattr(self.references, "is_comparison") and self.references.is_comparison(query)))
             if use_cache:
                 cached = self.answer_cache.lookup(query, model, router=router, **with_vector(vectors.get_or_none(query)))
                 if cached:
@@ -2759,7 +2775,15 @@ class Qualle:
 
             # Legacy policy only: an explicit DOI skips the topic check. Title and author matches
             # still run the router so FORRT-org questions cannot be hijacked by short paper titles.
-            found, matched_by = self.references.match(user_query, query) if self.references else ([], "")
+            previous = (conversation_history[-1].get("citations") or {}) if conversation_history else {}
+            clarified = {}
+            if previous.get("studies") and hasattr(self.references, "clarify"):
+                clarified = self.references.clarify(user_query, previous["studies"])
+            if clarified:
+                found = [p for group in clarified.values() for p in group]
+                matched_by = "authors"
+            else:
+                found, matched_by = self.references.match(user_query, query) if self.references else ([], "")
             if found:
                 titles = (f"{len(found)} paper(s)" if self.config.get("PROD_MODE")
                           else [p.title[:60] for p in found])  # the titles would tell what was asked
@@ -2971,6 +2995,14 @@ class Qualle:
                 yield from self.no_relevant_nodes_handler(user_query, chat_id)
                 return
             context = self.document_retriever.context_from_nodes(ranked_nodes)
+            studies = {}
+            if found or (not self.references and may_compare_studies(query)):
+                studies = study_comparison.study_sources(
+                    user_query, query, getattr(self.references, "papers", None), ranked_nodes,
+                    clarified, self.reference_processor.pub_years,
+                )
+            if studies:
+                context += "\n" + study_comparison.study_instructions(studies)
             if mixed:
                 if page_sources:
                     first_page = len(ranked_nodes) - len(page_sources)
@@ -2989,7 +3021,7 @@ class Qualle:
             answer_model = model or self.response_generator.citation_model
             seconds = budget(answer_model)[1] if callable(budget) else float(self.config.get("LLM_DEADLINE", 120))
             deadline = time.monotonic() + seconds
-            if stream and not mixed:  # check mixed drafts before displaying any links
+            if stream and not mixed and not studies:  # check source assignments before displaying a draft
                 # #41: send what can be shown while the model writes; the complete
                 # answer below still gets the citations, sources, cache and history
                 raw, shown, first_wait = "", 0, None
@@ -3043,8 +3075,11 @@ class Qualle:
             # A rejected numeric shortcut cannot satisfy the citation requirement.
             render_input = checked_draft(response_text)
             visible = render_input
-            if checked:
+            if checked or studies:  # the study check reads plain [n]
                 visible = _normalize_and_filter_citations(visible, valid_ids)
+            study_chunks = {str(i) for i in valid_ids}
+            if studies and not study_comparison.check_answer(visible, studies, study_chunks, initial=True):
+                retry_note += study_comparison.comparison_retry(studies)
             if mixed and visible:
                 lang = checks.question_language(user_query)
                 if checks.wrong_language(visible, lang):
@@ -3069,8 +3104,8 @@ class Qualle:
                 yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
                 return
 
-            # Verify, render and snapshot the same explicit tokens. Only
-            # history and evaluation need plain Markdown source numbers.
+            # Verify, render and snapshot the same explicit tokens. Only history,
+            # evaluation and the study check need plain Markdown source numbers.
             processed_message = _normalize_and_filter_citations(render_input, valid_ids)
             turn.update(raw=processed_message if mixed or checked else response_text, answer=processed_message)
             unverified = set()
@@ -3080,6 +3115,13 @@ class Qualle:
             html_message, used_refs = self.response_generator.process_with_references(
                 render_input, ranked_nodes, unverified
             )
+            if studies:
+                studies = study_comparison.check_answer(processed_message, studies, study_chunks, initial=True)
+                if not studies:
+                    error = msg.message("generation_error", user_query)
+                    turn.update(raw="", answer=error)
+                    yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
+                    return
             if checked and not used_refs:
                 # Never cache or remember an uncited draft, even if the citation retry failed.
                 error = msg.message("generation_error", user_query)
@@ -3138,6 +3180,8 @@ class Qualle:
             paper_snapshot = self.reference_processor.build_paper_snapshot(
                 render_input, ranked_nodes, used_refs, unverified, ref_entries, extra_links=extra_links
             )
+            if studies:
+                paper_snapshot["studies"] = studies
             # only now, with the final message built (references, FORRT links): a failure above keeps nothing
             remember(processed_message, outcome=final["outcome"], citations=paper_snapshot)
             if use_cache and not missing:
@@ -3291,43 +3335,42 @@ class Qualle:
         start = time.time()
         inherited = len((snapshot.get("pages") if kind == "forrt" else snapshot.get("docs")) or {})
 
-        def _retained(next_snap: Dict[str, Any]) -> bool:
-            return bool(next_snap.get("pages") if kind == "forrt" else next_snap.get("chunks"))
+        prior = str(last_assistant["content"])
+        studies = study_comparison.selected_studies(user_query, snapshot.get("studies"))
+        instruction = user_query
+        if studies:
+            instruction += "\n" + study_comparison.study_instructions(studies, snapshot["chunks"])
 
         budget = getattr(self.response_generator.client_manager, "budget", None)
         seconds = budget(model or self.response_generator.citation_model)[1] if budget else float(self.config.get("LLM_DEADLINE", 120))
         deadline = time.monotonic() + seconds
-        edited = self._run_transform_step(
-            str(last_assistant["content"]), user_query, model, prior_outcome, kind, inherited, deadline
-        )
-        html_message = sources_text = clean_md = ""
-        refs: List[Dict[str, Any]] = []
-        next_snapshot: Dict[str, Any] = {}
-        if edited:
+        for attempt in range(2):
+            edited = self._run_transform_step(prior, instruction, model, prior_outcome, kind, inherited, deadline)
+            if not edited:
+                break
             processed = self.response_generator.post_process_response(edited)
             html_message, sources_text, refs, clean_md, next_snapshot = self.reference_processor.render_from_snapshot(
                 processed, snapshot
             )
-            if not _retained(next_snapshot):
-                logger.info("Transform dropped all citations, retrying once with explicit reminder")
-                retry_instruction = (
-                    f"{user_query}\n"
-                    "(Important: preserve the original citation tokens from the previous answer on every retained claim.)"
-                )
-                edited_retry = self._run_transform_step(
-                    str(last_assistant["content"]), retry_instruction, model, prior_outcome, kind, inherited, deadline
-                )
-                if edited_retry:
-                    processed = self.response_generator.post_process_response(edited_retry)
-                    html_message, sources_text, refs, clean_md, next_snapshot = self.reference_processor.render_from_snapshot(
-                        processed, snapshot
-                    )
+            retained = next_snapshot.get("pages") if kind == "forrt" else next_snapshot.get("chunks")
+            if retained and (not studies or study_comparison.check_answer(clean_md, studies, snapshot["chunks"])):
+                break
+            edited = None
+            if attempt == 0:
+                logger.info("Transform failed citation or study checks, retrying once")
+                if studies:
+                    instruction += ("\nCheck each label, year, citation and measurement against its study. "
+                                    "Replace uncertain figures with —.")
+                instruction += ("\n(Important: preserve the original citation tokens from the previous answer "
+                                "on every retained claim.)")
         timings["answer_s"] = time.time() - start
-        if not edited or not _retained(next_snapshot):
+        if not edited:
             error = msg.message("generation_error", user_query)  # not remembered (#71): Try again asks anew
             yield {"status": "complete", "message": render_markdown(error), "outcome": "error"}
             return
 
+        if studies:
+            next_snapshot["studies"] = studies
         remember(clean_md, outcome=prior_outcome, citations=next_snapshot)
         yield {
             "status": "complete",

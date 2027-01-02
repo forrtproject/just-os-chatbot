@@ -122,6 +122,8 @@
             no topic check, search or model call. One cache per setup: the entry is only reused when these settings are the same:
             {{ c.cache_keys | join(", ") }} (and the chosen answer model). The cache lives in Redis, shared by all users, at most
             <code>ANSWER_CACHE_MAX_ITEMS</code> entries. On this server it is {{ "on" if s.value('ANSWER_CACHE_TTL') not in ("0", "(empty)") else "off" }}.</p>
+        <p>Explicit comparisons, multiple years, quoted titles and DOI queries skip this cache.
+            A small change to a year or project number can identify a different paper.</p>
         {{ cfg(["ANSWER_CACHE_TTL", "ANSWER_CACHE_MIN_SIMILARITY", "ANSWER_CACHE_MAX_ITEMS"]) }}
         {% endcall %}
 
@@ -147,7 +149,8 @@
         </ul>
         <p>In the prompt, the bot's earlier answers are cut to {{ c.rephrase_answer_chars }} characters, so the rewrite takes its
             words from the user. A rewrite that grows by more than {{ c.rewrite_max_added_words }} words (and more than twice the
-            question) has pulled in an answer: the question as typed is used instead. If the call fails, also the question as typed.
+            question) may have pulled in an answer. The bot uses the question as typed in that case or if the call fails.
+            Restoring study labels from a previous comparison does not count against this word limit.
             The model returns a JSON object (<code>{{ prompts.rephrase.key }}</code>) through a forced tool call at temperature
             {{ prompts.rephrase.temperature }}; models without tool calls are asked again for plain JSON. When <code>mode</code> is
             <code>transform_only</code> (purely rewording, shortening, reformatting, or translating the latest sourced answer without
@@ -155,6 +158,11 @@
             the request's answer model (defaulting to <code>CITATION_MODEL</code>), and rebuilds tooltips and Sources from the saved
             citation snapshot stored in Redis. If the latest assistant turn has no eligible citation snapshot (for example a refusal,
             small talk, or a legacy turn), the bot returns the localized <code>no_transform_target</code> notice instead.</p>
+        <p>For named comparisons, the bot checks which passages each study cites before showing the first answer.
+            It saves the studies, uncertainty and cited measurements. When editing prose or tables, it checks the
+            names, citations, signed values and recognized units against that answer. These checks cannot establish
+            whether the first answer interpreted the papers correctly. If the edit fails twice, the bot reports an
+            error and keeps the earlier answer.</p>
         <p>The exact prompt for the example chat ("{{ history[0].content }}" → answer → "{{ follow_up }}"), model <b>{{ prompts.rephrase.model }}</b>:</p>
         {{ prompt("Rewrite prompt", prompts.rephrase.prompt, True) }}
         {{ cfg(["CONTEXT_METHOD", "GENERAL_MODEL", "TEMPERATURE_GENERAL", "MESSAGE_TTL", "MAX_HISTORY_MESSAGES"]) }}
@@ -162,13 +170,21 @@
 
         {% call step("q-reference", "5. Does the question name paper(s) of the library?", "both") %}
         <p>With <code>REFERENCE_LOOKUP</code> on, the question as typed (then the rewrite) is checked against every paper of the
-            index (not the glossary): a <b>DOI</b> in the question; comparative multi-paper <b>(surname, year)</b> pairs; a
+            index (not the glossary): a <b>DOI</b> in the question; comparisons by <b>individual or group author and year</b>; a
             <b>title</b> (all its content words for distinctive titles of at least {{ c.min_uncue_title_words }} words,
             {{ (c.title_coverage * 100) | round | int }}% of at least {{ c.min_title_words }} words when the question refers to a
             work: "paper", "et al.", a year, quotes; or its short title before the colon with a work cue or one of its authors); or
             <b>authors</b> (two surnames of one paper,
             or one surname or corporate author phrase plus its year). More than {{ c.max_matches }} matching papers is too vague:
             the normal search runs.</p>
+        <p>Comparisons can combine titles, DOIs and author names with years. Copies can share a catalog identifier,
+            DOI or unambiguous title. When a name and year match several papers, the bot asks for clarification
+            or marks the finding unavailable. A title or DOI can then identify one candidate while keeping the
+            other studies in the comparison.</p>
+        <p>Each part of a question can name only one title, and the fullest match takes it. A short title is a study to
+            compare only with a cue ("the X paper", a year) or a direct link to another study. Otherwise it is
+            read as a topic. Passages come from every matched record of a
+            paper, such as an abstract card and its full text.</p>
         <ul>
         {% if separate_evidence %}
             <li>Classify even when a DOI or title matches. Keep the named paper for library and mixed answers.
