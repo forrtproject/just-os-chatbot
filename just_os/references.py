@@ -337,8 +337,9 @@ TABLE = re.compile(
     r"^(?:[^\n|]*\|[^\n]*\n)?[ \t>]*+(?:\|?[ \t]*+:?-+:?[ \t]*+(?:\|[ \t]*+:?-+:?[ \t]*+)+\|?|\|[ \t]*+:?-+:?[ \t]*+\|)[ \t]*+$(?:\n[^\n|]*\|[^\n]*)*", re.M
 )
 # "Abstract Screening" and "abstract reasoning" are terms, so "Abstract" is no label before them.
-ABSTRACT_NOUN = re.compile(r"(?:screen|select|sift|review|submi|book|length|format|text|level|quality|concept|reasoning|thinking|idea|art\b|algebra)", re.I)
+ABSTRACT_NOUN = re.compile(r"(?:screen|cod(?:ing|er)|select|sift|review|submi|book|length|format|text|level|quality|concept|reasoning|thinking|idea|art\b|algebra)", re.I)
 SENTENCE_START = re.compile(r"(?:we|our|this|these|the|in|here|it|an?|as|to|although|while|when|many|most|recent)\b", re.I)
+SUBJECT = re.compile(r"(?:we|our|it|although|while|when)\b", re.I)  # no title starts with these
 ABSTRACT_PART = re.compile(r"(?:background|introduction|objectives?|aims?|purpose|methods?|results|conclusions?)\b\s*", re.I)
 ABSTRACT_LABEL = re.compile(ABSTRACT_PART.pattern + r"[:.–—-]\s*\S", re.I)
 SMALL_WORDS = frozenset("a an and as at by for from in of on or the to via vs with".split())
@@ -350,18 +351,20 @@ def _abstract_role(tail: str, following: str = "") -> str:
     "text" means that the word may belong to the sentence, so it has to stay."""
     if ABSTRACT_LABEL.match(tail):
         return "label"
-    part = ABSTRACT_PART.match(tail)
-    first = re.split(r"[.:!?](?=\s|$)", tail[part.end():] if part else tail, maxsplit=1)[0]
+    part = ABSTRACT_PART.match(tail)  # "Background Trials show", but not "Methods for open science"
+    body = tail[part.end():] if part and not tail[part.end():][:1].islower() else tail
+    first = re.split(r"[.:!?](?=\s|$)", body, maxsplit=1)[0]
     words = first.split()
-    wrapped = following[:1].islower() and not re.search("[.:!?]", tail)
-    title = all(word.lower() in SMALL_WORDS or not word[0].islower() for word in words)
+    ends = len(first) < len(body)
+    # A title is not joined to the line below it unless one of the two lines is clearly incomplete.
+    wrapped = not ends and (following[:1].islower() or bool(words) and (words[-1].lower() in SMALL_WORDS or words[-1][-1] == ","))
     if ABSTRACT_NOUN.match(tail):
-        sentence = len(words) > 1 and words[1][0].islower() and words[1] not in SMALL_WORDS
+        sentence = ends and len(words) > 1 and words[1][0].islower() and words[1] not in SMALL_WORDS
         return "text" if wrapped or sentence else "title"
-    if title:
+    if all(word.lower() in SMALL_WORDS or not word[0].islower() for word in words):
         return "title" if not wrapped else "label" if SENTENCE_START.match(tail) else "text"
-    sentence = len(words) > 6 or (len(words) > 3 and len(first) < len(tail) and words[1] not in SMALL_WORDS)
-    return "label" if wrapped or sentence or SENTENCE_START.match(tail) else "title"
+    sentence = ends and (len(words) > 6 or (len(words) > 3 and words[1] not in SMALL_WORDS) or SENTENCE_START.match(tail))
+    return "label" if wrapped or sentence or SUBJECT.match(tail) or len(words) > 12 else "title"
 
 
 def _split_abstract(match: re.Match) -> str:
@@ -384,9 +387,9 @@ def passage_paragraphs(passage: str) -> Iterator[str]:
     passage = re.sub(r"^(#{1,6} +\*\*([^*\n]+)\*\*) +(\S.*)$", _split_bold_heading, passage, flags=re.M)
     # The line break before a label may be flattened too. After a sentence, only a typical first word shows a label.
     passage = re.sub(
-        r"(?<! )( {2,})Abstract +(?=([A-Z][^\n]{0,300}))",
+        r"(?<! )( {2,})(?:Abstract|ABSTRACT) +(?=([A-Z][^\n]{0,300})(?:\n[ \t]*(.))?)",
         lambda m: "\nAbstract: " if SENTENCE_START.match(m[2]) or ABSTRACT_LABEL.match(m[2]) or (
-            m.string[max(0, m.start() - 1):m.start()] not in tuple(".!?:,\"”’)]⁰¹²³⁴⁵⁶⁷⁸⁹") and _abstract_role(m[2]) == "label") else m[0],
+            m.string[max(0, m.start() - 1):m.start()] not in tuple(".!?:,\"”’)]⁰¹²³⁴⁵⁶⁷⁸⁹") and _abstract_role(m[2], m[3] or "") == "label") else m[0],
         passage)
     parts = re.split(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", passage, flags=re.I | re.M)
     if len(parts) > 1:

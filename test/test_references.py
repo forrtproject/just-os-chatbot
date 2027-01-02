@@ -1605,11 +1605,16 @@ def test_repetitive_answers_are_read_in_linear_time(answer):
     # A title keeps its first word or is left out as a whole.
     ("## Abstract Screening. ", ""), ("## Abstract Screening and Selection of Empirical Studies. ", ""), ("## Abstract Coding. ", ""),
     ("## Abstract Coding of open answers. ", ""), ("## Abstract screening. ", ""), ("# Abstract Objective Bayesian Methods. ", ""),
+    ("## Abstract Methods for open science studies\n", ""), ("## Abstract Methods for screening empirical studies. ", ""), ("## Abstract Results of open science studies\n", ""),
+    ("## Abstract Introduction to open science practices\n", ""), ("## Abstract Screening using Machine Learning\n", ""), ("## Abstract Selection criteria\n", ""),
+    ("## Abstract Coding procedure for open answers\n", ""), ("# Abstract A systematic review\n", ""), ("# Abstract The present study\n", ""),
     ("# Abstract Objective\n", ""), ("# Abstract A Systematic Review\n", ""), ("# Abstract Results indicate\n", ""),
     ("Methods  Abstract Coding. ", "Methods  Abstract Coding. "), ("Methods  Abstract Screening. ", "Methods  Abstract Screening. "),
     # A label goes.
     ("# Abstract ", ""), ("# ABSTRACT ", ""), ("# Abstract Objective: ", "Objective: "), ("# Abstract We found that\n", "We found that "),
-    ("Title of the Study  Abstract ", "Title of the Study|"), ("The study ends.  Abstract Objective: ", "The study ends.|Objective: "),
+    ("# Abstract Results significantly improve reproducibility. ", "Results significantly improve reproducibility. "), ("# Abstract Objectives ", "Objectives "),
+    ("# Abstract We found in\n", "We found in "),
+    ("Title of the Study  ABSTRACT ", "Title of the Study|"), ("Title of the Study  Abstract ", "Title of the Study|"), ("The study ends.  Abstract Objective: ", "The study ends.|Objective: "),
 ])
 def test_abstract_is_removed_only_as_a_label(before, kept):
     sentence = "Preregistration reduces reporting bias in empirical studies."
@@ -1623,7 +1628,8 @@ def test_a_title_with_a_colon_is_not_quoted(passage):
 
 @pytest.mark.parametrize("sentence", [
     "开放数据, etc. (Smith, 2020) 提高可重复性。", "Do researchers share data, code, etc. (Smith, 2020)?", "Practices, etc. (Smith, 2020) — all reduce bias.",
-    "Practices, etc. (Open Science Framework (OSF)) reduce bias.", "Practices, etc. (“open” ones) reduce bias.",
+    "Practices, etc. (Open Science Framework (OSF)) reduce bias.", "Practices, etc. (“open” ones) reduce bias.", "Practices, etc. (‘open’ ones) reduce bias.",
+    "Practices, etc. (Smith, 2020) (see Table 1) reduce bias.", "Practices (data, etc. (Smith, 2020)) reduce bias.",
 ])
 def test_a_sentence_continues_after_etc_and_a_parenthesis(sentence):
     assert list(references.cited_claims(f"{sentence} [0]")) == [(sentence, [0])]
