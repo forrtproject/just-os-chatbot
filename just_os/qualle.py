@@ -45,6 +45,7 @@ from llama_index.core.schema import NodeWithScore, TextNode
 from just_os.references import (
     GLOSSARY_TYPE,
     best_snippet,
+    cited_claims,
     is_reference_chunk,
     document_key,
     paper_key,
@@ -52,6 +53,7 @@ from just_os.references import (
     _doi,
     metadata_passage_allowed,
     normalize_doi,
+    passage_paragraphs,
     plain_metadata,
     publication_year,
     short_authors,
@@ -1879,10 +1881,31 @@ class ReferenceProcessor:
 
     def __init__(self, pub_years: Optional[Dict[str, str]] = None):
         self.pub_years = pub_years or {}
+        self.snippet_terms: Dict[str, str] = {}
+
+    def set_glossary_terms(self, entries: Dict) -> None:
+        """Index translated names once, without translating or modifying quoted text."""
+        meanings = {}
+        for versions in entries.values():
+            for node in versions.values():
+                # Retrieval may group by local title instead of the canonical English name.
+                meta = plain_metadata(node.metadata)
+                concept = glossary_concept(meta)
+                english = concept.split(" (", 1)[0].strip().casefold()
+                title = meta.get("title") or ""
+                name = re.split(r" \[| \(", title)[0].strip().casefold()
+                if name and english and name != english:
+                    for alias in (name, english):
+                        meanings.setdefault(alias, set()).add(concept)
+        # A shortened label such as "model" can refer to several different concepts.
+        self.snippet_terms = {name: next(iter(keys)) for name, keys in meanings.items() if len(keys) == 1}
 
     def reference_data(self, node, unverified: bool = False) -> Dict[str, Any]:
         """Tooltip data for one cited chunk. The front end inserts it as text, not HTML."""
         meta = plain_metadata(node.metadata)
+        text = ""
+        if metadata_passage_allowed(meta):
+            text = "\n\n".join(passage_paragraphs(node.text)) or "No readable passage is available."
         return {
             "unverified": unverified,
             "title": meta.get(TITLE_KEY, "Unknown Title"),
@@ -1890,7 +1913,7 @@ class ReferenceProcessor:
                                                 else "Unknown Author"),
             "year": publication_year(meta, self.pub_years),
             "url": reference_url(meta),
-            "text": node.text if metadata_passage_allowed(meta) else "",
+            "text": text,
         }
 
     def process_markdown_with_references(
@@ -2019,18 +2042,16 @@ class ReferenceProcessor:
         return entries
 
     def snippets(self, nodes: List[Any], answer: str) -> Dict[str, str]:
-        """Per document: the sentence of a cited chunk that best matches the first answer
-        sentence citing it. Only for licences that allow showing a passage."""
+        """Use the first citation per document with a matching, licence-permitted excerpt."""
         found: Dict[str, str] = {}
-        for sentence in re.split(r"(?<=[.!?])\s+", answer):
-            claim = re.sub(r"\[\d+\]", "", sentence).strip()
-            for ref in sorted({int(m) for m in re.findall(r"\[(\d+)\]", sentence)}):
-                if not claim or ref >= len(nodes):
+        for claim, refs in cited_claims(answer):
+            for ref in refs:
+                if ref >= len(nodes):
                     continue
                 meta = plain_metadata(nodes[ref].metadata)
                 key = paper_key(meta)
-                if key not in found and metadata_passage_allowed(meta):
-                    found[key] = best_snippet(claim, nodes[ref].text)
+                if not found.get(key) and metadata_passage_allowed(meta):
+                    found[key] = best_snippet(claim, nodes[ref].text, aliases=self.snippet_terms)
         return found
 
     def references_from_nodes(
@@ -2295,6 +2316,7 @@ class Qualle:
                 docs = index.docstore.docs
             by_concept = config.get("GLOSSARY_BY_CONCEPT", DEFAULT_CONFIG["GLOSSARY_BY_CONCEPT"])
             self.document_retriever.glossary_terms = glossary_entries(docs, by_concept)
+            self.reference_processor.set_glossary_terms(self.document_retriever.glossary_terms)
         except Exception as e:  # no docstore (tests, other retrievers): keep the entry the search found
             logger.warning(f"Glossary terms not loaded ({e})")
         if index is not None:  # here, not in the first question (it reads every chunk)

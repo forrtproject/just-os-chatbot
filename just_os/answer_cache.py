@@ -21,6 +21,7 @@ from typing import Any, Dict, Optional
 import numpy as np
 
 from just_os import trace
+from just_os.references import EXCERPT_FORMAT
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +124,7 @@ class AnswerCache:
         self.min_similarity = config["ANSWER_CACHE_MIN_SIMILARITY"]
         self.max_items = config["ANSWER_CACHE_MAX_ITEMS"]
         self.config = config
-        self.fingerprint = index_fingerprint(config)  # read once at start, like the index itself
+        self.fingerprint = [EXCERPT_FORMAT, *index_fingerprint(config)]  # read once at start, like the index itself
         self.key = self.key_for(None)
 
     def key_for(self, model: Optional[str], router: Optional[str] = None) -> str:
