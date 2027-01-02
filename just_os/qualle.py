@@ -2983,7 +2983,8 @@ class Qualle:
             refs = []
         if not refs:
             content = previous.get("content") or ""
-            cited = any(not BRACKETED_YEAR.fullmatch(n) for n in CITATION_GROUP.findall(source_prose(content)))
+            groups = CITATION_GROUP.findall(source_prose(content))
+            cited = any(not BRACKETED_YEAR.fullmatch(n.strip()) for group in groups for n in group.split(","))
             notice = "sources_unavailable" if not content or cited else "no_prior_citations"
             text = msg.message(notice, user_query)
             remember(text, outcome="no_sources")

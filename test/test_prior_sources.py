@@ -151,6 +151,8 @@ def test_classifier_lists_only_sources_retained_by_last_edit():
     ({"content": "No cites.", "citations": {"kind": "forrt", "pages": {"1": JOIN}}}, "no_prior_citations"),
     ({"content": "Report [2024].", "citations": {"kind": "forrt", "pages": {"1": JOIN}}}, "no_prior_citations"),
     ({"content": "Report [2024]."}, "no_prior_citations"),
+    ({"content": "Reports [2024, 2025]."}, "no_prior_citations"),
+    ({"content": "Reports [1, 2024]."}, "sources_unavailable"),
     ({"content": "Report [2024] found this [1]."}, "sources_unavailable"),
 ])
 def test_missing_or_uncited_answer_never_searches_or_uses_an_older_turn(previous, notice):
