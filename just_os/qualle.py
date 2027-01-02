@@ -301,16 +301,19 @@ INTERVAL = r"(?:\w*interval{1,2}o?|intervalle)\b"
 STATISTIC = r"(?-i:CI|CrI|HDI|KI|IC)\b"  # case matters: French "celles-ci"
 # "CI" also means continuous integration, so it needs a percentage or a value before it.
 ESTIMATE = (
-    rf"(?:(?:%|\bper[ \t]?cent\b|=[ \t]*[+−-]?[\d.,]+[,;]?[ \t]*\(?)[ \t-]*{STATISTIC}"
-    r"|(?<![\w-])(?-i:CrI|HDI|(?:CI|KI|IC)(?:[ \t]+(?:à|al|del))?[ \t]*9\d)\b(?:[ \t]*%)?)"
+    rf"(?:(?:%|\bper\s?cent\b|=\s*[+−-]?[\d.,]+[,;]?\s*\(?)[\s-]*{STATISTIC}"
+    r"|(?<![\w-])(?-i:CrI|HDI|(?:CI|KI|IC)(?:\s+(?:à|al|del))?\s*9\d)\b(?:\s*%)?)"
 )
 SCALE = rf"(?:(?<![\w-]){STATISTIC}|\b(?:{INTERVAL}|range\b|scale\b|\w*s[kc]ala\b|escala\b|échelle\b))"
-INTERVAL_CUE = re.compile(rf"\b{INTERVAL}(?:[ \t]+(?:is|was|of|de[ \t]+confiance))?[ \t:：]*$", re.I)
-WEAK_CUE = re.compile(rf"{SCALE}[ \t]*$", re.I)
-LINK = r"(?:is|was|of|from|between|von|ist|war|zwischen|de|est|entre|es|era|di|è|tra)"
+SAME_BLOCK = r"[^\S\n]*(?:\n[^\S\n]*)?"
+INTERVAL_CUE = re.compile(rf"\b{INTERVAL}(?:\s+(?:is|was|of|de\s+confiance))?[^\S\n]*[:：]?{SAME_BLOCK}$", re.I)
+WEAK_CUE = re.compile(rf"{SCALE}{SAME_BLOCK}$", re.I)
+LINK = r"(?:is|was|of|from|between|von|ist|war|zwischen|de|est|entre|es|era|d[ia]|è|tra)"
+# "a 95% bootstrap confidence interval", but not "20% report a confidence interval"
+FUNCTION_WORD = r"(?:an?|the|th[ioe]se?|that|same|one|no|any|each|of|in|for|with|and|or|de[rmns]?|die|das|eine?[nmrs]?|und|une?|una?|la|le|el)"
 PERCENT_RANGE = (
-    rf"(?:%[ \t-]*(?:\w+[ \t])?{INTERVAL}|\b{INTERVAL}[ \t]+(?:\w+[ \t]+){{1,3}}[\d.,]+[ \t\u00a0\u202f]*%)"
-    rf"(?:[ \t]*\({STATISTIC}\))?"
+    rf"(?:%[\s-]*(?:(?!{FUNCTION_WORD}\b)[\w-]+\s){{0,3}}{INTERVAL}|\b{INTERVAL}\s+(?:\w+\s+){{1,3}}[\d.,]+\s*%)"
+    rf"(?:\s*\({STATISTIC}\))?"
 )
 # These show that a bracketed pair gives the ends of a range. The noun alone does not
 # ("a wide range [1, 2]"), nor does a preposition or a colon ("Sources: [1, 2]").
@@ -319,7 +322,7 @@ CLEAR_CUE = re.compile(
     rf"|(?:{PERCENT_RANGE}|{SCALE}(?: d[ei] confian[cz]a| de confiance| di confidenza)?)(?:\s*[:：]|\s+{LINK}))[\s:：]*$", re.I
 )
 PERCENT_INTERVAL = re.compile(rf"{PERCENT_RANGE}\s*$", re.I)
-SCALE_SOURCE = re.compile(r"(?:scale|s[kc]ala|escala|échelle)\s+(?:of|from|von|de|di)\s*$", re.I)
+SCALE_SOURCE = re.compile(r"(?:scale|s[kc]ala|escala|échelle)\s+(?:of|from|von|de|d[ia])\s*$", re.I)
 WITHIN = re.compile(r"\b(?:in|on|between|within|im|zwischen|entre|dans|en)\s*$", re.I)
 ARTICLE = re.compile(r"\b(?:an?|the|this|eine[rnms]?|de[rnms]|die|das|une?|una?|el|la)\s+$", re.I)
 PAIR = re.compile(r"(?<!\\)\[\s*(\d+)\s*,\s*(\d+)\s*\](?!\()")
@@ -369,11 +372,10 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None, *,
         if marked:
             text = read_marks(text, str, literal_numbers)
         text = text.replace(r"\[", "［").replace(r"\]", "］")
-        text = re.sub(r"=\s*\[[0-9, ]+,[0-9, ]+\]", lambda m: literal_numbers(m[0]), text)
+        text = re.sub(r"=\s*\[[\d,\s]+,[\d,\s]+\]", lambda m: literal_numbers(m[0]), text)
         text = PAIR.sub(lambda m: literal_numbers(m[0]) if interval_ends(m.string, *m.span(), int(m[1]), int(m[2])) else m[0], text)
         return edit(text) if edit else text
 
-    marked = f"{SOURCE_MARK}[" in content
     parts, start = [], 0
     # Find cells while the whole table is intact. A link or code span
     # earlier in a row can otherwise separate a fee from the header rule.
@@ -388,10 +390,12 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None, *,
     for left, right in sorted(boundaries, key=lambda span: (span[0], -span[1])):
         if left < start:  # already inside a larger literal
             continue
-        parts.extend((prose(content[start:left]), literals.get((left, right), content[left:right])))
+        parts.append((content[start:left], literals.get((left, right), content[left:right])))
         start = right
-    parts.append(prose(content[start:]))
-    return "".join(parts)
+    parts.append((content[start:], ""))
+    # A mark in code or before a link does not show that the writer marked the sources.
+    marked = any(re.search(rf"{SOURCE_MARK}\[\d+\](?!\()", text) for text, _ in parts)
+    return "".join(prose(text) + literal for text, literal in parts)
 
 
 def source_prose(content: str) -> str:
@@ -444,7 +448,9 @@ def paper_numbers(snapshot):
 
 def classifier_text(message):
     """Show both follow-up classifiers the same citation numbers as the reader."""
-    snapshot = message.get("citations") or {}
+    snapshot = message.get("citations")
+    if not isinstance(snapshot, dict):
+        snapshot = {}
     content = str(message["content"])
     docs, chunks = snapshot.get("docs"), snapshot.get("chunks")
     if snapshot.get("kind") != "papers" or not all(isinstance(part, dict) and part for part in (docs, chunks)):
@@ -491,7 +497,7 @@ def source_markers(prose, available, first=0):
             # Without its saved work, a joint claim must not pass for an interval.
             # The caller then reports that the sources are unavailable.
             # As a citation, "[1, 5] [1]" would repeat the same work.
-            following = re.compile(r"[ \t]+\[(\d+)\]").match(prose, match.end())
+            following = re.compile(r"[^\S\n]+\[(\d+)\]").match(prose, match.end())
             repeated = following and following[1] in ids and following[1] in available
             if ends and (ends[0] < first or repeated or interval_ends(prose, *match.span(), *ends)):
                 return f"［{match[1]}］"

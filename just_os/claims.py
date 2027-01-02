@@ -15,18 +15,23 @@ from just_os.markdown_fences import FENCE, normalize_fences
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|Refs?|Vols?|pp?|approx|ca)\.$", re.I)
-# A letter in a spaced abbreviation, as in "z. B.", "i. d. R." or "e. g.".
-SPACED_LETTER = re.compile(r"(?<![^\W_])[^\W\d_]\.$")
-NEXT_LETTER = re.compile(r"\s*[^\W\d_]{1,2}\.(?:\s|$)")
-PREVIOUS_LETTER = re.compile(r"(?<![^\W_])[^\W\d_]\.\s*[^\W\d_]\.$")
+# Spaced abbreviations, as in "z. B.", "i. d. R.", "e. g.," or "p. ex.".
+LETTER = r"(?<![^\W_])[^\W\d_]\."
+LAST_PART = r"(?:[^\W\d_]|ex|Zt|Chr)\."
+SPACED_START = re.compile(rf"{LETTER}$")
+SPACED_REST = re.compile(rf"\s*{LAST_PART}(?!\w)")
+SPACED_END = re.compile(rf"{LETTER}\s*{LAST_PART}$")
 # These end a sentence unless a number or a letter follows, as in "Tab. 1" or "App. A".
-ITEM_LABEL = re.compile(
-    r"\b(?:[Tt]abs?|[Tt]bl|[Ss]ec|[Ss]ect|[Cc]h|[Cc]hap|[Ee]xp|App|Abb|Kap|Nr|Bd|Art|Abs|[Nn]úm|[Cc]ap|[Pp]ágs?)\.$"
-)
-ITEM = re.compile(r"\s*(?:\d|[A-Z]{1,3}\b|[^\W\d_](?:\d|\b))")
+ITEM_LABEL = re.compile(r"\b(?:tabs?|tbl|secs?|sect|chs?|chaps?|exps?|núm|cap|págs?)\.$", re.I)
+TITLE_LABEL = re.compile(r"\b(?:Tab|Sec|Sect|Ch|Chap|Exp|App|Abb|Kap|Nr|Bd|Art|Abs)\.$")
+NUMBERED = re.compile(r"\s*(?:[A-Za-z]?\d|[IVX]+\b)")
+LETTERED = re.compile(r"\s*(?:\d|[A-Z]{1,3}\b|[^\W\d_](?:\d|\b))")
 MORE_ABBREVIATIONS = re.compile(r"\b(?:suppl|bzw|vgl|ggf|inkl|sog|evtl|insb|bspw|Hrsg)\.$", re.I)
 AND_SO_ON = re.compile(r"\b(?:etc|usw)\.$", re.I)
-ORDINAL = re.compile(r"\b(?:am|im|vom|zum|zur|beim|de[rmns]|die|das)\s+\d{1,2}\.$", re.I)  # "am 19. Dezember"
+# "am 19. Dezember", "vom 3. bis 5. Mai"
+ORDINAL = re.compile(r"(?:(?<!\bI )\b(?:am|im|vom|zum|zur|beim|de[rmns]|die|das)|\d\.\s+(?:bis|und|oder))\s+\d{1,2}\.$", re.I)
+# These introduce a source, as in "As shown in Ref. [0], ...".
+LEADS_TO_SOURCE = re.compile(r"\b(?:refs?|cf|vgl)\.$", re.I)
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
 REPLY_PREFIX = re.compile(
     r"or|is|was|are|were|be|been|remain(?:s|ed)?|say|says|said|answered|replied|reported|respond(?:s|ed)?", re.I
@@ -113,7 +118,7 @@ def unquoted(lines: Iterable[str]) -> Iterator[str]:
             # "1)" numbers a list unless it closes a bracket, as in "(scores\n> 10)".
             or (re.match(r"\s*>\s*\d{1,9}\)\s", line) and previous.count("(") <= previous.count(")")) or (
                 INTRODUCTION.match(previous) and not ABBREVIATION.search(previous.rstrip())
-                and not INLINE_ABBREVIATION.search(previous.rstrip())))
+                and not abbreviated(previous.rstrip(), 0, len(previous.rstrip()))))
         yield line if wrapped else QUOTE.sub("", line)
         previous = line
 
@@ -390,17 +395,23 @@ def abbreviated(text: str, start: int, period: int) -> bool:
         return True
     if AND_SO_ON.search(text, start, period):
         return text[period:].lstrip()[:1].islower()
-    if SPACED_LETTER.search(text, start, period):
-        return bool(NEXT_LETTER.match(text, period) or PREVIOUS_LETTER.search(text, start, period))
-    return bool(ITEM_LABEL.search(text, start, period) and ITEM.match(text, period))
+    if SPACED_END.search(text, start, period) or (
+            SPACED_START.search(text, start, period) and SPACED_REST.match(text, period)):
+        return True
+    return bool(ITEM_LABEL.search(text, start, period) and NUMBERED.match(text, period)
+                or TITLE_LABEL.search(text, start, period) and LETTERED.match(text, period))
 
 
 def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
     """Skip abbreviations both when splitting a block and when looking ahead."""
     for end in CLAIM_END.finditer(block, start):
         period = end.start() + 1
-        if not end["after"] and abbreviated(block, start, period):
-            continue
+        if abbreviated(block, start, period):
+            following = block[end.end():].lstrip()[:1]
+            # "See approx. [0] Data help" can only be read as two sentences.
+            if not end["after"] or following and (
+                    LEADS_TO_SOURCE.search(block, start, period) or following.islower() or following in ",;:.!?)]}»”’–—-"):
+                continue
         label = NUMBER_LABEL.search(block, start, period)
         if label and continues_label(label, block[period:].lstrip()):
             continue

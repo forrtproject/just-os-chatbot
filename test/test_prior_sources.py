@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from just_os import messages, qualle
+from just_os.citation_code import code_spans
 from just_os.citation_math import SOURCE_MARK
 from just_os.claims import separate_tables
 from test_evidence_routing import default_chat
@@ -1163,8 +1164,9 @@ def test_a_backslash_before_a_pair_does_not_stop_the_list():
     assert qualle.source_markers(qualle.source_prose("Plan [1]. Results \\[1, 2]."), {"1"}, 1)[1] == ["1"]
 
 
-def test_a_word_joiner_in_the_text_is_not_the_mark_of_a_source():
-    text = f"Word{SOURCE_MARK} joiner and formula $x[1]$ holds [2]."
+@pytest.mark.parametrize("text", ["Word{} joiner", "Word{}[note]", "Use `{}[1]` in code", "See {}[link](https://example.org)", "See {}[1](https://example.org)"])
+def test_a_word_joiner_in_the_text_is_not_the_mark_of_a_source(text):
+    text = f"{text.format(SOURCE_MARK)} and formula $x[1]$ holds [2]."
     assert qualle.source_markers(qualle.source_prose(text), {"1", "2"}, 1)[1] == ["2"]
 
 
@@ -1174,6 +1176,29 @@ def test_a_word_joiner_in_the_text_is_not_the_mark_of_a_source():
 ])
 def test_ranges_in_other_languages_are_not_sources(cue):
     assert qualle.source_markers(qualle.source_prose(f"Plan [1]. {cue} [1, 5]."), {"1"}, 1)[1] == ["1"]
+
+
+@pytest.mark.parametrize("value", [
+    "A 95%\u00a0CI [1, 5].", "The interval\u00a0[1, 5]\u00a0[3].", "The interval\n[1, 5] [3].", "Results [1, 5]\u00a0[1].", "x = [1,\n2,\n3].", "x = [1,\u00a02,\u00a03].",
+    "A 95% highest density interval (HDI) [1, 5].", "A 95% bias-corrected bootstrap confidence interval [1, 5].", "Una scala da [1, 5].",
+])
+def test_special_spaces_and_longer_names_do_not_hide_an_interval(value):
+    prose, ids = qualle.source_markers(qualle.source_prose(f"Stats [3]. {value}"), {"1", "2", "3"}, 1)
+    assert "［1," in prose
+    assert set(ids) <= {"1", "3"}
+
+
+@pytest.mark.parametrize("text", ["Only 20% report a confidence interval [1, 3].", "80% of studies in this interval [1, 3].", "Bei 20% fehlt ein Konfidenzintervall [1, 3].",
+                                  "Papers on the range\n\n[1, 3] [2] agree.", "Adattato dalla scala da [1, 2]."])
+def test_a_percentage_of_something_else_does_not_turn_sources_into_an_interval(text):
+    assert "［" not in qualle.source_markers(qualle.source_prose(text), {"1", "2", "3"}, 1)[0]
+
+
+def test_deeply_nested_quotes_do_not_stall_the_search_for_code():
+    # Two readings of each space doubled the time with every level.
+    quoted = "> " * 300
+    assert qualle.source_markers(qualle.source_prose(f"{quoted}Claim [1]."), {"1"}, 1)[1] == ["1"]
+    assert [m[0] for m in code_spans(f">     x[1]\n\n{quoted}Claim [1].")] == [">     x[1]"]
 
 
 def test_a_percentage_interval_can_name_its_abbreviation():
@@ -1206,8 +1231,8 @@ def test_an_answer_with_marked_sources_needs_no_reading_of_its_dollars(text):
 
 
 def test_a_damaged_snapshot_does_not_stop_the_classifier():
-    for snapshot in ({"docs": ["bad"], "chunks": ["bad"]}, {"docs": {"a": {}}, "chunks": ["bad"]}):
-        message = {"role": "assistant", "content": "Claim [0].", "citations": {"kind": "papers", **snapshot}}
+    for snapshot in (["bad"], {"kind": "papers", "docs": ["bad"], "chunks": ["bad"]}, {"kind": "papers", "docs": {"a": {}}, "chunks": ["bad"]}):
+        message = {"role": "assistant", "content": "Claim [0].", "citations": snapshot}
         assert qualle.classifier_text(message) == "Claim [0]."
 
 
