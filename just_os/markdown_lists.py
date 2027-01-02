@@ -5,28 +5,19 @@ import re
 from markdown.blockprocessors import BlockProcessor
 
 from just_os.inline_code import INLINE_CODE
+from just_os.list_values import (
+    CALCULATION,
+    NUMBERED_HEADING,
+    OPEN_EXPRESSION,
+    OPERAND,
+    SOURCE_MARKER,
+    parallel_values,
+)
 
 _ITEM = re.compile(r" *([*+-]|[12]\.) +(?=\S)")
 _WRAPPED_YEAR = re.compile(r"^ *\d{4}\.(?= +\S)")
 _HEADING = re.compile(r"(\*\*|__|\*|_)(?:(?!\1).)+\1")
-_NUMBERED_HEADING = re.compile(r"[^\W\d_]+\s+\d+")
-_NUMBER = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)"
-_SCALAR = rf"(?:{_NUMBER}|[+−-]?[a-zA-Z])"
-_BINARY = r"\s*[-+*/=−]\s*"
-_TERM = rf"(?:{_SCALAR}|\({_SCALAR}(?:{_BINARY}{_SCALAR})*\))"
-_OPERAND = re.compile(rf"(?<!\w){_TERM}[,.;]?$")
-# Only classify the line here. Keep the writer's markers, saved numbers and
-# temporary citation tags intact for the reference processor.
-_SOURCE = r"(?:\[(?:cite: *)?\d+(?:[,;] *(?:cite: *)?\d+)*\]|\ue002\d+\ue003)"
-_PUNCTUATION = r"[,.;:!?。！？：]?"
-_CITATION = rf"(?:\s*{_SOURCE}{_PUNCTUATION})"
-_EXPRESSION = rf"{_TERM}(?:{_BINARY}{_TERM})*"
-_CALCULATION = re.compile(rf"{_EXPRESSION}{_PUNCTUATION}{_CITATION}*(?:[,;]\s.*)?")
-_OPEN_EXPRESSION = re.compile(rf"{_EXPRESSION}[,;]?(?:\s*{_SOURCE}[,;]?)*")
-_CITED_NUMBER = re.compile(rf"{_NUMBER}{_PUNCTUATION}{_CITATION}+")
-_QUALIFIED_VALUE = re.compile(rf"{_SCALAR}[,;]\s.*[^\W\d_]")
-_SOURCE_MARKER = re.compile(rf"(?<!\\){_SOURCE}(?!\()")
-_DOTTED_VALUE = re.compile(rf"^(\d+)\.(?= +{_SOURCE_MARKER.pattern})")
+_DOTTED_VALUE = re.compile(rf"^(\d+)\.(?= +{SOURCE_MARKER.pattern})")
 _VALUE = re.compile(r"[.,]?\d")
 
 
@@ -64,29 +55,13 @@ def _following_marker(blocks, *, skip_code=True):
 
 def _cited_sibling(blocks, lines, i, marker, item):
     """Return the next sibling's text only when both items have a source."""
-    if not _SOURCE_MARKER.search(item):
+    if not SOURCE_MARKER.search(item):
         return None
     following = _ITEM.match(lines[i + 1]) if i + 1 < len(lines) else _following_marker(blocks, skip_code=False)
     if not following or following[1] != marker[1] or following.start(1) != marker.start(1):
         return None
     sibling = following.string[following.end():].strip()
-    return sibling if _SOURCE_MARKER.search(sibling) else None
-
-
-def _parallel_values(item, sibling):
-    """Distinguish a pair of cited values from a factor before a list."""
-    # Two labels with descriptions ("B, which ...", "C, which ...")
-    # are list items. A single qualifier can still describe a calculation.
-    if all(_QUALIFIED_VALUE.match(_SOURCE_MARKER.sub(" ", value)) for value in (item, sibling)):
-        return True
-    if not _CITED_NUMBER.fullmatch(item):
-        return False
-    if _OPEN_EXPRESSION.fullmatch(item):
-        return bool(_CITED_NUMBER.fullmatch(sibling) or not _CALCULATION.fullmatch(sibling))
-    # "2\n* 3. [0]" completes the sentence. Only parallel numbers with
-    # the same terminal punctuation override that boundary.
-    ending = _SOURCE_MARKER.sub("", item).rstrip()[-1]
-    return bool(_CITED_NUMBER.fullmatch(sibling) and _SOURCE_MARKER.sub("", sibling).rstrip().endswith(ending))
+    return sibling if SOURCE_MARKER.search(sibling) else None
 
 
 def _list_start(blocks):
@@ -130,21 +105,21 @@ def _list_start(blocks):
         # Exclude wrapped calculations before a later bullet can confirm
         # the operator as a list marker. Allow a prose aside after a comma
         # or semicolon, but keep the comma in a number like 1,000.
-        operand = continuing or (not intro.endswith(".") and _OPERAND.search(intro))
-        if marker[1] in "*+-" and operand and _CALCULATION.fullmatch(item):
+        operand = continuing or (not intro.endswith(".") and OPERAND.search(intro))
+        if marker[1] in "*+-" and operand and CALCULATION.fullmatch(item):
             sibling = _cited_sibling(blocks, lines, i, marker, item)
             if sibling:
                 # Only a standalone "Round 2" can introduce two equations.
                 # A sentence wrapped before "is 2" is still prose.
-                if i == 1 and _NUMBERED_HEADING.fullmatch(intro):
+                if i == 1 and NUMBERED_HEADING.fullmatch(intro):
                     return i
-                if not continuing and _parallel_values(item, sibling):
+                if not continuing and parallel_values(item, sibling):
                     return i
                 if "=" in item and i + 1 < len(lines):
                     return i + 1
             # Citations can separate factors, but a sentence ending or a
             # prose aside closes the calculation before the next bullet.
-            if "=" not in item and _OPEN_EXPRESSION.fullmatch(item):
+            if "=" not in item and OPEN_EXPRESSION.fullmatch(item):
                 wrapped_indent = marker.start(1)
             continue
         first = i, marker, signed
@@ -159,7 +134,7 @@ def _list_start(blocks):
         item = lines[start][marker.end():].strip()
         # A single bullet is enough after prose. Keep a wrapped operand
         # or a change of marker in an ambiguous paragraph as written.
-        if marker[1] in "*+-" and not _ITEM.match(intro) and not _OPERAND.fullmatch(item):
+        if marker[1] in "*+-" and not _ITEM.match(intro) and not OPERAND.fullmatch(item):
             return start
     return None
 

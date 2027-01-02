@@ -196,6 +196,8 @@ def test_wrapped_calculation_keeps_links_before_a_list():
     ("Group 1", "2 + 2 = 4 [0].", "12 [1]"),
     ("The survey covered 2020", "2021, during the pandemic [0]", "2022, after reopening [1]"),
     ("The review compared Group A", "B, which preregistered [0]", "C, which did not [1]"),
+    ("The review compared Group A", "B [0], which preregistered", "C [1], which did not"),
+    ("The survey covered 2020", "2021 [0]; during the pandemic", "2022 [1]; after reopening"),
     ("Key results from 2023", "12; mostly in psychology [0]", "8; mostly in economics [1]"),
 ])
 def test_cited_values_after_a_number_or_label_keep_both_links(marker, gap, intro, first, second):
