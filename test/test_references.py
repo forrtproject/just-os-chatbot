@@ -687,6 +687,15 @@ def test_wrapped_calculation_keeps_its_sources_before_a_list(expression, ending)
         assert list(cited_clauses(answer)) == [expression.replace("\n", " ") + ending, "First [2]", "Second [3]"]
 
 
+@pytest.mark.parametrize("sources", ["[0] and [1]", "[0], or [1]", "[0]–[1]", "[0]、[1]", "[0]；[1]"])
+def test_a_jointly_cited_factor_keeps_the_expression_and_both_sources(sources):
+    from just_os.claims import cited_clauses, cited_claims
+
+    raw = f"The result is 4\n* 5 {sources}.\n* First finding [2]\n* Next finding [3]"
+    assert list(cited_clauses(raw)) == [f"The result is 4 * 5 {sources}.", "First finding [2]", "Next finding [3]"]
+    assert [ids for _, ids in cited_claims(raw)] == [[0, 1], [2], [3]]
+
+
 def test_a_parenthesised_list_item_is_not_necessarily_an_operand():
     from just_os.claims import cited_clauses
 

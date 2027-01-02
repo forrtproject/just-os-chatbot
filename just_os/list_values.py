@@ -3,6 +3,15 @@
 import re
 
 
+SEPARATOR = r"[,，،;；؛]"
+
+
+def source_group(marker: str) -> str:
+    """Allow conjunctions and ranges between complete source markers."""
+    join = rf"\s*(?:(?:{SEPARATOR}|[、–-])\s*)?(?:(?i:and|or)\s+)?"
+    return rf"{marker}(?:{join}{marker})*"
+
+
 NUMBERED_HEADING = re.compile(r"[^\W\d_]+\s+\d+")
 NUMBER = r"[+−-]?(?:\d+(?:\.\d+)?|\.\d+)"
 SCALAR = rf"(?:{NUMBER}|[+−-]?[a-zA-Z])"
@@ -12,14 +21,14 @@ OPERAND = re.compile(rf"(?<!\w){TERM}[,.;]?$")
 # Only classify the line here. Keep the writer's markers, saved numbers and
 # temporary citation tags intact for the reference processor.
 SOURCE = r"(?:\[(?:cite: *)?\d+(?:[,;] *(?:cite: *)?\d+)*\]|\ue002\d+\ue003)"
+SOURCE_MARKER = re.compile(source_group(rf"(?<!\\){SOURCE}(?!\()"))
 PUNCTUATION = r"[,.;:!?。！？：]?"
-CITATION = rf"(?:\s*{SOURCE}{PUNCTUATION})"
+CITATION = rf"(?:\s*{SOURCE_MARKER.pattern})"
 EXPRESSION = rf"{TERM}(?:{BINARY}{TERM})*"
-CALCULATION = re.compile(rf"{EXPRESSION}{PUNCTUATION}{CITATION}*(?:[,;]\s.*)?")
-OPEN_EXPRESSION = re.compile(rf"{EXPRESSION}[,;]?(?:\s*{SOURCE}[,;]?)*")
-CITED_NUMBER = re.compile(rf"{NUMBER}{PUNCTUATION}{CITATION}+")
-QUALIFIED_VALUE = re.compile(rf"{SCALAR}((?:\s*{SOURCE})*)[,;]\s(.*)")
-SOURCE_MARKER = re.compile(rf"(?<!\\){SOURCE}(?!\()")
+CALCULATION = re.compile(rf"{EXPRESSION}{PUNCTUATION}(?:{CITATION}{PUNCTUATION})?(?:[,;]\s.*)?")
+OPEN_EXPRESSION = re.compile(rf"{EXPRESSION}[,;]?(?:{CITATION}[,;]?)?")
+CITED_NUMBER = re.compile(rf"{NUMBER}{PUNCTUATION}{CITATION}{PUNCTUATION}")
+QUALIFIED_VALUE = re.compile(rf"{SCALAR}({CITATION}?)[,;]\s(.*)")
 
 
 def parallel_values(item: str, sibling: str) -> bool:
