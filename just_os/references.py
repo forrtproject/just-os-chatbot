@@ -5,6 +5,7 @@ No heavy imports, so ingestion scripts can use them too.
 
 import csv
 import re
+import unicodedata
 import urllib.parse
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Union
@@ -92,13 +93,18 @@ def safe_url(url: Optional[str]) -> Optional[str]:
     return url if re.match(r"https?://", url, re.I) else None
 
 
+def is_forrt_url(link: str) -> bool:
+    try:
+        parts = urllib.parse.urlsplit(str(link or "").strip())
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and ("." + (parts.hostname or "")).endswith(".forrt.org")
+
+
 def _doi(metadata: Dict) -> Optional[str]:
     link = str(metadata.get("link_to_resource") or "")
-    host = re.match(r"https?://([^/]+)", link, re.I)
-    # a forrt.org page about a paper (the replication atlas) is its own source: cited by its address, not by that DOI
-    if host and ("." + host[1].lower()).endswith(".forrt.org"):
-        link = ""
-    return normalize_doi(metadata.get("doi")) or normalize_doi(link)
+    # A replication atlas URL may contain the DOI of the paper it describes.
+    return normalize_doi(metadata.get("doi")) or (None if is_forrt_url(link) else normalize_doi(link))
 
 
 def reference_url(metadata: Dict) -> Optional[str]:
@@ -137,11 +143,40 @@ def document_key(metadata: Dict) -> str:
     return f"url:{link}" if link else ""
 
 
+def title_key(title: str) -> str:
+    title = unicodedata.normalize("NFC", str(title or "")).casefold()
+    return "".join(c for c in title if c.isalnum() or unicodedata.category(c).startswith("M"))
+
+
+def forrt_citation_type(metadata: Dict) -> Optional[str]:
+    """Group page copies across indexes without changing the material type used for quotation rights."""
+    kind = metadata.get("material_type")
+    if kind in FORRT_CONTENT_TYPES:
+        return "FORRT page" if kind == LIVE_PAGE_TYPE else kind
+    # The resource catalogue uses categories like "Reading, Article" even for FORRT's own pages.
+    if is_forrt_url(metadata.get("link_to_resource")) and not (normalize_doi(metadata.get("work_doi")) or _doi(metadata)):
+        return "FORRT page"
+    return None
+
+
+# Entries keep this title suffix when they are passed on as live pages.
+GLOSSARY_ENTRY = re.compile(r"\(FORRT Glossary, [^)]*\)")
+GLOSSARY_LANDING = re.compile(r"//(?:www\.)?forrt\.org/glossary(?:/[^/?#]+)?$")
+
+
 def paper_key(metadata: Dict) -> str:
-    """One reference number per paper in an answer: the title, so a preprint without DOI
-    and its journal version (same title) share a number; document_key without a title."""
-    title = re.sub(r"[^a-z0-9]", "", str(metadata.get("title") or "").lower())
-    return title or document_key(metadata)
+    """Prefer the audited version group. Distinct unaudited DOIs always retain distinct keys."""
+    if kind := forrt_citation_type(metadata):
+        # Several glossary terms may share a language's landing page.
+        title = title_key(metadata.get("title"))
+        link = normalize_url(metadata.get("link_to_resource"))
+        if kind == GLOSSARY_TYPE or (
+                GLOSSARY_LANDING.search(link) and GLOSSARY_ENTRY.search(str(metadata.get("title") or ""))):
+            return f"{kind}:{link}:{title}"
+        return f"{kind}:{link or _doi(metadata) or title}"
+    if work := normalize_doi(metadata.get("work_doi")) or _doi(metadata):
+        return "work:" + work
+    return title_key(metadata.get("title")) or document_key(metadata)
 
 
 def licence_words(text: Optional[str]) -> str:
@@ -157,6 +192,9 @@ def licence_vetoes(text: Optional[str]) -> bool:
 
 # material types of the FORRT content index that are FORRT's own text (scripts/build_forrt_content.py)
 FORRT_TEXTS = ("FORRT page", GLOSSARY_TYPE)
+# A live page shares its stored copy's citation identity but has no licence to quote its text.
+LIVE_PAGE_TYPE = "FORRT live page"
+FORRT_CONTENT_TYPES = (*FORRT_TEXTS, "FORRT document", LIVE_PAGE_TYPE)
 
 
 def passage_allowed(conditions_of_use: Union[str, Dict, None]) -> bool:
