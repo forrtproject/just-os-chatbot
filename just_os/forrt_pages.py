@@ -370,7 +370,9 @@ class ForrtPages:
         if self.content is None or not GLOSSARY.search(question):
             return chosen
         aliases, _ = self.content.glossary_pages
-        clause = glossary_clause(question, aliases)
+        # "The study is old, but need the glossary entry ..." has no clause of
+        # its own. Look the term up in the whole question, without its edition.
+        clause = glossary_clause(question, aliases) or split_edition(question)[0]
         # History concatenates turns. Only a request in the current turn can
         # replace a previous choice, whether or not it repeats "glossary".
         target, editions = split_edition(clause)
@@ -407,7 +409,7 @@ class ForrtPages:
                     language = prefix or GLOSSARY_LANGUAGES.get(checks.question_language(typed), language)
             else:
                 code = language_code or checks.question_language(typed)
-                language = GLOSSARY_LANGUAGES.get(code, GLOSSARY.search(clause).lastgroup)
+                language = GLOSSARY_LANGUAGES.get(code, (GLOSSARY.search(clause) or GLOSSARY.search(question)).lastgroup)
         entry = self.content.glossary_entry(target, language) if len(editions) <= 1 else None
         if entry:
             return [entry] + [r for r in chosen if not urlparse(r["url"]).path.startswith("/glossary/")]

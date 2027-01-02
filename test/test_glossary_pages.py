@@ -612,6 +612,16 @@ def test_bare_and_explicit_editions_need_the_same_evidence(tmp_path, typed, expe
     "Wechsle bitte auf Chinesisch.",
     "Could you provide the Chinese version of this definition?",
     "Can I see the Chinese definition?",
+    "Wechsel auf Chinesisch.",
+    "I'd like the Chinese version of this entry for my slides.",
+    "I need the Chinese entry for the class.",
+    "Geht das auch auf Chinesisch?",
+    "Hast du das auf Chinesisch?",
+    "Wo ist der chinesische Glossareintrag zu finden?",
+    "Magst du mir die chinesische Ausgabe schicken?",
+    "Ich möchte, dass du mir die chinesische Version schickst.",
+    "Mind sharing the Chinese version?",
+    "Sorry, meant to request the Chinese edition.",
 ])
 def test_natural_edition_requests(tmp_path, typed):
     pages = chat(tmp_path, "both").forrt_pages
@@ -676,6 +686,12 @@ def test_natural_edition_requests(tmp_path, typed):
     "I wanted to say the Chinese version is outdated.",
     "I wanted to thank you for the Chinese version.",
     "I need the Chinese link for our survey.",
+    "I wanted to add that the Chinese version has a typo.",
+    "I meant to point out that the Chinese version is outdated.",
+    "I wanted to comment on the Chinese version.",
+    "Mind skipping the Chinese version?",
+    "Ich wollte nur sagen, dass die chinesische Version veraltet ist.",
+    "Ich wollte mich für die chinesische Version bedanken.",
     "Give me the English one rather than the Chinese one.",
     "Would you mind leaving out the Chinese version?",
 ])
@@ -1365,6 +1381,45 @@ def test_mixed_without_content_store_filters_unrequested_library_entries(tmp_pat
 
 @pytest.mark.parametrize("unit", [" for my class", " in the b", " (a", " for a-a", " also", " please"])
 def test_long_repetitive_messages_stay_fast(unit):
-    start = time.perf_counter()
+    glossary.edition_pattern()
+    # Processor time, so that other jobs on the machine don't count.
+    start = time.process_time()
     glossary.edition_request("The Chinese version" + unit * (2000 // len(unit)) + " cites a paper")
-    assert time.perf_counter() - start < 2
+    assert time.process_time() - start < 2
+
+
+@pytest.mark.parametrize("comment", [
+    "The glossary was updated last month.",
+    "The Chinese version in the glossary has a typo.",
+    "Why does the Chinese glossary page use a different term?",
+    "She shared the Chinese glossary link in the Slack channel.",
+    "Der chinesische Glossareintrag scheint weniger Quellen zu haben.",
+])
+def test_a_comment_about_the_glossary_keeps_the_lookup(tmp_path, comment):
+    pages = chat(tmp_path, "both").forrt_pages
+    assert pages._prepare_pages(f"{DIRECT} {comment}")[2][0]["url"] == EN
+    assert pages.extra_sources(f"{DIRECT} {comment}", None)[0]["url"] == EN
+
+
+@pytest.mark.parametrize("question", [
+    "Where is the glossary entry for quasar sparkle?",
+    "The Chinese glossary entry for quasar sparkle please.",
+    "Is quasar sparkle in the glossary?",
+    "Does the Chinese glossary page cover quasar sparkle?",
+    "I wonder how the glossary defines quasar sparkle.",
+])
+def test_an_absent_term_does_not_inherit_an_earlier_lookup(tmp_path, question):
+    pages = chat(tmp_path, "both").forrt_pages
+    assert pages._prepare_pages(f"{DIRECT} {question}")[2][0]["url"] == INDEX
+    assert pages.extra_sources(f"{DIRECT} {question}", None)[0]["url"] == INDEX
+
+
+@pytest.mark.parametrize("question,expected", [
+    ("The study is old, but need the glossary entry for publication bias.", EN),
+    ("The paper is old, but need the glossary entry for quasar sparkle.", INDEX),
+    ("The authors cited it, but prefer the FORRT glossary.", INDEX),
+])
+def test_a_request_after_a_remark_about_a_paper(tmp_path, question, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    assert pages._prepare_pages(question)[2][0]["url"] == expected
+    assert pages.extra_sources(question, None)[0]["url"] == expected
