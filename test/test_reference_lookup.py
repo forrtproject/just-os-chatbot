@@ -420,6 +420,8 @@ def test_linked_titles_and_citations_are_compared_without_the_word_compare(quest
     "What is the difference between open science and registered reports?",
     'What did Nosek (2015) say about "Registered Reports" and "Effect Sizes"?',
     "Compare developments since 2015, Registered Reports, and Effect Sizes",
+    "Compare my top 3, Registered Reports and Effect Sizes",
+    "How do researchers study Registered Reports and Effect Sizes?",
 ])
 def test_capitalized_concepts_are_no_studies(question):
     assert not comparison_groups(question, CATALOG)
@@ -432,7 +434,8 @@ def test_capitalized_concepts_are_no_studies(question):
 ])
 def test_cued_or_quoted_short_titles_are_studies(question):
     groups = comparison_groups(question, CATALOG)
-    assert {p.key for group in groups.values() for p in group} - {"nosek"} == {"rr", "rr2", "sizes"}
+    expected = {"rr", "rr2", "sizes"} | ({"nosek"} if "Nosek" in question else set())
+    assert {p.key for group in groups.values() for p in group} == expected
 
 
 def test_swapped_small_words_and_closing_years_belong_to_the_title():
@@ -441,3 +444,10 @@ def test_swapped_small_words_and_closing_years_belong_to_the_title():
     assert sorted(p.key for group in groups.values() for p in group) == ["nosek", "open"]
     groups = comparison_groups('Compare "An analysis of transparency in cohort studies between 2010 and 2015" and Ioannidis (2005)', papers)
     assert sorted(p.key for group in groups.values() for p in group) == ["ioannidis", "years"]
+
+
+def test_a_title_does_not_reach_across_vs():
+    papers = [paper("one", "Transparent Reporting: A survey", year="2018"), paper("two", "Cohort Designs: A guide", year="2019"),
+              paper("both", "Transparent reporting in cohort designs", year="2020")]
+    groups = comparison_groups("Compare the paper Transparent Reporting vs Cohort Designs (2019)", papers)
+    assert [[p.key for p in group] for group in groups.values()] == [["one"], ["two"]]

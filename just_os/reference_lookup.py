@@ -304,7 +304,7 @@ def _title_spans(title: List[str], title_words: set, typed: List[str]) -> List[T
         return exact
     best, run, allowed = None, [], set(title) | STOP
     for i, token in enumerate([*typed, None]):
-        if token is None or token not in allowed and len(token) > 2:
+        if token is None or token not in allowed and (len(token) > 2 or token == "vs"):
             found = {t for t in run if t in title_words}
             if len(found) >= TITLE_COVERAGE * len(title_words) and (best is None or len(found) > best[0]):
                 # Shrink to the shortest stretch: the run can include words around the title.
@@ -383,6 +383,10 @@ def _known(title, works):
     return any(label.casefold() in title or title in label.casefold() for label in works)
 
 
+# In "Did Allen study 'X'?" the quoted term is a topic.
+CUE_BEFORE = rf"\b(?:(?!study\b)(?:{WORK_CUE})|(?:the|a|this|that) study|I mean(?:t)?)"
+
+
 def _named_works(question, papers, mentions=None):
     """Explicit identifiers, including missing ones. A shared short title may be ambiguous."""
     works = {doi: _by_doi(papers, {doi}) for doi in map(normalize_doi, DOI_PATTERN.findall(question)) if doi}
@@ -390,10 +394,7 @@ def _named_works(question, papers, mentions=None):
         if not any({p.key for p in m.papers} == {p.key for p in group} for group in works.values()):
             works[question[m.start:m.end]] = m.papers
     for candidate, title in _title_candidates(question):
-        # In "Did Allen study 'X'?" the quoted term is a topic.
-        cue = re.search(rf"\b(?:(?!study\b)(?:{WORK_CUE})|(?:the|a|this|that) study|I mean(?:t)?)\s+$",
-                        question[:candidate.start()], re.I)
-        if cue and not _known(title, works):
+        if re.search(rf"{CUE_BEFORE}\s+$", question[:candidate.start()], re.I) and not _known(title, works):
             works[title] = [p for p in papers if p.title.casefold() == title.casefold()]
     return works
 
@@ -408,7 +409,7 @@ def _studies_only(question, mentions, references):
     kept, unsure = [], []
     for m in mentions:
         before, after = question[:m.start].rstrip("\"“‘' "), question[m.end:].lstrip("?!.\"”’' ")
-        cued = re.search(rf"\b(?:{WORK_CUE}|I mean(?:t)?)$|\([^()]*{YEAR.pattern}[,;]$", before, re.I) or re.match(
+        cued = re.search(rf"{CUE_BEFORE}$|\([^()]*{YEAR.pattern}[,;]$", before, re.I) or re.match(
             rf"(?:{WORK_CUE})\b|[,;]?\s*{DATE}|(?:\(|by\s)[^()]{{3,60}}?{DATE}", after, re.I)
         (kept if m.clear or cued or m.likely and not references else unsure).append(m)
     while linked := [m for m in unsure if m not in kept and _coordinated(
@@ -445,7 +446,7 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
     solid = [masked[a] for a, b in spans if works.get(question[a:b]) and all(a != m.start for m in mentions)]
     cited = [m.span() for m in re.finditer(rf"([^\W\d_]{{3,}})(?:\s+et al\.?)?,?\s+{DATE}\)?", citations)
              if m[1].lower() not in NO_AUTHOR]
-    series = [c.span() for c, title in _title_candidates(question) if title[-1].isdigit()]
+    series = [c.span() for c, title in _title_candidates(question) if title[-1].isdigit() and title.istitle()]
     studies = _studies_only(question, mentions, solid + cited + series)
     works = _named_works(question, papers, studies)
     references = solid + [masked[m.start] for m in studies]
