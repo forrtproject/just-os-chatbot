@@ -204,7 +204,7 @@ SUPERSCRIPT = re.compile(r"<sup(?:>|\s)\s*([+−-]?\d+(?:(?:\s*[,–-]\s*|\s+)\d
 RAISED = str.maketrans("0123456789+−-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁻")
 # A citation after the full stop belongs to the sentence that precedes it. After a
 # bracketed sentence, a capital or a year starts the next one.
-SENTENCE_END = re.compile(r'[。！？؟।]|[.!?](?:["”’]|\)(?=\s+["“]?(?:[A-ZÀ-ÖØ-ÞČĆĎĞŁİŒŘŚŞŠŤŹŻŽΑ-ΩА-Я]|(?:19|20)\d\d(?:s|[–-]\d{2,4})?\s)))?(?:[ \t]*[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
+SENTENCE_END = re.compile(r'[。！？؟।]|[.!?](?:["”’]|\)(?=\s+["“]?(?:[^\W\d_]|(?:19|20)\d\d(?:s|[–-]\d{2,4})?,?\s)))?(?:[ \t]*[⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?:(?:\s*[,⁻–]\s*|\s+)[⁰¹²³⁴⁵⁶⁷⁸⁹]+)*)?(?=\s|$)')
 KEYWORD_LABEL = r"(?:key\s*words?|schlüsselwörter|palabras clave|mots[ -]clés)"
 KEYWORDS = re.compile(rf"^{KEYWORD_LABEL}\b" + r"(?:\s*[:–-]|\s*$|(?:\s+[\w-]+){1,3}\s*[;·])", re.I)
 KEYWORD_HEADING = re.compile(KEYWORD_LABEL + r"\s*:?", re.I)
@@ -265,6 +265,9 @@ def _sentence_ends(text: str) -> Iterator[re.Match]:
     """Do not strand the rest of a citation or a name as the next candidate."""
     for end in SENTENCE_END.finditer(text):
         period = end.start() + 1
+        start = re.match(r'\)\s+["“]?([^\W\d_])', text[period:])
+        if start and not start[1].isupper():
+            continue  # "(Smith et al.) found" continues
         if end.end() < len(text) and (
             ABBREVIATION.search(text, 0, period) or INLINE_ABBREVIATION.search(text, 0, period)
             # "Study No. 4" continues, but "The answer is no. We found" does not.

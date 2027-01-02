@@ -34,7 +34,7 @@ COMPARISON = re.compile(r"\s*>\s*(?!\d{1,9}\.\s)(?:[+−-]?[.,]?\d|=)")
 # A quotation, unlike a comparison, can follow a heading, a colon or a full stop.
 INTRODUCTION = re.compile(rf".*[.!?:;。！？：；]{CLOSING_MARK}*(?:\s*\[[^\]]*\])*[\s*_]*$")
 LIST_PREFIX = re.compile(r"^(?:[-*+]|\d{1,9}[.)])\s+")
-HEADING = re.compile(r"#{1,6}\s+.+|(\*\*|__|\*|_)(?:(?!\1).)+\1")
+HEADING = re.compile(r"#{1,6}\s+.+|(\*{1,3}|_{1,3})(?:(?!\1).)+\1")
 EXPRESSION_END = re.compile(rf"(?<!\w){TERM}{BINARY}{TERM}\s*$")
 CONTINUATION = re.compile(rf"(?:{BINARY}{TERM})+{PUNCTUATION}\s*")
 COEFFICIENT = r"[+−-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)"
@@ -87,24 +87,7 @@ EMPHASIS = (
     re.compile(r"(?<![\w\\])(_{1,3})(?=[^\s_])(.+?)(?<=[^\s_])\1(?!\w)"),
 )
 WORD = re.compile(r"[^\W\d_]+")
-CONTRAST = re.compile(r"[,，،]?\s*\b(?:whereas|while|but|although|yet|however|nevertheless|nonetheless|conversely|compared (?:with|to)|versus)\b", re.I)
-# A verb after the conjunction starts a clause of its own. The list is short on
-# purpose: an unrecognised verb keeps a statement joint, which is the safe side.
-# Participles also describe nouns ("improved code", "studies published in journals"),
-# so they need an object, or an author and no preposition after them.
-PARTICIPLE = r"(?:found|reported|suggested|argued|increased|reduced|improved|described|explained|provided|used)"
-OWN_VERB = re.compile(
-    r"\b(?:is|are|was|were|be|has|have|had|do|does|did|can|could|may|might|must|will|would|should|cannot"
-    r"|shows|showed|suggests|argues|increases(?= (?:the|an?)\b)|reduces|improves|describes|explains|provides)\b"
-    r"|\b(?:they|we)\s+(?:\w+ed|found)\b"
-    rf"|(?:\bal\.\s+\w+ed|(?:\bal\.|\b(?:authors|researchers|studies|[A-Z][\w’'-]+))\s+{PARTICIPLE})\b"
-    r"(?!\s*(?:$|[.,;:()]|(?:in|on|at|by|for|from|with|to|as|under|across|during|through|via|and|or|here|there)\b))"
-    rf"|\b{PARTICIPLE}\s+(?:that|the|an?|no|how|whether|this|these|their|its|it)\b"
-)
-# The verb in "code that is documented" or "tools to be shared" belongs to the noun.
-SUBORDINATE = re.compile(
-    r"\w\W+that\b|\b(?:which|who|whose|whom|what|where|when|why|how|whether|because|if)\b|\bto\s+$", re.I
-)
+CONTRAST = re.compile(r"[,，،]?\s*\b(?:whereas|while|but|although|(?<!\bnot )(?<!\bas )yet|however|nevertheless|nonetheless|conversely|compared (?:with|to)|versus)\b", re.I)
 COORDINATION = re.compile(r"(?:[,，،]|^)\s*(?:and|or)\b", re.I)
 ATTRIBUTION = re.compile(r"\s*(?:according to|as cited in|in|by|from|per)(?:\s+[^,，،;；؛\s]+){0,4}\s*", re.I)
 
@@ -462,50 +445,40 @@ def _clause_break(gap: str, prefix: str):
     return re.match(r"\s*[,，،]", gap)
 
 
-def _own_clause(text: str) -> bool:
-    return any(not SUBORDINATE.search(text[:verb.start()]) for verb in OWN_VERB.finditer(text))
-
-
-def _joint_gaps(sentence: str, groups: list[re.Match], *, strict: bool) -> set[int]:
+def _joint_gaps(sentence: str, groups: list[re.Match]) -> set[int]:
     """Find sources that share a verb, as in "open data [0] and open code [1] are required".
 
     Splitting there would attribute the whole statement to the last source. In a
     list ("A [0], B [1], and C [2] reduce bias") the same applies to every item.
-    The verb can also come first ("requires both data [0] and code [1]"). Without
-    "both" that looks like two short clauses, so only strict mode keeps it joint.
+    The verb can also come first ("requires both data [0] and code [1]").
     """
     gaps = [sentence[a.end():b.start()] for a, b in zip(groups, groups[1:])]
     joint = set()
     for i, gap in reversed(list(enumerate(gaps))):
-        tail = re.sub(r"^\s*(?:\([^()]*\)|,[^,;.]{1,40},)", "", sentence[groups[i + 1].end():].lstrip("*_)"))
-        # A comma can close an insertion, as in "code, which is open [1], are required".
-        tail = re.sub(r"^\s*,\s*(?=(?:is|are|was|were|has|have|can|could|may|might|must|will|would|should|do|does)\b)", "", tail)
-        phrase = re.fullmatch(r"\s*[,，،]?\s*(?:(?:and|or)\b)?([^;；؛—–]*)", gap, re.I)
-        if phrase and WORD.search(phrase[1]) and not CONTRAST.search(gap) and not _own_clause(phrase[1]):
-            paired = re.search(r"\b(?:both|either|neither)\b[^.;,]*$", sentence[:groups[i].start()], re.I)
-            if strict or (paired and re.match(r"\s*(?:and|or|nor)\b", gap, re.I)):
-                joint.add(i)
-                continue
-        if phrase and _own_clause(phrase[1]):
-            continue
+        conjunction = re.match(r"\s*(?:and|or|nor)\b", gap, re.I)
+        paired = re.search(r"\b(?:both|either|neither)\b[^.;,]*$", sentence[:groups[i].start()], re.I)
         # "A [0] and B [1] and C [2] are required" continues a joint subject.
-        chained = i + 1 in joint and re.match(r"\s*(?:and|or)\b", gap, re.I)
-        if not chained and (not WORD.match(tail.lstrip()) or CONTRAST.match(tail) or COORDINATION.match(tail)):
+        if conjunction and not CONTRAST.search(gap) and (paired or i + 1 in joint):
+            joint.add(i)
+        tail = re.sub(r"^\s*(?:\([^()]*\)|,[^,;.]{1,40},)", "", sentence[groups[i + 1].end():].lstrip("*_)"))
+        if re.search(r",\s*(?:which|who|whose|where)\b", gap):
+            tail = re.sub(r"^\s*,", "", tail)  # "code, which is open [1], is required"
+        if i not in joint and (not WORD.match(tail.lstrip()) or CONTRAST.match(tail) or COORDINATION.match(tail)):
             continue
         first = i
         while first and re.match(r"\s*[,，،]", gaps[first - 1]) and not (
                 CONTRAST.search(gaps[first - 1]) or COORDINATION.search(gaps[first - 1])):
             first -= 1
-        if re.match(r"\s*(?:and|or)\b", gap, re.I) or (first < i and re.match(r"\s*[,，،]\s*(?:and|or)\b", gap, re.I)):
+        if conjunction or (first < i and re.match(r"\s*[,，،]\s*(?:and|or)\b", gap, re.I)):
             joint.update(range(first, i + 1))
     return joint
 
 
-def _cited_clauses(sentence: str, *, strict: bool = False) -> Iterator[str]:
+def _cited_clauses(sentence: str) -> Iterator[str]:
     """Either side of a boundary can have a leading or a trailing reference."""
     start = 0
     groups = list(_local_groups(sentence))
-    joint = _joint_gaps(sentence, groups, strict=strict)
+    joint = _joint_gaps(sentence, groups)
     for i, (previous, group) in enumerate(zip(groups, groups[1:])):
         gap = sentence[previous.end():group.start()]
         boundary = None if i in joint else _clause_break(gap, sentence[start:previous.start()])
@@ -531,20 +504,21 @@ def _mask_code(answer: str) -> tuple[str, bool]:
     return INLINE_CODE.sub(lambda m: m[0].replace("|", r"\|").replace("[", " "), answer), False
 
 
-def cited_clauses(answer: str, *, rendered: bool = False, joint: bool = False) -> Iterator[str]:
+def cited_clauses(answer: str, *, rendered: bool = False, whole: bool = False) -> Iterator[str]:
     """Keep markers for downstream consumers, omitting ambiguous multi-claim spans.
 
-    With joint set, keep those spans whole, including any that only might be joint.
+    With whole set, never divide a sentence. Grammar cannot be told reliably from
+    words, and dividing adds under 1% more single-source claims in saved answers.
     """
     # Mask literal indices before splitting lines, since code spans can wrap.
     # In rendered prose actual code is already gone and remaining ticks are literal.
     if not rendered and ("`" in answer or "~~~" in answer or HTML_CODE.search(answer)):
         answer, rendered = _mask_code(answer)
     for sentence in _answer_sentences(answer, rendered=rendered):
-        for clause in _cited_clauses(sentence, strict=joint):
+        for clause in ([sentence] if whole else _cited_clauses(sentence)):
             # Repeating one source before and after its claim is unambiguous.
             groups = list(REFERENCE_GROUP.finditer(clause))
-            if not joint and len(groups) > 1 and len(set(REFERENCE_MARKER.findall(clause))) > 1:
+            if not whole and len(groups) > 1 and len(set(REFERENCE_MARKER.findall(clause))) > 1:
                 # An operator and its operands between markers can belong to
                 # one calculation. Never present the final factor on its own.
                 calculation = EXPRESSION_END.search(clause, 0, groups[0].start()) and all(
