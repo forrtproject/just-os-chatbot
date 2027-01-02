@@ -1,14 +1,9 @@
 """Evidence selection for chat. Keep source nodes intact for citations."""
 
 import re
-from typing import TYPE_CHECKING, Dict
-from urllib.parse import urlparse
 
-from just_os.glossary import GLOSSARY, QUALIFIED_ENTRY, glossary_clause, name_pattern, normalize, requested_name, split_edition, split_questions
+from just_os import messages as msg
 from just_os.references import GLOSSARY_TYPE, plain_metadata
-
-if TYPE_CHECKING:
-    from llama_index.core.schema import TextNode
 
 
 # Exact lookup complements semantic retrieval for short questions and explicit glossary requests.
@@ -16,85 +11,28 @@ DEFINITION = re.compile(
     r"\b(define[sd]?|definitions?|meaning|what (?:is|are)|was (?:ist|sind|bedeutet)|definiert|nedir|ما (?:هو|هي))\b|什么是|是什么意思|如何定义",
     re.I,
 )
+GLOSSARY = re.compile(r"glossar|sözlü[kğ]|речник|术语表|مسرد", re.I)
+# question language (messages.confident_language) -> language of the FORRT glossary entry to use
+GLOSSARY_LANGUAGES = {"en": "english", "de": "german", "tr": "turkish", "zh": "chinese", "ar": "arabic", "bg": "bulgarian"}
+LANGUAGE_NAMES = re.compile(
+    r"(?P<english>english|englisch|ingilizce|английск|英[语文]|[إا]نجليزي)|(?P<german>german\b|deutsch(?!land)|almanca|немск|德[语文]|[أا]لماني[ةه]?\b)|"
+    r"(?P<turkish>turkish|türkisch|türkçe|турск|土耳其|تركي[ةه]?\b)|(?P<chinese>chinese|chinesisch|çince|китайск|中文|汉语|صيني)|"
+    r"(?P<arabic>arabic|arabisch|arapça|арабск|阿拉伯|عربي)|(?P<bulgarian>bulgarian|bulgarisch|bulgarca|българск|保加利亚|بلغاري)", re.I)
 
 
-def glossary_term(title: str) -> str:
-    """The English term of a glossary entry's title: "Vorabdruck [Preprint] (FORRT Glossary, German)" -> "preprint"."""
-    term = re.sub(r"\s*\(FORRT Glossary, [^)]*\)$", "", str(title)).strip()
-    bracket = re.search(r"\[([^\]]+)\]$", term)
-    return (bracket.group(1) if bracket else term).strip().lower()
+def glossary_language(*texts):
+    """The language a question about the glossary names last, else the one it is written in, else English.
+    texts: what the user typed, then the rephrased question."""
+    if any(GLOSSARY.search(t) for t in texts):
+        for text in texts:
+            named = [m.lastgroup for m in LANGUAGE_NAMES.finditer(text)]
+            if named:
+                return named[-1]
+    return GLOSSARY_LANGUAGES.get(next(filter(None, map(msg.confident_language, texts)), None), "english")
 
 
-def glossary_concept(meta: Dict) -> str:
-    """Prefer the stable English concept name carried by translated editions."""
-    return str(meta.get("en_title") or "").strip().lower() or glossary_term(meta.get("title", ""))
-
-
-def glossary_entries(docs, by_concept=True) -> Dict[str, Dict[str, "TextNode"]]:
-    """{English term: {language: node}} of the FORRT glossary entries in the docstore. A long entry has several
-    chunks: the one that starts with the "# term" heading (the definition)."""
-    table: Dict[str, Dict[str, "TextNode"]] = {}
-    for node in docs.values():
-        meta = plain_metadata(node.metadata)
-        if meta.get("material_type") == GLOSSARY_TYPE:
-            key = glossary_concept(meta) if by_concept else glossary_term(meta.get("title", ""))
-            versions = table.setdefault(key, {})
-            lang = meta.get("language")
-            if lang not in versions or (node.text.startswith("#") and not versions[lang].text.startswith("#")):
-                versions[lang] = node
-    return table
-
-
-def is_glossary_entry(url):
-    """The builder links to /glossary/<language>/ when a term has no individual page."""
-    return bool(re.fullmatch(r"/glossary/[^/]+/[^/]+/?", urlparse(url).path))
-
-
-def glossary_names(concept, versions):
-    names = {concept}
-    for node in versions.values():
-        title = plain_metadata(node.metadata).get("title", "")
-        names.add(re.split(r" \[| \(FORRT Glossary", title)[0])
-    return names
-
-
-def glossary_aliases(entries):
-    """Resolve full names first, keeping only unambiguous shorter forms."""
-    exact, aliases = {}, {}
-    for concept, versions in entries.items():
-        for name in glossary_names(concept, versions):
-            exact.setdefault(normalize(name), set()).add(concept)
-            qualifier = re.fullmatch(r"(.+?)(?:\s+\(|（)([^()（）]+)[)）]?", name)
-            if qualifier:
-                aliases.setdefault(normalize(qualifier[1]), set()).add(concept)
-                if re.fullmatch(r"[A-Z][A-Z-]+s?", qualifier[2]):
-                    aliases.setdefault(normalize(qualifier[2]), set()).add(concept)
-    names = {name: next(iter(keys)) if len(keys) == 1 else None
-             for name, keys in (aliases | exact).items() if name}
-    return names, name_pattern(names)
-
-
-def research_concepts(question, aliases):
-    """Keep definitions requested outside the lookup without reintroducing a competing edition."""
-    names, pattern = aliases
-    concepts = {names[m[0]] for part in split_questions(question) if not GLOSSARY.search(part)
-                for m in pattern.finditer(normalize(part)) if names[m[0]]}
-    if concepts:
-        concepts.discard(names.get(requested_name(glossary_clause(question, aliases), pattern)))
-    return concepts
-
-
-def asks_for_definition(query, aliases=None):
+def asks_for_definition(query):
     """A question about finding or editing an entry still needs the website."""
-    if GLOSSARY.search(query):
-        website = re.search(
-            r"\b(?:permalink|link|url|access (?:the|a|an)|where|wo|رابط|مدخل|"
-            rf"{QUALIFIED_ENTRY}|"
-            r"(?:entry|page) (?:for|of|on|about)|(?:eintrag|seite) (?:zu|zum|zur|für|über))\b|链接|条目|词条",
-            query, re.I,
-        )
-        if website or split_edition(glossary_clause(query, aliases))[1]:
-            return False
     navigation = re.search(
         r"^\s*(?:where\b|wo\b|أين|在哪里)|\b(?:link to|url of|edit the|contribute to|link zur|nerede)\b", query, re.I,
     )
@@ -111,13 +49,20 @@ def requested_definitions(query, terms, language, limit):
         # FORRT has its own entry. In "How does FORRT define X?" it names the publisher.
         if concept.casefold() == "forrt" and not re.search(r"\b(?:define|definition of) forrt\b", text):
             continue
-        for name in glossary_names(concept, versions):
+        names = {concept}
+        for node in versions.values():
+            title = plain_metadata(node.metadata).get("title", "")
+            names.add(re.split(r" \[| \(FORRT Glossary", title)[0])
+        # "Publication bias (File Drawer Problem)" is also asked for as "publication bias", "... Testing (NHST)" as "NHST"
+        names |= {short for n in names for short in
+                  [re.sub(r"\s*[(（][^()（）]*[)）]?$", "", n), *re.findall(r"[(（]([A-Z][A-Z-]{2,}s?)[)）]", n)]}
+        for name in names:
             name = name.casefold()
             if not name or name not in text:
                 continue
             # Chinese names are not separated from the rest of the sentence by spaces.
             boundary = r"[^\W\u4e00-\u9fff]"
-            for match in re.finditer(rf"(?<!{boundary}){re.escape(name)}(?!{boundary})", text):
+            for match in re.finditer(rf"(?<!{boundary}){re.escape(name)}s?(?!{boundary})", text):
                 matches.append((match.start(), -match.end(), concept))
     selected = {}
     end = 0
@@ -150,22 +95,12 @@ def with_definitions(nodes, definitions, limit, concept_limit, term_from_title):
     return result
 
 
-def research_sources(nodes, concepts):
-    """Keep papers and only the independently requested library definitions."""
-    kept = []
-    for node in nodes:
-        meta = plain_metadata(node.metadata)
-        if meta.get("material_type") != GLOSSARY_TYPE or glossary_concept(meta) in concepts:
-            kept.append(node)
-    return kept
-
-
-def mixed_context(library, pages, max_chars, format_node):
-    """Reserve room for the first passage from each side, then fill in rank order. Keep library IDs first."""
+def mixed_context(library, pages, max_chars, format_node, reserve_pages=1):
+    """Reserve room for the first passage from each side (and every named glossary entry: reserve_pages), then fill in rank order. Keep library IDs first."""
     kept, web = [], []
     remaining = max_chars
     # Include numbering, separator and whitespace in the bound. Never clip text behind a citation.
-    for nodes, output in ((library[:1], kept), (pages[:1], web), (library[1:], kept), (pages[1:], web)):
+    for nodes, output in ((library[:1], kept), (pages[:reserve_pages], web), (library[1:], kept), (pages[reserve_pages:], web)):
         for node in nodes:
             size = len(format_node(node)) + len(str(len(kept) + len(web))) + 5
             if size <= remaining:

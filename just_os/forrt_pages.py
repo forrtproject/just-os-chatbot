@@ -31,12 +31,9 @@ import httpx
 import numpy as np
 from bs4 import BeautifulSoup, NavigableString, Tag
 
-from just_os import forrt_checks as checks
+from just_os import citations, forrt_checks as checks
 from just_os import messages as msg
 from just_os.decisions import DecisionClient
-from just_os.evidence import is_glossary_entry
-from just_os.glossary import (GLOSSARY, GLOSSARY_LANGUAGES, background, edition_request, follow_up_term, glossary_clause,
-                              request_parts, requested_name, split_edition)
 from just_os.manifest import check_manifest, embedder_dimension, read_manifest
 from just_os import trace
 
@@ -69,7 +66,7 @@ NOISE_SELECTORS = [".navbar", ".page-footer", ".modal", ".docs-sidebar", ".searc
 ANSWER_SYSTEM = """You are the FORRT assistant on forrt.org. Today's date is {today}.
 Answer the visitor's question using ONLY the numbered page excerpts. Rules:
 1. Language: write the whole answer in {language}.
-2. Citations: after each fact, put the number of the page it comes from in square brackets, e.g. [1] or [2][3].
+2. Citations: after each fact, give its page ID as [cite:1] or [cite:2][cite:3]. Keep statistical intervals unchanged.
    Every paragraph and every bullet needs at least one citation (except a brief scope caveat under rule 7).
 3. Links: give the links the visitor needs (sign-up forms, Slack, project pages) as Markdown links, copied exactly
    from the excerpts. Never make up a URL or an email address.
@@ -88,7 +85,7 @@ ANSWER_USER = """Page excerpts:
 
 Question: {question}
 
-Reminder: answer in {language}, cite page numbers like [1], today is {today}, use only links from the excerpts."""
+Reminder: answer in {language}, cite page numbers like [cite:1], today is {today}, use only links from the excerpts."""
 REWRITE_USER = """{original}
 
 Your draft answer:
@@ -230,6 +227,7 @@ def news_or_event(rec):
 
 class ForrtPages:
     content = None  # ForrtContent, set at start: its stored pages are not fetched, and questions search them too
+    named_entries = staticmethod(lambda question, typed: [])  # Qualle.named_glossary_entries, set at start
 
     def __init__(self, config: Dict[str, Any], embed_model, client_manager, decisions: Optional[DecisionClient] = None):
         self.config = config
@@ -365,70 +363,8 @@ class ForrtPages:
                  "text": trim(page, question, self.config.get("ATLAS_MAX_CHARS", 4000)) or r["summary"]}
                 for r, page in zip(hits, pages)]
 
-    def _prefer_glossary_entry(self, chosen, question, language_text, language_code=None):
-        """Use the requested edition in place of glossary indexes and semantic neighbours on either route."""
-        if self.content is None or not GLOSSARY.search(question):
-            return chosen
-        aliases, _ = self.content.glossary_pages
-        # "The study is old, but need the glossary entry ..." has no clause of
-        # its own, so the whole question stands in for it.
-        clause = glossary_clause(question, aliases) or question
-        # History concatenates turns. Only a request in the current turn can
-        # replace a previous choice, whether or not it repeats "glossary".
-        if language_text != question and question.endswith(language_text) and not GLOSSARY.search(language_text):
-            # CONTEXT_METHOD=history joins the turns without a rewrite, so
-            # "What about X?" still has to replace the earlier term.
-            term, named = follow_up_term(language_text, aliases[1])
-            if term:
-                named = named or split_edition(clause)[1]
-                clause = f"glossary entry for {term}" + (" in " + " or ".join(sorted(named)) if named else "")
-        target, editions = split_edition(clause)
-        typed = clause
-        if language_text != question:
-            lookup = glossary_clause(language_text, aliases)
-            active = lookup and not background(lookup)
-            requested = split_edition(lookup)[1] if active else set()
-            if active and requested_name(lookup, aliases[1]):
-                typed = lookup
-                current = requested
-            else:
-                parts = request_parts(language_text)
-                current = set().union(*(edition_request(part, target, aliases) for part in parts))
-                # A scoped request takes precedence over a language mentioned
-                # in passing. Keep ambiguity when a named lookup asks for
-                # multiple editions and cannot resolve to a single target.
-                if not current and len(requested) > 1:
-                    current = requested
-                if not lookup and any(not background(part) for part in parts):
-                    typed = language_text
-            editions = current or editions
-        language = next(iter(editions)) if len(editions) == 1 else None
-        if not language:
-            # Use the wording around the glossary, so a long foreign title or a
-            # separate research question cannot decide the edition.
-            marker = GLOSSARY.search(typed)
-            if marker:
-                # A translated glossary name gives a stronger signal than an embedded
-                # English title. "FORRT Glossary" itself is also used as a proper name.
-                language = marker.lastgroup
-                if language == "english":
-                    prefix = GLOSSARY_LANGUAGES.get(checks.question_language(typed[:marker.start()]))
-                    language = prefix or GLOSSARY_LANGUAGES.get(checks.question_language(typed), language)
-            else:
-                code = language_code or checks.question_language(typed)
-                language = GLOSSARY_LANGUAGES.get(code, (GLOSSARY.search(clause) or GLOSSARY.search(question)).lastgroup)
-        entry = self.content.glossary_entry(target, language) if len(editions) <= 1 else None
-        if entry:
-            return [entry] + [r for r in chosen if not urlparse(r["url"]).path.startswith("/glossary/")]
-        # A miss can still point to the collection, even if the page selector skipped it.
-        kept = [r for r in chosen if not is_glossary_entry(r["url"])]
-        index = next((r for r in self.records if urlparse(r["url"]).path.rstrip("/") == "/glossary"), None)
-        if index:
-            return [index] + [r for r in kept if r["url"] != index["url"]]
-        return kept
-
     def extra_sources(self, question: str, min_score: Optional[float],
-                      query_vector: Optional[np.ndarray] = None, language_text=None) -> List[Dict[str, Any]]:
+                      query_vector: Optional[np.ndarray] = None) -> List[Dict[str, Any]]:
         """[{title, url, date, text}] for the papers route: pages with a search score >= min_score (None: no
         floor, for the `both` route), then a clear yes from the decision model (strict select), at most
         FORRT_IN_PAPERS_MAX_PAGES, each cut to the FORRT_IN_PAPERS_MAX_CHARS that best match the question.
@@ -436,21 +372,15 @@ class ForrtPages:
         candidates = [c for c in self._candidates(question, query_vector) if (min_score is None or c["score"] >= min_score)
                       and not (self.content and c["rec"]["url"] in self.content.pages)]  # searched with the papers already
         atlas = self.atlas_sources(question, query_vector)
-        chosen = self.select(question, candidates, strict=True) if candidates else []
-        if min_score is None:
-            chosen = self._prefer_glossary_entry(chosen, question, language_text or question)
+        if not candidates:
+            return atlas
+        chosen = self.select(question, candidates, strict=True)[: self.config.get("FORRT_IN_PAPERS_MAX_PAGES", 2)]
         found = []
-        for rec in chosen[:self.config.get("FORRT_IN_PAPERS_MAX_PAGES", 2)]:
+        for rec in chosen:
             markdown = self.fetch(rec["url"])["markdown"]
             if markdown:
-                if is_glossary_entry(rec["url"]):
-                    # Mixed context normally contains just the title and text. Keep the direct URL with the entry.
-                    markdown = f"URL: {rec['url']}\n{markdown}"
-                page = {"title": rec["title"], "url": rec["url"], "date": rec.get("date"),
-                        "text": trim(markdown, question, self.config.get("FORRT_IN_PAPERS_MAX_CHARS", 3000))}
-                if rec.get("en_title"):
-                    page["en_title"] = rec["en_title"]
-                found.append(page)
+                found.append({"title": rec["title"], "url": rec["url"], "date": rec.get("date"),
+                              "text": trim(markdown, question, self.config.get("FORRT_IN_PAPERS_MAX_CHARS", 3000))})
         return found + [a for a in atlas if a["url"] not in {f["url"] for f in found}]
 
     # 3. fetch: live from forrt.org through get() (allowed hosts on every redirect hop, one deadline, a size cap);
@@ -656,11 +586,13 @@ class ForrtPages:
         if self.content is not None:
             vector = query_vector if query_vector is not None else self.embed_model.get_query_embedding(question)
             urls = {r["url"] for r in chosen}
-            budget = len(chosen) + 2  # two stored pages, including any named glossary entry
             chosen = chosen + [hit for hit in self.content.search(vector) if hit["url"] not in urls]
-            chosen = self._prefer_glossary_entry(chosen, question, language_text or question, language_code)[:budget]
+        entries = self.named_entries(question, language_text or question)
+        if entries:  # in place of the entries the search found
+            chosen = [r for r in chosen if not re.search(r"/glossary/[^/]+/[^/]+", r["url"])]
         with ThreadPoolExecutor(max(1, len(chosen))) as pool:
             fetched = list(pool.map(lambda r: {**self.fetch(r["url"]), "rec": r}, chosen))
+        fetched = [{"markdown": e["text"], "status": "stored", "rec": e} for e in entries] + fetched
         pages = []
         for f in fetched:
             excerpt = trim(f["markdown"], question, self.config.get("FORRT_MAX_CHARS_PER_PAGE", 12000))
@@ -672,7 +604,7 @@ class ForrtPages:
             if all(hit["url"] != p["url"] for p in pages):
                 pages.append({"n": len(pages) + 1, "url": hit["url"], "title": hit["title"], "date": None,
                               "excerpt": hit["text"], "status": "atlas"})
-        page_trace = {"candidates": [c["rec"]["url"] for c in candidates], "selected": [r["url"] for r in chosen],
+        page_trace = {"candidates": [c["rec"]["url"] for c in candidates], "selected": [r["url"] for r in [*entries, *chosen]],
                       "fetched": [f"{p['url']} ({p['status']})" for p in pages], "language": language}
         return language_code, language, pages, page_trace
 
@@ -701,11 +633,16 @@ class ForrtPages:
         stale = checks.past_events_called_upcoming(text, today)
         if stale:
             problems.append(f"it calls events before today ({today.isoformat()}) upcoming: " + " | ".join(stale[:3]))
+        checked, removed = checks.strip_unsupported_links(text, pages)
+        if not citations.citation_ids(checked, range(1, len(pages) + 1)):
+            problems.append("it cites no page. Cite each supported claim with [cite:n]. If no excerpt is relevant, "
+                            "say so without adding a citation.")
         if problems:  # one rewrite, only when a check failed
-            text = self._chat(model, system, REWRITE_USER.format(original=user, draft=text, problems="; ".join(problems)),
-                              deadline=deadline) or text
-        text, removed = checks.strip_unsupported_links(text, pages)
-        text = checks.clean_citations(text, len(pages))
+            rewrite = self._chat(model, system, REWRITE_USER.format(
+                original=user, draft=text, problems="; ".join(problems)), deadline=deadline)
+            if rewrite:
+                checked, removed = checks.strip_unsupported_links(rewrite, pages)
+        text = checks.clean_citations(checked, len(pages))
         # the pages go to the Sources box under the answer (Qualle), not into the text
         # excerpt: the text the model read (eval/run.py saves it for the judges; the app shows title and url)
         sources = [{"n": p["n"], "title": p["title"], "url": p["url"], "excerpt": p["excerpt"]} for p in pages]
@@ -753,6 +690,7 @@ class ForrtPages:
         system, user = self._build_prompts(answer_question or question, pages, language, today)
         model = model or self.config.get("FORRT_ANSWER_MODEL") or self.config["CITATION_MODEL"]
         raw = ""
+        shown = 0
         deadline, first_wait = self._deadline(model), None
         stream_failed = False
         if hasattr(self.client_manager, "stream_chat_completion"):
@@ -763,7 +701,10 @@ class ForrtPages:
                         model=model, messages=self._messages(system, user, history), temperature=0,
                         max_tokens=self._max_answer_tokens(), deadline=deadline):
                     raw += piece
-                    yield {"status": "partial", "delta": piece}
+                    visible = citations.preview(raw)
+                    if len(visible) > shown:
+                        yield {"status": "partial", "delta": visible[shown:]}
+                        shown = len(visible)
             except LLMSlotTimeout:
                 # No free slot. Return the usual generation error without a second wait.
                 yield {"status": "complete", "result": {"text": None, "sources": [], "found": False, "trace": page_trace}}

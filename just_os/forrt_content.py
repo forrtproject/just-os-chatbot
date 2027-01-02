@@ -8,7 +8,6 @@ or broken content index is skipped with a warning: the papers and the FORRT page
 
 import json
 import logging
-from functools import cached_property
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -16,10 +15,8 @@ import numpy as np
 from llama_index.core import StorageContext
 from llama_index.vector_stores.faiss import FaissVectorStore
 
-from just_os.evidence import glossary_aliases, glossary_concept, glossary_entries, is_glossary_entry
-from just_os.glossary import requested_name
 from just_os.manifest import check_index_dir, embedder_dimension
-from just_os.references import DOI_PATTERN, plain_metadata
+from just_os.references import DOI_PATTERN
 
 logger = logging.getLogger(__name__)
 
@@ -79,33 +76,6 @@ class ForrtContent:
             return False
         index.insert_nodes(self.nodes)
         return True
-
-    @cached_property
-    def glossary_pages(self):
-        """Only entries with their own stored page. A language landing page is not a term."""
-        entries = glossary_entries(dict(enumerate(self.nodes)))
-        available = {}
-        for concept, versions in entries.items():
-            available[concept] = {}
-            for lang, node in versions.items():
-                url = plain_metadata(node.metadata).get("link_to_resource")
-                if url in self.pages and is_glossary_entry(url):
-                    available[concept][lang] = node
-        # Names from editions without a direct page can still find a labelled fallback.
-        return glossary_aliases(entries), available
-
-    def glossary_entry(self, question, language):
-        """Resolve a named website entry independently of vector rank, using only indexed URLs."""
-        (names, pattern), available = self.glossary_pages
-        versions = available.get(names.get(requested_name(question, pattern)))
-        if not versions:
-            return None
-        node = versions.get(language) or versions.get("english") or next(iter(versions.values()))
-        meta = plain_metadata(node.metadata)
-        title = meta["title"]
-        if meta["language"] != language:
-            title += f" (fallback, no indexed {language.title()} entry)"
-        return {"url": meta["link_to_resource"], "title": title, "en_title": glossary_concept(meta)}
 
     def search(self, vector, limit: int = 2) -> List[Dict[str, str]]:
         """The stored pages closest to the question: [{url, title}], best first, above the similarity floor."""

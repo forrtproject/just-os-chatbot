@@ -26,6 +26,9 @@ MESSAGE_KEYS = (
     "unexpected_error",  # any other exception
     "about",  # a greeting or a question about the bot: a short self-introduction
     "no_transform_target",  # reword/translate request with no eligible sourced prior answer
+    "prior_sources",
+    "no_prior_citations",
+    "sources_unavailable",
 )
 DEFAULT_LANGUAGE = "en"
 # Languages lingua does not detect, recognised by a script only they use: a question

@@ -41,7 +41,7 @@ just-os-chatbot/
 | File | What it does | Used by |
 |---|---|---|
 | `settings.py` | One dict `DEFAULT_CONFIG` with every setting (models, index path, Redis, rate limit, arena, OpenScholar server). An environment variable with the same name overrides each key (the type follows the default: bool, int, float, str). `get_config()` returns a copy | Everything |
-| `refusals.csv` | The fixed refusal and error texts, one row per language (ISO 639-1 code, then `off_topic`, `no_sources`, `model_unavailable`, `generation_error`, `unexpected_error`, `about`: the self-introduction for greetings and "who are you?", and `no_transform_target`: notice when a reword/translate follow-up has no eligible sourced answer); see 2.1 | `just_os/messages.py`, `eval/run.py` |
+| `refusals.csv` | Fixed messages for each language, including refusals, errors, greetings and follow-ups. Source requests use `prior_sources`, `no_prior_citations` or `sources_unavailable`. See 2.1 | `just_os/messages.py`, `eval/run.py` |
 | `gunicorn.py` | Gunicorn settings from env (`WEB_CONCURRENCY`, `WEB_TIMEOUT`, `WEB_RELOAD`). `post_worker_init` loads the models and index when a worker starts, so the first request does not time out | Gunicorn (`CMD` in the Dockerfile) |
 
 ### `just_os/` (the web app)
@@ -68,14 +68,14 @@ just-os-chatbot/
 | `questions.py` | The eval question bank `eval/questions.jsonl` (#61): `read("main,forrt")` (sets of the bank or `.jsonl` files, each question once), `load(tags, tests, use, reviewed)` (`use` `tune` questions only when asked), `by_id` (with earlier IDs, `aliases`); the `tests` vocabulary is `config/question_tests.json` | `eval/*`, `eval_report` |
 | `references.py` | Pure helpers (no heavy imports): `normalize_doi`, `reference_url` (`https://doi.org/<doi>`, else an http(s) link), `document_key` (one key per paper), `passage_allowed` (licence gate), `publication_year` + `load_publication_years` (`PUB_YEARS_FILE`), `best_snippet` (the quote under a source: Markdown and PDF-converter debris cleaned by `clean_markdown`; only `readable` sentences, which start a sentence and are at least 75% letters, else no quote) | `qualle`, `ingest/helpers`, `scripts/get_pub_years` |
 | `openscholar.py` | The OpenScholar system prompt and answer template (keep the Apache-2.0 header) | `qualle` |
-| `chat_manager.py` | `ChatManager`: chat history in the Redis list `chat:{chat_id}`, TTL `MESSAGE_TTL` (1 h), the newest `MAX_HISTORY_MESSAGES` (20) kept (one transaction: `LPUSH`, `LTRIM`, `EXPIRE`). `add_turn` keeps a question and its answer together; the answer's message also holds its `outcome` and `citations` snapshot (`transform_only` follow-ups edit it with its sources); failed answers are not kept | `database` |
+| `chat_manager.py` | `ChatManager`: chat history in the Redis list `chat:{chat_id}`, TTL `MESSAGE_TTL` (1 h), the newest `MAX_HISTORY_MESSAGES` (20) kept (one transaction: `LPUSH`, `LTRIM`, `EXPIRE`). `add_turn` keeps a question and its answer together; the answer's message also holds its `outcome` and `citations` snapshot for edits (`transform_only`) and source follow-ups (`prior_sources`, `discuss_sources`); failed answers are not kept | `database` |
 | `database.py` | `get_redis_client()`: one Redis connection per process | `chat_manager` |
 | `extensions.py` | `flask_static_digest` instance (fingerprinted static files) | `app` |
 | `templates/index.html` | Built-in chat page | `public/js/app.js`, `public/css/app.css` |
 | `templates/arena.html` | Arena page: model picker, one card per answer, 1-5 ratings, leaderboard | `public/js/arena.js` |
 
 ### 2.1 Adding a language for refusals and errors
-1. Open `config/refusals.csv` in a spreadsheet and add a row: the ISO 639-1 code in `language` (for example `pt`), then the seven required texts (`off_topic`, `no_sources`, `model_unavailable`, `generation_error`, `unexpected_error`, `about`, `no_transform_target`). Save as **CSV UTF-8**; other encodings break non-Latin scripts. The spreadsheet quotes texts that contain commas.
+1. Add a row to `config/refusals.csv` in a spreadsheet. Enter the ISO 639-1 code in `language` (for example `pt`) and fill every remaining column with the translated message. The required columns match `MESSAGE_KEYS` in `just_os/messages.py`. Save as **CSV UTF-8** to preserve non-Latin scripts. The spreadsheet quotes texts that contain commas.
 2. Run `uv run pytest test/test_messages.py`: it fails on a row with an unknown code, an empty text or too many fields, which an unquoted comma causes. The app itself logs such a row and skips it.
 3. Open a PR. The row takes effect when the web container restarts (dev) or the image is rebuilt (production).
 
@@ -200,8 +200,16 @@ flowchart LR
     W[forrt.org widget / built-in page] -->|POST /chat| A[app.py: validate, rate limit]
     A --> H[(Redis: chat history)]
     A --> Q[Qualle.get_response]
-    Q -->|history| RP[1 Rephrase - GENERAL_MODEL, CONTEXT_METHOD=hybrid (default) or rephrase; history skips the rephrase; returns mode=retrieve or transform_only; transform_only skips routing/search and edits prior answer with saved citations]
-    RP --> C{2 Classify - decision model if DECISION_ROUTER and confident, else GENERAL_MODEL}
+    Q -->|direct source request| S[List the last answer's saved citations]
+    Q -->|follow-up with context| RP[1 Follow-up mode - GENERAL_MODEL]
+    RP -->|prior_sources| S
+    RP -->|discuss_sources| D[Explain saved claims and citations - CITATION_MODEL]
+    D --> W
+    RP -->|transform_only| T[Edit the last answer with saved citations]
+    S --> W
+    T --> P
+    Q -->|first question| C
+    RP -->|retrieve| C{2 Classify - decision model if DECISION_ROUTER and confident, else GENERAL_MODEL}
     C -->|forrt, if FORRT_PAGES| FP[FORRT page router: page index → decision model picks pages → live fetch → answer → checks]
     C -->|forrt, if FORRT_LOOKUP and no FORRT_PAGES| L[FORRT sheet search → list of links]
     C -->|forrt, if neither FORRT_PAGES nor FORRT_LOOKUP| F
@@ -216,7 +224,15 @@ flowchart LR
     P -->|NDJSON stream| W
 ```
 
-Each step yields a status line (`{"status": "in-progress", "message": ...}`). The last line has `status: complete`, the HTML answer and the sources.
+Direct requests for the last answer's sources bypass the cache and search in every context mode. The classifier can also select `prior_sources` for other requests for the whole list. The bot lists the cited works in order or explains why the list is unavailable. For questions about particular citations, `discuss_sources` gives the answer model the previous question and answer in display numbering, source metadata and any licensed snippets. A list retains up to 1,000 characters of the question and 8,000 of the answer so a later question can still refer to a claim. A discussion keeps the original numbers of the sources it cites, even if it only uses [2]. Source discussions retain the original question and the last follow-up, so after a request for one link the bot can still explain how that source relates to the user's goal. The claim parser in `claims.py` keeps trailing citations with the sentence they follow and separates independently cited clauses and table cells. A claim cited to several works stays in the discussion only while all those works remain selected. It cannot verify a paper independently. Requests for additional evidence use `retrieve`.
+
+When a new answer puts a formula such as `P(A | B)` immediately after a Markdown table, the server separates the formula from the table before rendering and saving the answer. For older answers it restores the formula only if doing so keeps the visible citation markers in the same order. If a citation has no saved entry or its entry points to a missing document, the bot reports that the source record is unavailable. If only the excerpt is missing, the bot can still list and discuss the work using the saved answer and document metadata.
+
+Older answers can use the same brackets for values and references. For example, `[0, 1] [2]` could be an interval cited to one paper or a group of three citations. The saved text alone cannot always distinguish them. The bot treats a pair introduced by an equals sign or a label such as `CI` as a value. It uses fullwidth square brackets such as `［0, 1］` for literal values in source discussions so that a closed interval keeps both endpoints without creating citation links. It also prefers a value when both endpoints appear independently as citation IDs, the pair is ascending and a separate citation follows after a space. If punctuation or a single line break separates the pair from that citation, the bot also looks for an interval label. This check stops at a paragraph break. Without a value cue, a complete group that provides the only record of its sources still counts as citations. A targeted follow-up can omit a claim when its citation boundaries are ambiguous.
+
+With `CONTEXT_METHOD=history`, a follow-up gets a source classification without a rewrite, even if the previous answer lacks a citation record. Retrieval still uses the last user question plus the new one.
+
+Longer steps yield status lines (`{"status": "in-progress", "message": ...}`). The last line has `status: complete`, the HTML answer and the sources.
 
 **LLM routing** (`OpenAIClientManager`): all calls go to `BASE_URL` with `LLM_API_KEY` (OpenRouter by default). If `OPENSCHOLAR_BASE_URL` is set, calls for the model named `OPENSCHOLAR_MODEL` go to that server with `OPENSCHOLAR_API_KEY`. Thus `CITATION_MODEL=openscholar-8b` uses the self-hosted model, and classify/rephrase stay on OpenRouter. If `UNIGPT_API_KEY` is set and `BASE_URL` is another host, calls for uniGPT's own model ids (`decisions.UNIGPT_MODELS`, e.g. `DeepSeek-V4-Flash`) go to `UNIGPT_BASE_URL` with that key; without the key those models are left out of the chat and arena lists (`arena_models`).
 

@@ -142,6 +142,162 @@ def test_paper_transform_preserves_multi_chunk_tooltips_drops_unused_strips_unkn
     assert "[1]" not in BeautifulSoup(t3["message"], "html.parser").get_text().split("Ungültig")[1]
 
 
+def test_forrt_citations_follow_first_use_through_cache_and_edit():
+    from test_answer_cache import cache
+
+    pages = [
+        {"n": n, "title": title, "url": f"https://forrt.org/{n}/", "excerpt": "Private excerpt"}
+        for n, title in enumerate(["Glossary", "Handbook", "Lesson plans", "Other"], 1)
+    ]
+    answer = "- See **lesson plans** [3, 1].\n    - More 【3】[3]."
+    q = make_qualle(True, [], [], "unused")
+    q.chat_manager = MemoryChatManager()
+    q.route = lambda query, router=None: "forrt"
+    q.forrt_pages = SimpleNamespace(answer=lambda *a, **kw: {"found": True, "sources": pages, "text": answer})
+    q.answer_cache = cache()
+    evidence = {}
+    first = list(q.get_response("What is preregistration?", "first", evidence=evidence))[-1]
+    assert first["outcome"] == "forrt"
+    soup = BeautifulSoup(first["message"], "html.parser")
+    assert soup.select_one("li li a.reference-link").text == "[1]"
+    markers = soup.select("a.reference-link")
+    assert [a.text for a in markers] == ["[1]", "[2]", "[1]"]
+    assert [json.loads(a["data-reference"])["url"] for a in markers] == [pages[i]["url"] for i in (2, 0, 2)]
+    assert "Private excerpt" not in first["message"]
+    assert [(r["number"], r["title"]) for r in first["metadata"]["references"]] == [(1, "Lesson plans"), (2, "Glossary")]
+    assert first["metadata"]["sources"] == "[1] Lesson plans. https://forrt.org/3/\n[2] Glossary. https://forrt.org/1/"
+    saved = q.chat_manager.messages[-1]
+    assert saved["content"] == "- See **lesson plans** [1][2].\n    - More [1]."
+    assert saved["citations"] == {
+        "kind": "forrt",
+        "pages": {"1": {"title": "Lesson plans", "url": pages[2]["url"]},
+                  "2": {"title": "Glossary", "url": pages[0]["url"]}},
+        "allowed_urls": [pages[2]["url"], pages[0]["url"]],
+    }
+    # The evaluation harness matches the writer's original numbers to all retrieved excerpts.
+    assert evidence["answer"] == answer and evidence["forrt"]["sources"] == pages
+
+    q.chat_manager = MemoryChatManager()
+    q.route = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no new retrieval"))
+    hit = list(q.get_response("what is preregistration", "second"))[-1]
+    assert hit["message"] == first["message"] and hit["metadata"] == first["metadata"]
+    assert q.chat_manager.messages[-1] == saved
+
+    q.query_processor.rephrase_with_mode = lambda query, chat_id, history=None: (query, "transform_only")
+    q.response_generator.client_manager = FakeClient(completion(content="Glossary [2][3]."))
+    edit = list(q.get_response("Make it shorter", "second"))[-1]
+    links = BeautifulSoup(edit["message"], "html.parser").select("a.reference-link")
+    assert [a.text for a in links] == ["[1]"]
+    assert json.loads(links[0]["data-reference"])["url"] == pages[0]["url"]
+    assert edit["metadata"]["sources"] == "[1] Glossary. https://forrt.org/1/"
+    assert q.chat_manager.messages[-1]["content"] == "Glossary [1]."
+    assert q.chat_manager.messages[-1]["citations"]["pages"] == {"1": saved["citations"]["pages"]["2"]}
+
+
+def test_forrt_code_is_neither_cited_nor_renumbered():
+    pages = {i: {"title": f"Page {i}", "url": f"https://forrt.org/{i}/"} for i in range(1, 4)}
+    code = "Use `data[1]` or\n\n```python\ndata[2] = data[3] + data[7]\n```"
+    html, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(f"{code}\n\nDetails [3].", pages)
+    assert [ref["title"] for ref in refs] == ["Page 3"]
+    assert saved == f"{code}\n\nDetails [1]."
+    assert not BeautifulSoup(html, "html.parser").select("code a")
+
+
+def test_forrt_reference_links_are_not_page_markers():
+    pages = {i: {"title": f"Page {i}", "url": f"https://forrt.org/{i}/"} for i in range(1, 4)}
+    processor = qualle.ReferenceProcessor()
+    for text, label in [
+        ("See [9] and [1].\n\n[9]: https://forrt.org/3/", "9"),
+        ("See [Teams][3] and `foo()`. Details [1].\n\n[3]: https://forrt.org/3/", "Teams"),
+        ("[1] explains teams. See [Link][1].\n\n[1]: https://forrt.org/3/", "Link"),
+        ("See [2][teams] and [1].\n\n[teams]: https://forrt.org/3/", "2"),
+        ("See [2][team   pages] and [1].\n\n[team pages]: https://forrt.org/3/", "2"),
+        ("See [1,  2] and [1].\n\n[1, 2]: https://forrt.org/3/", "1,  2"),
+        ("See [Teams] [3] and [1].\n\n[3]: https://forrt.org/3/", "Teams"),
+        ("See [2][3] and [1].\n\n[3]: https://forrt.org/3/", "2"),
+        ("[Items [1, 3]](https://forrt.org/3/) and [1].", "Items [1, 3]"),
+    ]:
+        html, _, refs, saved, snapshot = processor.render_forrt_answer(text, pages)
+        assert [ref["title"] for ref in refs] == ["Page 1"], text
+        soup = BeautifulSoup(html, "html.parser")
+        assert soup.select_one('a[href="https://forrt.org/3/"]').text == label
+        assert processor.render_from_snapshot(saved, snapshot)[0] == html, text
+
+
+def test_forrt_loose_lists_keep_the_same_pages_after_an_edit():
+    pages = {i: {"title": f"Page {i}", "url": f"https://forrt.org/{i}/"} for i in range(1, 4)}
+    processor = qualle.ReferenceProcessor()
+    for draft in ("- Overview [3].\n\n    - Details [1].", "1. Overview [3].\n\n    Details 【1】."):
+        html, _, refs, saved, snapshot = processor.render_forrt_answer(draft, pages)
+        assert [ref["title"] for ref in refs] == ["Page 3", "Page 1"]
+        assert "Details [2]." in saved
+        assert processor.render_from_snapshot(saved, snapshot)[0] == html
+
+
+def test_forrt_rejected_reference_and_prose_prefix_do_not_become_link_ids():
+    pages = {"1": {"title": "Teams", "url": "https://forrt.org/teams/"},
+             "2": {"title": "Glossary", "url": "https://forrt.org/glossary/"}}
+    processor = qualle.ReferenceProcessor()
+    for draft, titles in [
+        ("See [Guide][1] and details [2].\n\n[1]: https://example.org/invented", ["Glossary"]),
+        ("See [9] and details [2].\n\n[9]: https://example.org/invented", ["Glossary"]),
+        ("Summary [2]:\n\n[1]: The glossary defines open science terms.\n\n[other]: https://forrt.org/", ["Glossary", "Teams"]),
+    ]:
+        html, _, refs, saved, snapshot = processor.render_from_snapshot(draft, {"kind": "forrt", "pages": pages})
+        assert "link-" not in saved and "invented" not in saved
+        assert [ref["title"] for ref in refs] == titles
+        assert processor.render_from_snapshot(saved, snapshot)[0] == html
+
+
+def test_forrt_code_blocks_never_supply_citations():
+    pages = {i: {"title": f"Page {i}", "url": f"https://forrt.org/{i}/"} for i in range(1, 4)}
+    processor = qualle.ReferenceProcessor()
+    for code in ["   ~~~python\nx[3] = 1\n   ~~~", "Example:\n\n\tdata[2] = 1",
+                 "~~~python\ndata[1] = 0\n~~~", "```python\nx = data[2]\n\ny = data[3]\n```",
+                 "Example:\n\n    data[2] = data[1]", "- Example:\n\n        data[2] = data[1]"]:
+        assert not processor.render_forrt_answer(code, pages)[2]
+        html, _, refs, saved, _ = processor.render_forrt_answer(f"{code}\n\nDetails [3].", pages)
+        assert [ref["title"] for ref in refs] == ["Page 3"]
+        assert saved == f"{code}\n\nDetails [1]."
+        assert len(BeautifulSoup(html, "html.parser").select("a.reference-link")) == 1
+    text = "Don`t forget [3].\n\nUse `x` and [1]."
+    assert processor.render_forrt_answer(text, pages)[3] == "Don`t forget [1].\n\nUse `x` and [2]."
+
+
+def test_forrt_link_labels_and_definitions_survive_renumbering():
+    pages = {1: {"title": "Team", "url": "https://forrt.org/team/"},
+             2: {"title": "Broken", "url": ""},
+             3: {"title": "Glossary", "url": "https://forrt.org/glossary/"}}
+    text = "See [[3]](https://forrt.org/) and [Teams][3]. Read [2][1].\n\n[3]: https://forrt.org/team/"
+    processor = qualle.ReferenceProcessor()
+    html, _, refs, saved, snapshot = processor.render_forrt_answer(text, pages)
+    assert [ref["title"] for ref in refs] == ["Team"]
+    assert [a.text for a in BeautifulSoup(html, "html.parser").select("a")] == ["[3]", "Teams", "[1]"]
+    assert processor.render_from_snapshot(saved, snapshot)[0] == html
+
+
+def test_forrt_without_valid_citations_rewrites_once_then_returns_no_sources(tmp_path):
+    from test_answer_cache import cache
+    from test_forrt_pages import make_pages
+
+    q = make_qualle(True, [], [], "unused")
+    q.route = lambda query, router=None: "forrt"
+    q.answer_cache = cache()
+    q.forrt_pages, client = make_pages(tmp_path, ["I could not find this."], [0.95, 0.1])
+    client.stream_chat_completion = lambda **kw: iter(["Uncited [0][7]. See [1](https://forrt.org/)."])
+    question = "What is preregistration?"
+    final = list(q.get_response(question, "chat", stream=True))[-1]
+    assert len(client.calls) == 1 and "cites no page" in client.calls[0]["messages"][-1]["content"]
+    assert final["outcome"] == "no_sources" and final["metadata"]["references"] == []
+    assert "Uncited" not in final["message"] and q.answer_cache.lookup(question) is None
+    assert "citations" not in q.chat_manager.messages[-1] and "Uncited" not in q.chat_manager.messages[-1]["content"]
+
+    q.forrt_pages, client = make_pages(tmp_path, ["See the team.", "See the team [1]."], [0.95, 0.1])
+    final = list(q.get_response(question, "next"))[-1]
+    assert len(client.calls) == 2 and client.calls[0]["deadline"] == client.calls[1]["deadline"]
+    assert final["outcome"] == "forrt" and final["metadata"]["references"][0]["title"] == "Teams"
+
+
 def test_forrt_transform_renumbers_and_strips_invented_links():
     q = make_qualle(True, [], [], "unused")
     q.config = {**CONFIG, "CONTEXT_METHOD": "hybrid"}
