@@ -70,6 +70,9 @@ def _formulas(line: str, width: int | None, header: bool) -> Iterator[tuple[int,
     Every dollar either stands alone, as in a price, or pairs with the next one.
     Among the readings that give a row the number of cells set by the divider,
     take the most plausible. Without a divider plausibility alone decides.
+    The costs are relative: 1 is a dollar sign in a cell of its own, 3 a clear
+    misfit. Some rows without spaces fit two readings equally well, for example
+    |$2|x|$-1|Paid in $|2025|$ per year|, and can be split in the wrong place.
     """
     dollars = list(DOLLAR.finditer(line))
     row = line.strip(" \t>\r\n")
