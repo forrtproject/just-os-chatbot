@@ -23,7 +23,7 @@ PREVIOUS_LETTER = re.compile(r"(?<![^\W_])[^\W\d_]\.\s*[^\W\d_]\.$")
 ITEM_LABEL = re.compile(
     r"\b(?:[Tt]abs?|[Tt]bl|[Ss]ec|[Ss]ect|[Cc]h|[Cc]hap|[Ee]xp|App|Abb|Kap|Nr|Bd|Art|Abs|[Nn]úm|[Cc]ap|[Pp]ágs?)\.$"
 )
-ITEM = re.compile(r"\s*(?:\d|[A-Z]{1,3}\b|[A-Z]\d)")
+ITEM = re.compile(r"\s*(?:\d|[A-Z]{1,3}\b|[^\W\d_](?:\d|\b))")
 MORE_ABBREVIATIONS = re.compile(r"\b(?:suppl|bzw|vgl|ggf|inkl|sog|evtl|insb|bspw|Hrsg)\.$", re.I)
 AND_SO_ON = re.compile(r"\b(?:etc|usw)\.$", re.I)
 ORDINAL = re.compile(r"\b(?:am|im|vom|zum|zur|beim|de[rmns]|die|das)\s+\d{1,2}\.$", re.I)  # "am 19. Dezember"

@@ -1570,6 +1570,7 @@ def test_a_number_sign_does_not_cut_the_passage(passage):
     "Präregistrierung bzw. Registrierung reduziert Verzerrungen in empirischen Studien.", "Am 19. Dezember 2020 hieß es, dass Präregistrierung Verzerrungen reduziert.",
     "Wie Abb. 3 zeigt, reduziert Präregistrierung Verzerrungen in empirischen Studien.", "The results in Tab. 1 show that preregistration reduces reporting bias.",
     "The results in Sec. 2 show that preregistration reduces reporting bias.", "See App. A for evidence that preregistration reduces reporting bias.",
+    "The results in Tab. a show that preregistration reduces reporting bias.", "The results in Tab. a1 show that preregistration reduces reporting bias.",
     "As Suppl. Table 1 shows, preregistration reduces reporting bias in studies.", "Preregistration, open data etc. together reduce reporting bias in studies.",
     "Preregistration, e. g. Registered Reports, reduces reporting bias in studies.",
 ])
@@ -1586,14 +1587,33 @@ def test_a_sentence_still_ends_after_a_word_that_looks_like_an_abbreviation(firs
     assert [claim for claim, _ in references.cited_claims(f"{first[:-1]} [0]. {second[:-1]} [1].")] == [f"{first[:-1]} .", f"{second[:-1]} ."]
 
 
-def test_an_image_leaves_nothing_in_a_quote():
-    passage = "Preregistration ![icon](i.png) reduces reporting bias in empirical studies."
-    assert references.best_snippet("preregistration reduces reporting bias", passage) == "Preregistration reduces reporting bias in empirical studies."
+@pytest.mark.parametrize("passage", ["Preregistration ![icon](i.png) reduces reporting bias in studies.", "Preregistration![icon](i_(1).png)reduces reporting bias in studies.",
+                                     "Preregistration reduces reporting bias in studies ![icon](i.png)."])
+def test_an_image_leaves_nothing_in_a_quote(passage):
+    assert references.best_snippet("preregistration reduces reporting bias", passage) == "Preregistration reduces reporting bias in studies."
+
+
+@pytest.mark.parametrize("second", ["p-hacking is another problem.", "eLife published the results.", "iPhone users took part."])
+def test_a_sentence_can_start_with_a_lowercase_letter(second):
+    first = "Preregistration reduces reporting bias in empirical studies."
+    assert references.best_snippet("preregistration reduces reporting bias", f"{first} {second}") == first
+
+
+def test_an_unknown_abbreviation_does_not_end_a_quote_before_a_lowercase_word():
+    sentence = "Preregistration, open materials esp. in psychology, reduce reporting bias."
+    assert references.best_snippet("preregistration reduces reporting bias", sentence) == sentence
+
+
+@pytest.mark.parametrize("numbers,shown", [("1, 2", "¹, ²"), ("1 2", "¹ ²"), ("1–3", "¹–³")])
+def test_a_chinese_sentence_keeps_all_its_raised_numbers(numbers, shown):
+    sentence = "开放数据提高了研究的可重复性和透明度，也有助于其他研究人员独立验证研究结果。"
+    assert references.best_snippet("开放数据提高可重复性", f"{sentence}<sup>{numbers}</sup>我们进行了三项实验。") == sentence + shown
 
 
 def test_a_long_sentence_without_spaces_is_cut_near_the_limit():
     passage = "Open Science 开放数据提高了研究的可重复性" + "和透明度的研究" * 60 + "。"
-    assert len(references.best_snippet("开放数据提高可重复性", passage)) > references.SNIPPET_MAX - 5
+    snippet = references.best_snippet("开放数据提高可重复性", passage)
+    assert snippet.endswith(" …") and references.SNIPPET_MAX - 5 < len(snippet) <= references.SNIPPET_MAX + 2 < len(passage)
 
 
 @pytest.mark.parametrize("heading", ["# 1 Introduction", "# Introduction", "## 2. Methods", "### A Results",
