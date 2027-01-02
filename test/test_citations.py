@@ -1124,6 +1124,11 @@ def test_cited_papers_show_their_excerpts_for_either_marker(tmp_path, marker):
     "Fees are **$500 {}** and **$600 {}.**", "Fees are $500 {} and *$600 {}.*", "Fees are $500 {} and **$600 {} per year**.",
     "The change was $-5 {} and $-10 {}.", "The fee was $10 {} with a $-5 {} discount.", "The change was $+5 {} and $+10 {}.", "The range was $500 {}–$-10 {}.",
     "The fee is $500 {} and +$x[3]$ {}.", "The fee is $500 {} and -$x[3]$ {}.",
+    r"Tier $$ is \$50 {}, tier $$ is \$100 {}.", "Tier $$ (around \\$50) {}.\n$$x = 1$$ {}",
+    "| Plan | Model | Tier |\n| --- | --- | --- |\n| $$ | $$|x| in [0, 1]$$ ({}) | $$ **{}** |",
+    r"$$\alpha = 0.05$$ {} and $$\beta = 0.20$$ {}.", "- One: $$\\alpha = 0.05$$ {}\n- Two: $$\\beta = 0.20$$ {}",
+    r"$$p \in [3, 4]$$ {} and $$q \in [3, 4]$$ {}.", "- One: $$x[3] = 0$$ {}\n- Two: $$y[4] = 1$$ {}",
+    "| A | B |\n| --- | --- |\n| $$x[3]$$ {} and $$y[4]$$ {} | C |",
 ])
 @pytest.mark.parametrize("markers", [("[cite:1]", "[cite:2]"), ("[1]", "[2]")])
 def test_price_tiers_signs_and_emphasis_keep_both_sources(answer, markers):
@@ -1138,12 +1143,38 @@ def test_price_tiers_signs_and_emphasis_keep_both_sources(answer, markers):
 
 @pytest.mark.parametrize("formula", ["$$x = [1, 2]$$", "$$\nSMD = [1, 2]\n$$", "$$x[1] + y[2]$$", "$$ mean[1] - mean[2] $$",
                                      r"$$\text{mean}[1]$$", r"$$p \in [0, 1] \text{ for all } n$$", r"$$mean \in [1, 2]$$",
-                                     r"$$x \in [1, 2] \text{ and } y \in [2, 3]$$", "$$mean ∈ [1, 2]$$", "$$mean([1, 2])$$"])
+                                     r"$$x \in [1, 2] \text{ and } y \in [2, 3]$$", "$$mean ∈ [1, 2]$$", "$$mean([1, 2])$$",
+                                     "$$mat = [[1], [2]]$$", "$$95% CI: [1, 2]$$", r"$$cost = \$5 + x[1]$$"])
 def test_display_math_keeps_its_brackets(formula):
     for marker in ("[cite:3]", "[3]"):
         _, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(f"{formula}\n\nResult {marker}.", PAGES)
         assert [r["url"] for r in refs] == [PAGES[3]["url"]]
         assert saved.startswith(formula)
+
+
+def test_random_mixes_of_tiers_formulas_and_prices_keep_every_source():
+    import random
+
+    formulas = [r"$$\alpha = 0.05$$", r"$$p \in [1, 2]$$", "$$x[1] = 0$$", "$$|x| in [0, 1]$$", "$$mat = [[1], [2]]$$", r"$$\text{cost} = \$5$$"]
+    prose = ["the tier is $$", "Tier $$ is cheap", "costs $$ (around \\$50)", "costs \\$100", "costs $500", "about **$$**", "US$20"]
+    rng = random.Random(98)
+    for _ in range(300):
+        sources = [rng.randint(1, 4) for _ in range(rng.randint(2, 4))]
+        items = [rng.choice(rng.choice([formulas, prose])) + rng.choice([" [cite:{}]", " ([cite:{}])", " **[cite:{}]**"]).format(n)
+                 for n in sources]
+        if rng.random() < .3:
+            draft = "\n".join("| " + " | ".join(row) + " |" for row in ("ABCD"[:len(items)], ["---"] * len(items), items))
+        else:
+            draft = rng.choice([" and ", ", ", "\n", ". "]).join(items)
+        html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)
+        assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in dict.fromkeys(sources)], draft
+        edited = citations.for_editor(saved, set(range(1, len(refs) + 1)))
+        assert qualle.ReferenceProcessor().render_from_snapshot(edited, snapshot)[0] == html, draft
+
+
+@pytest.mark.parametrize("value", ["[0, 1)", "(0, 1]", "[0.5, 1.5)"])
+def test_a_half_open_interval_does_not_hold_back_later_citations(value):
+    assert citations.preview(f"The interval {value} holds [cite:1].") == f"The interval {value} holds [1]."
 
 
 def test_one_source_between_price_tiers_keeps_the_answer():

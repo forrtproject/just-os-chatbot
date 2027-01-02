@@ -17,17 +17,18 @@ CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
 # TeX commands, a source after a word, in brackets of its own, in bold or on its own
 # is prose. An index (mean[1]) or an interval after an operator ([0, 1]) is not.
 NUMBERS = r"\[\d+(?:, *\d+)*\]"
+PLAIN = r"(?:\\\$|[^$\\])"  # \$50 is a price in the prose, not the end of it
 TIER_SOURCE = (
-    r"(?=[^$\\]*\$\$)(?:"
+    rf"(?={PLAIN}*\$\$)(?:"
     rf"[ \t]+{NUMBERS}[\s,.;:]*\$\$"
-    rf"|[^$]*?(?:[^\W\d_]{{2}} [^\W\d_]{{2,}}|[\u3040-\u30ff\u3400-\u9fff]){NUMBERS}"
-    rf"|[^$]*?\*\*{NUMBERS}\*\*"
-    r"|(?=[^$]*(?<![A-Za-z{])[^\W\d_]{2})"
-    rf"[^$]*(?<![\w)\]}}=+*/<>≤≥≈~∈⊂⊆,−-])(?<!\w\()(?<![=+*/<>≤≥≈~∈⊂⊆(,−-]\s)(?!(?<=\bin\s)\[\d+,){NUMBERS})"
+    rf"|{PLAIN}*?(?:[^\W\d_]{{2}} [^\W\d_]{{2,}}|[\u3040-\u30ff\u3400-\u9fff]){NUMBERS}"
+    rf"|{PLAIN}*?\*\*{NUMBERS}\*\*"
+    rf"|(?={PLAIN}*(?<![A-Za-z{{])[^\W\d_]{{2}})"
+    rf"{PLAIN}*(?<![\w)\[\]}}=+*/<>≤≥≈~∈⊂⊆,−-])(?<!\w\()(?<![=+*/<>≤≥≈~∈⊂⊆(,−-]\s)(?!(?:(?<=\bin\s)|(?<=\bCI\s)|(?<=\bCI:\s))\[\d+,){NUMBERS})"
 )
 # Display math can span lines, but not paragraphs or rows of a table.
 DISPLAY = re.compile(
-    rf"(?<![\\$])\$\$(?!\$)(?![^$]*(?:\[ *cite:|\ue002|https?://))(?!{TIER_SOURCE})"
+    rf"(?<![\\$])\$\$(?!\$)(?!(?:\\.|[^$\\])*(?:\[ *cite:|\ue002|https?://))(?!{TIER_SOURCE})"
     r"(?:\\.|(?!\n[ \t]*\r?\n)[^$\\])*\$\$(?!\$)"
 )
 DOLLAR = re.compile(r"(?<!\\)(?:\\\\)*(?P<dollar>\$+)")
@@ -43,7 +44,7 @@ UNIT = re.compile(rf"{UNIT_CODE}|[^\w\\({{\[+−-]|$")
 TERM = re.compile(PRICE.pattern + r"[ \t]*(?:[<>=≤≥≠^*\\]|[+−-][ \t]*[^\W\d])")
 RESULT = re.compile(r"[<>=≤≥≠^*/+−-][ \t]*[A-Z]$")
 # Source numbers are tagged between validation and Markdown serialization.
-CITED = re.compile(r"(?:^|[\s|])(?:\[(?:cite: *)?\d+(?:[ \t]*[,;][ \t]*\d+)*\]|\ue002\d+\ue003)")
+CITED = re.compile(r"(?:^|[\s|])(?:[(（]|[*_]{1,3})?(?:\[(?:cite: *)?\d+(?:[ \t]*[,;][ \t]*\d+)*\]|\ue002\d+\ue003)")
 TEXT = re.compile(r"\\(?:text|mathrm|operatorname)\{[^{}]*\}|\\[A-Za-z]+")
 WORD = re.compile(r"[^\W\d_]{2,}")
 OPERATOR = re.compile(r"[_^(\[{)\]}]|[ \t]*\|?[ \t]*[=<>≤≥≠+*/−]|[ \t]+-[ \t]")

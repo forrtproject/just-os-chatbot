@@ -11,7 +11,7 @@ from markdown.blockprocessors import ReferenceProcessor
 from markdown.inlinepatterns import ReferenceInlineProcessor
 
 from just_os.citation_code import code_spans, unused_mark
-from just_os.citation_math import AMOUNT, INLINE, cell_breaks, price_with_source
+from just_os.citation_math import AMOUNT, INLINE, LITERAL, cell_breaks, price_with_source
 
 
 def nested(atom: str, delimiters: str) -> str:
@@ -215,7 +215,12 @@ def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
 
 
 # Literal price tiers around a source, which would read as display math once it is [n].
-TIERS = re.compile(r"(?<![\\$])\$\$(?!\$)(?=(?:(?!\n[ \t]*\r?\n)[^$\ue002])*\ue002(?:(?!\n[ \t]*\r?\n)[^$])*\$\$(?!\$))")
+# The dollars that close a real formula are part of the literal before them.
+PARAGRAPH = r"(?:(?!\n[ \t]*\r?\n)(?:\\\$|[^$\ue002]))*"
+TIERS = re.compile(
+    rf"{LITERAL}|(?P<tier>(?<![\\$])\$\$(?!\$)(?={PARAGRAPH}\ue002(?:{PARAGRAPH}\ue002)*{PARAGRAPH}\$\$(?!\$)))",
+    re.I | re.S,
+)
 
 
 def markdown(tagged: str, remap: Optional[dict] = None) -> str:
@@ -234,7 +239,7 @@ def markdown(tagged: str, remap: Optional[dict] = None) -> str:
     def serialize_cell(cell: str) -> str:
         # Escaping one price can leave a newly adjacent pair of delimiters.
         # Each changing pass removes at least one literal dollar.
-        cell = TIERS.sub("&#36;&#36;", cell)
+        cell = TIERS.sub(lambda m: "&#36;&#36;" if m["tier"] else m[0], cell)
         while (updated := INLINE.sub(dollars, cell)) != cell:
             cell = updated
         return cell
@@ -263,6 +268,9 @@ def for_editor(markdown: str, valid_ids: Collection[int]) -> str:
     return TAG.sub(r"[cite:\1]", tag(markdown, valid_ids, history=True))
 
 
+HALF_OPEN = re.compile(r"\[[\s\d.,;+−∞-]+\)")  # [0, 1) has no closing bracket
+
+
 def preview(raw: str) -> str:
     """Hide incomplete markers while streaming. Final numbering needs the full answer."""
     cut = raw.rfind("[")
@@ -281,6 +289,8 @@ def preview(raw: str) -> str:
                 depth = 0  # Markdown labels cannot span paragraphs
             elif token[0] == "]":
                 depth = max(0, depth - 1)
+            elif HALF_OPEN.match(prose, token.start()):
+                continue
             elif token[0] == "[":
                 marker = MARKER.match(prose, token.start()) if not depth else None
                 if marker and marker["cite"]:
