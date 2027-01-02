@@ -296,24 +296,28 @@ def page_references(pages: List[Dict[str, Any]], start: int = 1) -> List[Dict[st
              "unverified": False, "snippet": ""} for n, p in enumerate(pages, start=start)]
 
 
-INTERVAL_CUE = re.compile(r"\b\w*interval(?!s\b)\w*(?:[ \t]+(?:is|was|of|de[ \t]+confiance))?[ \t:：]*$", re.I)
-# Words around a bracketed pair show that it gives the ends of a range. A bare
-# preposition or colon does not: "according to [1, 2]" and "Sources: [1, 2]" cite works.
-VALUE_BEFORE = re.compile(
-    r"(?:\b(?:(?:CI|CrI|HDI)[:：]?|(?:range|scale|s[kc]ala|escala|échelle)(?: (?:is|was|of|from|between))?|rang(?:e[sd]?|ing) (?:from|between))"
-    r"|[=∈])[ \t]*$", re.I
+# Plurals ("confidence intervals [1, 2]") discuss a concept and cite sources.
+INTERVAL = r"(?:\w*interval{1,2}o?|intervalle)\b"
+STATISTIC = r"(?-i:CI|CrI|HDI|KI|IC)\b"  # case matters: French "celles-ci"
+# "CI" also means continuous integration, so it needs a percentage or a value before it.
+ESTIMATE = (
+    rf"(?:(?:%|\bper[ \t]?cent\b|=[ \t]*[+−-]?[\d.,]+[,;]?[ \t]*\(?)[ \t-]*{STATISTIC}"
+    r"|(?<![\w-])(?-i:CrI|HDI|(?:CI|KI|IC)(?:[ \t]+(?:à|al|del))?[ \t]*9\d)\b(?:[ \t]*%)?)"
 )
-VALUE_AFTER = re.compile(r"[ \t]*(?:scale|range|interval)\b", re.I)
-# "A wide range [1, 2]" cites two works, but "the range [1, 7]" gives two ends. Consecutive
-# numbers are more often sources, so they need a clearer sign than the noun alone.
+SCALE = rf"(?:(?<![\w-]){STATISTIC}|\b(?:{INTERVAL}|range\b|scale\b|\w*s[kc]ala\b|escala\b|échelle\b))"
+INTERVAL_CUE = re.compile(rf"\b{INTERVAL}(?:[ \t]+(?:is|was|of|de[ \t]+confiance))?[ \t:：]*$", re.I)
+WEAK_CUE = re.compile(rf"{SCALE}[ \t]*$", re.I)
+# These show that a bracketed pair gives the ends of a range. The noun alone does not
+# ("a wide range [1, 2]"), nor does a preposition or a colon ("Sources: [1, 2]").
 CLEAR_CUE = re.compile(
-    r"(?:\b(?:CI|CrI|HDI)|%[ \t]*(?:\w+[ \t])?\w*interval\w*|[=∈]|\brang(?:e[sd]?|ing) (?:from|between)"
-    r"|\b(?:\w*interval\w*|range|scale|s[kc]ala|escala|échelle)(?:[ \t]*[:：]| (?:is|was|of|from|between)))[ \t:：]*$", re.I
+    rf"(?:{ESTIMATE}(?: of)?|[=∈]|\brang(?:e[sd]?|ing) (?:from|between)"
+    rf"|{SCALE}(?:[ \t]*[:：]| (?:is|was|of|from|between)))[ \t:：]*$", re.I
 )
+PERCENT_INTERVAL = re.compile(rf"%[ \t-]*(?:\w+[ \t])?{INTERVAL}[ \t]*$", re.I)
 VALUES = re.compile(
-    r"(?P<vector>=\s*)\[(?P<items>[0-9, ]+,[0-9, ]+)\]"
-    r"|(?P<cue>(?:\b(?:CI|CrI|HDI)|%\s*(?:confidence|credible) interval)\s*[:：]?\s*"
-    r"|\b(?:(?:confidence|credible) interval|scale|range)(?:\s*[:：]\s*|\s*(?=\[[0-9, ]+\][ \t]*\[\d)))"
+    r"(?P<vector>=\s*)\[[0-9, ]+,[0-9, ]+\]"
+    rf"|(?:(?P<percent>%[ \t-]*(?:\w+[ \t])?{INTERVAL}\s*)|{ESTIMATE}(?: of)?\s*[:：]?\s*"
+    rf"|{SCALE}(?:\s*[:：]\s*|\s*(?=\[[0-9, ]+\][ \t]+\[\d)))"
     r"\[ *(?P<low>\d+) *, *(?P<high>\d+) *\]", re.I
 )
 INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
@@ -340,7 +344,7 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None, *,
         if "$" in text:
             text = INLINE.sub(protect_formula, text)
         text = text.replace(r"\[", "［").replace(r"\]", "］")
-        text = VALUES.sub(lambda m: m[0] if m["cue"] and int(m["low"]) >= int(m["high"]) else literal_numbers(m[0]), text)
+        text = VALUES.sub(lambda m: literal_numbers(m[0]) if m["vector"] or int(m["high"]) - int(m["low"]) > bool(m["percent"]) else m[0], text)
         return edit(text) if edit else text
 
     parts, start = [], 0
@@ -392,7 +396,7 @@ def bounded_answer(prose: str) -> str:
 def retained_claims(prose: str, ids: set) -> str:
     """Carry only claims whose entire group of cited works survives selection."""
     claims = []
-    for clause in cited_clauses(prose, rendered=True, joint=True):
+    for clause in cited_clauses(prose, rendered=True, whole=True):
         cited = {n.strip() for group in CITATION_GROUP.findall(clause) for n in group.split(",")}
         if cited and cited <= ids and re.search(r"\w", REFERENCE_GROUP.sub("", clause)):
             claims.append(clause.strip())
@@ -458,11 +462,16 @@ def source_markers(prose, available, first=0):
             pair = len(ids) == 2 and int(ids[0]) < int(ids[1])
             # As a citation, "[1, 5] [1]" would repeat the same work.
             following = re.compile(r"[ \t]+\[(\d+)\]").match(prose, match.end())
+            before = prose[:match.start()]
             cues = [CLEAR_CUE]
-            if pair and (int(ids[1]) > int(ids[0]) + 1 or (following and following[1] in available)):
-                cues += [INTERVAL_CUE, VALUE_BEFORE]
-            if pair and (int(ids[0]) < first or any(cue.search(prose, 0, match.start()) for cue in cues)
-                         or VALUE_AFTER.match(prose, match.end())
+            if following and following[1] in available:
+                cues += [INTERVAL_CUE, WEAK_CUE]
+            elif pair and int(ids[1]) > int(ids[0]) + 1:
+                cues.append(PERCENT_INTERVAL)
+            if pair and (int(ids[0]) < first or any(cue.search(before) for cue in cues)
+                         # "on a [1, 7] scale", but not "both studies [1, 2] range from"
+                         or (re.search(r"\b(?:an?|the|this)[ \t]+$", before, re.I)
+                             and re.match(r"[ \t]*(?:scale|range|interval)\b", prose[match.end():], re.I))
                          or (following and following[1] in ids and following[1] in available)):
                 return f"［{match[1]}］"
             return match[0]

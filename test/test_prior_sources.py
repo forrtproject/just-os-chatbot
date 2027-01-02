@@ -509,8 +509,6 @@ def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_wo
     ("Volunteers enrolled.\n[0] Interviews began.\n[1]", "Volunteers", "Interviews"),
     ("Volunteers enrolled.  \n[0] Interviews began.  \n[1]", "Volunteers", "Interviews"),
     ("Students used version A. [0] Teachers used version B. [1]", "Students", "Teachers"),
-    ("Students volunteered [0], teachers were recruited [1].", "Students", "teachers"),
-    ("Students volunteered [0], [1] Teachers were recruited.", "Students", "Teachers"),
     ("Students volunteered. [0]; [1] Teachers were recruited.", "Students", "Teachers"),
     ("Enrollment was 15. [0] Attendance was 9. [1]", "Enrollment was 15", "Attendance was 9"),
     ("Data (n = 25) were shared [0]. Notes + slides were private [1].", "n = 25)", "Notes + slides"),
@@ -519,15 +517,10 @@ def test_selective_link_retains_the_original_cited_claim_without_an_unrelated_wo
     ("「志愿者报名了。」[0]「访谈开始了。」[1]", "志愿者", "访谈"),
     ("The sample was 3 * 40 [0]. The controls numbered 2 * 20 [1].", "3 * 40", "2 * 20"),
     ("The threshold was |r| > .4 [0]. The result was |r| < .3 [1].", "|r| > .4", "|r| < .3"),
-    ("The prior was P(A | B) [0], whereas the posterior was P(B | A) [1].", "P(A | B)", "P(B | A)"),
     ("The median was\n27. [0] The mean was\n22. [1]", "median was 27", "mean was 22"),
     ("The score was:\n10. [0] The baseline was:\n5. [1]", "score was: 10", "baseline was: 5"),
     ("Lee et al. wrote “Volunteers enrolled.” [0] Interviews began [1].", "Volunteers", "Interviews"),
     ("志愿者报名了。[0]访谈开始了。[1]", "志愿者", "访谈"),
-    ("Volunteers enrolled [0]; interviews began [1].", "Volunteers", "interviews"),
-    ("[0] Volunteers enrolled; [1] interviews began.", "Volunteers", "interviews"),
-    ("**Volunteers enrolled [0]**, whereas **staff withdrew [1]**.", "Volunteers", "staff"),
-    ("According to Lee [0], volunteers enrolled; Tan [1] reported interviews.", "volunteers", "interviews"),
     ("- Volunteers enrolled [0]\n- Interviews began [1]", "Volunteers", "Interviews"),
     ("- Sampling [0]\n    - Recruitment [1]", "Sampling", "Recruitment"),
     ("| Who | What |\n|---|---|\n| Volunteers [0] | Interviews [1] |", "Volunteers", "Interviews"),
@@ -1024,17 +1017,28 @@ def test_an_interval_outside_the_saved_sources_does_not_block_the_list(value):
     "The study evaluates preregistration [1] and reported outcomes [2].", "Trust requires data [1] and widely used software [2].",
     "Reproducibility requires open data [1], improved code [3], and open reports [2].", "Open data [1], and improved code [2] are required.",
     "Reproducibility requires both open data [1] and code that is documented [2].",
+    # Statements of their own are also left out: words alone do not show reliably where one ends.
+    "Students volunteered [1], teachers were recruited [2].", "Students volunteered [1], [2] Teachers were recruited.",
+    "The prior was P(A | B) [1], whereas the posterior was P(B | A) [2].", "Volunteers enrolled [1]; interviews began [2].",
+    "[1] Volunteers enrolled; [2] interviews began.", "Volunteers enrolled [1], whereas staff withdrew [2].",
+    "According to Lee [1], volunteers enrolled; Tan [2] reported interviews.", "Preregistration reduces bias [1], but replication takes longer [2].",
+    "Preregistration reduces bias [1] and replication is rare [2].", "Smith et al. found bias [1] and Jones et al. replicated it [2].",
+    "Open data [1] and results not yet published [2] are required.", "Open data [1] and results as yet unpublished [2] are required.",
+    "Registered reports [1] versus standard articles [2] differ in quality.", "Open data [1] and studies found online [2] are required.",
+    "Open science requires open data [1] and studies described above [2].", "Open science requires data [1] and work by Smith et al. published last year [2].",
+    "Open science requires data [1] and software used this way [2].",
 ])
 def test_narrowing_does_not_give_one_source_a_shared_statement(answer):
     assert qualle.retained_claims(answer, {"1", "2", "3"}) == answer
-    assert qualle.retained_claims(answer, {"2"}) == ""
+    for n in "12":
+        assert qualle.retained_claims(answer, {n}) == ""
 
 
-@pytest.mark.parametrize("word", ["however", "nevertheless", "but"])
-def test_narrowing_separates_contrasted_findings(word):
-    answer = f"Preregistration reduces bias [1], {word} replication takes longer [2]."
-    assert qualle.retained_claims(answer, {"1"}) == "Preregistration reduces bias [1]"
-    assert qualle.retained_claims(answer, {"2"}).endswith("replication takes longer [2].")
+def test_narrowing_keeps_separate_sentences_around_a_shared_one():
+    answer = "Preregistration reduces bias [1]. It helps [1], but takes time [2]. Replication takes longer [2]."
+    assert qualle.retained_claims(answer, {"1"}) == "Preregistration reduces bias [1]."
+    assert qualle.retained_claims(answer, {"2"}) == "Replication takes longer [2]."
+    assert qualle.retained_claims(answer, {"1", "2"}).count("[1]") == 2
 
 
 @pytest.mark.parametrize("snapshot", [["bad"], "bad", 3])
@@ -1060,33 +1064,36 @@ def test_a_noun_phrase_is_not_a_statement_of_its_own(sentence, second):
             assert qualle.retained_claims(sentence.format(first, second), {n}) == ""
 
 
-@pytest.mark.parametrize("cue", ["confidence intervals", "credible intervals", "the interval", "Likert scales", "wide ranges", "Die Likert-Skala"])
+@pytest.mark.parametrize("cue", ["confidence intervals", "credible intervals", "the interval", "95% confidence intervals", "95% confidence interval",
+                                 "95%-Konfidenzintervalle", "intervalles de confiance à 95%", "intervalles de confiance", "Ceux-ci et celles-ci", "Likert scales", "wide ranges", "Die Likert-Skala"])
 def test_consecutive_sources_after_a_noun_for_a_range_are_not_its_ends(cue):
     assert qualle.source_markers(f"{cue} [1, 2].", {"1"}, 1)[1] == ["1", "2"]
     assert qualle.source_markers(f"{cue} [0, 1].", {"0"})[1] == ["0", "1"]
 
 
-@pytest.mark.parametrize("cue", ["95% CI", "95% confidence interval", "95% Konfidenzintervall", "the range is", "ranged from", "scale:", "x ="])
+@pytest.mark.parametrize("cue", ["95% confidence intervals", "Konfidenzintervalle", "intervalles de confiance", "celles-ci", "celles-ci:",
+                                 "Tests run in CI", "Continuous integration (CI)", "agreement of 95%"])
+def test_sources_after_a_plural_or_a_lookalike_are_not_the_ends_of_an_interval(cue):
+    assert qualle.source_markers(f"{cue} [1, 3].", {"1"}, 1)[1] == ["1", "3"]
+    assert "［" not in qualle.protect_values(f"{cue} [1, 3].")
+
+
+@pytest.mark.parametrize("cue", ["95% CI", "95% CrI", "HDI", "95% CI:", "a 95% CI of", "M = 4, CI", "d = 3 (CI", "IC 95%", "CI95", "the range is", "ranged from", "scale:", "x ="])
 @pytest.mark.parametrize("ends", ["[1, 2]", "[1, 7]"])
 def test_a_clear_cue_marks_the_ends_of_an_interval(cue, ends):
     assert qualle.source_markers(f"{cue} {ends}.", {"1"}, 1)[1] == []
+
+
+@pytest.mark.parametrize("cue", ["95% confidence interval", "95% Konfidenzintervall", "95%-Konfidenzintervall"])
+def test_a_percentage_marks_an_interval_unless_the_numbers_are_consecutive(cue):
+    assert qualle.source_markers(f"{cue} [1, 7].", {"1"}, 1)[1] == []
+    assert qualle.source_markers(f"{cue} [1, 2].", {"1"}, 1)[1] == ["1", "2"]
 
 
 def test_a_damaged_snapshot_does_not_stop_the_classifier():
     for snapshot in ({"docs": ["bad"], "chunks": ["bad"]}, {"docs": {"a": {}}, "chunks": ["bad"]}):
         message = {"role": "assistant", "content": "Claim [0].", "citations": {"kind": "papers", **snapshot}}
         assert qualle.classifier_text(message) == "Claim [0]."
-
-
-@pytest.mark.parametrize("first,second", [
-    ("Preregistration reduces bias [1]", "replication is rare [2]."), ("Smith et al. found bias [1]", "Jones et al. replicated it [2]."),
-    ("Sharing helps [1]", "training improved the code [2]."), ("Smith reports bias [1]", "Jones reported that data are open [2]."),
-    ("Smith reports bias [1]", "Jones reported results [2]."), ("Data are open [1]", "studies found larger effects [2]."),
-])
-def test_narrowing_keeps_a_clause_with_its_own_verb(first, second):
-    answer = f"{first} and {second}"
-    assert qualle.retained_claims(answer, {"1"}) == first
-    assert qualle.retained_claims(answer, {"2"}) == second
 
 
 @pytest.mark.parametrize("group", ["Practices span a wide range [1, 2].", "The Likert scale [1, 2] measures attitudes.",
