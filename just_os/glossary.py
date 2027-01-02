@@ -53,7 +53,7 @@ EDITION_NAME = r"(?:(?:version|edition|translation)s?|(?:fassung|übersetzung)(?
 EDITION_NOUN = re.compile(rf"(?:[- ]language)?(?:\s+{EDITION_NAME}\b|版本?)", re.I)
 # In a follow-up, "the German one" can stand for "the German version".
 # Require the end of the noun phrase so "one-page summary" stays a separate object.
-EDITION_PRONOUN = re.compile(r"\s+one(?=\s*(?:$|[,.;:!?])|\s+(?:if|when|unless|that|which|of|for)\b)", re.I)
+EDITION_PRONOUN = re.compile(r"\s+one(?=\s*(?:$|[,.;:!?])|\s+(?:if|when|unless|that|which|of|for|is|are|exists|too|also|as well|instead|please|and|but|or)\b)", re.I)
 # "The German term" requests vocabulary. "The German glossary term" and
 # "the German version of the term" explicitly refer to the glossary edition.
 TERM_NOUN = rf"(?:term|{GERMAN_TERM})"
@@ -73,7 +73,7 @@ NOUN_BEFORE_LANGUAGE = re.compile(
 BARE_REQUEST_WORDS = GERMAN_ACTIONS | frozenset("""
     a an the it that this one its link to for entry page version edition instead please just now same thanks thank danke also auch
     i we me us you d ll am m can could may would will like need want prefer have get use send give show
-    provide share find include looking receive
+    provide share find include looking receive do does is available possible
     der die das den eine einen es ihn sie mir uns du ihr ich wir bitte lieber stattdessen
     hatte gern gerne brauche brauchen mochte mochten bevorzuge wurde wurden kannst konnt konntest
     konnten gib zeig schick sende eintrag seite fassung
@@ -206,21 +206,33 @@ REQUEST_PREDICATE = re.compile(
 # Check both sides of the noun: German negation and possession can follow it.
 THIRD_PARTY = r"^(?:the|this|that) (?:paper|study|article|authors?)\b"
 # Modifiers can span several words. Stop at a new first-person clause,
-# conjunction, negation, modal or requested object. The verb in
-# "the Chinese version if you have it" belongs to the later clause.
+# conjunction, negation or modal.
 FIRST_PERSON = re.compile(
     r"^(?:also )?(?:i|we) (?P<lead>(?:(?!(?:i|we|and|but|or|to|(?:if|whether) you have|"
-    r"would|could|should|can|cannot|will|may|might|d|ll|ve|not|never|\w+n t|"
-    rf"glossary|one|{ENTRY_OBJECT}|{EDITION_NAME})\b)\w+ )*?)"
-    r"(?P<verb>need|want|prefer|have|own|use)\b"
+    r"would|could|should|can|cannot|will|may|might|d|ll|ve|not|never|\w+n t)\b)\w+ )*?)"
+    r"(?P<verb>need|want|prefer|have|(?<!my )(?<!our )own|use)\b"
 )
 # A relative clause, a different subject or a reported belief can put
 # someone else's preference after "I", even with no explicit "that".
 REPORTED_CLAUSE = re.compile(
-    r"\b(?:who|whose|which|where|whether|why|how|you|he|she|they|my|our|"
+    r"\b(?:who|whose|which|where|whether|why|how|\w+ (?:if|when)|you|he|she|they|my|our|"
     r"think|believe|doubt|suspect|know|hear|heard|read|understand|wonder|assume|expect|hope|"
-    r"see|notice|find|guess|suppose|sure|am|are|the|an?|that|this)\b"
+    r"see|notice|find|guess|suppose|sure|impression|am|are)\b"
 )
+# "As a lecturer", "at this point" and "for my own part" carry no subject.
+ADVERBIAL = re.compile(
+    r"\b(?:as|at|by|during|for|from|in|on|since|with) (?:(?:the|an?|this|that|these|my|our|all|own|long) )*\w+ "
+)
+# A plural noun right before the verb is its subject ("I gather students need").
+PLURAL_SUBJECT = re.compile(r"\w (?:people|\w+(?<!day)(?<!way)(?<!time)(?<!ward)(?<!s)s) $")
+
+
+def reports_someone_else(lead):
+    """Words between 'I' and the verb are modifiers unless they bring in another subject."""
+    lead = ADVERBIAL.sub("", lead)
+    return bool(REPORTED_CLAUSE.search(lead) or PLURAL_SUBJECT.search(lead))
+
+
 NON_REQUEST = re.compile(
     r"\b(?:not|no|never|cannot|\w+n t|nicht|kein\w*|nie)\b|"
     rf"{THIRD_PARTY}|"
@@ -231,6 +243,18 @@ NON_REQUEST = re.compile(
 )
 
 
+def mentions_edition(lead):
+    """A verb after 'the Chinese entry' belongs to a later clause.
+
+    An unqualified noun ('entry-level students') can still precede the subject's verb.
+    """
+    return any(
+        ENTRY_NOUN.match(lead, label.end()) or EDITION_NOUN.match(lead, label.end())
+        or EDITION_PRONOUN.match(lead, label.end()) or NOUN_BEFORE_LANGUAGE.search(lead, 0, label.start())
+        for label in edition_pattern()[0].finditer(lead)
+    )
+
+
 def background(part):
     # Preserve accents in predicates (German "hätte" requests, "hatte" reports).
     words = " ".join(re.findall(r"\w+", part.casefold()))
@@ -238,11 +262,10 @@ def background(part):
     if re.search(r"\b(?:not|\w+n t|cannot) (?:find|locate|access|found|located)\b", words):
         return False
     action = FIRST_PERSON.match(words)
+    if action and action["lead"] and mentions_edition(action["lead"]):
+        action = None
     if action:
-        # Determiners inside an adverbial ("at this point", "for that
-        # reason") don't introduce a new subject.
-        lead = re.sub(r"\b(?:at|in|for|on|by|during|from|with) (?:the|an?|that|this|my|our) ", "", action["lead"])
-        if REPORTED_CLAUSE.search(lead):
+        if reports_someone_else(action["lead"]):
             return True
         if action["verb"] in {"have", "own", "use"}:
             return not words[action.end():].startswith(" a question")
@@ -334,6 +357,103 @@ def entry_object(text):
     return normalize(re.sub(rf"\s+(?:{COURTESY}|thanks|thank you|danke)[.!?]*$", "", obj, flags=re.I))
 
 
+# An edition changes only on evidence that the reader asks for it. Statements
+# need no list of their own: whatever matches none of these forms is a description.
+ARTICLE = r"(?:an?|any|the|this|that|its|die|der|das|den|dem|eine?[nr]?)"
+# "A link to the", "the entry's" and "it in" belong to the requested object.
+OBJECT_LEAD = re.compile(
+    rf"(?:^|(?<= ))(?:(?:{ARTICLE} (?:(?!{ARTICLE}\b)\w+ ){{0,6}}?)?(?:{ENTRY_OBJECT}|copy|access|verweis)(?: s)?"
+    rf"(?: (?:to|for|of|in|auf|zu|zum|zur|von|für))? ?|(?:(?:it|es|this|that) )?(?:in|auf|на) ?)?(?:{ARTICLE})?$"
+)
+FRAGMENT = r"(?:(?:actually|also|and|auch|bitte|but|either|entweder|hmm|instead|just|kindly|lieber|maybe|no|now|nur|" \
+           r"oh|ok|okay|only|or|oder|perhaps|please|rather|sorry|stattdessen|thanks|then|und|yes) ?)"
+WANT = r"(?:need|want|prefer|require|like|love|appreciate)"
+# The reader as subject: "I ... need", "we'd ... like", "I'm ... looking for".
+READER_WANTS = re.compile(
+    r"(?:^|\b(?:and|but|so) )(?:(?:i|we) )?(?P<lead>(?:(?!(?:and|but|so)\b)\w+ )*?)(?:"
+    r"(?:need|want|prefer|require|meant?)|"
+    rf"(?:would|d) (?P<would>(?:\w+ )*?)(?:{WANT}|use|take|have|be \w+ (?:for|with))|"
+    r"(?:will|ll) (?P<will>(?:\w+ )*?)(?:use|take|have|need|want)|"
+    r"(?:am|m|are|re|was|were|been) (?P<be>(?:\w+ )*?)(?:after|requesting|seeking|interested(?: in)?|(?:looking|asking|searching|hoping) for)|"
+    rf"(?:{WANT}|(?:(?:am|m|are|re|was|were|been) (?P<hope>(?:\w+ )*?))?(?:hoping|trying)) (?:you )?to (?:\w+ ){{0,2}}\w+)$"
+)
+GERMAN_WANTS = r"(?:brauchen?|benötigen?|bevorzugen?|suchen?|möchten?|will|wollen|hätten?|würden?|wären?)"
+GERMAN_READER_WANTS = re.compile(
+    rf"(?:(?:ich|wir) (?:\w+ )?{GERMAN_WANTS}|(?:{GERMAN_WANTS}|finden?|(?:kann|können|könnten?|dürften?)) (?:ich|wir)|"
+    rf"(?:^|\b(?:aber|und|sondern|also) ){GERMAN_WANTS}|hatten? (?:ich |wir )?gerne?)\b"
+)
+# "Could you ...", "may I ..." and "do you have" address a request to the bot.
+ADDRESSED = re.compile(
+    r"^(?:(?:can|could|would|will|may|might|shall) (?:you|i|we)\b|if you (?:can|could|would)\b|"
+    r"(?:kannst|könntest|könnten|können|würdest|würden) (?:du|sie|ihr)\b|(?:hast|habt|haben) (?:du|sie|ihr)$|"
+    r"(?:do|if|whether) (?:you|we) (?:\w+ )*?(?:have|offer|provide|host|include)$|"
+    r"do (?:i|we) (?:\w+ )?(?:get|find|access|open|reach|see)(?: to)?$|have you (?:\w+ )?got$)"
+)
+IMPERATIVE = re.compile(
+    rf"^{FRAGMENT}*(?:(?:send|show|give|share|provide|include|get|find|use|link|add|open|"
+    r"schick\w*|zeig\w*|gib|send\w*|nenn\w*|verlink\w*|teil\w*|finde)\b|let s\b|\w+ (?:me|us|mir|uns)\b)|"
+    r"\b(?:please|bitte) \w"
+)
+AVAILABILITY = re.compile(
+    rf"^{FRAGMENT}*(?:(?:(?:what|which|how|where) )?(?:is|are|s)|(?:wo|was|wie|welche) (?:ist|sind)|would|could|can|"
+    r"(?:is|are|would|could) (?:there|it)\b.*|(?:what|how) about|gibt es\b.*|wie wäre es mit|am besten(?: wäre)?|"
+    r"does (?:it|this|that|forrt|the (?:entry|page|glossary))\b.*|(?:how|where) (?:is|are) (?:it|this|that)\b.*)$|"
+    r"\b(?:if|whether) there (?:is|are)(?: \w+)?$|\b(?:it|that|es) (?:would|d|wäre)\b"
+)
+SUBJECT = re.compile(
+    r"(?:\b(?:can|could|would|will|may|might|shall|do|does|did|if|whether|have|"
+    r"kannst|könntest|könnten|können|würdest|würden|hast|habt|haben) )?\b(?:i|we|you|they|he|she|du|(?<=en )sie|(?<=[eb]t )ihr)\b"
+)
+# "I know the authors ... and need" keeps the authors as the subject.
+SHARED_REPORT = re.compile(r"\b(?:who|whose|which|where|that|they|he|she|think|believe|know|hear|heard|suspect|doubt)\b")
+OTHER_CLAUSE = re.compile(
+    r"\b(?:if|whether|that|who|whose|which|what|why|how|where|when|because) (?!(?:you|i|we|it|there|this|the (?:entry|page))\b)\w"
+)
+
+
+def reader_wants(clause):
+    wanted = READER_WANTS.search(clause)
+    if not wanted or any(reports_someone_else(wanted[k] or "") for k in ("lead", "would", "will", "be", "hope")):
+        return False
+    return not SHARED_REPORT.search(clause, 0, wanted.start())
+
+
+def asks_for(left, right=""):
+    """Whether the words before an edition ask for it. The last subject governs the object."""
+    words = " ".join(re.findall(r"\w+", left.casefold()))
+    words = re.sub(r"\bthank you\b", "thanks", words)
+    words = OBJECT_LEAD.sub("", words).strip()
+    if re.search(r"\b(?:not|\w+n t|cannot) (?:\w+ )?(?:find|locate|access|open)$", words):
+        return True
+    if re.search(r"\b(?:not|never|cannot|\w+n t|nicht|nie|kein\w*)\b", words):
+        return False
+    if re.search(r"\b(?:if|whether|where|ob|wo)$", words):
+        return bool(re.match(r"(?:(?:is|are|ist) ?(?:$|available|online|possible|there|verfügbar)|exists?\b)",
+                             " ".join(re.findall(r"\w+", right.casefold()))))
+    if re.fullmatch(rf"{FRAGMENT}*", words) or re.match(r"(?:请|我需要|我想要)", words):
+        return True
+    subjects = list(SUBJECT.finditer(words))
+    polite = list(re.finditer(r"\b(?:please|bitte) \w", words))
+    if GERMAN_READER_WANTS.search(words):
+        return True
+    clause = words
+    if subjects and not (polite and polite[-1].start() > subjects[-1].start()):
+        clause = words[subjects[-1].start():]
+        if re.match(r"(?:i|we)\b", clause):
+            return reader_wants(clause)
+        if re.match(r"you to \w+$", clause):
+            return bool(re.search(rf"\b{WANT} you to \w+$", words))
+        return bool(ADDRESSED.match(clause)) and not OTHER_CLAUSE.search(clause, clause.index(" "))
+    if polite:
+        clause = words[polite[-1].start():]
+    # "... but prefer" continues the reader's sentence. request_parts drops
+    # the same continuation after another subject ("The authors ... but prefer").
+    if reader_wants(clause):
+        return True
+    # Skip a leading question word. It doesn't embed another clause.
+    return bool(IMPERATIVE.search(clause) or AVAILABILITY.search(clause)) and not OTHER_CLAUSE.search(clause, 1)
+
+
 def request_context(left, right=""):
     """Distinguish asking for an edition from reporting who has or studied it."""
     prefix = normalize(left)
@@ -343,16 +463,8 @@ def request_context(left, right=""):
         return False
     if re.search(r"['’]s\s+$", left) and not re.search(r"\b(?:entry|page|term) s$", prefix):
         return False
-    # A question addressed to "you" may still ask about someone else's version.
-    if re.search(r"\b(?:has|have)(?: an?| the)?$", prefix) and not re.search(
-        r"\b(?:i|we|you|it|this|that|entry|page|term|like to) (?:please )?(?:has|have)(?: an?| the)?$", prefix
-    ):
-        return False
-    # Allow courtesies and unfamiliar request verbs but not a third-party
-    # subject or a research question that merely mentions an edition.
     if prefix not in {"", "a", "an", "the", "its", "die", "der", "den", "eine", "ein", "einen"}:
-        context = REQUEST_PREDICATE.search(prefix) or re.search(r"\b(?:entry|page|term|eintrag|link|url)\b", prefix)
-        if not context or re.search(r"\b(?:research|paper|studies|study|studie|artikel)\b", prefix):
+        if not asks_for(left, right) or re.search(r"\b(?:research|paper|studies|study|studie|artikel)\b", prefix):
             return False
     elif re.match(r"\s+(?:studies|research|was|were|has|had|is(?! preferred)|ist|war)\b", right, re.I):
         return False
@@ -453,7 +565,9 @@ def edition_request(text, clause="", aliases=None):
         before = NOUN_BEFORE_LANGUAGE.search(text, left, first)
         prefix = text[left:before.start() if before else first]
         if left and not active and re.match(rf"{SHARED_PREFERENCE}\b", normalize(prefix)):
-            continue
+            subject = normalize(text[:left])
+            if re.match(THIRD_PARTY, subject) or not re.search(r"\b(?:i|we|ich|wir)\b", subject):
+                continue
         # A bare "entry in German" inherits "the paper compared ...".
         # Only a new predicate can turn it into a separate request.
         if not left or REQUEST_PREDICATE.search(normalize(prefix)):
@@ -483,11 +597,8 @@ def phrase_editions(text, left, right, groups, clause, aliases):
         link = ENTRY_NOUN.match(text[end:right])
         noun = link or EDITION_NOUN.match(text[end:right])
         if not noun and (pronoun := EDITION_PRONOUN.match(text[end:right])):
-            # Keep the stricter bare-request check for statements such as
-            # "I teach the German one". An addressed question can contain
-            # an indirect request. request_context checks who has the item.
-            prefix = FIRST_PERSON.sub(r"\g<verb>", normalize(text[left:start])).split()
-            if prefix[-1:] == ["the"] and ("you" in prefix or BARE_REQUEST_WORDS.issuperset(prefix)):
+            # Only a definite or indefinite article makes "one" stand for an edition.
+            if re.search(rf"\b{ARTICLE}\s+$", text[left:start], re.I):
                 noun = pronoun
         before = NOUN_BEFORE_LANGUAGE.search(text, left, start)
         if noun or before:
@@ -518,7 +629,7 @@ def phrase_editions(text, left, right, groups, clause, aliases):
     rest = re.sub(r"^(?:what about|how about|wie wäre es mit)\b", "", rest.strip(), flags=re.I)
     # Check the object, not the adverbs in "I still need the German one".
     words = FIRST_PERSON.sub(r"\g<verb>", normalize(rest))
-    if BARE_REQUEST_WORDS.issuperset(words.split()):
+    if BARE_REQUEST_WORDS.issuperset(words.split()) and asks_for(text[left:groups[0][0]], text[groups[-1][1]:right]):
         return EditionTarget.IMPLICIT, editions
     # A directly requested object ("send the French questionnaire" or
     # "the questionnaire in French") can qualify a sibling. A statement

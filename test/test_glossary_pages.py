@@ -489,6 +489,53 @@ def test_pronoun_does_not_turn_another_object_into_a_glossary_edition(tmp_path, 
     assert pages.extra_sources(DIRECT, None, language_text=typed)[0]["url"] == EN
 
 
+@pytest.mark.parametrize("noun", ["one", "version"])
+@pytest.mark.parametrize("wording,expected", [
+    ("Just the Chinese {}, please.", ZH),
+    ("Also send the Chinese {}.", ZH),
+    ("Provide the Chinese {}.", ZH),
+    ("Can I also have the Chinese {}?", ZH),
+    ("I already have the English version. Can I also have the Chinese {}?", ZH),
+    ("Is there a Chinese {}?", ZH),
+    ("Do you happen to have the Chinese {}?", ZH),
+    ("I wonder whether the Chinese {} is available.", ZH),
+    ("I as an instructor need the Chinese {}.", ZH),
+    ("I for my own part need the Chinese {} and reply in French.", ZH),
+    ("We are at long last looking for the Chinese {}.", ZH),
+    ("I am trying to track down the Chinese {}.", ZH),
+    ("I need the English {} and also the Chinese {}.", INDEX),
+    ("I these days rely on the Chinese {}.", EN),
+    ("Keep the answer short. I by now downloaded the Chinese {}.", EN),
+    ("I teach entry-level students who need the Chinese {}.", EN),
+    ("I gather students need the Chinese {}.", EN),
+    ("As you know, I teach the Chinese {}.", EN),
+    ("Thank you, I cited the Chinese {}.", EN),
+    ("You already sent the Chinese {}.", EN),
+    ("My supervisor insists on the Chinese {}.", EN),
+    ("Could you tell me whether my students use the Chinese {}?", EN),
+])
+def test_an_edition_changes_only_on_evidence_of_a_request(tmp_path, wording, noun, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    typed = wording.replace("{}", noun)
+    for query, turn in [(DIRECT, typed), (f"{DIRECT} {typed}", None), (f"{typed} {DIRECT}", None)]:
+        assert pages._prepare_pages(query, language_text=turn)[2][0]["url"] == expected
+        assert pages.extra_sources(query, None, language_text=turn)[0]["url"] == expected
+
+
+@pytest.mark.parametrize("typed,expected", [
+    ("Do you have it in Chinese?", ZH),
+    ("Is it available in Chinese?", ZH),
+    ("I'm interested in the Chinese one.", ZH),
+    ("You use it in Chinese.", EN),
+    ("I find it in Chinese.", EN),
+    ("I bookmarked the Chinese glossary entry.", EN),
+])
+def test_bare_and_explicit_editions_need_the_same_evidence(tmp_path, typed, expected):
+    pages = chat(tmp_path, "both").forrt_pages
+    assert pages._prepare_pages(DIRECT, language_text=typed)[2][0]["url"] == expected
+    assert pages.extra_sources(DIRECT, None, language_text=typed)[0]["url"] == expected
+
+
 def test_missing_edition_and_missing_concept_are_distinct(tmp_path):
     pages = chat(tmp_path, "both").forrt_pages
     fallback = pages.extra_sources("Where is the Chinese FORRT Glossary entry for citation bias?", None)
