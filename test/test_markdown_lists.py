@@ -193,8 +193,11 @@ def test_wrapped_calculation_keeps_links_before_a_list():
     ("Round 2", "12. [0]", "No response [1]"),
     ("Round 2", "12 [0]", "2 + 2 = 4 [1]."),
     ("Group 1", "2 + 2 = 4 [0].", "12 [1]"),
+    ("The survey covered 2020", "2021, during the pandemic [0]", "2022, after reopening [1]"),
+    ("The review compared Group A", "B, which preregistered [0]", "C, which did not [1]"),
+    ("Key results from 2023", "12; mostly in psychology [0]", "8; mostly in economics [1]"),
 ])
-def test_cited_numbers_after_a_numeric_intro_keep_both_links(marker, gap, intro, first, second):
+def test_cited_values_after_a_number_or_label_keep_both_links(marker, gap, intro, first, second):
     answer = f"{intro}\n{marker} {first}{gap}{marker} {second}"
     papers = [node("Original"), node("Replication")]
     q = make_qualle(True, papers, papers, answer)
@@ -260,6 +263,8 @@ def test_list_starts_after_a_complete_cited_equation(equation, item):
     ("The product is 2\n* 3. [0]", "- 4 [1]\n- 5 [2]"),
     ("The product is 2\n* 3?", "* 4\n* 5"),
     ("The product is 2\n* 3!", "* 4\n* 5"),
+    ("The difference is A\n- B, as reported [0].", "- First [1]\n- Second [2]"),
+    ("The product is 2\n* 3 [0], as reported.", "* 4, in March [1]\n* 5, in April [2]"),
 ])
 def test_finished_calculations_do_not_absorb_short_bullets(intro, items):
     soup = BeautifulSoup(render_markdown(f"{intro}\n{items}"), "html.parser")

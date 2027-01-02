@@ -24,6 +24,7 @@ _EXPRESSION = rf"{_TERM}(?:{_BINARY}{_TERM})*"
 _CALCULATION = re.compile(rf"{_EXPRESSION}{_PUNCTUATION}{_CITATION}*(?:[,;]\s.*)?")
 _OPEN_EXPRESSION = re.compile(rf"{_EXPRESSION}[,;]?(?:\s*{_SOURCE}[,;]?)*")
 _CITED_NUMBER = re.compile(rf"{_NUMBER}{_PUNCTUATION}{_CITATION}+")
+_QUALIFIED_VALUE = re.compile(rf"{_SCALAR}[,;]\s.*[^\W\d_]")
 _SOURCE_MARKER = re.compile(rf"(?<!\\){_SOURCE}(?!\()")
 _VALUE = re.compile(r"[.,]?\d")
 
@@ -71,8 +72,12 @@ def _cited_sibling(blocks, lines, i, marker, item):
     return sibling if _SOURCE_MARKER.search(sibling) else None
 
 
-def _starts_with_number(item, sibling):
+def _parallel_values(item, sibling):
     """Distinguish a pair of cited values from a factor before a list."""
+    # Two labels with descriptions ("B, which ...", "C, which ...")
+    # are list items. A single qualifier can still describe a calculation.
+    if all(_QUALIFIED_VALUE.match(_SOURCE_MARKER.sub(" ", value)) for value in (item, sibling)):
+        return True
     if not _CITED_NUMBER.fullmatch(item):
         return False
     if _OPEN_EXPRESSION.fullmatch(item):
@@ -132,7 +137,7 @@ def _list_start(blocks):
                 # A sentence wrapped before "is 2" is still prose.
                 if i == 1 and _NUMBERED_HEADING.fullmatch(intro):
                     return i
-                if not continuing and _starts_with_number(item, sibling):
+                if not continuing and _parallel_values(item, sibling):
                     return i
                 if "=" in item and i + 1 < len(lines):
                     return i + 1
