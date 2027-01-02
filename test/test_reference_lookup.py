@@ -379,10 +379,11 @@ def test_questions_about_one_paper_or_topic_are_no_comparison(question, keys, or
         assert {p.key for p in match(question, CATALOG[::order])[0]} == keys
 
 
-@pytest.mark.parametrize("topic", ['on "open science"', "on registered reports", "on Registered Reports", "in terms of effect sizes"])
+@pytest.mark.parametrize("topic", ['on "open science"', "on registered reports", "on Registered Reports", "in terms of \"Effect Sizes\"",
+                                   "with respect to Registered Reports"])
 def test_a_topic_is_no_further_study_in_a_comparison(topic):
     groups = comparison_groups(f"Compare Nosek (2015) and Ioannidis (2005) {topic}", CATALOG)
-    assert list(groups) == ["Nosek (2015)", "Ioannidis (2005)"]
+    assert {k: [p.key for p in v] for k, v in groups.items()} == {"Nosek (2015)": ["nosek"], "Ioannidis (2005)": ["ioannidis"]}
 
 
 def test_titles_with_short_words_and_dates_name_one_study():
@@ -399,11 +400,37 @@ def test_a_doi_finds_the_copy_without_one():
     assert ([p.key for p in found], why, set(found[0].records)) == (["card"], "DOI", {"card", "copy"})
 
 
-@pytest.mark.parametrize("question", [
-    "Summarise Nosek (2015) and Interpreting Effect Sizes: Toward a cumulative science",
-    f"{FULL[0].title} versus Nosek (2015)",
-    f'Summarise "{FULL[0].title}." and {UTOPIA[0].title}',
+@pytest.mark.parametrize("question,keys", [
+    ("Summarise Nosek (2015) and Interpreting Effect Sizes: Toward a cumulative science", ["nosek", "effects"]),
+    (f"{FULL[0].title} versus Nosek (2015)", ["nosek", "open"]),
+    (f'Summarise "{FULL[0].title}." and {UTOPIA[0].title}', ["open", "u1"]),
 ])
-def test_linked_titles_and_citations_are_compared_without_the_word_compare(question):
+def test_linked_titles_and_citations_are_compared_without_the_word_compare(question, keys):
+    assert [[p.key for p in group] for group in comparison_groups(question, CATALOG).values()] == [[key] for key in keys]
+
+
+@pytest.mark.parametrize("question", [
+    "Compare Registered Reports and Pre-analysis Plans",
+    "How do Effect Sizes differ from Registered Reports?",
+    "How does Nosek (2015) compare Registered Reports to standard publishing?",
+    f'What does "{FULL[0].title}" say in comparison with others about Effect Sizes?',
+])
+def test_capitalized_concepts_are_no_studies(question):
+    assert not comparison_groups(question, CATALOG)
+
+
+@pytest.mark.parametrize("question", [
+    "Compare the Registered Reports and Effect Sizes papers", 'Compare "Registered Reports" and "Effect Sizes"',
+    "Compare the Registered Reports paper, Effect Sizes and Nosek (2015)",
+])
+def test_cued_or_quoted_short_titles_are_studies(question):
     groups = comparison_groups(question, CATALOG)
-    assert len(groups) == 2 and all(len(group) == 1 for group in groups.values())
+    assert {p.key for group in groups.values() for p in group} - {"nosek"} == {"rr", "rr2", "sizes"}
+
+
+def test_swapped_small_words_and_closing_years_belong_to_the_title():
+    papers = CATALOG + [paper("years", "An analysis of the transparency of cohort studies between 2010 and 2015", year="2018")]
+    groups = comparison_groups('Compare "An open investigation in reproducibility of cancer biology research" and Nosek (2015)', papers)
+    assert sorted(p.key for group in groups.values() for p in group) == ["nosek", "open"]
+    groups = comparison_groups('Compare "An analysis of transparency in cohort studies between 2010 and 2015" and Ioannidis (2005)', papers)
+    assert sorted(p.key for group in groups.values() for p in group) == ["ioannidis", "years"]

@@ -298,14 +298,16 @@ def _mark_names(text, studies):
     owners = {}
     for label, study in studies.items():
         for name in _names(label, study):
-            owners.setdefault(name.casefold(), set()).add(label)
+            owners.setdefault(re.sub(r" et al\.?$", "", name.casefold()), set()).add(label)
     unclear = [name for name, labels in owners.items() if len(labels) == 1 and (
-        re.search(r"[.!?;](?=\s|$)", re.sub(r"\bet al\.$", "", name))
+        re.search(r"[.!?;](?=\s|$)", name)
         or any((name in other or other in name) and labels != owners[other] for other in owners))]
-    marks = {label: chr(0xF100 + i) for i, label in enumerate(studies)}
-    if unclear:
-        names = "|".join(map(re.escape, sorted(unclear, key=len, reverse=True)))
-        text = re.sub(rf"(?<!\w)(?:{names})(?!\w)", lambda m: marks[next(iter(owners[m.group().casefold()]))], text, flags=re.I)
+    if not unclear:
+        return text, studies
+    unused = (c for c in map(chr, range(0xF100, 0xF8FF)) if c not in text)
+    marks = {label: next(unused) for label in studies}
+    names = "|".join(map(re.escape, sorted(unclear, key=len, reverse=True)))
+    text = re.sub(rf"(?<!\w)(?:{names})(?!\w)", lambda m: marks[next(iter(owners[m.group().casefold()]))], text, flags=re.I)
     return text, {label: dict(study, mark=marks[label]) for label, study in studies.items()}
 
 
@@ -337,11 +339,12 @@ def selected_studies(instruction, studies):
     """Narrow an edit only when the user explicitly singles out a saved identity."""
     if not studies:
         return studies
+    instruction, marked = _mark_names(instruction, studies)
     for cue in re.finditer(r"\b(?:only|just)\s+(?:(?:the\s+)?(?:results?|findings?|rows?)\s+(?:for|of|from)\s+)?",
                            instruction, re.I):
         clause = re.split(r"[;!?]|\b(?:not|except|excluding|instead of|rather than)\b", instruction[cue.end():], maxsplit=1, flags=re.I)[0]
-        if any(_identity(k, v).match(clause) for k, v in studies.items()):
-            return {k: v for k, v in studies.items() if _identity(k, v).search(clause)}
+        if any(_identity(k, v).match(clause) for k, v in marked.items()):
+            return {k: studies[k] for k, v in marked.items() if _identity(k, v).search(clause)}
     return studies
 
 
@@ -819,8 +822,10 @@ def _claims(prior, studies):
 def _records(table, studies):
     """Read the rendered grid in either orientation. Locate identities independently of column order."""
     grid = [[cell.get_text(" ", strip=True) for cell in row.find_all(["th", "td"])] for row in table.select("tr")]
-    labels = {normalized_label(name): label for label, study in studies.items()
-              for name in (label, study["mark"] + label[re.search(r"(?: \(\d{4}\))?$", label).start():])}
+    labels = {normalized_label(label): label for label in studies}
+    for label, study in studies.items():
+        if mark := study.get("mark"):
+            labels[normalized_label(mark + label[re.search(r"(?: \(\d{4}\))?$", label).start():])] = label
     if not grid or len(set(map(len, grid))) != 1:
         return
     if any(normalized_label(cell) in labels for cell in grid[0]):
@@ -844,7 +849,8 @@ def _records(table, studies):
             if key.casefold() in {"year", "jahr"} and NUMBER.search(normalized_label(cell)):
                 if not label.endswith(f"({normalized_label(cell)})"):
                     raise ValueError("Conflicting study year")
-        fields = [(key, cell) for key, cell in fields if key.casefold() not in {"year", "jahr"}]
+        marks = str.maketrans("", "", "".join(study.get("mark", "") for study in studies.values()))
+        fields = [(key.translate(marks), cell) for key, cell in fields if key.casefold() not in {"year", "jahr"}]
         yield label, set(CITE.findall(" ".join(row))), fields
 
 

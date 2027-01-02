@@ -386,7 +386,7 @@ def test_non_numeric_summary_and_explicit_subset(subset):
 
 
 @pytest.mark.parametrize("question,labels", [
-    ("Discuss River Delta alongside Forest Canopy", ["River Delta (2020)", "Forest Canopy (2021)"]),
+    ("Discuss the paper River Delta alongside Forest Canopy", ["River Delta (2020)", "Forest Canopy (2021)"]),
     ("Compare 10.1234/delta and 10.1234/canopy", ["10.1234/delta (2020)", "10.1234/canopy (2021)"]),
     ("Compare Allen 2020 with “Forest Canopy”", ["Allen (2020)", "Forest Canopy (2021)"]),
 ])
@@ -2044,3 +2044,30 @@ def test_clarifying_one_study_keeps_every_record_of_the_others():
     studies = study_sources(question, question, lookup.papers, passages_of(ALLEN, full, BAKER, other))
     clarified = lookup.clarify("I meant Forest Canopy.", studies)
     assert set(clarified["Allen (2020)"][0].records) == {"a", "full"} and clarified["Baker (2021)"] == [BAKER]
+
+
+def test_one_author_can_be_named_with_and_without_et_al():
+    from just_os.study_comparison import check_answer
+
+    studies = {"Smith (2005)": {"ids": ["0"], "ambiguous": False}, "Smith et al. (2014)": {"ids": ["1"], "ambiguous": False}}
+    for name in ("Smith", "Smith et al."):
+        prose = f"{name} (2005) found 50% [cite:0].\n{name} (2014) found 85% [cite:1]."
+        table = f"| Study | Rate |\n|---|---|\n| {name} (2005) | 50% [cite:0] |\n| {name} (2014) | 85% [cite:1] |"
+        for answer in (prose, table):
+            assert check_answer(answer, studies, {"0", "1"}, initial=True)
+            assert not check_answer(answer.replace("(2014)", "(2011)"), studies, {"0", "1"}, initial=True)
+
+
+def test_signs_for_names_do_not_clash_with_the_text_or_reach_saved_facts():
+    from just_os.study_comparison import check_answer, selected_studies
+
+    question = f'Compare "{DELPHI[0].title}" and "{DELPHI[1].title}"'
+    studies = study_sources(question, question, DELPHI, passages_of(*DELPHI))
+    one, two = studies
+    header = f"| Paper | {DELPHI[0].title} score |\n|---|---|\n"
+    saved = check_answer(f"{header}| {one} | 12 [cite:0] |\n| {two} | 30 [cite:1] |", studies, {"0", "1"}, initial=True)
+    assert saved and not any("\uf100" <= c <= "\uf8ff" for c in json.dumps(saved, ensure_ascii=False))
+    answer = f"{one} reported 12 studies \uf100 [cite:0].\n{two} reported 30 studies [cite:1]."
+    assert check_answer(answer, studies, {"0", "1"}, initial=True)
+    assert list(selected_studies(f"Show only {DELPHI[0].title}", studies)) == [one]
+    assert list(selected_studies(f"Show only {DELPHI[1].title}.", studies)) == [two]

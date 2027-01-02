@@ -262,7 +262,7 @@ def _coordinated(question, first, last, references):
             gap = re.sub(r"^\s*\(?" + YEAR.pattern + r"\)?", "", question[last:start])
         else:
             continue
-        if JOIN.fullmatch(gap.strip(" \"“”‘’'?!.")):
+        if JOIN.fullmatch(gap.strip(" \"“”‘’'?!.)")):
             return True
     return False
 
@@ -304,7 +304,7 @@ def _title_spans(title: List[str], title_words: set, typed: List[str]) -> List[T
         return exact
     best, run, allowed = None, [], set(title) | STOP
     for i, token in enumerate([*typed, None]):
-        if token is None or token not in allowed:
+        if token is None or token not in allowed and len(token) > 2:
             found = {t for t in run if t in title_words}
             if len(found) >= TITLE_COVERAGE * len(title_words) and (best is None or len(found) > best[0]):
                 # Shrink to the shortest stretch: the run can include words around the title.
@@ -313,9 +313,14 @@ def _title_spans(title: List[str], title_words: set, typed: List[str]) -> List[T
                          for b in [next((b for b in range(a + 1, i + 1) if found <= set(typed[a:b])), None)] if b]
                 best = len(found), min(spans, key=lambda span: span[1] - span[0])
             run = []
-        if token is not None and token in allowed:
+        else:
             run.append(token)
-    return [best[1]] if best else []
+    if not best:
+        return []
+    start, end = best[1]
+    while end < len(typed) and typed[end].isdigit() and typed[end] in title:
+        end += 1  # "... 2010-2015" belongs to the title, not to its citation
+    return [(start, end)]
 
 
 def _mentions(question: str, papers: List[Paper]) -> List[Mention]:
@@ -334,7 +339,7 @@ def _mentions(question: str, papers: List[Paper]) -> List[Mention]:
             for span in _title_spans(title, p.title_words, typed):
                 part = typed[span[0]:span[1]]
                 same = len(p.title_words.intersection(part))
-                clear = len(p.title_words) >= MIN_UNCUE_TITLE_WORDS and len(p.title_words - COMMON) >= 2
+                clear = title[-1].isdigit() or len(p.title_words) >= MIN_UNCUE_TITLE_WORDS and len(p.title_words - COMMON) >= 2
                 found.append(((same, len(set(title) & set(part)) / len(set(title) | set(part)), 1), span, p, clear))
         if p.short_title and p.short_title.split()[0] in asked:
             title = _tokens(re.split(r"[:?]", p.title, maxsplit=1)[0])
@@ -394,22 +399,20 @@ def _quoted(question, mention) -> bool:
     return any(_overlaps((mention.start, mention.end), quote.span()) for quote in QUOTED_TITLE.finditer(question))
 
 
-def _studies_only(question, mentions, references, dated):
-    """Leave out titles used as a topic ("Compare Allen 2020 and Baker 2021 on registered reports")."""
+def _studies_only(question, mentions, references):
+    """Leave out short or generic titles that can just as well be topics, capitalized or not ("Compare Registered
+    Reports and Effect Sizes"). A cue, or a direct link to another study or quoted title, makes them studies."""
     kept, unsure = [], []
     for m in mentions:
         before, after = question[:m.start].rstrip("\"“‘' "), question[m.end:].lstrip("?!.\"”’' ")
         cued = re.search(rf"\b(?:{WORK_CUE}|I mean(?:t)?)$|\($", before, re.I) or re.match(
-            rf"(?:{WORK_CUE})\b|\(|by\b|{YEAR.pattern}", after, re.I)
+            rf"(?:{WORK_CUE}|studies|articles)\b|\(|by\b|{YEAR.pattern}", after, re.I)
         (kept if m.clear or cued else unsure).append(m)
-    for m in unsure:
-        typed = question[m.start:m.end]
-        named = _quoted(question, m) or all(w[0].isupper() for w in TOKEN.findall(typed) if w.casefold() not in STOP | {"of", "in", "a"})
-        topic = re.search(r"\b(?:about|on|regarding|concerning|around|towards?)\s+(?:the\s+)?[\"“‘']?$", question[:m.start], re.I)
-        linked = _coordinated(question, m.start, m.end, references + [
-            (k.start, k.end) for k in mentions if k is not m and (k in kept or k.full and m.full)])
-        if linked or (named and not topic and dated < 2):
-            kept.append(m)
+    alike = [(m, [k for k in mentions if k is not m and (
+        k.full and m.full or _quoted(question, k) and _quoted(question, m))]) for m in unsure]
+    while linked := [m for m, others in alike if m not in kept and _coordinated(
+            question, m.start, m.end, references + [(k.start, k.end) for k in kept + others])]:
+        kept += linked
     return sorted(kept, key=lambda m: m.start)
 
 
@@ -440,7 +443,8 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
         citations = citations[:start] + " " * (end - start) + citations[end:]
     solid = [masked[a] for a, b in spans if works.get(question[a:b]) and all(a != m.start for m in mentions)]
     cited = [m.span() for m in re.finditer(rf"[^\W\d_]{{3,}}(?:\s+et al\.?)?,?\s+\(?{YEAR.pattern}\)?", citations)]
-    studies = _studies_only(question, mentions, solid + cited, len(cited))
+    series = [c.span() for c, title in _title_candidates(question) if title[-1].isdigit()]
+    studies = _studies_only(question, mentions, solid + cited + series)
     works = _named_works(question, papers, studies)
     references = solid + [masked[m.start] for m in studies]
     citations = DOI_PATTERN.sub(lambda m: " " * len(m.group()), citations)
