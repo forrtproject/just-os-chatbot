@@ -136,7 +136,8 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
         if not supported or not ok(url):
             if supported:
                 removed.append(clean_url(url))
-            return ("" if label.lower().startswith(("http", "www.")) else edit_prose(label, citations.literal_label)) + cited
+            label = "" if label.lower().startswith(("http", "www.")) else edit_prose(label, citations.literal_label)
+            return label + cited if label else cited.strip()
         if cited and not label:
             return cited.strip()
         url = clean_url(url)
@@ -184,8 +185,8 @@ def strip_unsupported_links(text: str, pages: List[Dict[str, Any]], *, strict: b
                 for label, suffix, key, end in citations.reference_links(prose, rejected):
                     # Keep a shortcut's visible brackets literal after its
                     # definition is removed, even for a valid source number.
-                    visible = label[1] if suffix else label[0]
-                    parts.extend((prose[start:label.start()], citations.literal_label(visible)))
+                    visible, cited = citations.split_label(label[1]) if suffix else (label[0], "")
+                    parts.extend((prose[start:label.start()], citations.literal_label(visible) + cited if visible else cited.strip()))
                     start = end
                 return "".join(parts) + prose[start:]
 

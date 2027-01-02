@@ -57,10 +57,11 @@ def literal_label(label: str) -> str:
 
 def split_label(label: str) -> tuple[str, str]:
     """Take citations out of a link label: [Study [cite:1]](url) is a link and a citation."""
-    cited = [m[0] for m in MARKER.finditer(label) if m["cite"]]
-    for marker in cited:
-        label = label.replace(marker, "")
-    return label.strip() if cited else label, "".join(f" {marker}" for marker in cited)
+    code = [m.span() for m in code_spans(label)]
+    cited = [m for m in MARKER.finditer(label) if m["cite"] and not any(a <= m.start() < b for a, b in code)]
+    for m in reversed(cited):
+        label = label[:m.start()] + label[m.end():]
+    return label.strip() if cited else label, " " * bool(cited) + "".join(m[0] for m in cited)
 
 
 def reference_links(prose, definitions):
@@ -85,7 +86,7 @@ def protect_references(prose, definitions, hide, valid_ids):
     parts, start = [], 0
     explicit = any(m["cite"] for m in MARKER.finditer(prose))
     for label, suffix, key, end in reference_links(prose, definitions):
-        link = prose[label.start():end]
+        link, cited = prose[label.start():end], ""
         # Legacy writers may use [n] as both a source and a link ID. With
         # explicit tokens, a numeric shortcut can only refer to its definition.
         if not suffix and key.isdigit() and valid_ids is not None:
@@ -93,8 +94,9 @@ def protect_references(prose, definitions, hide, valid_ids):
                 continue
             link = f"[{key}][{key}]"
         elif suffix and valid_ids is not None:
-            link = f"[{literal_label(label[1])}]{suffix[0]}"
-        parts.extend((prose[start:label.start()], hide(AUTOLINK.sub(r"\1", link))))
+            text, cited = split_label(label[1])
+            link = f"[{literal_label(text)}]{suffix[0]}" if text or not cited else ""
+        parts.extend((prose[start:label.start()], hide(AUTOLINK.sub(r"\1", link)) + cited if link else cited.strip()))
         start = end
     return "".join(parts) + prose[start:]
 
@@ -194,7 +196,7 @@ def legacy_group(m: re.Match, ids: List[int], valid_ids: Collection[int]) -> boo
     claims or links, while the same digits in a formula or interval are data.
     """
     # The words that decide are close by. Reading a whole line for each group takes quadratic time.
-    before = m.string[max(m.string.rfind("\n", 0, m.start()) + 1, m.start() - 300):m.start()]
+    before = m.string[max(0, m.start() - 1000):m.start()].rpartition("\n")[2]
     before = EMPHASIS.sub(r"\2", before)
     if not all(i in valid_ids for i in ids) or VALUE_CUE.search(before) or before.rstrip().endswith("="):
         return False

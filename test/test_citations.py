@@ -1324,12 +1324,29 @@ def test_a_padded_table_cell_does_not_stall_the_search_for_formulas():
 
 @pytest.mark.parametrize("link,shown", [
     ("[[cite:1]](https://forrt.org/a/)", "[1]"), ("[Study [cite:1]](https://forrt.org/a/)", "[Study](https://forrt.org/a/) [1]"),
-    ("[Study [cite:1][cite:2]](https://forrt.org/a/)", "[Study](https://forrt.org/a/) [1] [2]"),
+    ("[Study [cite:1][cite:2]](https://forrt.org/a/)", "[Study](https://forrt.org/a/) [1][2]"),
 ])
 def test_a_citation_inside_a_link_label_follows_the_link(link, shown):
     assert citations.markdown(citations.tag(f"See {link} and more [cite:2].", {1, 2})) == f"See {shown} and more [2]."
     pages = [{"url": "https://forrt.org/a/", "title": "A", "text": "x"}]
     checked = forrt_checks.strip_unsupported_links(f"See {link} and more [cite:2].", pages)[0]
     assert citations.markdown(citations.tag(checked, {1, 2})) == f"See {shown} and more [2]."
+    code = "See [Run `[cite:1]` [cite:2]](https://forrt.org/a/)."
+    assert forrt_checks.strip_unsupported_links(code, pages)[0] == "See [Run `[cite:1]`](https://forrt.org/a/) [cite:2]."
     removed = forrt_checks.strip_unsupported_links("See [Study [cite:1]](https://example.org/b).", pages)[0]
     assert removed == "See Study [cite:1]."
+
+
+@pytest.mark.parametrize("label,shown", [("Study [cite:2]", "[Study][g] [2]"), ("[cite:2]", "[2]"), ("Study", "[Study][g]")])
+def test_a_citation_inside_a_reference_link_follows_the_link(label, shown):
+    pages = [{"url": "https://forrt.org/a/", "title": "A", "text": "x"}]
+    text = f"See [{label}][g] here.\n\n[g]: https://forrt.org/a/"
+    checked = forrt_checks.strip_unsupported_links(text, pages)[0]
+    assert citations.markdown(citations.tag(checked, {1, 2})).startswith(f"See {shown} here.")
+    removed = forrt_checks.strip_unsupported_links(text.replace("/a/", "/b/"), pages)[0]
+    assert citations.markdown(citations.tag(removed, {1, 2})).strip() == f"See {shown.replace('[Study][g]', 'Study')} here."
+
+
+def test_a_long_sequence_of_intervals_stays_literal():
+    values = " and ".join(["[1, 2]"] * 60)
+    assert not citations.citation_ids(f"The intervals are {values}.", {1, 2})
