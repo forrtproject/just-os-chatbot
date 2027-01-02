@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from bs4 import BeautifulSoup
 
-from just_os import qualle
+from just_os import qualle, references
 from just_os.references import (
     document_key,
     load_publication_years,
@@ -1554,6 +1554,30 @@ def test_independent_claims_do_not_borrow_each_others_evidence(template):
 
 
 # Words alone do not show reliably which part belongs to which source. No quote is better than a wrong one.
+@pytest.mark.parametrize("passage", [
+    "We tested hypothesis # 1. Preregistration reduces bias. Open data helps verification.",
+    "The dataset contains items # 1 through # 10. Preregistration reduces bias.", "We analyzed condition # A in our study. Data help.",
+    "We ran study # 2.1. Results were mixed.", "Answers to questions (see item # 3) were mixed.",
+])
+def test_a_number_sign_does_not_cut_the_passage(passage):
+    assert list(references.passage_paragraphs(passage)) == [passage]
+
+
+@pytest.mark.parametrize("heading", ["# 1 Introduction", "# Introduction", "## 2. Methods", "### A Results"])
+def test_a_flattened_heading_still_starts_a_new_paragraph(heading):
+    assert list(references.passage_paragraphs(f"The first part ends. {heading}")) == ["The first part ends."]
+
+
+@pytest.mark.parametrize("before,sentence", [
+    ("We ran three experiments. (See Appendix A for details.) ", "开放数据提高了研究的可重复性和透明度，也有助于其他研究人员独立验证研究结果。"),
+    ("我们进行了三项实验。（见附录。）", "开放数据提高了研究的可重复性和透明度，也有助于其他研究人员独立验证研究结果。"),
+    ("We ran three experiments. (See Appendix A for details.) ", "البيانات المفتوحة تعزز إمكانية إعادة إنتاج نتائج البحوث العلمية."),
+])
+def test_a_sentence_in_another_script_can_follow_a_bracketed_one(before, sentence):
+    claim = "开放数据提高可重复性" if "开" in sentence else "البيانات المفتوحة تعزز إعادة إنتاج البحوث"
+    assert references.best_snippet(claim, before + sentence) == sentence
+
+
 @pytest.mark.parametrize("template", [
     "{a} [0]; {b} [1].",
     "{a} [0], whereas {b} [1].",
@@ -1875,6 +1899,10 @@ def test_a_remaining_superscript_is_not_flattened_into_the_quote(passage):
      "2020–2024 studies showed that preregistration reduces reporting bias."),
     ("We ran three experiments. (Ek bölümüne bakınız.) İstanbul researchers found that preregistration reduces reporting bias.",
      "İstanbul researchers found that preregistration reduces reporting bias."),
+    ("We tested hypothesis # 1. Preregistration reduces reporting bias in empirical studies.",
+     "Preregistration reduces reporting bias in empirical studies."),
+    ("The dataset contains items # 1 through # 10. Preregistration reduces reporting bias in empirical studies.",
+     "Preregistration reduces reporting bias in empirical studies."),
     ("We analyzed sample # 1 in our replication study of preregistration and reporting bias.",
      "We analyzed sample 1 in our replication study of preregistration and reporting bias."),
     ("***Results***\n> 2020 studies showed that preregistration reduces reporting bias.",
