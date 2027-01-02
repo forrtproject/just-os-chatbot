@@ -9,16 +9,15 @@ from just_os.inline_math import (
 
 
 # Dollar signs can be prices or math, so [1] beside them can be a source or an index.
-# Saved answers settle this with an invisible word joiner before each source.
+# Saved answers settle this with an invisible word joiner before each source. No model
+# sees or writes it: OpenAIClientManager removes it in both directions.
 SOURCE_MARK = "\u2060"
-MARKED = re.compile(rf"{SOURCE_MARK}(?P<sources>(?:\[\d+\])+)|\[\d+(?:\s*,\s*\d+)*\](?!\()")
+MARKED = re.compile(rf"{SOURCE_MARK}(?P<source>\[\d+\])(?!\()|\[\d+(?:\s*,\s*\d+)*\](?!\()")
 
 
 def read_marks(text: str, source: Callable[[str], str], literal: Callable[[str], str]) -> str:
-    """Rewrite marked sources and all other numbers, if the answer was saved with marks."""
-    if not re.search(rf"{SOURCE_MARK}\[\d+\]", text):
-        return text
-    return MARKED.sub(lambda m: source(m["sources"]) if m["sources"] else literal(m[0]), text)
+    """Rewrite marked sources and all other numbers in an answer that was saved with marks."""
+    return MARKED.sub(lambda m: source(m["source"]) if m["source"] else literal(m[0]), text)
 
 
 AMOUNT = re.compile(r"[+−-]?(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")

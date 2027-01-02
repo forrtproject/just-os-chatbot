@@ -15,6 +15,18 @@ from just_os.markdown_fences import FENCE, normalize_fences
 
 ABBREVIATION = re.compile(r"(?:\bet al|\be\.g|\bi\.e|\b[A-Z])\.$")
 INLINE_ABBREVIATION = re.compile(r"\b(?:vs|cf|Dr|Prof|Mr|Mrs|Ms|Figs?|Eqs?|Refs?|Vols?|pp?|approx|ca)\.$", re.I)
+# A letter in a spaced abbreviation, as in "z. B.", "i. d. R." or "e. g.".
+SPACED_LETTER = re.compile(r"(?<![^\W_])[^\W\d_]\.$")
+NEXT_LETTER = re.compile(r"\s*[^\W\d_]{1,2}\.(?:\s|$)")
+PREVIOUS_LETTER = re.compile(r"(?<![^\W_])[^\W\d_]\.\s*[^\W\d_]\.$")
+# These end a sentence unless a number or a letter follows, as in "Tab. 1" or "App. A".
+ITEM_LABEL = re.compile(
+    r"\b(?:[Tt]abs?|[Tt]bl|[Ss]ec|[Ss]ect|[Cc]h|[Cc]hap|[Ee]xp|App|Abb|Kap|Nr|Bd|Art|Abs|[Nn]úm|[Cc]ap|[Pp]ágs?)\.$"
+)
+ITEM = re.compile(r"\s*(?:\d|[A-Z]{1,3}\b|[A-Z]\d)")
+MORE_ABBREVIATIONS = re.compile(r"\b(?:suppl|bzw|vgl|ggf|inkl|sog|evtl|insb|bspw|Hrsg)\.$", re.I)
+AND_SO_ON = re.compile(r"\b(?:etc|usw)\.$", re.I)
+ORDINAL = re.compile(r"\b(?:am|im|vom|zum|zur|beim|de[rmns]|die|das)\s+\d{1,2}\.$", re.I)  # "am 19. Dezember"
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
 REPLY_PREFIX = re.compile(
     r"or|is|was|are|were|be|been|remain(?:s|ed)?|say|says|said|answered|replied|reported|respond(?:s|ed)?", re.I
@@ -371,11 +383,23 @@ def continues_label(label: re.Match, value: str) -> bool:
     return number[0].isupper() or bool(LABEL_CONNECTOR.match(tail.lstrip()))
 
 
+def abbreviated(text: str, start: int, period: int) -> bool:
+    """Tell a full stop after an abbreviation or an ordinal from the end of a sentence."""
+    if (INLINE_ABBREVIATION.search(text, start, period) or MORE_ABBREVIATIONS.search(text, start, period)
+            or ORDINAL.search(text, start, period)):
+        return True
+    if AND_SO_ON.search(text, start, period):
+        return text[period:].lstrip()[:1].islower()
+    if SPACED_LETTER.search(text, start, period):
+        return bool(NEXT_LETTER.match(text, period) or PREVIOUS_LETTER.search(text, start, period))
+    return bool(ITEM_LABEL.search(text, start, period) and ITEM.match(text, period))
+
+
 def _claim_ends(block: str, start: int = 0) -> Iterator[re.Match]:
     """Skip abbreviations both when splitting a block and when looking ahead."""
     for end in CLAIM_END.finditer(block, start):
         period = end.start() + 1
-        if not end["after"] and INLINE_ABBREVIATION.search(block, start, period):
+        if not end["after"] and abbreviated(block, start, period):
             continue
         label = NUMBER_LABEL.search(block, start, period)
         if label and continues_label(label, block[period:].lstrip()):

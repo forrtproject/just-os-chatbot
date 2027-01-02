@@ -1126,6 +1126,7 @@ def test_the_ends_of_a_range_are_not_sources_even_if_both_numbers_are_cited(valu
 @pytest.mark.parametrize("text", [
     "We adapted the scale from [1, 2].", "The studies [1, 2] range from small to large.", "Both studies [1, 2] scale well.",
     "All pages discuss open research [1, 2] [3].", "A scale of [1, 2] was translated.",
+    "Practices span a wide range [1, 2]\n\n[3] Teams differ.",
 ])
 def test_two_sources_near_a_word_for_a_range_stay_sources(text):
     prose, ids = qualle.source_markers(qualle.source_prose(f"Plan [1]. Design [2]. {text}"), {"1", "2", "3"}, 1)
@@ -1137,6 +1138,45 @@ def test_two_sources_near_a_word_for_a_range_stay_sources(text):
 @pytest.mark.parametrize("cue", ["a scale from", "a scale of"])
 def test_consecutive_numbers_after_a_scale_are_its_ends_only_from_zero(cue, ends, is_range):
     assert ("［" in qualle.protect_values(f"We used {cue} {ends}.")) == is_range
+
+
+@pytest.mark.parametrize("gap", ["\n", "\u00a0", "\t", "\u202f", " \n "])
+def test_a_line_break_or_special_space_in_a_pair_changes_nothing(gap):
+    for text, expected in (("Plan [1]. Teams [2]. Results [1,{}2] [3].", ["1", "2", "3"]), ("Stats [3]. The range is [1,{}5].", ["3"]),
+                           ("Stats [3]. Results [7,{}9].", None), ("Stats [3]. Results [1,{}2].", ["3", "1", "2"])):
+        q = make_qualle(True, [], [], "unused")
+        q.chat_manager = MemoryChatManager()
+        q.chat_manager.add_turn("chat", "How?", text.format(gap), {
+            "outcome": "forrt", "citations": {"kind": "forrt", "pages": {"1": JOIN, "2": TEAMS, "3": STATS}}})
+        result = ask(q, "Sources?")
+        if expected is None:
+            assert messages.message("sources_unavailable", "Sources?") in result["message"]
+        else:
+            assert [ref["url"] for ref in result["metadata"]["references"]] == [{"1": JOIN, "2": TEAMS, "3": STATS}[n]["url"] for n in expected]
+    q.chat_manager = MemoryChatManager([{"role": "assistant", "content": f"The range is [1,{gap}5]."}])
+    assert messages.message("no_prior_citations", "Sources?") in ask(q, "Sources?")["message"]
+
+
+def test_a_backslash_before_a_pair_does_not_stop_the_list():
+    assert qualle.source_markers("Plan [1]. Results \\[1, 2].", {"1"}, 1)[1] == ["1", "1", "2"]
+
+
+def test_a_word_joiner_in_the_text_is_not_the_mark_of_a_source():
+    text = f"Word{SOURCE_MARK} joiner and formula $x[1]$ holds [2]."
+    assert qualle.source_markers(qualle.source_prose(text), {"1", "2"}, 1)[1] == ["2"]
+
+
+@pytest.mark.parametrize("cue", [
+    "Un intervalle de confiance à 95% :", "Un intervalo de confianza del 95%:", "Un intervallo di confidenza al 95%:", "Ein 95%-Konfidenzintervall von",
+    "Das Konfidenzintervall ist", "Un intervalle de confiance de", "L'intervalle de confiance est", "Eine Skala von",
+])
+def test_ranges_in_other_languages_are_not_sources(cue):
+    assert qualle.source_markers(qualle.source_prose(f"Plan [1]. {cue} [1, 5]."), {"1"}, 1)[1] == ["1"]
+
+
+def test_a_percentage_interval_can_name_its_abbreviation():
+    assert qualle.source_markers("Plan [1]. A 95% confidence interval (CI) [1, 5].", {"1"}, 1)[1] == ["1"]
+    assert qualle.source_markers("Plan [1]. Wir nutzten die Skala von [1, 2].", {"1", "2"}, 1)[1] == ["1", "1", "2"]
 
 
 @pytest.mark.parametrize("cue", ["intervalle de confiance à 95 %", "intervalo de confianza del 95%", "intervallo di confidenza al 95%"])

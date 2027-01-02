@@ -307,38 +307,40 @@ ESTIMATE = (
 SCALE = rf"(?:(?<![\w-]){STATISTIC}|\b(?:{INTERVAL}|range\b|scale\b|\w*s[kc]ala\b|escala\b|échelle\b))"
 INTERVAL_CUE = re.compile(rf"\b{INTERVAL}(?:[ \t]+(?:is|was|of|de[ \t]+confiance))?[ \t:：]*$", re.I)
 WEAK_CUE = re.compile(rf"{SCALE}[ \t]*$", re.I)
+LINK = r"(?:is|was|of|from|between|von|ist|war|zwischen|de|est|entre|es|era|di|è|tra)"
+PERCENT_RANGE = (
+    rf"(?:%[ \t-]*(?:\w+[ \t])?{INTERVAL}|\b{INTERVAL}[ \t]+(?:\w+[ \t]+){{1,3}}[\d.,]+[ \t\u00a0\u202f]*%)"
+    rf"(?:[ \t]*\({STATISTIC}\))?"
+)
 # These show that a bracketed pair gives the ends of a range. The noun alone does not
 # ("a wide range [1, 2]"), nor does a preposition or a colon ("Sources: [1, 2]").
 CLEAR_CUE = re.compile(
     rf"(?:{ESTIMATE}(?: of)?|[=∈]|[(（](?:range|scale|interval)|\brang(?:e[sd]?|ing) (?:from|between)"
-    rf"|{SCALE}(?:[ \t]*[:：]| (?:is|was|of|from|between)))[ \t:：]*$", re.I
+    rf"|(?:{PERCENT_RANGE}|{SCALE}(?: d[ei] confian[cz]a| de confiance| di confidenza)?)(?:\s*[:：]|\s+{LINK}))[\s:：]*$", re.I
 )
-PERCENT_INTERVAL = re.compile(
-    rf"(?:%[ \t-]*(?:\w+[ \t])?{INTERVAL}|\b{INTERVAL}[ \t]+(?:\w+[ \t]+){{1,3}}[\d.,]+[ \t]*%)[ \t]*$", re.I
-)
-SCALE_SOURCE = re.compile(r"(?:scale|s[kc]ala|escala|échelle) (?:of|from)[ \t]*$", re.I)
-ARTICLE = re.compile(r"\b(?:an?|the|this|eine[rnms]?|de[rnms]|die|das|une?|una?|el|la)[ \t]+$", re.I)
-WITHIN = re.compile(r"\b(?:in|on|between|within|im|zwischen|entre|dans|en)[ \t]*$", re.I)
-PAIR = re.compile(r"(?<!\\)\[ *(\d+) *, *(\d+) *\](?!\()")
+PERCENT_INTERVAL = re.compile(rf"{PERCENT_RANGE}\s*$", re.I)
+SCALE_SOURCE = re.compile(r"(?:scale|s[kc]ala|escala|échelle)\s+(?:of|from|von|de|di)\s*$", re.I)
+WITHIN = re.compile(r"\b(?:in|on|between|within|im|zwischen|entre|dans|en)\s*$", re.I)
+ARTICLE = re.compile(r"\b(?:an?|the|this|eine[rnms]?|de[rnms]|die|das|une?|una?|el|la)\s+$", re.I)
+PAIR = re.compile(r"(?<!\\)\[\s*(\d+)\s*,\s*(\d+)\s*\](?!\()")
 
 
-def interval_ends(prose: str, pair: re.Match) -> bool:
+def interval_ends(prose: str, start: int, end: int, low: int, high: int) -> bool:
     """Tell the ends of a range from two sources by the words around them."""
-    low, high = int(pair[1]), int(pair[2])
     if low >= high:
         return False
-    before = prose[max(0, pair.start() - 80):pair.start()]
+    before = prose[max(0, start - 80):start]
     consecutive = low > 0 and high == low + 1  # [0, 1] is a common scale in itself
     if CLEAR_CUE.search(before):
         return not (consecutive and SCALE_SOURCE.search(before))  # "adapted the scale from [1, 2]"
     # A source follows, as in "the interval [1, 2] [3]".
-    if re.compile(r"[ \t]+\[\d").match(prose, pair.end()) and (
+    if re.compile(r"[^\S\n]+\[\d").match(prose, end) and (
             INTERVAL_CUE.search(before) or WEAK_CUE.search(before) or PERCENT_INTERVAL.search(before)):
         return True
     if high > low + 1 and PERCENT_INTERVAL.search(before):
         return True
     # "on a [1, 7] scale", but not "both studies [1, 2] range from"
-    return bool(ARTICLE.search(before) and re.compile(rf"[ \t-]*(?:[\w-]+[ \t]+)?{SCALE}", re.I).match(prose, pair.end()))
+    return bool(ARTICLE.search(before) and re.compile(rf"[\s-]*(?:[\w-]+\s+)?{SCALE}", re.I).match(prose, end))
 
 
 INTERVAL_GAP = re.compile(r"[ \t]*(?:[,;:，；：،؛][ \t]*)?(?:\n[ \t]*)?")
@@ -364,13 +366,14 @@ def protect_values(content: str, edit: Optional[Callable[[str], str]] = None, *,
         # Fullwidth brackets preserve closed endpoints without creating markers.
         if "$" in text and not marked:
             text = INLINE.sub(protect_formula, text)
+        if marked:
+            text = read_marks(text, str, literal_numbers)
         text = text.replace(r"\[", "［").replace(r"\]", "］")
         text = re.sub(r"=\s*\[[0-9, ]+,[0-9, ]+\]", lambda m: literal_numbers(m[0]), text)
-        text = PAIR.sub(lambda m: literal_numbers(m[0]) if interval_ends(m.string, m) else m[0], text)
+        text = PAIR.sub(lambda m: literal_numbers(m[0]) if interval_ends(m.string, *m.span(), int(m[1]), int(m[2])) else m[0], text)
         return edit(text) if edit else text
 
-    marked = SOURCE_MARK in content
-    content = read_marks(content, str, literal_numbers)
+    marked = f"{SOURCE_MARK}[" in content
     parts, start = [], 0
     # Find cells while the whole table is intact. A link or code span
     # earlier in a row can otherwise separate a fee from the header rule.
@@ -483,20 +486,20 @@ def source_markers(prose, available, first=0):
         ids = [n.strip() for n in match[1].split(",")]
         if all(n not in available and BRACKETED_YEAR.fullmatch(n) for n in ids):
             return f"［{match[1]}］"
+        ends = (int(ids[0]), int(ids[1])) if len(ids) == 2 and int(ids[0]) < int(ids[1]) else None
         if any(n not in available for n in ids):
             # Without its saved work, a joint claim must not pass for an interval.
             # The caller then reports that the sources are unavailable.
-            pair = len(ids) == 2 and int(ids[0]) < int(ids[1])
             # As a citation, "[1, 5] [1]" would repeat the same work.
             following = re.compile(r"[ \t]+\[(\d+)\]").match(prose, match.end())
             repeated = following and following[1] in ids and following[1] in available
-            if pair and (int(ids[0]) < first or repeated or interval_ends(prose, PAIR.match(prose, match.start()))):
+            if ends and (ends[0] < first or repeated or interval_ends(prose, *match.span(), *ends)):
                 return f"［{match[1]}］"
             return match[0]
         # An interval's endpoints can coincide with two sources cited elsewhere.
         # Prefer a value when a separate citation follows, without removing a
         # work whose only citation is the group itself.
-        if len(ids) == 2 and singles.issuperset(ids) and int(ids[0]) < int(ids[1]):
+        if ends and singles.issuperset(ids):
             # Genuine groups of citations can follow one another too.
             # Require a value cue and never cross a paragraph.
             gap = INTERVAL_GAP.match(prose, match.end())
@@ -505,7 +508,7 @@ def source_markers(prose, available, first=0):
                 return match[0]
             before = prose[max(0, match.start() - 80):match.start()]
             if not INTERVAL_CUE.search(before) and (gap[0].strip(" \t") or not (
-                    WITHIN.search(before) or interval_ends(prose, PAIR.match(prose, match.start())))):
+                    WITHIN.search(before) or interval_ends(prose, *match.span(), *ends))):
                 return match[0]
             if all(n.strip() in available for n in following[1].split(",")):
                 return f"［{match[1]}］"
