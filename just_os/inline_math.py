@@ -1,120 +1,154 @@
 """Identify mathematical bars before counting Markdown table columns."""
 
 import re
+from bisect import bisect_left
+from typing import Iterator
 
 
-# Look ahead so a price cannot consume the opening dollar of the next formula.
-# A dollar immediately before another amount starts a new price, as in $20|A|$.50.
-DOLLARS = re.compile(
-    r"(?<![\\$])\$\$(?s:.*?)\$\$"
-    r"|(?<![\\$])\$(?=([^$\n]+)(?<!\\)\$(?![\d$]|[.,]\d)(?!(?<=\s\$)[\w\\]))"
-)
-# The same span with its closing dollar consumed, for counting columns in a row.
-DOLLAR_PAIR = re.compile(DOLLARS.pattern + r"\1\$")
 SINGLE_CURRENCY = "ABCHJLNRS"
 DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex", "BR", "USD", "CAD", "AUD", "NZD"}
 CURRENCY_CODE = rf"(?:[{SINGLE_CURRENCY}]|{'|'.join(sorted(DOLLAR_PREFIXES))})"
 CURRENCY = re.compile(rf"(?<!\w){CURRENCY_CODE}$")
-AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?(?![\w.,])")
-NEXT_AMOUNT = re.compile(r"[ \t]*[+−-]?(?:\d|[.,]\d)")
 TABLE_DIVIDER = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?")
 CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
+# Display math can span lines, but not paragraphs or rows of a table.
+DISPLAY = re.compile(r"(?<![\\$])\$\$(?!\$)(?:\\.|(?!\n[ \t]*\n)[^$\\])*\$\$(?!\$)")
+DOLLAR = re.compile(r"(?<!\\)(?:\\\\)*(?P<dollar>\$+)")
+# A closing dollar does not precede an amount, as in $20|A|$.50, and a dollar
+# between a space and a word opens the next formula.
+NOT_CLOSING = re.compile(r"\d|[.,]\d|(?<=\s\$)[\w\\]|(?<=\s\$\$)[\w\\]")
+PRICE = re.compile(r"[ \t]*[+−-]?(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?(?![A-Za-z0-9_\u0370-\u03ff])")
+UNIT = re.compile(r"[A-Z]{3}\b|[^\w\\({\[+−-]|$")
 # Source numbers are tagged between validation and Markdown serialization.
-CITED_CELL = re.compile(r"(?:\s|\|)(?:\[(?:cite: *)?\d+\]|\ue002\d+\ue003)[ \t]*\|")
-CELL_START = re.compile(r"(?:^|\|)[ \t>*_(\[~≈<≥≤+−-]*$")
-CELL_END = re.compile(r"[ \t]*(?:\||\r?$)", re.M)
+CITED = re.compile(r"(?:^|[\s|])(?:\[(?:cite: *)?\d+(?:[ \t]*[,;][ \t]*\d+)*\]|\ue002\d+\ue003)")
+TEXT = re.compile(r"\\(?:text|mathrm|operatorname)\{[^{}]*\}|\\[A-Za-z]+")
+WORD = re.compile(r"[^\W\d_]{2,}")
 
 
-def _blank_bars(match: re.Match) -> str:
-    return match[0].replace("|", " ")
+def _literal_cost(line: str, left: int, right: int) -> float:
+    """How unusual it is for this dollar to be a price or a unit."""
+    if PRICE.match(line, right) or CURRENCY.search(line[max(0, left - 4):left]):
+        return 0
+    if left and re.match(r"[\w)\]}|]", line[left - 1]) and not re.match(r"[\w|]", line[right:right + 1]):
+        # The end of a formula, unless the dollar has a cell to itself.
+        return 1 if line[left - 1] == "|" else 2
+    return 1 if UNIT.match(line, right) else 3
 
 
-def _columns(row: str) -> int:
-    row = row.strip(" \t>\r\n")
-    return len(CELL_BREAK.findall(row)) + 1 - row.startswith("|") - (len(row) > 1 and row.endswith("|"))
+def _formula_cost(line: str, left: int, body: str) -> float:
+    """How unusual it is for the text between two dollars to be a formula."""
+    cost = 0 if "|" in body else (body[0].isspace() + body[-1].isspace()) / 2
+    if CURRENCY.search(line[max(0, left - 4):left]):
+        cost += 3
+    if CITED.search(body):
+        cost += 3
+    # Two letters can be a unit, as in 2|x| Hz. Longer words indicate prose.
+    words = WORD.findall(TEXT.sub("", body))
+    cost += min(4, sum(0.25 if len(word) == 2 else 2 for word in words))
+    if re.fullmatch(r"[\s\d.,|]*\|[\s\d.,|]*", body):
+        cost += 2  # Without a variable or an operator, the bars enclose a cell.
+    # Bars between formulas have spaces around them or cut across brackets.
+    depth = 0
+    bars = []
+    for i, char in enumerate(body):
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth < 0:
+                return cost + 3
+        elif char == "|":
+            bars.append(depth)
+            if not depth:
+                cost += body[i - 1:i].isspace() and body[i + 1:i + 2].isspace()
+    return cost + 3 * bool(depth and bars) + (bars.count(0) % 2) / 2
 
 
-def _table_rows(text: str) -> dict[int, tuple[bool, bool]]:
-    """Map each row start to whether its dollar pairs are formulas rather than
-    separate cells, and whether it is the header. Rows that fit neither column
-    count are left out.
+def _formulas(line: str, width: int | None, header: bool) -> Iterator[tuple[int, int]]:
+    """Choose which dollars in one line delimit formulas.
+
+    Every dollar either stands alone, as in a price, or pairs with the next one.
+    Among the readings that give a row the number of cells set by the divider,
+    take the most plausible. Without a divider plausibility alone decides.
     """
+    dollars = list(DOLLAR.finditer(line))
+    row = line.strip(" \t>\r\n")
+    separators = [m.end() - 1 for m in CELL_BREAK.finditer(line)]
+    framed = row.startswith("|")
+    closed = len(row) > 1 and bool(separators) and line[separators[-1]:].strip() == "|"
+    cells = len(separators) + 1 - framed - closed
+    # Cheapest reading of the dollars so far, by number of hidden separators.
+    # The formulas in a reading form a linked list, from last to first.
+    readings = [{0: (0.0, None)}] + [{} for _ in dollars]
+
+    def add(i, hidden, cost, spans):
+        if width is None:
+            hidden = 0
+        if hidden not in readings[i] or cost < readings[i][hidden][0]:
+            readings[i][hidden] = cost, spans
+
+    for i, opening in enumerate(dollars):
+        left, start = opening.span("dollar")
+        closing = dollars[i + 1] if i + 1 < len(dollars) else None
+        formula = None
+        if closing and len(closing["dollar"]) == start - left <= 2:
+            body = line[start:closing.start("dollar")]
+            right = closing.end("dollar")
+            if body.strip() and not NOT_CLOSING.match(line, right):
+                formula = _formula_cost(line, left, body), bisect_left(separators, right) - bisect_left(separators, left)
+        for hidden, (cost, spans) in readings[i].items():
+            add(i + 1, hidden, cost + _literal_cost(line, left, start), spans)
+            if formula:
+                add(i + 2, hidden + formula[1], cost + formula[0], ((left, right), spans))
+
+    def length_cost(hidden):
+        if width is None or cells - hidden == width:
+            return 0
+        if cells - hidden > width:
+            return 20
+        # A sentence can directly follow a table without outer bars.
+        if cells - hidden == 1 and not framed and not header:
+            return 0.5
+        return 20 if header else 4
+
+    _, (_, spans) = min(readings[-1].items(), key=lambda r: (r[1][0] + length_cost(r[0]), r[0]))
+    while spans:
+        span, spans = spans
+        yield span
+
+
+def _lines(text: str) -> Iterator[tuple[int, str, int | None, bool]]:
+    """Yield each line with its offset, the width of its table and whether it is the header."""
     lines = text.splitlines(keepends=True)
-    rows = {}
-    offset = width = 0
+    offset = 0
+    width = None
     for i, line in enumerate(lines):
         header = False
         if "|" not in line:
-            width = 0
-        elif i + 1 < len(lines) and TABLE_DIVIDER.fullmatch(lines[i + 1].strip(" \t>\r\n")):
+            width = None
+        elif i + 1 < len(lines) and TABLE_DIVIDER.fullmatch(divider := lines[i + 1].strip(" \t>\r\n")):
             header = True
-            width = _columns(lines[i + 1])
-        if width and "$" in line:
-            if _columns(line) == width:
-                rows[offset] = False, header
-            elif _columns(DOLLAR_PAIR.sub(_blank_bars, line)) == width:
-                rows[offset] = True, header
+            width = len(divider.strip("|").split("|"))
+        yield offset, line, width, header
         offset += len(line)
-    return rows
 
 
 def mask_math_bars(text: str) -> str:
     """Replace bars inside formulas with spaces, preserving source offsets."""
     if "|" not in text or "$" not in text:
         return text
-    rows = _table_rows(text)
+    lines = list(_lines(text))
+    rows = {offset for offset, _, width, _ in lines if width}
+    displays = [m.span() for m in DISPLAY.finditer(text)
+                if "\n" in m[0] and rows.isdisjoint(range(text.rfind("\n", 0, m.start()) + 1, m.end()))]
     parts = []
-    start = 0
-    for match in DOLLARS.finditer(text):
-        left = match.start()
-        if left < start:
-            continue
-        body = match[1]
-        if body is None:
-            right = match.end()  # display math may span multiple rows
-        else:
-            right = left + len(body) + 2
-            before = text[max(0, left - 4):left]
-            body = body.strip()
-            if "|" not in body or CURRENCY.search(before):
-                continue
-            # Currency suffixes and stand-alone dollar cells can surround
-            # a complete column: US$|Plan|CA$ and |$|Plan [1]|$|.
-            first = body.partition("|")[0].strip()
-            last = body.rpartition("|")[2].strip()
-            # A span starting or ending inside a price unit would run
-            # across cells in "Cost ($) | Fee ($)" or "Cost [$] | Fee [$]".
-            if any(first.count(b) > first.count(a) or last.count(a) > last.count(b)
-                   for a, b in ("()", "[]")):
-                continue
-            # An amount or an empty cell could start either a price or a formula.
-            # The table's column count settles it. Without one, as in a lone
-            # row or a row of the wrong length, fall back on the cell contents.
-            line = text.rfind("\n", 0, left) + 1
-            formula, header = rows.get(line, (None, False))
-            if (not first or AMOUNT.match(first)) and not formula:
-                # A sentence directly below a table can have as many bars as
-                # the table has columns, but its dollar is not at a cell start.
-                if formula is False and (header or CELL_START.search(text[line:left])):
-                    continue
-                following = DOLLARS.match(text, right - 1)
-                if CITED_CELL.search(body) and (following or (not last and (first or CELL_END.match(text, right)))):
-                    continue
-                if NEXT_AMOUNT.match(text, right):
-                    continue
-                # A lone separator between price cells cannot form paired
-                # absolute-value bars. Preserve conditionals such as 2 P(A|B).
-                if body.count("|") == 1 and not any(first.count(a) > first.count(b) for a, b in ("()", "[]")):
-                    continue
-                # A result such as 2|x| = Y ends in a variable, not a unit.
-                if CURRENCY.search(last) and not re.search(r"[=+<>≤≥≠≈±−×÷*/^_\\-]", last):
-                    continue
-                # In a compact row like $500|Plan [1]|$x[2]$, the
-                # second dollar opens a formula in the next cell.
-                if not last and following and (text[right].strip() or CELL_END.match(text, following.end(1) + 1)):
-                    continue
-                if not last and CELL_END.match(text, right) and before.rstrip().endswith("|"):
-                    continue
-        parts.extend((text[start:left], text[left:right].replace("|", " ")))
-        start = right
-    return "".join(parts) + text[start:]
+    for offset, line, width, header in lines:
+        inside = [(max(a, offset) - offset, min(b, offset + len(line)) - offset)
+                  for a, b in displays if a < offset + len(line) and b > offset]
+        for left, right in inside:
+            line = line[:left] + re.sub(r"[|$]", lambda m: " " if m[0] == "|" else "\0", line[left:right]) + line[right:]
+        if "|" in line and "$" in line:
+            for left, right in list(_formulas(line, width, header)):
+                line = line[:left] + line[left:right].replace("|", " ") + line[right:]
+        parts.append(line.replace("\0", "$"))
+    return "".join(parts)

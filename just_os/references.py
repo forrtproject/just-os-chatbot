@@ -183,6 +183,7 @@ def metadata_passage_allowed(meta: Dict) -> bool:
     return passage_allowed(str(meta.get("conditions_of_use") or ""))
 
 
+EXCERPT_FORMAT = 2  # raised when the choice of quotes changes, so cached answers with older quotes are not sent again
 SNIPPET_MAX = 300  # characters of the quote under a source
 WORD = re.compile(r"[^\W\d_]+")
 HAN = re.compile(r"[\u3400-\u9fff]")

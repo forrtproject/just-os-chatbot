@@ -5,13 +5,24 @@ import re
 
 # The closer may be longer, but must use the same character. Do not
 # backtrack into a shorter opener when there is no matching closer.
+# A fence inside a quotation must stay inside it.
 FENCE = (
-    r"^ {0,3}(?P<fence>(?P<mark>[`~])(?P=mark){2,})(?!(?P=mark))"
+    r"^(?P<quote>(?: {0,3}>)*) {0,3}(?P<fence>(?P<mark>[`~])(?P=mark){2,})(?!(?P=mark))"
     r"(?!(?<=`)[^\n]*`)"  # An inline backtick span cannot introduce a block.
-    r"(?P<body>[^\n]*\n(?s:.*?))^ {0,3}(?P=fence)(?P=mark)*[ \t]*(?=\r?$)"
+    r"(?P<body>[^\n]*\n(?:(?P=quote)[^\n]*\n)*?)(?P=quote) {0,3}(?P=fence)(?P=mark)*[ \t]*(?=\r?$)"
 )
+
+
+def _normalize(m: re.Match) -> str:
+    quote = m["quote"]
+    if not quote:
+        return f"{m['fence']}{m['body']}{m['fence']}"
+    # Python-Markdown reads fences only at the top level. Within a
+    # quotation, show the same code as an indented block.
+    lines = [line[len(quote):].removeprefix(" ") for line in m["body"].splitlines()[1:]]
+    return "\n".join([quote, *(f"{quote}     {line}" for line in lines), quote])
 
 
 def normalize_fences(text: str) -> str:
     """Python-Markdown needs identical delimiters at column zero."""
-    return re.sub(FENCE, r"\g<fence>\g<body>\g<fence>", text, flags=re.M)
+    return re.sub(FENCE, _normalize, text, flags=re.M)

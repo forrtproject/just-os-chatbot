@@ -47,8 +47,11 @@ CLAIM_END = re.compile(
 )
 # A source can introduce a list, symbols or code that was removed, as in "[1]:".
 LEADS_ON = re.compile(rf"\s+\S|(?!{CLOSING_MARK})[^\s.!?。！？؟।]")
+# Sources after the last sentence, as in "Claim [0]. [1]. [2].", have no other claim.
+REMAINING_SOURCES = re.compile(rf"(?:[.。]?\s*{REFERENCE_GROUP.pattern})+[.!?。！？]?\s*", re.I)
 TABLE_RULE = re.compile(r"\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?")
-FENCE_START = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+# A line such as "```x[0]``` [1]." starts with inline code, not with a block.
+FENCE_START = re.compile(r"^ {0,3}(`{3,}(?![^\n]*`)|~{3,})")
 TABLE_CODE = re.compile(FENCE + "|" + INLINE_CODE.pattern, re.M)
 CELL_BREAK = re.compile(r"(?<!\\)\|")
 PAIRED_BARS = r"\|(?=[^\s|])[^|]+(?<!\s)\|"
@@ -371,8 +374,12 @@ def _answer_sentences(answer: str, *, rendered: bool = False) -> Iterator[str]:
                         yield block[start:end.start("after") + pair.start("gap")]
                         start = end.start("after") + pair.end("gap")
                         continue
+            if REMAINING_SOURCES.fullmatch(block, stop):
+                stop = len(block)
             yield block[start:stop]
             start = stop
+            if start == len(block):
+                break
         if start < len(block):
             yield block[start:]
 

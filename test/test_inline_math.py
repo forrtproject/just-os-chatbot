@@ -1,0 +1,82 @@
+"""Which bars in a table row separate cells and which belong to a formula (shared by rendering and source excerpts)."""
+import random
+from itertools import product
+
+import pytest
+
+from just_os.inline_math import mask_math_bars
+
+
+PRICES = ["$10 [1]", "$1,250 per article [2]", "**$350** [2]", "US$600 [2]", "$-5 [1]", "$20–30", "Fee $500", "US$", "$",
+          "$ per year", "$USD", "Paid in $", "$$", "$$$"]
+FORMULAS = ["$p < 0.05$ [1]", "$(n=10)$ [2]", "$x_1$", "$5$ kg [1]", r"$\alpha$ level", "$x[2]$", "$ x $ and y"]
+BARS = ["$|x|$ [1]", "$2|x|$", "$-|x|$ [2]", "$E[X | Y]$ [1]", "$(X|Y)$ [2]", "$P(A|B) = .5$", "$|r| > 0.3$ [1]",
+        "$ |x| $ [1]", "$|a - b|$ and $|c|$", "$$2|x|$$", "$2|x|$-1 [1]", "$10 for $|x|$ [1]", "Paid in $ or $|x|$ [1]"]
+
+
+def table(cells, framed=True, separator=" | "):
+    edge = separator.strip("|")[:1]
+
+    def line(row):
+        return f"|{edge}{separator.join(row)}{edge}|" if framed else separator.join(row)
+
+    return "\n".join(map(line, (["H"] * len(cells), ["---"] * len(cells), cells)))
+
+
+def assert_columns(cells, framed, separator):
+    expected = table([cell.replace("|", " ") for cell in cells], framed, separator)
+    assert mask_math_bars(table(cells, framed, separator)) == expected, cells
+
+
+@pytest.mark.parametrize("separator", [" | ", "|"])
+@pytest.mark.parametrize("framed", [True, False])
+def test_every_pair_of_cells_keeps_its_formula_bars_and_its_column(framed, separator):
+    for cells in product(["Plan [1]", "2025", *PRICES, *FORMULAS, *BARS], repeat=2):
+        assert_columns(cells, framed, separator)
+
+
+@pytest.mark.parametrize("framed", [True, False])
+@pytest.mark.parametrize("width", [3, 4, 5])
+def test_longer_rows_combine_prices_units_and_formulas(width, framed):
+    choose = random.Random(width)
+    for _ in range(1500):
+        assert_columns(choose.choices(["Plan [1]", "2025", *PRICES, *FORMULAS, *BARS], k=width), framed, " | ")
+
+
+@pytest.mark.parametrize("cells", [
+    ["A", "$ per year", "Alpha", "$|x|$ [1]"], ["$10", "Alpha", "$ |x| $ [1]"], ["$10", "Plan [1]", "$|x|$ [2]"],
+    ["$USD", "Plan [1]", "$EUR"], ["Cost $10", "Plan [1]", "Currency $"], ["$$", "Plan [1]", "$$"],
+    ["$", "Plan", "$|x|$"], ["$500", "2025", "$"], ["$", "$x_1$", "$"],
+])
+@pytest.mark.parametrize("framed", [True, False])
+def test_compact_rows_with_several_readings(cells, framed):
+    assert_columns(cells, framed, "|")
+
+
+@pytest.mark.parametrize("formula", ["$2|x|$", "$|x|$", "$ 2|x| kg $", "$|x| = 1$", "$$|x|$$"])
+@pytest.mark.parametrize("line", ["{} [2]", "{} was the cutoff [2].", "The cutoff was {} [2]."])
+@pytest.mark.parametrize("framed", [True, False])
+def test_a_formula_directly_below_a_table_is_not_a_row(formula, line, framed):
+    above = table(["1", "2", "3 [1]"], framed, "|") + "\n"
+    below = line.format(formula)
+    assert mask_math_bars(above + below) == above + below.replace("|", " ")
+
+
+@pytest.mark.parametrize("row", ["$500|Plan [1]|$x[2]$", "$500|Plan [1]|$", "$|Plan [1]|$", "$5|Basic|$ [1]"])
+def test_an_unframed_price_row_stays_in_the_table(row):
+    text = "A|B|C\n---|---|---\n1|2|3\n" + row
+    assert mask_math_bars(text) == text
+
+
+def test_display_math_cannot_hide_a_table():
+    tiers = "Tier $$ is cheap.\n\n" + table(["A", "$$"]) + "\n\nTier $$ is listed above."
+    assert mask_math_bars(tiers) == tiers
+    display = "$$\n|a| = |b|\n$$"
+    assert mask_math_bars(display) == display.replace("|", " ")
+
+
+def test_a_long_line_of_dollars_finishes():
+    text = "A|B\n---|---\n" + "$x|y|$ " * 150
+    assert len(mask_math_bars(text)) == len(text)
+    line = "$x|y|$ " * 5000
+    assert mask_math_bars(line) == line.replace("|", " ")

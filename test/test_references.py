@@ -1691,3 +1691,57 @@ def test_single_cited_table_row_keeps_the_subject_column(row):
     node = chunk("First", "10.1234/a", evidence)
     refs = qualle.ReferenceProcessor().reference_list([node], [0], answer=row)
     assert refs[0]["snippet"] == evidence
+
+
+@pytest.mark.parametrize("row,claims", [
+    ("| $p < 0.05$ [0] | $(n=10)$ [1] |", ["$p < 0.05$", "$(n=10)$"]),
+    ("| $10 for $|x|$ [0] | $|y|$ [1] |", ["$10 for $|x|$", "$|y|$"]),
+    ("$x_1$ [0] | $|y|$ [1]", ["$x_1$", "$|y|$"]),
+])
+def test_each_formula_cell_keeps_its_own_claim(row, claims):
+    from just_os.claims import cited_claims
+
+    header = "| Metric | Result |\n| --- | --- |\n" if row.startswith("|") else "Metric | Result\n--- | ---\n"
+    assert list(cited_claims(header + row)) == [(claim, [n]) for n, claim in enumerate(claims)]
+
+
+@pytest.mark.parametrize("code", ["```x[0]```", "````x[0]````", "``` `a` ```"])
+def test_a_line_starting_with_inline_backticks_does_not_hide_the_next_table(code):
+    from just_os.claims import cited_claims, separate_tables
+
+    answer = f"{code} [1].\n\nStudy | Result\n--- | ---\nA | B [2]\nThe threshold was |r|>.3 [3]."
+    assert separate_tables(answer) == answer.replace("\nThe threshold", "\n\nThe threshold")
+    assert [refs for _, refs in cited_claims(answer)] == [[1], [2], [3]]
+
+
+@pytest.mark.parametrize("opening", ["```text", "~~~a`b"])
+def test_an_open_code_block_still_hides_its_table(opening):
+    from just_os.claims import separate_tables
+
+    answer = f"{opening}\nStudy | Result\n--- | ---\nA | B [2]\nThe threshold was |r|>.3 [3]."
+    assert separate_tables(answer) == answer
+
+
+@pytest.mark.parametrize("answer,refs", [
+    ("Replication matters [0]. [1]. [2]", [[0, 1, 2]]), ("Replication matters. [0]. [1]. [2].", [[0, 1, 2]]),
+    ("Replication matters [0]. Sharing helps [1]. [2]. [3]", [[0], [1, 2, 3]]),
+    ("Replication matters [0]. [1]. [2] Sharing helps.", [[0], [2]]), ("Replication matters [0]. [1]. [2]:", [[0, 1]]),
+])
+def test_every_source_after_the_last_sentence_supports_it(answer, refs):
+    from just_os.claims import cited_claims
+
+    assert [found for _, found in cited_claims(answer)] == refs
+
+
+def test_cached_answers_with_older_excerpts_are_not_sent_again(monkeypatch):
+    from just_os import answer_cache
+    from test_answer_cache import cache
+
+    with monkeypatch.context() as previous:
+        previous.setattr(answer_cache, "EXCERPT_FORMAT", answer_cache.EXCERPT_FORMAT - 1)
+        older = cache()
+        older.store("What is open data?", {"message": "Keywords: open data"}, "Keywords: open data")
+        assert older.lookup("What is open data?") is not None
+    current = cache()
+    current.redis = older.redis
+    assert current.lookup("What is open data?") is None
