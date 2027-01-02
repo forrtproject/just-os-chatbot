@@ -295,13 +295,22 @@ def test_cited_calculation_before_numeric_bullets(intro, marker, gap):
     ]
 
 
-@pytest.mark.parametrize("punctuation", ["?", ".", "："])
+@pytest.mark.parametrize("punctuation", ["?", ".", "：", ",", ";"])
 def test_parallel_cited_numbers_after_prose_stay_in_the_list(punctuation):
     source = f"The counts were 2\n- 12{punctuation} [0]\n- 13{punctuation} [1]"
     soup = BeautifulSoup(render_markdown(source), "html.parser")
     assert soup.p.text == "The counts were 2"
     assert [li.text for li in soup.select("ul > li")] == [f"12{punctuation} [0]", f"13{punctuation} [1]"]
     assert not soup.ol
+
+
+@pytest.mark.parametrize("separator", [",", ";"])
+def test_multiple_citations_after_a_value_are_not_a_description(separator):
+    items = [f"12 [0]{separator} [1]", f"13 [2]{separator} [3]"]
+    source = f"The counts were 2\n- {items[0]}\n- {items[1]}"
+    soup = BeautifulSoup(render_markdown(source), "html.parser")
+    assert soup.p.text == "The counts were 2"
+    assert [li.text for li in soup.select("ul > li")] == items
 
 
 def test_nested_ordered_item_with_a_numeric_link_is_not_a_cited_value():

@@ -27,8 +27,10 @@ def parallel_values(item: str, sibling: str) -> bool:
     # Both labels can be cited before or after their descriptions. Mixed
     # placement can signal a calculation ending in "3 [0], as reported."
     left, right = QUALIFIED_VALUE.match(item), QUALIFIED_VALUE.match(sibling)
-    if left and right and bool(left[1]) == bool(right[1]):
-        return all(re.search(r"[^\W\d_]", SOURCE_MARKER.sub(" ", m[2])) for m in (left, right))
+    # A comma can also separate citations. Only treat prose as a description.
+    if (left and right and bool(left[1]) == bool(right[1])
+            and all(re.search(r"[^\W\d_]", SOURCE_MARKER.sub(" ", m[2])) for m in (left, right))):
+        return True
     if not CITED_NUMBER.fullmatch(item):
         return False
     if OPEN_EXPRESSION.fullmatch(item):
