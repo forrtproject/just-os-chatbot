@@ -406,6 +406,8 @@ def test_price_note_does_not_hide_the_cited_paper(note):
     "Study | Group | Data\n--- | --- | ---\nA | B | Values [1]\nSee $|x[1]|$ [2].",
     "Study | Group | Data\n--- | --- | ---\nA | B | Values [1]\nSee $2|r[1]| > .6$ [2].",
     "Study | Result\n--- | ---\nA | Enrollment [1]\n~~~\n| foo |\n~~~\nThe norm is $|x[1]|$ [2].",
+    "Before [1].\n\n~~~python\nz[3]\n~~~~\n\nAfter [2].",
+    "|Fee|Study|Type|Formula|\n|---|---|---|---|\n|$500|Report [1]|APC|$ x[3] $|\n\nAfter [2].",
     "> Study | Result\n> --- | ---\n> A | Enrollment [1]\n> See <code>r|x[3]</code> [2].",
     "| Fee | Sources | Note | Currency |\n| --- | --- | --- | --- |\n| $500 | [1][2] | APC | US$ |",
     "Fee $500 [1][2]. Fees are listed in €/$ for authors.",

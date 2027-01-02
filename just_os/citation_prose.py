@@ -10,7 +10,8 @@ def rendered_prose(html: str) -> str:
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
-    for tag in soup.select("pre, code"):
+    # Remove nested code before decomposing its parent pre element.
+    for tag in reversed(soup.select("pre, code")):
         tag.decompose()
     for link in soup.select("a"):
         link.replace_with(CITATION_GROUP.sub("", link.get_text()))
