@@ -1129,6 +1129,10 @@ def test_cited_papers_show_their_excerpts_for_either_marker(tmp_path, marker):
     r"$$\alpha = 0.05$$ {} and $$\beta = 0.20$$ {}.", "- One: $$\\alpha = 0.05$$ {}\n- Two: $$\\beta = 0.20$$ {}",
     r"$$p \in [3, 4]$$ {} and $$q \in [3, 4]$$ {}.", "- One: $$x[3] = 0$$ {}\n- Two: $$y[4] = 1$$ {}",
     "| A | B |\n| --- | --- |\n| $$x[3]$$ {} and $$y[4]$$ {} | C |",
+    "The fee is $500 ({}), with $|x[3]| < 1$ {} and $|y| < 1$.", "The fee is $500 **{}**, with $(x[3] = 0)$ {} and $(y = 1)$.",
+    "| A | B |\n| --- | --- |\n| A | Fee $500 ({}), $|r| > 0.3$ {}, and $(n = 50)$ |", "The fee is $500 ({}), where $|x[3]| < 1$ {} (in US$).",
+    "$2|x|${} and $-x[3]$ **{}**.", "A rate of $5/h, $|r| > 0.3$ **{}**, $(x[3] = 0)$ {}.", "$500 (n = 20) and $|r| > 0.3$ ({}) and US$600 {}.",
+    "Fees (in US$) and $|x[3]| < 1$ ({}) and $|r| > 0.3$ {}.",
 ])
 @pytest.mark.parametrize("markers", [("[cite:1]", "[cite:2]"), ("[1]", "[2]")])
 def test_price_tiers_signs_and_emphasis_keep_both_sources(answer, markers):
@@ -1157,19 +1161,23 @@ def test_random_mixes_of_tiers_formulas_and_prices_keep_every_source():
 
     formulas = [r"$$\alpha = 0.05$$", r"$$p \in [1, 2]$$", "$$x[1] = 0$$", "$$|x| in [0, 1]$$", "$$mat = [[1], [2]]$$", r"$$\text{cost} = \$5$$"]
     prose = ["the tier is $$", "Tier $$ is cheap", "costs $$ (around \\$50)", "costs \\$100", "costs $500", "about **$$**", "US$20"]
+    inline = ["$|r| > 0.3$", "$(n = 50)$", "$|x[2]| < 1$", "$-x[1]$", "$(x[2] = 0)$", r"$\alpha$", "$2|x|$", "$p < .05$"]
+    amounts = ["Fee $500", "the fee is $500 (n = 20)", "$1,200", "US$600", "fees (in US$)", "a rate of $5/h", "$10–20", "$5k"]
     rng = random.Random(98)
-    for _ in range(300):
+    for i in range(600):
         sources = [rng.randint(1, 4) for _ in range(rng.randint(2, 4))]
-        items = [rng.choice(rng.choice([formulas, prose])) + rng.choice([" [cite:{}]", " ([cite:{}])", " **[cite:{}]**"]).format(n)
+        items = [rng.choice(rng.choice([formulas, prose] if i % 2 else [inline, amounts])) + rng.choice([" [cite:{}]", " ([cite:{}])", " **[cite:{}]**"]).format(n)
                  for n in sources]
         if rng.random() < .3:
             draft = "\n".join("| " + " | ".join(row) + " |" for row in ("ABCD"[:len(items)], ["---"] * len(items), items))
         else:
             draft = rng.choice([" and ", ", ", "\n", ". "]).join(items)
-        html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)
-        assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in dict.fromkeys(sources)], draft
-        edited = citations.for_editor(saved, set(range(1, len(refs) + 1)))
-        assert qualle.ReferenceProcessor().render_from_snapshot(edited, snapshot)[0] == html, draft
+        # Older answers wrote [1]. Beside prices and single dollars that is still clear.
+        for text in (draft,) if i % 2 else (draft, draft.replace("[cite:", "[")):
+            html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(text, PAGES)
+            assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in dict.fromkeys(sources)], text
+            edited = citations.for_editor(saved, set(range(1, len(refs) + 1)))
+            assert qualle.ReferenceProcessor().render_from_snapshot(edited, snapshot)[0] == html, text
 
 
 @pytest.mark.parametrize("value", ["[0, 1)", "(0, 1]", "[0.5, 1.5)"])
@@ -1179,4 +1187,7 @@ def test_a_half_open_interval_does_not_hold_back_later_citations(value):
 
 def test_one_source_between_price_tiers_keeps_the_answer():
     draft = forrt_checks.clean_citations("Tier $$ is budget ([cite:1]) vs tier $$.", len(PAGES))
-    assert [r["url"] for r in qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)[2]] == [PAGES[1]["url"]]
+    html, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)
+    assert [r["url"] for r in refs] == [PAGES[1]["url"]]
+    assert BeautifulSoup(html, "html.parser").get_text().strip() == "Tier $$ is budget ([1]) vs tier $$."
+    assert saved == "Tier &#36;&#36; is budget ([1]) vs tier $$."

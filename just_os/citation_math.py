@@ -13,6 +13,7 @@ AMOUNT = re.compile(r"[+−-]?(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
 # Attached variables and operators (2xy, 2(x+y), 2 * beta) indicate a formula.
 PRICE = (
     rf"{AMOUNT.pattern}(?:[^\S\r\n]*[-–—][^\S\r\n]*{AMOUNT.pattern})?"
+    r"(?:(?:/[A-Za-z]{1,2}\b|[ \t]*[(（][nN][ \t]*=[ \t]*[\d.,]+[)）])[.,;]?)?"  # $5/h, $500 (n = 20)
     r"(?:[*_)]*"
     r"(?:[\u3400-\u9fff]+|(?:[;,]?[ \t]+|/)(?:[+][ \t]*|[aA] )?[^\W\d_]{2}[^$\n\[\ue002|=+*\\]*"
     r"|[ \t]*[(（](?:\d{4}|[\d.,% \t]*[^\W\d_]{2}[^()（）$\n\[\ue002|=+*\\]*)[)）]))?"
@@ -24,7 +25,7 @@ SOURCE = r"\[ *\d{1,3}(?:[ \t]*[,;][ \t]*\d{1,3})* *\]"
 # variable or a prime still belongs to the current formula.
 SEPARATOR = r"[—–,，、;:：。！？；…「/|.-]"
 PRICE_BREAK = (
-    rf"{PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)(?:[^$\n]*(?:[ \t]|{SEPARATOR}))?"
+    rf"{PRICE}(?:[(（*_]{{0,3}}(?:{SOURCE}|\ue002\d+\ue003)(?:[^$\n]*(?:[ \t]|{SEPARATOR}))?"
     rf"|\|[^$\n]*\||{SEPARATOR})?"
     r"[ \t]*(?:(?<=\s)'|[(（])?"
 )
@@ -45,9 +46,9 @@ INLINE = re.compile(
     LITERAL
     # In compact tables the dollar in a currency cell (US$|...) ends
     # that cell even when there is no space before the next column.
-    + r"|(?<![\\$])\$(?!(?<=[A-Za-z]\$)[| \t])(?=[^$\n]*\w)"
+    + r"|(?<![\\$])\$(?!(?<=[A-Za-z]\$)[| \t]|[)）])(?=[^$\n]*\w)"
     # Do not consume the opening dollar of a following formula or amount.
-    rf"(?!{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
+    rf"(?!{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?!{SOURCE}[ \t]*(?![ \t+*/=<>^−-]))(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
     rf"|{NEXT_PRICE}))"
     r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
     r"""(?<![\\(\[{（“‘"])\$(?!\$)(?!(?<=\s\$)[\w\\])""", re.I | re.S
@@ -90,7 +91,7 @@ def price_with_source(value: str) -> bool:
     # A citation cell can be several columns away from the price. Validate
     # the whole amount cell so coefficients still count as math.
     amount = before.partition("|")[0] if "|" in note else before
-    if not re.fullmatch(PRICE, amount) and not re.match(r"[.,;:!?)]\s|\|", before):
+    if not re.fullmatch(rf"{PRICE}[(（*_]*", amount) and not re.match(r"[.,;:!?)]\s|\|", before):
         return False
     label = re.search(r"(?<!\w)[A-Za-z]{1,3}$", note)
     if not label:

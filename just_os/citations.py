@@ -228,19 +228,24 @@ def markdown(tagged: str, remap: Optional[dict] = None) -> str:
     # Explicit markers disambiguate a pair of dollar signs in the draft.
     # If writing [n] would hide a known source inside math on the next read,
     # save the literal dollars as Markdown entities. Leave real formulas alone.
-    def dollars(m: re.Match) -> str:
-        if m["math"] and TAG.search(m["math"]) and not price_with_source(TAG.sub(r"[\1]", m["math"])):
-            # The closing dollar may open another cited fee or a formula.
-            following = INLINE.match(m.string, m.end() - 1)
-            closing = "$" if following and following["math"] else "&#36;"
-            return f"&#36;{m['math']}{closing}"
-        return m[0]
+    def escape_prices(cell: str) -> str:
+        start = 0
+        while m := INLINE.search(cell, start):
+            start = m.end()
+            if m["math"] and TAG.search(m["math"]) and not price_with_source(TAG.sub(r"[\1]", m["math"])):
+                # The closing dollar may open another cited fee or a formula. Read on from there.
+                following = INLINE.match(cell, m.end() - 1)
+                closing = "$" if following and following["math"] else "&#36;"
+                done = f"{cell[:m.start()]}&#36;{m['math']}"
+                start = len(done) if closing == "$" else len(done + closing)
+                cell = done + closing + cell[m.end():]
+        return cell
 
     def serialize_cell(cell: str) -> str:
         # Escaping one price can leave a newly adjacent pair of delimiters.
         # Each changing pass removes at least one literal dollar.
         cell = TIERS.sub(lambda m: "&#36;&#36;" if m["tier"] else m[0], cell)
-        while (updated := INLINE.sub(dollars, cell)) != cell:
+        while (updated := escape_prices(cell)) != cell:
             cell = updated
         return cell
 

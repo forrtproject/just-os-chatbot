@@ -17,6 +17,7 @@ CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
 # TeX commands, a source after a word, in brackets of its own, in bold or on its own
 # is prose. An index (mean[1]) or an interval after an operator ([0, 1]) is not.
 NUMBERS = r"\[\d+(?:, *\d+)*\]"
+INTERVAL = "|".join(rf"(?<=\b{cue}\s{{{n}}})" for cue in ("in", "CI", "CI:") for n in (1, 2, 3))
 PLAIN = r"(?:\\\$|[^$\\])"  # \$50 is a price in the prose, not the end of it
 TIER_SOURCE = (
     rf"(?={PLAIN}*\$\$)(?:"
@@ -24,7 +25,7 @@ TIER_SOURCE = (
     rf"|{PLAIN}*?(?:[^\W\d_]{{2}} [^\W\d_]{{2,}}|[\u3040-\u30ff\u3400-\u9fff]){NUMBERS}"
     rf"|{PLAIN}*?\*\*{NUMBERS}\*\*"
     rf"|(?={PLAIN}*(?<![A-Za-z{{])[^\W\d_]{{2}})"
-    rf"{PLAIN}*(?<![\w)\[\]}}=+*/<>≤≥≈~∈⊂⊆,−-])(?<!\w\()(?<![=+*/<>≤≥≈~∈⊂⊆(,−-]\s)(?!(?:(?<=\bin\s)|(?<=\bCI\s)|(?<=\bCI:\s))\[\d+,){NUMBERS})"
+    rf"{PLAIN}*(?<![\w)\[\]}}=+*/<>≤≥≈~∈⊂⊆,−-])(?<!\w\()(?<![=+*/<>≤≥≈~∈⊂⊆(,−-]\s)(?!(?:{INTERVAL})\[\d+,){NUMBERS})"
 )
 # Display math can span lines, but not paragraphs or rows of a table.
 DISPLAY = re.compile(
@@ -44,7 +45,9 @@ UNIT = re.compile(rf"{UNIT_CODE}|[^\w\\({{\[+−-]|$")
 TERM = re.compile(PRICE.pattern + r"[ \t]*(?:[<>=≤≥≠^*\\]|[+−-][ \t]*[^\W\d])")
 RESULT = re.compile(r"[<>=≤≥≠^*/+−-][ \t]*[A-Z]$")
 # Source numbers are tagged between validation and Markdown serialization.
-CITED = re.compile(r"(?:^|[\s|])(?:[(（]|[*_]{1,3})?(?:\[(?:cite: *)?\d+(?:[ \t]*[,;][ \t]*\d+)*\]|\ue002\d+\ue003)")
+# One in bold, or in brackets directly after a dollar, is not part of a formula: $$ ([1]) | $$.
+SOURCE = r"(?:\[(?:cite: *)?\d+(?:[ \t]*[,;][ \t]*\d+)*\]|\ue002\d+\ue003)"
+CITED = re.compile(rf"(?:^|[\s|]){SOURCE}|\*\*{SOURCE}\*\*|^\s*[(（*_]+{SOURCE}[)）*_]+")
 TEXT = re.compile(r"\\(?:text|mathrm|operatorname)\{[^{}]*\}|\\[A-Za-z]+")
 WORD = re.compile(r"[^\W\d_]{2,}")
 OPERATOR = re.compile(r"[_^(\[{)\]}]|[ \t]*\|?[ \t]*[=<>≤≥≠+*/−]|[ \t]+-[ \t]")
