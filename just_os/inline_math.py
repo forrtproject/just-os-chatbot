@@ -53,7 +53,8 @@ def mask_math_bars(text: str) -> str:
                     continue
                 # In a compact row like $500|Plan [1]|$x[2]$, the
                 # second dollar opens a formula in the next cell.
-                if body.endswith("|") and text[right:right + 1].strip() and DOLLARS.match(text, right - 1):
+                following = DOLLARS.match(text, right - 1) if body.endswith("|") else None
+                if following and (text[right].strip() or CELL_END.match(text, following.end(1) + 1)):
                     continue
                 if body.endswith("|") and CELL_END.match(text, right) and (
                     before.rstrip().endswith("|") or re.search(r"\s\[\d+\]", body)

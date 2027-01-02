@@ -300,7 +300,7 @@ def test_price_displays_and_adjacent_formula_citations():
     "|$2,000 per article|APC [3]|US$|2025|",
     "|US$|APC|Report [3]|**$350**|",
     "|$500|[3]|APC|$x[2]$|", "$500|Report [3]|APC|$x[2]$", "$500|[3]|APC|$-5",
-    "$500|[3]|APC|($/yr)",
+    "$500|[3]|APC|($/yr)", "|$500|Report [3]|APC|$ x[2] $|", "$500|Report [3]|APC|$ x[2] $",
 ])
 def test_table_price_and_source_in_different_columns(row):
     text = "| A | B | C | D |\n| --- | --- | --- | --- |\n" + row
@@ -522,6 +522,25 @@ def test_multiline_code_follows_actual_list_item_boundaries(start):
         assert expected == [1]
     assert citations.citation_ids(text, range(4)) == expected
     assert citations.for_editor(text, PAGES).count("[cite:") == len(expected)
+
+
+@pytest.mark.parametrize("mark", ["~", "`"])
+@pytest.mark.parametrize("indent", ["", "   "])
+def test_longer_closing_fence_keeps_code_out_of_the_source_snapshot(mark, indent):
+    code = f"{indent}{mark * 3}python\nz[2]\n{indent}{mark * 5}"
+    text = f"Claim [1].\n\n{code}\n\nAnother claim [3]."
+    assert citations.citation_ids(text, PAGES) == [1, 3]
+    processor = qualle.ReferenceProcessor()
+    html, _, refs, saved, snap = processor.render_forrt_answer(text, PAGES)
+    soup = BeautifulSoup(html, "html.parser")
+    assert soup.select_one("pre code").get_text().strip() == "z[2]"
+    assert [a.text for a in soup.select(".reference-link")] == ["[1]", "[2]"]
+    assert [r["title"] for r in refs] == ["Page 1", "Page 3"]
+    assert saved == text.replace("[3]", "[2]")
+    assert snap["pages"] == {"1": PAGES[1], "2": PAGES[3]}
+    edited = citations.for_editor(saved, {1, 2})
+    assert edited == f"Claim [cite:1].\n\n{code}\n\nAnother claim [cite:2]."
+    assert processor.render_from_snapshot(edited, snap)[0] == html
 
 
 @pytest.mark.parametrize("fence", ["~~~", "   ~~~", "```"])
