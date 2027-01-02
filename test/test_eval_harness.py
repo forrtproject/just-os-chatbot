@@ -116,6 +116,13 @@ def test_text_outside_the_response_markers_is_not_cited_or_judged():
     assert row["answer"] == "Open data helps [0]." and row["n_citations"] == 1 and row["citations_valid"] == 1
 
 
+def test_an_index_in_a_formula_is_not_counted_as_a_citation():
+    ranked = [SimpleNamespace(text=f"passage {i}", metadata={"title": f"t{i}"}) for i in range(2)]
+    seen = {**new_seen(), "ranked": ranked, "answer": "Limit $0 < p[3] < 1$ \u2060[0], fee $500 \u2060[1]."}
+    row = run.run_row({"id": "a", "question": "q", "expect": "answer"}, {"outcome": "answered"}, seen, 1.0, {}, "m")
+    assert row["answer"] == "Limit $0 < p[3] < 1$ [0], fee $500 [1]." and row["n_citations"] == 2 and row["citations_valid"] == 1
+
+
 def test_answers_and_passages_are_whole_by_default():
     assert run.build_parser().parse_args([]).truncate is False
     long = "x" * 3000
@@ -679,9 +686,10 @@ def test_evidence_matches_chat_doi_links_and_ignores_numeric_markdown_links():
     assert run.source_hits(target, [], ["https://forrt.org/tools/#about"])["url_hit"] == 0
 
 
-def test_edits_keep_the_answer_without_scoring_inherited_citations_as_retrieval():
+@pytest.mark.parametrize("route", ["transform_only", "prior_sources", "discuss_sources"])
+def test_followups_keep_the_answer_without_scoring_inherited_citations_as_retrieval(route):
     q = {"id": "p", "expect": "answer", "question": "Shorter?", "expected_dois": ["10.1234/foo"]}
-    seen = run.turn_record({"route": "transform_only", "answer": "Shorter [0]."})
+    seen = run.turn_record({"route": route, "answer": "Shorter [0]."})
     row = run.run_row(q, {"outcome": "answered"}, seen, 1, {}, "test")
     assert row["answer"] == "Shorter [0]." and row["sources"] == "[]"
     assert row["citations_valid"] == row["doi_hit"] == row["cited_doi_hit"] == row["hit"] == ""

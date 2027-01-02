@@ -13,6 +13,86 @@ Stage each release in a new, empty data directory or new PVC with the paths from
 
 Do not switch traffic on any mismatch. Keep the old data and image together until the rollback has been rehearsed.
 
+## Check source metadata before a build
+
+Run this on the private build host from the repository root. Use the original exports listed in
+[forrt_article_list.py](../scripts/forrt_article_list.py). A merged article list can hide bad rows.
+Keep the exports, reports and registry cache together with the build date. The audit writes to a new
+directory and leaves the inputs alone.
+
+```sh
+audit=$(mktemp -d)
+uv run --frozen --with openpyxl==3.1.5 --with et-xmlfile==2.0.0 python -m scripts.audit_metadata --sources --fetch --out "$audit/sources"
+uv run --frozen python -m scripts.audit_metadata --csv data/lists/resources/pub_years.csv --fetch --out "$audit/years"
+```
+
+Use `--csv` with a curation metadata CSV or the exported article list to check that input separately.
+Only `--fetch` requests public records. It sends DOI identifiers to Crossref and DataCite and reads
+[FORRT publications](https://forrt.org/publications/) for unlinked FORRT documents. The cache at
+`data/cache/bibliography.json` keeps successful lookups. Archive it and start a fresh cache to refresh
+registry records. Run a second pass offline against the same cache for reproducible comparisons.
+
+Review `summary.csv` by source. Each row in `audit.csv` gives the input location, decision, registered
+fields and destination, version relations and proposed changes. The decision is the first blocking
+discrepancy. `review.csv` includes missing identifiers, conflicts and repeated titles with multiple
+DOIs. Compare bylines, dates and editions against the linked works. Correct confirmed errors in the
+upstream sheet or a reviewed export. Keep separate citations and titles in separate columns.
+`clean.csv` is a candidate copy of the input rows. It includes only supported changes and preserves
+unresolved records. A registry destination does not establish that a separate PDF link still works.
+
+With the same cache available to each build process, article-list generation checks records before
+merging. Curation checks them before matching PDFs. Both embedding paths check metadata before
+creating documents. The FORRT content builder matches local headings to unambiguous publication
+cards. These steps run offline and print decision counts. Without the cache they leave unresolved
+records in place. Regenerate the article list, abstract cards and indexes after reviewing changes.
+Keep the cache available across steps, including inside the build container.
+
+The audit requires matching registry evidence before removing a citation prefix. It uses posted dates
+for preprints and published dates for articles. It never assigns a date or author from the prefix.
+An optional `work_doi` groups explicit versions or a matching preprint and journal article with the
+same long title and ordered byline. The group identifier has no bearing on which link opens. Title
+collisions without that evidence keep distinct DOI keys. A DOI-less copy joins by Unicode title only
+when the identified records agree on the work.
+A FORRT work link alone does not identify the version's date or byline.
+
+### Check an existing index without changing it
+
+Start with a private, complete release copy in `data`. Allow room for two copies of the docstores.
+These commands stage the file layout required by `release_data`. Keep reports outside it.
+
+```sh
+audit=$(mktemp -d)
+stage="$audit/data"
+mkdir -p "$stage/indexes" "$stage/lists/resources"
+cp -RL data/indexes/open_science_papers data/indexes/forrt_content data/indexes/forrt_pages "$stage/indexes/"
+cp data/lists/resources/pub_years.csv data/lists/resources/forrt_sheet1_261028.csv \
+   data/lists/resources/forrt_article_list.csv "$stage/lists/resources/"
+for name in open_science_papers forrt_content; do
+  uv run --frozen python -m scripts.audit_metadata --index "$stage/indexes/$name" --fetch --out "$audit/$name"
+done
+```
+
+Review both reports before copying any changes. The candidate preserves chunk text, IDs and licences.
+Metadata-only staging leaves old embeddings and abstract card text in place. Rebuild for retrieval
+evaluation when titles or text changed. After reviewing the candidates, validate the staged copy offline.
+
+```sh
+(
+  set -e
+  for name in open_science_papers forrt_content; do
+    cp "$audit/$name/docstore.json" "$stage/indexes/$name/docstore.json"
+    uv run --frozen python -m scripts.audit_metadata --index "$stage/indexes/$name" --check --out "$audit/check-$name"
+  done
+)
+```
+
+`--check` exits nonzero for pending changes, remaining citation-like titles or any `review:` decision.
+A DOI absent from the cache fails this check, even for a clean title. A web page without a DOI can
+pass. Check the number of registry matches and review records without DOIs separately. Run
+`python3 -m scripts.release_data --data "$stage" > "$audit/release-data.json"` before evaluation.
+Restart with a fresh answer cache for evaluation. The cache fingerprint reads the paper docstore's
+size and modification time at startup and does not track every FORRT-only change.
+
 ## Deploy a new version
 
 1. Run the tests on the commit you deploy: `docker compose exec web python -m pytest -q` (all green).

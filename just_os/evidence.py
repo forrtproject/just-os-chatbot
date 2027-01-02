@@ -2,6 +2,7 @@
 
 import re
 
+from just_os import messages as msg
 from just_os.references import GLOSSARY_TYPE, plain_metadata
 
 
@@ -10,7 +11,24 @@ DEFINITION = re.compile(
     r"\b(define[sd]?|definitions?|meaning|what (?:is|are)|was (?:ist|sind|bedeutet)|definiert|nedir|ما (?:هو|هي))\b|什么是|是什么意思|如何定义",
     re.I,
 )
-GLOSSARY = re.compile(r"\b(glossary|glossar|sözlük)\b|术语表|المسرد", re.I)
+GLOSSARY = re.compile(r"glossar|sözlü[kğ]|речник|术语表|مسرد", re.I)
+# question language (messages.confident_language) -> language of the FORRT glossary entry to use
+GLOSSARY_LANGUAGES = {"en": "english", "de": "german", "tr": "turkish", "zh": "chinese", "ar": "arabic", "bg": "bulgarian"}
+LANGUAGE_NAMES = re.compile(
+    r"(?P<english>english|englisch|ingilizce|английск|英[语文]|[إا]نجليزي)|(?P<german>german\b|deutsch(?!land)|almanca|немск|德[语文]|[أا]لماني[ةه]?\b)|"
+    r"(?P<turkish>turkish|türkisch|türkçe|турск|土耳其|تركي[ةه]?\b)|(?P<chinese>chinese|chinesisch|çince|китайск|中文|汉语|صيني)|"
+    r"(?P<arabic>arabic|arabisch|arapça|арабск|阿拉伯|عربي)|(?P<bulgarian>bulgarian|bulgarisch|bulgarca|българск|保加利亚|بلغاري)", re.I)
+
+
+def glossary_language(*texts):
+    """The language a question about the glossary names last, else the one it is written in, else English.
+    texts: what the user typed, then the rephrased question."""
+    if any(GLOSSARY.search(t) for t in texts):
+        for text in texts:
+            named = [m.lastgroup for m in LANGUAGE_NAMES.finditer(text)]
+            if named:
+                return named[-1]
+    return GLOSSARY_LANGUAGES.get(next(filter(None, map(msg.confident_language, texts)), None), "english")
 
 
 def asks_for_definition(query):
@@ -35,13 +53,16 @@ def requested_definitions(query, terms, language, limit):
         for node in versions.values():
             title = plain_metadata(node.metadata).get("title", "")
             names.add(re.split(r" \[| \(FORRT Glossary", title)[0])
+        # "Publication bias (File Drawer Problem)" is also asked for as "publication bias", "... Testing (NHST)" as "NHST"
+        names |= {short for n in names for short in
+                  [re.sub(r"\s*[(（][^()（）]*[)）]?$", "", n), *re.findall(r"[(（]([A-Z][A-Z-]{2,}s?)[)）]", n)]}
         for name in names:
             name = name.casefold()
             if not name or name not in text:
                 continue
             # Chinese names are not separated from the rest of the sentence by spaces.
             boundary = r"[^\W\u4e00-\u9fff]"
-            for match in re.finditer(rf"(?<!{boundary}){re.escape(name)}(?!{boundary})", text):
+            for match in re.finditer(rf"(?<!{boundary}){re.escape(name)}s?(?!{boundary})", text):
                 matches.append((match.start(), -match.end(), concept))
     selected = {}
     end = 0
@@ -74,12 +95,12 @@ def with_definitions(nodes, definitions, limit, concept_limit, term_from_title):
     return result
 
 
-def mixed_context(library, pages, max_chars, format_node):
-    """Reserve room for the first passage from each side, then fill in rank order. Keep library IDs first."""
+def mixed_context(library, pages, max_chars, format_node, reserve_pages=1):
+    """Reserve room for the first passage from each side (and every named glossary entry: reserve_pages), then fill in rank order. Keep library IDs first."""
     kept, web = [], []
     remaining = max_chars
     # Include numbering, separator and whitespace in the bound. Never clip text behind a citation.
-    for nodes, output in ((library[:1], kept), (pages[:1], web), (library[1:], kept), (pages[1:], web)):
+    for nodes, output in ((library[:1], kept), (pages[:reserve_pages], web), (library[1:], kept), (pages[reserve_pages:], web)):
         for node in nodes:
             size = len(format_node(node)) + len(str(len(kept) + len(web))) + 5
             if size <= remaining:
