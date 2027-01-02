@@ -719,7 +719,10 @@ def phrase_editions(text, left, right, groups, clause, aliases):
             return target, languages
 
     # Bare names need a stronger check on the surrounding sentence.
-    rest, editions = split_edition(text[left:right], standalone=True)
+    # A following "for my class" says what the edition is for.
+    after = groups[-1][1]
+    purpose = re.match(r"\s+(?:for|für)\s+(?:my|our|mein\w*|unser\w*)\b", text[after:right], re.I)
+    rest, editions = split_edition(text[left:after if purpose else right], standalone=True)
     if not editions:
         return EditionTarget.IGNORE, set()
     # Treat the qualified noun as a unit for postnominal requests such as
@@ -727,11 +730,8 @@ def phrase_editions(text, left, right, groups, clause, aliases):
     rest = re.sub(rf"\b{QUALIFIED_ENTRY}\b", "entry", rest, flags=re.I)
     rest = re.sub(rf"\b(?:either|entweder|in|auf|на)\b|{EDITION_JOINER}", " ", rest, flags=re.I)
     rest = re.sub(r"^(?:what about|how about|wie wäre es mit)\b", "", rest.strip(), flags=re.I)
-    # "For my class" says what the edition is for.
-    rest = re.sub(r"\b(?:for|für) (?:my|our|mein\w*|unser\w*)\b.*$", "", rest, flags=re.I | re.S)
     # Check the object, not the adverbs in "I still need the German one".
     words = FIRST_PERSON.sub(r"\g<verb>", normalize(rest))
-    after = groups[-1][1]
     if pronoun := EDITION_PRONOUN.match(text[after:right]):
         after += pronoun.end()
     if BARE_REQUEST_WORDS.issuperset(words.split()) and asks_for(text[left:groups[0][0]], text[after:right]):

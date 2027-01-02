@@ -658,6 +658,7 @@ def test_natural_edition_requests(tmp_path, typed):
     "The Chinese version for my class was confusing.",
     "Is the Chinese version up to date?",
     "Chinese for my class is hard.",
+    "Für meine Folien brauche ich auch den chinesischen Begriff.",
     "I teach it in Chinese for my class.",
     "Give me the English one rather than the Chinese one.",
     "Would you mind leaving out the Chinese version?",
