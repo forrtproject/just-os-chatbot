@@ -25,6 +25,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
+from just_os import trace
 from just_os.references import DOI_PATTERN, GLOSSARY_TYPE, is_reference_chunk, normalize_doi, plain_metadata
 
 TITLE_COVERAGE = 0.8
@@ -247,6 +248,7 @@ class ReferenceLookup:
         rows = {key: [row_of[node_id] for node_id in ids] for key, ids in chunks.items()}
         return cls(list(papers.values()), chunks, rows, faiss_index, embed_model, index.docstore)
 
+    @trace.span("reference match")
     def match(self, *questions: str) -> Tuple[List[Paper], str]:
         """The first question (as typed, then the rewrite) that names papers."""
         for question in questions:
@@ -256,6 +258,7 @@ class ReferenceLookup:
                     return found, why
         return [], ""
 
+    @trace.span("reference chunks")
     def chunks(self, question: str, found: List[Paper], n: int, skip_reference_chunks: bool = False,
                dropped: Optional[List] = None, query_vector: Optional[np.ndarray] = None) -> List:
         """Up to n chunks of the found papers closest to the question (NodeWithScore; score = FAISS L2 distance of unit

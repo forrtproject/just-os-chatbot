@@ -357,7 +357,7 @@ class ForrtPages:
         hits = self.content.atlas_search(question, query_vector, self.config.get("ATLAS_MAX_PAGES", 2))
         if not hits:
             return []
-        with ThreadPoolExecutor(len(hits)) as pool:
+        with trace.span("atlas fetch"), ThreadPoolExecutor(len(hits)) as pool:
             pages = list(pool.map(lambda r: self.fetch(r["url"])["markdown"], hits))
         return [{"title": r["title"], "url": r["url"], "date": None,
                  "text": trim(page, question, self.config.get("ATLAS_MAX_CHARS", 4000)) or r["summary"]}
@@ -377,7 +377,8 @@ class ForrtPages:
         chosen = self.select(question, candidates, strict=True)[: self.config.get("FORRT_IN_PAPERS_MAX_PAGES", 2)]
         found = []
         for rec in chosen:
-            markdown = self.fetch(rec["url"])["markdown"]
+            with trace.span("page fetch"):
+                markdown = self.fetch(rec["url"])["markdown"]
             if markdown:
                 found.append({"title": rec["title"], "url": rec["url"], "date": rec.get("date"),
                               "text": trim(markdown, question, self.config.get("FORRT_IN_PAPERS_MAX_CHARS", 3000))})
@@ -590,8 +591,10 @@ class ForrtPages:
         entries = self.named_entries(question, language_text or question)
         if entries:  # in place of the entries the search found
             chosen = [r for r in chosen if not re.search(r"/glossary/[^/]+/[^/]+", r["url"])]
-        with ThreadPoolExecutor(max(1, len(chosen))) as pool:
-            fetched = list(pool.map(lambda r: {**self.fetch(r["url"]), "rec": r}, chosen))
+        fetched = []
+        if chosen:
+            with trace.span("page fetch"), ThreadPoolExecutor(len(chosen)) as pool:
+                fetched = list(pool.map(lambda r: {**self.fetch(r["url"]), "rec": r}, chosen))
         fetched = [{"markdown": e["text"], "status": "stored", "rec": e} for e in entries] + fetched
         pages = []
         for f in fetched:

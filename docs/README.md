@@ -8,6 +8,7 @@
 | [data-inventory.md](data-inventory.md) | How many PDFs, `.docx` and sheet rows there are, how many became Markdown and went into the index, and why the rest did not |
 | [indexed_documents.csv](indexed_documents.csv) | The 513 JUST-OS documents in the index (the 133 cluster papers are in `data/markdown/forrt_clusters/metadata.csv`) (JUST-OS ID, title, DOI, source PDF, chunks, licence) |
 | [evaluation.md](evaluation.md) | How we measure (metric definitions), the embedding and answer-model results, model candidates |
+| [latency.md](latency.md) | How to interpret overlapping search timings and repeat the offline latency probe |
 | [runbook.md](runbook.md) | How to deploy a new version, update the index, roll back, rotate a key, and what to check when the public bot misbehaves |
 | [deployment-checklist.md](deployment-checklist.md) | What must be done before the bot goes live on the University of Münster servers, by priority (P0/P1/P2), and the open questions |
 | [deploy-contabo.md](deploy-contabo.md) | Temporary hosting on a Contabo VPS until the move to Münster: plan and costs, the repo change (`compose.contabo.yaml`), set-up, running it |
