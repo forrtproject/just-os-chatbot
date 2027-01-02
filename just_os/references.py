@@ -334,33 +334,37 @@ def _split_bold_heading(match: re.Match) -> str:
 
 # A table has no sentence to quote. Its rows would run together with the prose around it.
 TABLE = re.compile(
-    r"^(?:[^\n|]*\|[^\n]*\n)?[ \t>]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$(?:\n[^\n|]*\|[^\n]*)*", re.M
+    r"^(?:[^\n|]*\|[^\n]*\n)?[ \t>]*+(?:\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?|\|[ \t]*:?-+:?[ \t]*\|)[ \t]*$(?:\n[^\n|]*\|[^\n]*)*", re.M
 )
-ABSTRACT_NOUN = r"(?:screen|select|sift|review|submi|book|length|format|text|level|quality|concept|reasoning|thinking|idea)"
+ABSTRACT_NOUN = r"(?:screen|select|sift|review|submi|book|length|format|text|level|quality|concept|reasoning|thinking|idea|art\b|algebra)"
+SENTENCE_START = re.compile(r"(?:we|our|this|these|the|in|here|it|an?|as|to|although|while|when|many|most|recent|background|objectives?|aims?|purpose)\b", re.I)
 
 
 def _split_abstract(match: re.Match) -> str:
     """Text can follow the heading on its line, but "Abstract Screening" is a heading of its own."""
     tail = match[1]
-    wrapped = match.string[match.end():].lstrip()[:1].islower()
-    title = len(tail.split()) <= 6 and tail.rstrip()[-1] not in ".!?" and not wrapped
-    if title or tail[0].islower() or re.match(ABSTRACT_NOUN, tail, re.I):
+    wrapped = match.string[match.end() + 1:match.end() + 200].lstrip(" \t")[:1].islower() or SENTENCE_START.match(tail)
+    title = (len(tail.split()) <= 6 or re.match(ABSTRACT_NOUN, tail, re.I)) and not re.search("[.!?]", tail) and not wrapped
+    if title or tail[0].islower():
         return match[0]
     return f"\nAbstract: {tail}"
 
 
 def passage_paragraphs(passage: str) -> Iterator[str]:
     """Keep prose separate from PDF headings and metadata before flattening Markdown."""
-    passage = SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), passage)
+    passage = SUPERSCRIPT.sub(lambda m: m[1].translate(RAISED), passage.replace("\r\n", "\n"))
     # Line breaks may be flattened in previously saved chunks.
     passage = re.sub(r"<br\b(?:\s*/?>)?", " ", passage, flags=re.I)
     passage = re.sub(r"(?<=\S)[ \t]{2,}(?=#)", " ", passage)
-    passage = re.sub(rf"[ \t]+(?=#{{1,6}} )(?!{NUMBER_SIGN})", "\n", passage)
+    passage = re.sub(rf"(?<![ \t])[ \t]+(?=#{{1,6}} )(?!{NUMBER_SIGN})", "\n", passage)
     passage = TABLE.sub("\n\n", passage)
     passage = re.sub(r"^[ \t]*(?:-{3,}|={3,})[ \t]*$", "", passage, flags=re.M)  # a rule or an underlined title
     passage = re.sub(r"^#{1,6} +Abstract +(\S.*)$", _split_abstract, passage, flags=re.I | re.M)
     passage = re.sub(r"^(#{1,6} +\*\*([^*\n]+)\*\*) +(\S.*)$", _split_bold_heading, passage, flags=re.M)
-    passage = re.sub(rf"(?<![.!?]) {{2,}}Abstract +(?=[A-Z])(?!{ABSTRACT_NOUN})", "\nAbstract: ", passage)
+    # After a sentence, only a typical first word shows that "Abstract" is a label.
+    passage = re.sub(
+        rf"""(?:(?<![ .!?:,"”’)\]⁰¹²³⁴⁵⁶⁷⁸⁹]) {{2,}}Abstract +(?=[A-Z])(?!(?i:{ABSTRACT_NOUN}))|(?<! ) {{2,}}Abstract +(?=[A-Z])(?=(?i:{SENTENCE_START.pattern})))""",
+        "\nAbstract: ", passage)
     parts = re.split(r"^[ \t#*_]*abstract[ \t*_]*(?::[ \t*_]*|\r?$)", passage, flags=re.I | re.M)
     if len(parts) > 1:
         parts[0] = _without_title_and_byline(parts[0])

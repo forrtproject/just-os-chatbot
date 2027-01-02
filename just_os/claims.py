@@ -36,7 +36,7 @@ AND_SO_ON = re.compile(r"\b(?:etc|usw)\.$", re.I)
 ORDINAL = re.compile(r"(?:(?<!\bI )\b(?:am|im|vom|zum|zur|beim|de[rmns]|die|das)|\d\.\s+(?:bis|und|oder))\s+\d{1,2}\.$|\d\.\s*[–—-]\s*\d{1,2}\.$", re.I)
 MONTH = r"(?:Januar|Jänner|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)"
 FIRST_ORDINAL = re.compile(r"(?<![\w.,])\d{1,2}\.$")
-SECOND_ORDINAL = re.compile(rf"\s+(?:{MONTH}\b|(?:bis|und|oder)\s+\d{{1,2}}\.\s+[^\W\d_])")
+SECOND_ORDINAL = re.compile(rf"\s+(?:{MONTH}\b|(?:(?:bis|und|oder)\s+|[–—-]\s*)\d{{1,2}}\.\s+[^\W\d_])")
 # These introduce a source, as in "As shown in Ref. [0], ...".
 LEADS_TO_SOURCE = re.compile(r"\b(?:refs?|cf|vgl|bzw|bspw|ggf|insb|inkl|sog|evtl|z\.\s*B|d\.\s*h|e\.\s*g|i\.\s*e|p\.\s*ex)\.$", re.I)
 NUMBER_LABEL = re.compile(r"\b(?:(?P<name>[^\W\d_][\w-]*)\s+)?(?P<label>nos?)\.$", re.I)
@@ -72,8 +72,8 @@ CITED_NUMBER = re.compile(
 CLOSERS = rf"(?:{CLOSING_MARK}| [»›])*"
 CITED = re.compile(rf"\s*{REFERENCE_MARKER.pattern}")
 SOURCE_OR_CLOSER = re.compile(rf"\s+|{REFERENCE_GROUP.pattern}|{CLOSING_MARK}", re.I)
-# "etc. (such as preregistration)" and "etc. (Smith, 2020)" go on, "etc. (See the appendix.)" does not.
-MORE_OF_SENTENCE = re.compile(r"[,;:，；：、–—.!?。！？-]|[(（](?:[\da-zà-ÿ]|[^()（）]{1,80}\b(?:19|20)\d\d)")
+# "etc. (such as preregistration)" and "etc. (Table 1) and" go on, "etc. (See the appendix.) Data" does not.
+MORE_OF_SENTENCE = re.compile(r"[,;:，；：、–—.!?。！？-]|[(（](?P<first>\w)[^()（）]*[)）]?\s*(?P<next>.?)")
 CLAIM_END = re.compile(
     rf"(?:[。！？؟।]|[.!?](?={CLOSERS}(?:\s|\[|$))){CLOSERS}(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
@@ -405,7 +405,11 @@ def _goes_on(text: str, position: int) -> bool:
     """Check whether a sentence continues after any sources and closing marks."""
     while skipped := SOURCE_OR_CLOSER.match(text, position):
         position = skipped.end()
-    return text[position:position + 1].islower() or bool(MORE_OF_SENTENCE.match(text, position))
+    following = text[position:position + 1]
+    if following.isalpha():  # Chinese has no capitals, and its own full stop
+        return not following.isupper()
+    more = MORE_OF_SENTENCE.match(text, position)
+    return bool(more) and (not (more["first"] or "").isupper() or more["next"].islower() or more["next"] in tuple(",;:.["))
 
 
 def last_words(start: int, period: int) -> int:

@@ -1570,7 +1570,7 @@ def test_a_number_sign_does_not_cut_the_passage(passage):
     "Präregistrierung bzw. Registrierung reduziert Verzerrungen in empirischen Studien.", "Am 19. Dezember 2020 hieß es, dass Präregistrierung Verzerrungen reduziert.",
     "Wie Abb. 3 zeigt, reduziert Präregistrierung Verzerrungen in empirischen Studien.", "The results in Tab. 1 show that preregistration reduces reporting bias.",
     "The results in Sec. 2 show that preregistration reduces reporting bias.", "See App. A for evidence that preregistration reduces reporting bias.",
-    "Der Workshop (3. bis 5. Mai) zeigte, dass Präregistrierung Verzerrungen reduziert.", "Die Tagung (30. Juni – 2. Juli) zeigte, dass Präregistrierung Verzerrungen reduziert.", "Der Workshop am 3.–5. Mai zeigte, dass Präregistrierung Verzerrungen reduziert.", "As tab. A shows, preregistration reduces reporting bias.", "As Tbl. B shows, preregistration reduces reporting bias.", "The results (app. C) show that preregistration reduces reporting bias.",
+    "Der Workshop (3. bis 5. Mai) zeigte, dass Präregistrierung Verzerrungen reduziert.", "Die Tagung (3. – 5. Mai) zeigte, dass Präregistrierung Verzerrungen reduziert.", "Die Tagung (1. Juli 2026) zeigte, dass Präregistrierung Verzerrungen reduziert.", "Die Tagung (30. Juni – 2. Juli) zeigte, dass Präregistrierung Verzerrungen reduziert.", "Der Workshop am 3.–5. Mai zeigte, dass Präregistrierung Verzerrungen reduziert.", "As tab. A shows, preregistration reduces reporting bias.", "As Tbl. B shows, preregistration reduces reporting bias.", "The results (app. C) show that preregistration reduces reporting bias.",
     "The results in Tab. a show that preregistration reduces reporting bias.", "The results in Tab. a1 show that preregistration reduces reporting bias.",
     "As Suppl. Table 1 shows, preregistration reduces reporting bias in studies.", "Preregistration, open data etc. together reduce reporting bias in studies.",
     "Preregistration, e. g. Registered Reports, reduces reporting bias in studies.", "Preregistration (e. g., Registered Reports) reduces reporting bias.",
@@ -1604,11 +1604,13 @@ def test_repetitive_answers_are_read_in_linear_time(answer):
 def test_a_long_paragraph_is_read_in_linear_time():
     sentence = "Preregistration reduces reporting bias in empirical studies."
     assert references.best_snippet("preregistration reduces reporting bias", f"{sentence} " * 2000) == sentence
+    assert references.best_snippet("preregistration reduces reporting bias", f"{' ' * 20_000}\n{sentence}") == sentence
 
 
 @pytest.mark.parametrize("before,after", [
     ("## Abstract Screening\n", ""), ("## Abstract and Title Screening\n", ""), ("### Abstract Coding\n\n", ""), ("# Abstract ", " More text follows."),
-    ("# ABSTRACT ", ""), ("Title of the Study  Abstract ", ""), ("| Method | Outcome |\n| --- | --- |\n| Blinding | Less bias |\n", ""),
+    ("# ABSTRACT ", ""), ("Title of the Study  Abstract ", ""), ("Method | Outcome\r\n--- | ---\r\nBlinding | Less bias\r\n", ""), ("Underlined Title\r\n---\r\n", ""), ("## Abstract Screening. ", ""), ("| Result |\n| --- |\n| Less bias |\n", ""),
+    ("## Abstract Screening of All Titles and Full Texts\n", ""), ("| Method | Outcome |\n| --- | --- |\n| Blinding | Less bias |\n", ""),
     ("Method|Outcome\n---|---\nBlinding|Less bias\n\n", ""), ("", "\n| A | B |\n|:-:|---|\n| c | d |"), ("Underlined Title\n---\n", ""), ("We use |r| = .3 here.\n", ""),
 ])
 def test_headings_and_tables_do_not_run_into_a_quote(before, after):
@@ -1618,6 +1620,11 @@ def test_headings_and_tables_do_not_run_into_a_quote(before, after):
 
 @pytest.mark.parametrize("passage,quote", [
     ("We read 50 papers.  Abstract Screening revealed that preregistration reduces reporting bias.", "Abstract Screening revealed that preregistration reduces reporting bias."),
+    ("Does It Work?  Abstract We show that preregistration reduces reporting bias.", "We show that preregistration reduces reporting bias."),
+    ("Methods:  Abstract Screening revealed that preregistration reduces reporting bias.", "Methods: Abstract Screening revealed that preregistration reduces reporting bias."),
+    ("We read 50 papers.<sup>1</sup>  Abstract Coding revealed that preregistration reduces reporting bias.", "Abstract Coding revealed that preregistration reduces reporting bias."),
+    ("# Abstract Screening tools show that preregistration reduces reporting bias.", "Screening tools show that preregistration reduces reporting bias."),
+    ("# Abstract We found that\nPreregistration reduces reporting bias in studies.", "We found that Preregistration reduces reporting bias in studies."),
     ("# Abstract We tested\nwhether preregistration reduces reporting bias in studies.", "We tested whether preregistration reduces reporting bias in studies."),
     ("| Method | Outcome |\n| --- | --- |\n| Preregistration | Reduces reporting bias in empirical studies. |", ""),
     ("Practices, etc. (such as preregistration) reduce reporting bias in studies.", "Practices, etc. (such as preregistration) reduce reporting bias in studies."),
@@ -1631,7 +1638,10 @@ def test_an_article_after_a_lowercase_word_is_not_a_label():
 
 
 @pytest.mark.parametrize("answer,expected", [
-    ("Das gilt, d. h. [0] Studien zeigen Verzerrungen [1].", []), ("We share data, etc. [0] (see Table 1) and reduce bias [1].", []),
+    ("Das gilt, d. h. [0] Studien zeigen Verzerrungen [1].", []), ("Open practices, etc. (包括预注册) reduce bias [0].", [("Open practices, etc. (包括预注册) reduce bias .", [0])]),
+    ("开放数据（共享数据, etc. [0]）提高可重复性 [1]。", []), ("We share data, etc. (Smith, 2020) and code [0].", [("We share data, etc. (Smith, 2020) and code .", [0])]),
+    ("We share data, etc. (See the appendix.) Replication helps [0].", [("Replication helps .", [0])]),
+    ("We share data, etc. [0] (see Table 1) and reduce bias [1].", []), ("We share data, etc. [0] (Table 1) and reduce bias [1].", []),
     ("Data help (with code, etc. [0]) [1]. Replication helps [2].", [("Data help (with code, etc. ) .", [0, 1]), ("Replication helps .", [2])]),
     ("Open practices (preregistration, open data, etc. [0]) reduce reporting bias [1].", []),
     ("Open data, code, etc. [0] reduce bias, whereas small samples remain common [1].", []),
