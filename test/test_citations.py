@@ -1180,6 +1180,47 @@ def test_random_mixes_of_tiers_formulas_and_prices_keep_every_source():
             assert qualle.ReferenceProcessor().render_from_snapshot(edited, snapshot)[0] == html, text
 
 
+def test_random_mixes_with_uncited_prices_keep_every_formula_and_source():
+    import random
+    from collections import Counter
+
+    formulas = ["$|r| > 0.3$", "$(n = 50)$", "$|x[2]| < 1$", "$-x[1]$", "$2|x|$", "$[0, 1]$", "$ 2|x| $", "$p < .05$", r"$\alpha$", r"$\{1\}$"]
+    amounts = ["Fee $500", "$500 (2024)", "$500 (USD)", "$500 (approx.)", "**$500**", "($500)", "$500+", "$5 million", "$ 500",
+               "$500 per year", "costs in US$", "**US$**", "$500–$600", "$1,200"]
+    joins = [" and ", ", ", ". ", ", with ", ". Here ", ": see ", " — see ", "; ", " (see ", "? ", "\n"]
+    markers = [" [cite:{}]", "[cite:{}]", " ([cite:{}])", "([cite:{}])", " **[cite:{}]**"]
+    rng = random.Random(110)
+    for i in range(600):
+        draft, sources, kept = "", [], Counter()
+        for part in range(rng.randint(2, 4)):
+            formula = rng.random() < .5
+            item = rng.choice(formulas if formula else amounts)
+            kept[item] += formula
+            draft += (rng.choice(joins) if part else "") + item
+            if rng.random() < (.8 if formula else .5):
+                sources.append(rng.randint(1, 4))
+                draft += rng.choice(markers).format(sources[-1])
+        if not sources:
+            continue
+        if i % 3 == 0:
+            draft = "| A | B |\n| --- | --- |\n| A | " + draft.replace("\n", " ") + " |"
+        html, _, refs, saved, snapshot = qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)
+        assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in dict.fromkeys(sources)], draft
+        plain = saved.replace(r"\[", "[").replace(r"\]", "]")
+        assert all(plain.count(item) >= n for item, n in kept.items()), (draft, saved)
+        edited = citations.for_editor(saved, set(range(1, len(refs) + 1)))
+        assert qualle.ReferenceProcessor().render_from_snapshot(edited, snapshot)[0] == html, draft
+
+
+@pytest.mark.parametrize("price", ["$500 (2024), with", "$500 (USD), with", "**$500**. Here", "($500). Here", "$500: see", "$500 — see",
+                                   "$500+ and", "costs in US$, with", "costs in US$. Here", "costs in **US$** and", "$ 500 and"])
+def test_an_older_answer_with_an_uncited_price_keeps_its_formula_and_sources(price):
+    answer = f"{price} $|x[3]| < 1$ [1] and $|y| < 1$ [2]."
+    _, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(answer, PAGES)
+    assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (1, 2)]
+    assert "$|x[3]| < 1$" in saved.replace("\\", "") and "&#36;" not in saved
+
+
 @pytest.mark.parametrize("value", ["[0, 1)", "(0, 1]", "[0.5, 1.5)"])
 def test_a_half_open_interval_does_not_hold_back_later_citations(value):
     assert citations.preview(f"The interval {value} holds [cite:1].") == f"The interval {value} holds [1]."

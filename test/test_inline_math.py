@@ -102,6 +102,13 @@ def test_a_source_between_display_formulas_is_not_part_of_one(source):
     assert mask_math_bars(text) == text.replace("$$|x| in", "$$ x  in")
 
 
+@pytest.mark.parametrize("source", ["[1]", "**[1]**", "__[1]__"])
+def test_a_source_between_dollars_in_a_row_is_not_part_of_a_formula(source):
+    row = f"|$5 {source}|$|x|$|$x {source}|"
+    text = table(["A", "B", "C"]) + "\n" + row
+    assert mask_math_bars(text) == text.replace("|x|", " x ")
+
+
 @pytest.mark.parametrize("formula", ["$|x| * ([1])$", "$|x| *[1]*$", "$2 *[1] + |x|$", "$|x| + ([2])$"])
 def test_a_bracketed_index_stays_in_its_formula(formula):
     text = table(["A", "B", "C"]) + f"\n| {formula} | A | $ |"
