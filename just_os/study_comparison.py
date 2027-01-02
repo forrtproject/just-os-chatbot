@@ -292,6 +292,10 @@ def _names(label, study):
     return [*study.get("projects", []), re.sub(r" \(\d{4}\)$", "", label), *study.get("mark", "")]
 
 
+def _within(name, text):
+    return bool(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text))
+
+
 def _mark_names(text, studies):
     """Put one sign in place of a name that contains a full stop or another study's name. Otherwise part of a
     title could end a sentence or stand for the other study."""
@@ -301,7 +305,7 @@ def _mark_names(text, studies):
             owners.setdefault(re.sub(r" et al\.?$", "", name.casefold()), set()).add(label)
     unclear = [name for name, labels in owners.items() if len(labels) == 1 and (
         re.search(r"[.!?;](?=\s|$)", name)
-        or any((name in other or other in name) and labels != owners[other] for other in owners))]
+        or any(labels != owners[other] and (_within(name, other) or _within(other, name)) for other in owners))]
     if not unclear:
         return text, studies
     unused = (c for c in map(chr, range(0xF100, 0xF8FF)) if c not in text)
@@ -849,7 +853,7 @@ def _records(table, studies):
             if key.casefold() in {"year", "jahr"} and NUMBER.search(normalized_label(cell)):
                 if not label.endswith(f"({normalized_label(cell)})"):
                     raise ValueError("Conflicting study year")
-        marks = str.maketrans("", "", "".join(study.get("mark", "") for study in studies.values()))
+        marks = {ord(study["mark"]): _names(name, study)[-2] for name, study in studies.items() if study.get("mark")}
         fields = [(key.translate(marks), cell) for key, cell in fields if key.casefold() not in {"year", "jahr"}]
         yield label, set(CITE.findall(" ".join(row))), fields
 

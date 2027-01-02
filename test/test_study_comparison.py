@@ -2067,6 +2067,9 @@ def test_signs_for_names_do_not_clash_with_the_text_or_reach_saved_facts():
     header = f"| Paper | {DELPHI[0].title} score |\n|---|---|\n"
     saved = check_answer(f"{header}| {one} | 12 [cite:0] |\n| {two} | 30 [cite:1] |", studies, {"0", "1"}, initial=True)
     assert saved and not any("\uf100" <= c <= "\uf8ff" for c in json.dumps(saved, ensure_ascii=False))
+    low = {"Low (2005)": {"ids": ["0"], "ambiguous": False}, "Below Average (2014)": {"ids": ["1"], "ambiguous": False}}
+    table = "| Study | Low confidence rate |\n|---|---|\n| Low (2005) | 50% [cite:0] |\n| Below Average (2014) | 85% [cite:1] |"
+    assert check_answer(table, check_answer(table, low, {"0", "1"}, initial=True), {"0", "1"})
     answer = f"{one} reported 12 studies \uf100 [cite:0].\n{two} reported 30 studies [cite:1]."
     assert check_answer(answer, studies, {"0", "1"}, initial=True)
     assert list(selected_studies(f"Show only {DELPHI[0].title}", studies)) == [one]

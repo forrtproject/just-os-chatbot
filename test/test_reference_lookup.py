@@ -380,7 +380,9 @@ def test_questions_about_one_paper_or_topic_are_no_comparison(question, keys, or
 
 
 @pytest.mark.parametrize("topic", ['on "open science"', "on registered reports", "on Registered Reports", "in terms of \"Effect Sizes\"",
-                                   "with respect to Registered Reports"])
+                                   "with respect to Registered Reports",
+                                   "on Registered Reports (RRs)", "on Registered Reports studies", "on Registered Reports by field",
+                                   'in terms of "Effect Sizes" and "Registered Reports"'])
 def test_a_topic_is_no_further_study_in_a_comparison(topic):
     groups = comparison_groups(f"Compare Nosek (2015) and Ioannidis (2005) {topic}", CATALOG)
     assert {k: [p.key for p in v] for k, v in groups.items()} == {"Nosek (2015)": ["nosek"], "Ioannidis (2005)": ["ioannidis"]}
@@ -414,13 +416,18 @@ def test_linked_titles_and_citations_are_compared_without_the_word_compare(quest
     "How do Effect Sizes differ from Registered Reports?",
     "How does Nosek (2015) compare Registered Reports to standard publishing?",
     f'What does "{FULL[0].title}" say in comparison with others about Effect Sizes?',
+    "What are the differences between Registered Reports (RRs) and Pre-analysis Plans (PAPs)?",
+    "What is the difference between open science and registered reports?",
+    'What did Nosek (2015) say about "Registered Reports" and "Effect Sizes"?',
+    "Compare developments since 2015, Registered Reports, and Effect Sizes",
 ])
 def test_capitalized_concepts_are_no_studies(question):
     assert not comparison_groups(question, CATALOG)
 
 
 @pytest.mark.parametrize("question", [
-    "Compare the Registered Reports and Effect Sizes papers", 'Compare "Registered Reports" and "Effect Sizes"',
+    "Compare the Registered Reports and Effect Sizes papers",
+    "Compare the Registered Reports paper with Effect Sizes (2009)",
     "Compare the Registered Reports paper, Effect Sizes and Nosek (2015)",
 ])
 def test_cued_or_quoted_short_titles_are_studies(question):

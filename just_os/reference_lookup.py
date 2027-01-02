@@ -280,7 +280,7 @@ class Mention:
     end: int
     papers: List[Paper]
     clear: bool  # long and distinctive enough to name a paper without further cues
-    full: bool  # the whole title, not only the words before its colon
+    likely: bool  # a full title in quotes, a few words long. Beside other studies it can still be a topic
 
 
 TOKEN = re.compile(r"\w+")
@@ -318,8 +318,10 @@ def _title_spans(title: List[str], title_words: set, typed: List[str]) -> List[T
     if not best:
         return []
     start, end = best[1]
-    while end < len(typed) and typed[end].isdigit() and typed[end] in title:
-        end += 1  # "... 2010-2015" belongs to the title, not to its citation
+    # A closing "2010-2015" or "et al. (2009)" belongs to the title, not to its citation.
+    tail = title[max(i for i, token in enumerate(title) if token in title_words) + 1:]
+    if tail and typed[end:end + len(tail)] == tail:
+        end += len(tail)
     return [(start, end)]
 
 
@@ -354,7 +356,8 @@ def _mentions(question: str, papers: List[Paper]) -> List[Mention]:
         place = places[span[0]][0], places[span[1] - 1][1]
         other = next((t for t in taken if _overlaps(span, t[0])), None)
         if other is None:
-            taken.append((span, rank, Mention(*place, [p], clear, bool(rank[2]))))
+            taken.append((span, rank, Mention(*place, [p], clear, bool(
+                rank[2] and (":" in p.title or len(p.title_words) >= MIN_TITLE_WORDS) and any(_overlaps(place, quote) for quote in quotes)))))
         # "Registered Reports" can be one paper's title and the start of another's.
         elif span == other[0] and p.key not in full and (rank == other[1] or not rank[2]):
             other[2].papers.append(p)
@@ -395,23 +398,21 @@ def _named_works(question, papers, mentions=None):
     return works
 
 
-def _quoted(question, mention) -> bool:
-    return any(_overlaps((mention.start, mention.end), quote.span()) for quote in QUOTED_TITLE.finditer(question))
+NO_AUTHOR = STOP | COMMON | MONTHS | {"since", "until", "during", "around"}
+DATE = rf"\(?{YEAR.pattern}"
 
 
 def _studies_only(question, mentions, references):
-    """Leave out short or generic titles that can just as well be topics, capitalized or not ("Compare Registered
-    Reports and Effect Sizes"). A cue, or a direct link to another study or quoted title, makes them studies."""
+    """A short or generic title can just as well be a topic ("Bayesian inference and Bayes factor", "on Registered
+    Reports (RRs)"). Only a word such as "paper", a date or a direct link to another study makes it a study."""
     kept, unsure = [], []
     for m in mentions:
         before, after = question[:m.start].rstrip("\"“‘' "), question[m.end:].lstrip("?!.\"”’' ")
-        cued = re.search(rf"\b(?:{WORK_CUE}|I mean(?:t)?)$|\($", before, re.I) or re.match(
-            rf"(?:{WORK_CUE}|studies|articles)\b|\(|by\b|{YEAR.pattern}", after, re.I)
-        (kept if m.clear or cued else unsure).append(m)
-    alike = [(m, [k for k in mentions if k is not m and (
-        k.full and m.full or _quoted(question, k) and _quoted(question, m))]) for m in unsure]
-    while linked := [m for m, others in alike if m not in kept and _coordinated(
-            question, m.start, m.end, references + [(k.start, k.end) for k in kept + others])]:
+        cued = re.search(rf"\b(?:{WORK_CUE}|I mean(?:t)?)$|\([^()]*{YEAR.pattern}[,;]$", before, re.I) or re.match(
+            rf"(?:{WORK_CUE})\b|[,;]?\s*{DATE}|(?:\(|by\s)[^()]{{3,60}}?{DATE}", after, re.I)
+        (kept if m.clear or cued or m.likely and not references else unsure).append(m)
+    while linked := [m for m in unsure if m not in kept and _coordinated(
+            question, m.start, m.end, references + [(k.start, k.end) for k in kept])]:
         kept += linked
     return sorted(kept, key=lambda m: m.start)
 
@@ -442,7 +443,8 @@ def comparison_groups(question: str, papers: List[Paper]) -> Dict[str, List[Pape
         masked[a] = start, end
         citations = citations[:start] + " " * (end - start) + citations[end:]
     solid = [masked[a] for a, b in spans if works.get(question[a:b]) and all(a != m.start for m in mentions)]
-    cited = [m.span() for m in re.finditer(rf"[^\W\d_]{{3,}}(?:\s+et al\.?)?,?\s+\(?{YEAR.pattern}\)?", citations)]
+    cited = [m.span() for m in re.finditer(rf"([^\W\d_]{{3,}})(?:\s+et al\.?)?,?\s+{DATE}\)?", citations)
+             if m[1].lower() not in NO_AUTHOR]
     series = [c.span() for c, title in _title_candidates(question) if title[-1].isdigit()]
     studies = _studies_only(question, mentions, solid + cited + series)
     works = _named_works(question, papers, studies)
