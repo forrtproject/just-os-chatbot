@@ -7,9 +7,12 @@ import re
 # A dollar immediately before another amount starts a new price, as in $20|A|$.50.
 DOLLARS = re.compile(
     r"(?<![\\$])\$\$(?s:.*?)\$\$"
-    r"|(?<![\\$])\$(?!\s)(?=([^$\n]+)(?<![\\\s])\$(?![\d$]|[.,]\d))"
+    r"|(?<![\\$])\$(?=([^$\n]+)(?<!\\)\$(?![\d$]|[.,]\d)(?!(?<=\s\$)[\w\\]))"
 )
-CURRENCY = re.compile(r"(?<!\w)(?:[A-Z]{1,3}|Can|Mex)$")
+SINGLE_CURRENCY = "ABCHJLNRS"
+DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex", "BR", "USD", "CAD", "AUD", "NZD"}
+CURRENCY_CODE = rf"(?:[{SINGLE_CURRENCY}]|{'|'.join(sorted(DOLLAR_PREFIXES))})"
+CURRENCY = re.compile(rf"(?<!\w){CURRENCY_CODE}$")
 AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?(?![\w.,])")
 
 
@@ -28,6 +31,7 @@ def mask_math_bars(text: str) -> str:
             right = match.end()  # display math may span multiple rows
         else:
             right = left + len(body) + 2
+            body = body.strip()
             before, after = text[max(0, left - 4):left], text[right:right + 1]
             # Currency suffixes and stand-alone dollar cells can surround
             # a complete column: US$|Plan|CA$ and |$|Plan [1]|$|.

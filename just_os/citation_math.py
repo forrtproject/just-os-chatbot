@@ -3,7 +3,7 @@
 import re
 from typing import Iterator
 
-from just_os.inline_math import mask_math_bars
+from just_os.inline_math import CURRENCY, CURRENCY_CODE, DOLLAR_PREFIXES, SINGLE_CURRENCY, mask_math_bars
 
 
 AMOUNT = re.compile(r"(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?")
@@ -26,14 +26,12 @@ PRICE_BREAK = (
     rf"|\|[^$\n]*\||{SEPARATOR})?"
     r"[ \t]*(?:(?<=\s)'|[(（])?"
 )
-SINGLE_CURRENCY = "ABCHJLNRS"
-DOLLAR_PREFIXES = {"US", "CA", "Can", "AU", "NZ", "HK", "SG", "NT", "MX", "Mex", "BR", "USD", "CAD", "AUD", "NZD"}
 SIGN = r"[~≈<>≥≤]"
 # The sign may be inside or outside the emphasis. Require a matching
 # closer on the amount so an operator or subscript cannot open emphasis.
 NEXT_PRICE = (
     rf"(?<![\]\ue003]){SIGN}?(?:(?P<em>\*{{1,3}}|_{{1,3}}){SIGN}?)?"
-    rf"(?-i:[{SINGLE_CURRENCY}]|{'|'.join(sorted(DOLLAR_PREFIXES))})?\$"
+    rf"(?-i:{CURRENCY_CODE})?\$[ \t]*"
     rf"(?(em){PRICE}(?P=em)|{AMOUNT.pattern})"
 )
 LITERAL = r"<(a|code|pre)\b[^>]*>.*?</\1>|\$\$.*?\$\$"
@@ -41,12 +39,12 @@ INLINE = re.compile(
     LITERAL
     # In compact tables the dollar in a currency cell (US$|...) ends
     # that cell even when there is no space before the next column.
-    + r"|(?<![\\$])\$(?!\s)(?!(?<=[A-Za-z]\$)\|)(?=[^$\n]*\w)"
+    + r"|(?<![\\$])\$(?!(?<=[A-Za-z]\$)[| \t])(?=[^$\n]*\w)"
     # Do not consume the opening dollar of a following formula or amount.
-    rf"(?!{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\s)\$"
+    rf"(?!{PRICE_BREAK}(?:{SIGN}?[*_]{{0,3}}\$(?:(?<=\s\$)[ \t]+)?(?=[\w\\\[［({{|+−-]|[.,]\d)(?=[^$\n]*\w)[^$\n]+(?<!\\)\$"
     rf"|{NEXT_PRICE}))"
     r"(?P<math>(?:(?!\[ *cite:|https?://)[^$\n])+)"
-    r"""(?<![\\\s(\[{（“‘"])\$(?!\$)""", re.I | re.S
+    r"""(?<![\\(\[{（“‘"])\$(?!\$)(?!(?<=\s\$)[\w\\])""", re.I | re.S
 )
 SOURCE_RUN = re.compile(rf"{SOURCE}(?:[ \t]*{SOURCE})*[*_)]*")
 
@@ -97,7 +95,7 @@ def price_with_source(value: str) -> bool:
     if "|" in prefix:
         # Column delimiters enclose any intervening cells. A trailing bar
         # after an operator can instead belong to an absolute value.
-        return prefix.startswith("|") and prefix.endswith("|")
+        return prefix.startswith("|") and prefix.endswith("|") and bool(CURRENCY.fullmatch(label[0]))
     if label[0] in DOLLAR_PREFIXES:
         return True
     # A parenthetical currency note closes after the dollar. A half-open

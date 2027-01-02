@@ -357,12 +357,14 @@ def test_formula_bars_after_a_table_do_not_reopen_it(gap):
                        "|x[1]| = 1", "2|r[1]| > .6", "|x[1]|^2", "|x[1]| + 1",
                        "x[1] = |y|", "x + |y[1]| + 2", r"|x[1]| \leq 1",
                        "r[1] = P(A|B)", "E[X[1] | Y]", "2|r[1]| + X", "2|r[1]| = CI",
-                       "2x[1] | Y"):
+                       "2x[1] | Y", " E[X[1] | Y] ", "2|x[1]| V", " 2|x[1]| kg ", "2|x[1]| Hz"):
         text = table + gap + f"See ${expression}$ [3]."
         assert list(cell_breaks(text)) == list(cell_breaks(table))
         assert citations.citation_ids(text, PAGES) == [2, 3]
-    fee = table + gap + "Fee $500 [3]—$E[X[1]|B]$ [4]."
-    assert citations.citation_ids(fee, PAGES) == [2, 3, 4]
+        assert citations.for_editor(text, PAGES) == text.replace("[2]", "[cite:2]").replace("[3]", "[cite:3]")
+    for tail in ("—$E[X[1]|B]$", " and $ E[X[1] | B] $", " and $ 600"):
+        fee = table + gap + f"Fee $500 [3]{tail} [4]."
+        assert citations.citation_ids(fee, PAGES) == [2, 3, 4]
     if gap:
         assert list(cell_breaks(table + gap + "One | two")) == list(cell_breaks(table))
 
