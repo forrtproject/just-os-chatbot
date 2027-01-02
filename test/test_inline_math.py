@@ -102,6 +102,8 @@ def test_an_unframed_price_row_stays_in_the_table(row):
 def test_display_math_cannot_hide_a_table():
     tiers = "Tier $$ is cheap.\n\n" + table(["A", "$$"]) + "\n\nTier $$ is listed above."
     assert mask_math_bars(tiers) == tiers
+    windows = tiers.replace("\n", "\r\n")
+    assert mask_math_bars(windows) == windows
     display = "$$\n|a| = |b|\n$$"
     assert mask_math_bars(display) == display.replace("|", " ")
     assert mask_math_bars("\0" + display) == "\0" + display.replace("|", " ")
