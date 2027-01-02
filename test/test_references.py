@@ -1761,7 +1761,10 @@ def test_numbers_in_quoted_code_are_not_sources(mark, quote):
     ("(Data help [0]. [1]) Code helps.", [[0, 1]]), ("Data help [0]. [1]. Code helps [2].", [[0, 1], [2]]),
     ("Data help [0]. [1]. [2]. Code helps [3].", [[0, 1, 2], [3]]), ("Data help [0]. [1]. Code helps.", [[0, 1]]),
     ("Data help [0]! [1]! [2]!", [[0, 1, 2]]), ("Data help [0]. [1] Code helps.", [[0], [1]]),
-    ("「数据有用 [0]。[1]」代码有用 [2]。", [[0, 1], [2]]),
+    ("「数据有用 [0]。[1]」代码有用 [2]。", [[0, 1], [2]]), ("« Data help [0]. [1] » Code helps [2].", [[0, 1], [2]]),
+    ("« Data help [0]. [1] »", [[0, 1]]),
+    ("هل تساعد البيانات [0]؟ [1]؟ [2]؟", [[0, 1, 2]]), ("डेटा मदद करता है [0]। [1]। [2]।", [[0, 1, 2]]),
+    ("Data help [0]. [1] »Code helps.«", [[0], [1]]),
 ])
 def test_a_source_that_ends_a_sentence_supports_it(answer, expected):
     from just_os.claims import cited_claims

@@ -47,13 +47,14 @@ CLAIM_END = re.compile(
     rf"(?:[。！？؟।]|[.!?](?={CLOSERS}(?:\s|\[|$))){CLOSERS}(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
 # A source can introduce a list, symbols or code that was removed, as in "[1]:".
-LEADS_ON = re.compile(rf"\s+\S|(?!{CLOSING_MARK})[^\s.!?。！？؟।]")
+# French puts a space before the closing mark in "« Claim [0]. [1] »".
+LEADS_ON = re.compile(rf"\s+(?![»›](?:\s|$|[.!?]))\S|(?!{CLOSING_MARK})[^\s.!?。！？؟।]")
 # Sources after the last sentence, as in "Claim [0]. [1]. [2].", have no other claim.
-REMAINING_SOURCES = re.compile(rf"(?:[.!?。！？]?\s*{REFERENCE_GROUP.pattern})+[.!?。！？]?\s*", re.I)
+STOPS = r"[.!?。！？؟।]"
+REMAINING_SOURCES = re.compile(rf"(?:{STOPS}?\s*{REFERENCE_GROUP.pattern})+{STOPS}?\s*", re.I)
 # Punctuation after a source, and further sources that end like a sentence, cannot
 # introduce the next claim: "(Claim [0]. [1]) Next." or "Claim [0]. [1]. [2]. Next."
-STOPS = r"[.!?。！？؟।]"
-AFTER_SOURCE = rf"(?:[)\]}}）」』》】]|{CLOSING_MARK}(?=\s|$|{STOPS}))*"
+AFTER_SOURCE = rf"(?:[)\]}}）」』》】]|(?:{CLOSING_MARK}|[ \u00a0\u202f][»›])(?=\s|$|{STOPS}))*"
 SENTENCE_TAIL = re.compile(
     rf"(?P<kept>{AFTER_SOURCE}(?:{STOPS}{AFTER_SOURCE}\s*{REFERENCE_GROUP.pattern}(?={AFTER_SOURCE}{STOPS}){AFTER_SOURCE})*)"
     rf"(?:{STOPS}{AFTER_SOURCE})?", re.I

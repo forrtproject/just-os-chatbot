@@ -19,7 +19,7 @@ CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
 DISPLAY = re.compile(
     r"(?<![\\$])\$\$(?!\$)(?![^$]*(?:\[ *cite:|\ue002|https?://))"
     r"(?!(?=[^$]*(?<![\\{A-Za-z])[^\W\d_]{2})[^$]*(?<![\w)\]}=+*/<>(,−-])(?<![=+*/<>(,−-]\s)\[\d+(?:, *\d+)*\])"
-    r"(?:\\.|(?!\n[ \t]*\n)[^$\\])*\$\$(?!\$)"
+    r"(?:\\.|(?!\n[ \t]*\r?\n)[^$\\])*\$\$(?!\$)"
 )
 DOLLAR = re.compile(r"(?<!\\)(?:\\\\)*(?P<dollar>\$+)")
 # A closing dollar does not precede an amount, as in $20|A|$.50, and a dollar
