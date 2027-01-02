@@ -45,7 +45,7 @@ def cards(table: pd.DataFrame) -> pd.DataFrame:
     return table[(table.in_index == "no") & (table.excluded_in_source != "yes") & (text >= MIN_CHARS) & (table.title != "")]
 
 
-METADATA_FIELDS = ["doi_hash", "title", "creators", "doi", "link_to_resource", "material_type", "conditions_of_use",
+METADATA_FIELDS = ["doi_hash", "title", "creators", "pub_year", "doi", "link_to_resource", "material_type", "conditions_of_use",
                    "FORRT_clusters"]
 
 
@@ -64,7 +64,7 @@ def main():
     for r in rows.itertuples():
         stem = "card-" + hashlib.sha1((r.doi or r.url or r.title).encode()).hexdigest()[:16]
         (OUT / f"{stem}.md").write_text(card(r), encoding="utf-8")
-        meta.append({"doi_hash": stem, "title": r.title, "creators": r.authors, "doi": r.doi,
+        meta.append({"doi_hash": stem, "title": r.title, "creators": r.authors, "pub_year": r.year, "doi": r.doi,
                      "link_to_resource": r.url or (f"https://doi.org/{r.doi}" if r.doi else ""),
                      "material_type": f"{CARD_TYPE}: {r.type or r.category}", "conditions_of_use": r.licence,
                      "FORRT_clusters": r.clusters})

@@ -109,9 +109,9 @@ def test_persistent_substitution_is_never_shown_or_remembered():
 def test_both_kleins_are_candidates_and_ambiguity_survives_table_edit():
     q = comparison([*CATALOG, LABS], (OSC, CAM, GUIDE, LABS), PRIOR.split("An earlier")[0] + "Another candidate [3].")
     prompt = q.response_generator.client_manager.calls[0]["messages"][-1]["content"]
-    assert "Klein et al. (2018) (ambiguous): [2] [3]" in prompt
-    assert "Open Science Collaboration (2015): [0]" in prompt
-    assert "Camerer et al. (2018): [1]" in prompt
+    assert "Klein et al. (2018) (ambiguous): [cite:2] [cite:3]" in prompt
+    assert "Open Science Collaboration (2015): [cite:0]" in prompt
+    assert "Camerer et al. (2018): [cite:1]" in prompt
     client = q.response_generator.client_manager = FakeClient(
         completion(GOOD.replace("Unavailable", "13")), completion(GOOD))
     result = list(q.get_response(TABLE, "chat"))[-1]
@@ -1311,10 +1311,35 @@ def test_new_reporting_subject_cannot_supply_a_table_value(subject, finding, for
     saved = q.chat_manager.messages[-1]
     assert saved["content"] == good
     retry = q.response_generator.client_manager.calls[1]["messages"][-1]["content"]
-    assert "- Allen (2020) | River Delta | [0]" in retry
-    assert "- Baker (2021) | Forest Canopy | [1]" in retry
+    assert "- Allen (2020) | River Delta | [cite:0]" in retry
+    assert "- Baker (2021) | Forest Canopy | [cite:1]" in retry
     assert list(q.get_response("Put the results in a table", "chat"))[-1]["outcome"] == "answered"
     assert q.chat_manager.messages[-1]["content"] == table
+
+
+@pytest.mark.parametrize("token", ["[cite:{}]", "[cite: {}]"])
+@pytest.mark.parametrize("finding, other", [("14%", "37%"), ("$d = 0.20$", "$d = 0.45$"), ("-12.5%", "12.5%"),
+                                            (r"$14\%$", r"$37\%$"), ("$r = .20$ (36%)", "$r = .45$ (62%)")])
+def test_explicit_citation_tokens_keep_results_with_their_study(token, finding, other):
+    def cited(text):
+        return text.replace("[0]", token.format(0)).replace("[1]", token.format(1))
+
+    good = f"- Allen (2020) reported {finding} [0].\n- Baker (2021) reported {other} [1]."
+    swapped = good.replace("[0]", "[x]").replace("[1]", "[0]").replace("[x]", "[1]")
+    table = f"| Study | Result |\n|---|---|\n| Allen (2020) [0] | {finding} |\n| Baker (2021) [1] | {other} |"
+    wrong = table.replace(finding, "?").replace(other, finding).replace("?", other)
+    q = conversation("Compare Allen 2020 and Baker 2021", [ALLEN, BAKER], cited(swapped), cited(good),
+                     cited(wrong), cited(table), modes=[("transform_only", "table")])
+    client = q.response_generator.client_manager
+    # History keeps plain source numbers, with an invisible joiner between a formula and its source.
+    assert q.chat_manager.messages[-1]["content"].replace("\u2060", "") == good
+    assert len(client.calls) == 2
+    result = list(q.get_response("Put the results in a table", "chat"))[-1]
+    assert result["outcome"] == "answered" and len(client.calls) == 4
+    rows = BeautifulSoup(result["message"], "html.parser").select("tbody tr")
+    assert [bool(row.select("a")) for row in rows] == [True, True]
+    assert "cite" not in BeautifulSoup(result["message"], "html.parser").get_text()
+    assert q.chat_manager.messages[-1]["content"].replace("\u2060", "") == table
 
 
 @pytest.mark.parametrize("clause", [

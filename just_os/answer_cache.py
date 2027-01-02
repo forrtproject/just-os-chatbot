@@ -21,6 +21,7 @@ from typing import Any, Dict, Optional
 import numpy as np
 
 from just_os import trace
+from just_os.references import EXCERPT_FORMAT
 
 logger = logging.getLogger(__name__)
 
@@ -87,9 +88,9 @@ NAMESPACE_KEYS = (
 )
 
 
-# Raised when a rule that changes stored answers changes outside the settings above (2: quotes only from a licence
-# in conditions_of_use, so answers cached with cluster PDF quotes are not sent again)
-CACHE_VERSION = 2
+# Raised when stored answers change outside the settings above. Version 4 keeps answers
+# whose citations were numbered by title alone, or with collapsed lists, out of replies.
+CACHE_VERSION = 4
 
 
 def file_hash(path: Optional[str]) -> Optional[str]:
@@ -113,6 +114,9 @@ def index_fingerprint(config: Dict[str, Any]) -> list:
 
 
 class AnswerCache:
+    # Ignore cached answers with unlinked page citations or nested URL anchors.
+    LINK_FORMAT = 2
+
     def __init__(self, redis, embed_model, config: Dict[str, Any]):
         self.redis = redis
         self.embed_model = embed_model
@@ -120,7 +124,7 @@ class AnswerCache:
         self.min_similarity = config["ANSWER_CACHE_MIN_SIMILARITY"]
         self.max_items = config["ANSWER_CACHE_MAX_ITEMS"]
         self.config = config
-        self.fingerprint = index_fingerprint(config)  # read once at start, like the index itself
+        self.fingerprint = [EXCERPT_FORMAT, *index_fingerprint(config)]  # read once at start, like the index itself
         self.key = self.key_for(None)
 
     def key_for(self, model: Optional[str], router: Optional[str] = None) -> str:
@@ -131,7 +135,7 @@ class AnswerCache:
             values[NAMESPACE_KEYS.index("CITATION_MODEL")] = model
         if router:
             values[NAMESPACE_KEYS.index("ROUTER")] = router
-        raw = json.dumps([CACHE_VERSION, *values, self.fingerprint], default=str)
+        raw = json.dumps([CACHE_VERSION, self.LINK_FORMAT, *values, self.fingerprint], default=str)
         return f"answer_cache:{hashlib.md5(raw.encode()).hexdigest()[:12]}"
 
     def _vector(self, query: str, query_vector: Optional[np.ndarray] = None) -> np.ndarray:

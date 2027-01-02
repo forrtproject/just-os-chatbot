@@ -37,7 +37,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from just_os.references import normalize_doi
+from just_os.references import normalize_doi, title_key as normalized_title
+from scripts.audit_metadata import prepare
+from scripts.metadata_registry import doi_of, load
 
 BASE = Path("data/lists/resources/forrt_clusters")
 PDF_DIR = Path("data/pdfs/forrt_clusters")
@@ -69,7 +71,7 @@ FIELDS = ["title", "authors", "year", "doi", "url", "category", "type", "cluster
 
 
 def title_key(title) -> str:
-    return re.sub(r"[^a-z0-9]", "", html.unescape(str(title or "")).lower())
+    return normalized_title(html.unescape(str(title or "")))
 
 
 def url_key(url) -> str:
@@ -124,19 +126,24 @@ def records():
                                         doi=r["Official URL"], type="Website", clusters=r["Topic cluster"])
 
 
+def unpaywall_key(doi):
+    """Unpaywall cache keys for OSF preprints predate version-specific citation links."""
+    return OSF_VERSION.sub(r"\1", doi)
+
+
 def merge(rows):
     """Rows -> one dict per resource. Keys: DOI; else the title of a resource with a DOI; else link; else title."""
-    by_key, title_of_doi = {}, {}
+    by_key, title_of_doi = {}, defaultdict(set)
     # OSF preprint versions (osf.io/ab12c_v3) are the same preprint
-    rows = [(src, i, {**r, "doi": OSF_VERSION.sub(r"\1", normalize_doi(r.get("doi")) or "")}) for src, i, r in rows]
+    rows = [(src, i, {**r, "doi": doi_of(r.get("doi")) or doi_of(r.get("url")) or ""}) for src, i, r in rows]
     for src, i, r in sorted(rows, key=lambda x: not x[2]["doi"]):  # DOI rows first, so titles can join them
         tk = title_key(r.get("title"))
         if r["doi"]:
-            key = "doi:" + r["doi"]
+            key = "doi:" + OSF_VERSION.sub(r"\1", r["doi"])
             if len(tk) >= 20:
-                title_of_doi.setdefault(tk, key)
-        elif len(tk) >= 20 and tk in title_of_doi:
-            key = title_of_doi[tk]
+                title_of_doi[tk].add(key)
+        elif len(tk) >= 20 and len(title_of_doi[tk]) == 1:
+            key, = title_of_doi[tk]
         elif url_key(r.get("url")):
             key = "url:" + url_key(r.get("url"))
         elif tk:
@@ -234,7 +241,7 @@ def have():
         m = {k: (next(iter(x.values()), "") if isinstance(x, dict) else x) for k, x in v["__data__"]["metadata"].items()}
         if m.get("material_type") == "FORRT Glossary":
             continue
-        key = normalize_doi(m.get("doi")) or normalize_doi(m.get("link_to_resource")) or title_key(m.get("title"))
+        key = normalize_doi(m.get("doi")) or doi_of(m.get("link_to_resource")) or title_key(m.get("title"))
         index.setdefault(key, m)
         kind = index_kind(m, web_links)
         for k in (key, url_key(m.get("link_to_resource"))):
@@ -256,10 +263,12 @@ def have():
 
 
 def build():
-    items = merge(records())
+    rows = list(records())
+    prepare((r for _, _, r in rows), load(), article=True)
+    items = merge(rows)
     index, index_titles, kinds, pdfs, files = have()
     tries = last_tries()
-    oa = open_access({i["doi"] for i in items.values() if i.get("doi")})
+    oa = open_access({unpaywall_key(i["doi"]) for i in items.values() if i.get("doi")})
     listed, rows = set(), []
     for it in items.values():
         doi, tk = it.get("doi", ""), title_key(it.get("title"))
@@ -269,12 +278,12 @@ def build():
         tried = tries.get(doi) or tries.get(uk) or tries.get(tk) or ("", "", "")
         listed.update({doi or tk, index_titles.get(tk)})
         pdf = pdfs.get(doi) or pdfs.get(tk) or files.get(str(it.get("pdf_file", "")).lower(), "")
-        is_oa, status, oa_url, oa_licence, year = oa.get(doi, (None, "", "", "", ""))
+        is_oa, status, oa_url, oa_licence, year = oa.get(unpaywall_key(doi), (None, "", "", "", ""))
         licence = it.get("licence") or oa_licence
         if is_oa is None and re.search(r"\bcc[- ]?(by|0)|public.?domain", licence, re.I):
             is_oa = True
         rows.append({
-            "title": html.unescape(it.get("title", "")), "authors": it.get("authors", ""), "year": year, "doi": doi,
+            "title": html.unescape(it.get("title", "")), "authors": it.get("authors", ""), "year": it.get("year") or year, "doi": doi,
             "url": it.get("url", "") or (f"https://doi.org/{doi}" if doi else ""), "category": category(it),
             "type": it.get("type", ""), "clusters": "; ".join(it["clusters"]), "sub_clusters": "; ".join(it["sub_clusters"]),
             "language": it.get("language", ""), "licence": licence,

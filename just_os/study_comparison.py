@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from bs4 import BeautifulSoup
 
+from just_os.citation_math import SOURCE_MARK
 from just_os.reference_lookup import MONTHS, YEAR, comparison_groups, paper_from_metadata
 from just_os.references import _doi, normalize_doi, paper_key, plain_metadata
 from just_os.sanitize import render_markdown
@@ -58,7 +59,7 @@ def study_instructions(studies, chunks=None):
                      "year together or in separate columns. For missing evidence write Unavailable or —.")
     for label, study in studies.items():
         if chunks is None:
-            cites = " ".join(f"[{i}]" for i in study["ids"])
+            cites = " ".join(f"[cite:{i}]" for i in study["ids"])
         else:
             ids = [i for i in study["ids"] if i in chunks]
             cites = "source IDs " + ", ".join(ids) if ids else ""
@@ -77,7 +78,7 @@ def comparison_retry(studies):
         "write Unavailable or — and ask for the title. Do not include other projects' results.",
     ]
     for label, study in studies.items():
-        ids = " ".join(f"[{i}]" for i in study["ids"])
+        ids = " ".join(f"[cite:{i}]" for i in study["ids"])
         titles = " / ".join(study.get("projects", []))
         lines.append(f"- {label} | {titles or 'unidentified work'} | {ids or 'no passage'}")
     return "\n" + "\n".join(lines)
@@ -984,6 +985,9 @@ def _check_prose(text, studies, chunks, initial, seen, caveats):
 
 def check_answer(markdown, studies, chunks, *, initial=False):
     """Capture original measurements once. Check every edit, regardless of request wording."""
+    # Saved Markdown separates formulas from sources with an invisible mark and
+    # formulas escape the percent sign. Neither is part of a name or a unit.
+    markdown = markdown.replace(SOURCE_MARK, "").replace("\\%", "%")
     if initial:
         studies = {label: dict(study, claims=[], uncertain=False) for label, study in studies.items()}
     soup = BeautifulSoup(render_markdown(markdown, extensions=["tables"]), "html.parser")
