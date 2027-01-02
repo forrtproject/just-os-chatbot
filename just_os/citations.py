@@ -214,6 +214,10 @@ def tag(text: str, valid_ids: Collection[int], *, history: bool = False) -> str:
     return edit_prose(text.replace("\ue002", "").replace("\ue003", ""), resolve, links=True, valid_ids=valid_ids)
 
 
+# Literal price tiers around a source, which would read as display math once it is [n].
+TIERS = re.compile(r"(?<![\\$])\$\$(?!\$)(?=(?:(?!\n[ \t]*\r?\n)[^$\ue002])*\ue002(?:(?!\n[ \t]*\r?\n)[^$])*\$\$(?!\$))")
+
+
 def markdown(tagged: str, remap: Optional[dict] = None) -> str:
     """Write stable source numbers, collapsing adjacent repeated page markers."""
     # Explicit markers disambiguate a pair of dollar signs in the draft.
@@ -230,6 +234,7 @@ def markdown(tagged: str, remap: Optional[dict] = None) -> str:
     def serialize_cell(cell: str) -> str:
         # Escaping one price can leave a newly adjacent pair of delimiters.
         # Each changing pass removes at least one literal dollar.
+        cell = TIERS.sub("&#36;&#36;", cell)
         while (updated := INLINE.sub(dollars, cell)) != cell:
             cell = updated
         return cell
@@ -271,7 +276,7 @@ def preview(raw: str) -> str:
         # Complete links and code have been masked. An unfinished label or code
         # span can still close in the next chunk, after the client has appended it.
         parts, start, depth = [], 0, 0
-        for token in re.finditer(r"(?<!\\)[`\[\]]|^ {0,3}~~~|\n[ \t]*\n", prose, re.M):
+        for token in re.finditer(r"(?<!\\)[`\[\]]|^ {0,3}~~~|\n[ \t]*\r?\n", prose, re.M):
             if token[0].startswith("\n"):
                 depth = 0  # Markdown labels cannot span paragraphs
             elif token[0] == "]":

@@ -1118,20 +1118,34 @@ def test_cited_papers_show_their_excerpts_for_either_marker(tmp_path, marker):
 
 @pytest.mark.parametrize("answer", [
     "- Tier $$ is budget {}.\n- Tier $$ is premium {}.", "Tier $$ is budget {}, while tier $$ is premium {}.",
-    "$$ {} and $$ {}.", "Plans cost $$ (see {}) or $$ {}.",
+    "$$ {} and $$ {}.", "Plans cost $$ (see {}) or $$ {}.", "- Budget: $$ ({})\n- Premium: $$ ({})", "Plans cost $$ {}, $$ {}.",
+    "| Plan | Price |\n| --- | --- |\n| Both | $$ {}, $$ {} |", "- Tier $$ is budget{}.\n- Tier $$ is premium{}.",
+    "- 等级 $$ 便宜{}。\n- 等级 $$ 贵{}。", "Tier $$ is budget **{}**. Tier $$ is premium **{}**.",
     "Fees are **$500 {}** and **$600 {}.**", "Fees are $500 {} and *$600 {}.*", "Fees are $500 {} and **$600 {} per year**.",
-    "The change was $-5 {} and $-10 {}.", "The fee was $10 {} with a $-5 {} discount.", "The change was $+5 {} and $+10 {}.",
+    "The change was $-5 {} and $-10 {}.", "The fee was $10 {} with a $-5 {} discount.", "The change was $+5 {} and $+10 {}.", "The range was $500 {}–$-10 {}.",
     "The fee is $500 {} and +$x[3]$ {}.", "The fee is $500 {} and -$x[3]$ {}.",
 ])
 @pytest.mark.parametrize("markers", [("[cite:1]", "[cite:2]"), ("[1]", "[2]")])
 def test_price_tiers_signs_and_emphasis_keep_both_sources(answer, markers):
-    _, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(answer.format(*markers), PAGES)
-    assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (1, 2)]
-    assert "cite:" not in saved
+    processor = qualle.ReferenceProcessor()
+    # The page route cleans the draft once before rendering it.
+    for draft in (answer.format(*markers), forrt_checks.clean_citations(answer.format(*markers), len(PAGES))):
+        html, _, refs, saved, snapshot = processor.render_forrt_answer(draft, PAGES)
+        assert [r["url"] for r in refs] == [PAGES[n]["url"] for n in (1, 2)]
+        assert "cite:" not in saved
+        assert processor.render_from_snapshot(citations.for_editor(saved, {1, 2}), snapshot)[0] == html
 
 
 @pytest.mark.parametrize("formula", ["$$x = [1, 2]$$", "$$\nSMD = [1, 2]\n$$", "$$x[1] + y[2]$$", "$$ mean[1] - mean[2] $$",
-                                     r"$$\text{mean}[1]$$"])
+                                     r"$$\text{mean}[1]$$", r"$$p \in [0, 1] \text{ for all } n$$", r"$$mean \in [1, 2]$$",
+                                     r"$$x \in [1, 2] \text{ and } y \in [2, 3]$$", "$$mean ∈ [1, 2]$$", "$$mean([1, 2])$$"])
 def test_display_math_keeps_its_brackets(formula):
-    _, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(f"{formula}\n\nResult [cite:3].", PAGES)
-    assert [r["url"] for r in refs] == [PAGES[3]["url"]]
+    for marker in ("[cite:3]", "[3]"):
+        _, _, refs, saved, _ = qualle.ReferenceProcessor().render_forrt_answer(f"{formula}\n\nResult {marker}.", PAGES)
+        assert [r["url"] for r in refs] == [PAGES[3]["url"]]
+        assert saved.startswith(formula)
+
+
+def test_one_source_between_price_tiers_keeps_the_answer():
+    draft = forrt_checks.clean_citations("Tier $$ is budget ([cite:1]) vs tier $$.", len(PAGES))
+    assert [r["url"] for r in qualle.ReferenceProcessor().render_forrt_answer(draft, PAGES)[2]] == [PAGES[1]["url"]]

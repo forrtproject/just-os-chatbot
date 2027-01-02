@@ -36,7 +36,7 @@ SIGN = r"(?:[~≈<>≥≤]|(?<![\]\ue003])[+±−-])"
 NEXT_SIGN = r"[~≈<>≥≤+±−-]"
 NEXT_PRICE = (
     rf"(?<![\]\ue003]){NEXT_SIGN}?(?:(?P<em>\*{{1,3}}|_{{1,3}}){NEXT_SIGN}?)?"
-    rf"(?-i:{CURRENCY_CODE})?\$(?:[ \t]*(?![+−-])|(?<=[\s*_(]\$)(?=[+−-]))"
+    rf"(?-i:{CURRENCY_CODE})?\$(?:[ \t]*(?![+−-])|(?<=[\s*_(–—]\$)(?=[+−-]))"
     rf"(?(em){PRICE}(?:(?:{SOURCE}|\ue002\d+\ue003)[ \t]*)*[^$\n*_|=\\]*(?P=em)|{AMOUNT.pattern})"
 )
 HTML_LITERAL = r"<(a|code|pre)\b[^>]*>.*?</\1>"

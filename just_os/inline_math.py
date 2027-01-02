@@ -13,12 +13,21 @@ TABLE_DIVIDER = re.compile(
     r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?|\|[ \t]*:?-+:?[ \t]*\|"  # One column needs both outer bars.
 )
 CELL_BREAK = re.compile(r"(?<!\\)(?:\\\\)*\|")
-# Display math can span lines, but not paragraphs or rows of a table. Words with
-# a source between two price tiers ("$$ is cheap [1], $$ is not") are prose. An
-# interval such as [0, 1] follows an operator instead.
+# Two price tiers can enclose a source, as in "$$ is cheap [1], $$ is not". Without
+# TeX commands, a source after a word, in brackets of its own, in bold or on its own
+# is prose. An index (mean[1]) or an interval after an operator ([0, 1]) is not.
+NUMBERS = r"\[\d+(?:, *\d+)*\]"
+TIER_SOURCE = (
+    r"(?=[^$\\]*\$\$)(?:"
+    rf"[ \t]+{NUMBERS}[\s,.;:]*\$\$"
+    rf"|[^$]*?(?:[^\W\d_]{{2}} [^\W\d_]{{2,}}|[\u3040-\u30ff\u3400-\u9fff]){NUMBERS}"
+    rf"|[^$]*?\*\*{NUMBERS}\*\*"
+    r"|(?=[^$]*(?<![A-Za-z{])[^\W\d_]{2})"
+    rf"[^$]*(?<![\w)\]}}=+*/<>≤≥≈~∈⊂⊆,−-])(?<!\w\()(?<![=+*/<>≤≥≈~∈⊂⊆(,−-]\s){NUMBERS})"
+)
+# Display math can span lines, but not paragraphs or rows of a table.
 DISPLAY = re.compile(
-    r"(?<![\\$])\$\$(?!\$)(?![^$]*(?:\[ *cite:|\ue002|https?://))"
-    r"(?!(?=[^$]*(?<![\\{A-Za-z])[^\W\d_]{2})[^$]*(?<![\w)\]}=+*/<>(,−-])(?<![=+*/<>(,−-]\s)\[\d+(?:, *\d+)*\])"
+    rf"(?<![\\$])\$\$(?!\$)(?![^$]*(?:\[ *cite:|\ue002|https?://))(?!{TIER_SOURCE})"
     r"(?:\\.|(?!\n[ \t]*\r?\n)[^$\\])*\$\$(?!\$)"
 )
 DOLLAR = re.compile(r"(?<!\\)(?:\\\\)*(?P<dollar>\$+)")
@@ -26,6 +35,7 @@ DOLLAR = re.compile(r"(?<!\\)(?:\\\\)*(?P<dollar>\$+)")
 # between a space and a word opens the next formula.
 NOT_CLOSING = re.compile(r"\d|[.,]\d|(?<=\s\$)[\w\\]|(?<=\s\$\$)[\w\\]")
 PRICE = re.compile(r"[ \t]*[+−-]?(?:\d[\d.,]*|[.,]\d+)[kKmMbB]?(?![A-Za-z0-9_\u0370-\u03ff])")
+SENTENCE = re.compile(r"[^\W\d_]+ [^\W\d_]+ .*[.!?]$")
 UNIT_CODE = rf"(?:[A-Z]{{3}}|{'|'.join(sorted(DOLLAR_PREFIXES))})\b"
 UNIT = re.compile(rf"{UNIT_CODE}|[^\w\\({{\[+−-]|$")
 # A number before an operator starts an expression, as in $0 < |x|$, and a
@@ -140,7 +150,7 @@ def _formulas(line: str, width: int | None, header: bool, style: tuple[bool, boo
             return 20
         # A sentence can directly follow a table. Its bars rarely look like those above.
         if cells - hidden == 1 and not framed and not header:
-            return 0.5 if style == _style(line) else -2
+            return -2 if style != _style(line) or SENTENCE.match(row) else 0.5
         return 20 if header else 4
 
     _, (_, spans) = min(readings[-1].items(), key=lambda r: (r[1][0] + length_cost(r[0]), r[0]))
