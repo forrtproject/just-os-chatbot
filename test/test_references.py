@@ -1130,7 +1130,7 @@ def test_dollars_in_separate_cells_do_not_hide_columns(header, row):
         assert list(cited_clauses(table)) == row
 
 
-@pytest.mark.parametrize("formula", ["$2|x|$", "$E[X | Y]$", "$|r| > .3$", "$P(A|B)$ + 1", "$$2|x|$$"])
+@pytest.mark.parametrize("formula", ["$2|x|$", "$E[X | Y]$", "$|r| > .3$", "$P(A|B)$ + 1", "$$2|x|$$", "$2|x|$-1"])
 @pytest.mark.parametrize("framed", [True, False])
 def test_a_formula_inside_a_table_cell_keeps_its_bars_and_source(formula, framed):
     from bs4 import BeautifulSoup
@@ -1164,6 +1164,15 @@ def test_price_before_a_formula_across_multiple_cells_preserves_cited_columns():
     table = "Fee|Source|Type|Formula\n---|---|---|---\n$500|Report [3]|APC|$x$ [2]"
     assert separate_tables(table) == table
     assert list(cited_clauses(table)) == ["Report [3]", "$x$ [2]"]
+
+
+@pytest.mark.parametrize("cell", ["$ x $ [1]", "$ per month [1]"])
+def test_price_before_a_cited_dollar_cell_preserves_both_sources(cell):
+    from just_os.claims import cited_clauses, separate_tables
+
+    table = f"Fee|Source|Type|Detail\n---|---|---|---\n$500|Report [3]|APC|{cell}"
+    assert separate_tables(table) == table
+    assert list(cited_clauses(table)) == ["Report [3]", cell]
 
 
 @pytest.mark.parametrize("example", [
