@@ -1248,7 +1248,7 @@ def test_sources_after_a_statement_about_an_interval_stay_sources(text):
     "- **KI:** [1, 3] untersuchen Sprachmodelle.", "Studien zur KI von [1, 3] zeigen Chancen.", "- **CI:** [1, 3] recommend automated testing.",
     "- **Large-scale:** [1, 3] examine replications.", "Large-scale [1, 3] [2] projects.", "Overview\n========\n[1, 3] recommend it.", "Overview\n========\n[1, 2, 3] recommend it.",
     "- **95% CI:** [1, 3] recommend it.", "- **Scale:** [1, 3] developed measures.", "**Confidence interval:** [1, 3] explain it.", "We adapted the scale from [1, 3].",
-    "We adapted a scale from [1, 3].", "The scale of [1, 3] measures trust.", "Country HDI [1, 3] matters.", "Reports on the HDI [1, 3] [2].", "Group A [1, 3] scale up their work.",
+    "We adapted a scale from [1, 3].", "Wir übernahmen eine Skala von [1, 3].", "The scale of [1, 3] measures trust.", "Country HDI [1, 3] matters.", "Reports on the HDI [1, 3] [2].", "Group A [1, 3] scale up their work.",
     "Vitamin A [1, 3] interval training.", "Use of the KI [1, 3] [2].", "Authors of the [1, 3] studies used a scale.", "**Range:** [1, 3] Smith",
 ])
 def test_a_label_or_a_noun_alone_does_not_turn_sources_into_an_interval(text):
@@ -1256,7 +1256,7 @@ def test_a_label_or_a_noun_alone_does_not_turn_sources_into_an_interval(text):
 
 
 @pytest.mark.parametrize("text", [
-    "On a [1, 7] scale.", "On a [1, 7] Likert scale.", "A [1, 7] response scale was used.", "Ratings. The [1, 7] scale was used.", "Auf einer [1, 7] Likert-Skala.",
+    "On a [1, 7] scale.", "On a [1, 7] Likert scale.", "On a [1, 7] 7-point scale.", "On a [1, 7] 7-point Likert-type response scale.", "A [1, 7] response scale was used.", "Ratings. The [1, 7] scale was used.", "Auf einer [1, 7] Likert-Skala.",
     "Auf einer [1, 7]-Skala.", "In the [1, 5] range.", "95% CI: [1, 3].", "95% CI: [1, 3] for d.", "**Scale:** [1, 7].", "**Range:** [1, 5]\n- next", "The 95% CI is [1, 3].",
     "The CI was [1, 3].", "The HDI is [1, 3].", "95% HDI [1, 3].", "d = 0.4, CI [1, 3].", "d = 0.4 (95% CI: [1, 3]).", "We used a scale from [1, 7].", "a 7-point Likert scale from [1, 7].",
     "x = [1, 3].", "A response scale ranging from [1, 7].", "(range [1, 5])", "Eine Skala von [1, 7].", "On a\n[1, 7] scale.", "The mean was 3 (95% CI [1, 5]) overall.",
@@ -1267,7 +1267,8 @@ def test_a_range_directly_beside_its_cue_is_not_a_source(text):
 
 def test_a_number_in_escaped_emphasis_does_not_stop_the_context_limit():
     text = "word " * 1590 + r"Claim [\_1\_] extra tail that gets cut off " + "more " * 30 + "End [1]."
-    assert len(qualle.bounded_answer(qualle.source_prose(text))) <= 8000
+    prose = qualle.source_prose(text)
+    assert qualle.bounded_answer(prose) == prose[:8000]
 
 
 def test_an_interval_before_a_source_keeps_its_claim_after_a_special_space():

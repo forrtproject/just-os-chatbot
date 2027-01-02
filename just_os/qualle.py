@@ -336,10 +336,10 @@ WITHIN = re.compile(r"\b(?:in|on|between|within|im|zwischen|entre|dans|en)\s*$",
 ARTICLE = re.compile(
     r"(?:\b(?:an?|the|this|eine[rnms]?|de[rnms]|die|das|une?|una?|el|la)|(?:^|[.!?:]\s)\s*(?:An?|The|This|Eine?|Die|Une?|Una?|El|La))\s+$"
 )
-SCALE_AFTER = re.compile(rf"[^\S\n]*-?(?:(?:likert|response|rating|answer|point|confidence|credible|closed)(?:-type)?[\s-])?{SCALE}", re.I)
+SCALE_AFTER = re.compile(rf"[^\S\n]*-?(?:(?:likert|response|rating|answer|(?:\d{{1,3}}[\s-])?point|confidence|credible|closed)(?:-type)?[\s-]){{0,3}}{SCALE}", re.I)
 # "a scale from [1, 5]", but not "the scale from [1, 3]" or "adapted a scale from [1, 3]"
 NEW_SCALE = re.compile(r"\b(?:an?|eine[rnms]?|une?|una?)\s(?:[\w-]+\s){1,4}(?:of|from|von|de|d[ia])\s*$", re.I)
-ADAPTED = re.compile(r"\b(?:adapt|borrow|translat|modif|adatt|übersetz|übern[oa]mm)", re.I)
+ADAPTED = re.compile(r"\b(?:adapt|borrow|translat|modif|adatt|übersetz|übern(?:omm|[ae]hm))", re.I)
 # After a label, a verb makes the numbers its subject: "**95% CI:** [1, 3] recommend", not "95% CI: [1, 3] for d".
 SUBJECT = re.compile(
     r"[^\S\n]*(?!(?:for|with|and|or|in|on|at|to|after|before|around|per|based|from|using|points?|p|n|für|mit|und|oder|bei|nach"

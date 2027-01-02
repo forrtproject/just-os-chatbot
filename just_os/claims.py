@@ -73,7 +73,7 @@ CLOSERS = rf"(?:{CLOSING_MARK}| [»›])*"
 CITED = re.compile(rf"\s*{REFERENCE_MARKER.pattern}")
 SOURCE_OR_CLOSER = re.compile(rf"\s+|{REFERENCE_GROUP.pattern}|{CLOSING_MARK}", re.I)
 # "etc. (such as preregistration)" and "etc. (Table 1) and" go on, "etc. (See the appendix.) Data" does not.
-MORE_OF_SENTENCE = re.compile(r"[,;:，；：、–—.!?。！？-]|[(（][\"“„«]?(?P<first>\w)(?:[^()（）]|[(（][^()（）]*[)）])*+[)）]?\s*(?P<next>.?)")
+MORE_OF_SENTENCE = re.compile(r"[,;:，；：、–—.!?。！？-]|[(（][\"'“‘„«「『]?(?P<first>\w)(?:[^()（）]|[(（][^()（）]*[)）])*+[)）]?\s*(?P<next>.?)")
 CLAIM_END = re.compile(
     rf"(?:[。！？؟।]|[.!?](?={CLOSERS}(?:\s|\[|$))){CLOSERS}(?P<after>\s*{REFERENCE_GROUP.pattern})?", re.I
 )
@@ -409,7 +409,7 @@ def _goes_on(text: str, position: int) -> bool:
     if following.isalpha():  # Chinese has no capitals, and its own full stop
         return not following.isupper()
     more = MORE_OF_SENTENCE.match(text, position)
-    return bool(more) and (not (more["first"] or "").isupper() or (more["next"].isalpha() and not more["next"].isupper()) or more["next"] in tuple(",;:.?!–—-[，；：、。？！"))
+    return bool(more) and (not (more["first"] or "").isupper() or (more["next"].isalpha() and not more["next"].isupper()) or more["next"] in tuple(",;:.?!–—-[，；：、。？！()（）\"”’»"))
 
 
 def last_words(start: int, period: int) -> int:
