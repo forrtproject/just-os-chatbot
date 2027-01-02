@@ -203,17 +203,20 @@ REQUEST_PREDICATE = re.compile(
 # Check both sides of the noun: German negation and possession can follow it.
 THIRD_PARTY = r"^(?:the|this|that) (?:paper|study|article|authors?)\b"
 # Modifiers can span several words. Stop at a new first-person clause,
-# conjunction, negation or modal ("I'd use" is not possession).
+# conjunction, negation, modal or requested object. The verb in
+# "the Chinese version if you have it" belongs to the later clause.
 FIRST_PERSON = re.compile(
-    r"^(?:also )?(?:i|we) (?P<lead>(?:(?!(?:i|we|and|but|or|to|"
-    r"would|could|should|can|cannot|will|may|might|d|ll|ve|not|never|\w+n t)\b)\w+ )*?)"
+    r"^(?:also )?(?:i|we) (?P<lead>(?:(?!(?:i|we|and|but|or|to|(?:if|whether) you have|"
+    r"would|could|should|can|cannot|will|may|might|d|ll|ve|not|never|\w+n t|"
+    rf"glossary|one|{ENTRY_OBJECT}|{EDITION_NAME})\b)\w+ )*?)"
     r"(?P<verb>need|want|prefer|have|own|use)\b"
 )
 # A relative clause, a different subject or a reported belief can put
 # someone else's preference after "I", even with no explicit "that".
 REPORTED_CLAUSE = re.compile(
-    r"\b(?:who|which|that|whether|if|when|why|how|you|he|she|they|"
-    r"think|believe|doubt|suspect|know|heard|read|understand|wonder|assume|expect|hope)\b"
+    r"\b(?:who|whose|which|where|whether|why|how|you|he|she|they|my|our|"
+    r"think|believe|doubt|suspect|know|hear|heard|read|understand|wonder|assume|expect|hope|"
+    r"see|notice|find|guess|suppose|sure|am|are|the|an?|that|this)\b"
 )
 NON_REQUEST = re.compile(
     r"\b(?:not|no|never|cannot|\w+n t|nicht|kein\w*|nie)\b|"
@@ -232,10 +235,14 @@ def background(part):
     if re.search(r"\b(?:not|\w+n t|cannot) (?:find|locate|access|found|located)\b", words):
         return False
     action = FIRST_PERSON.match(words)
-    if action and REPORTED_CLAUSE.search(action["lead"]):
-        return True
-    if action and action["verb"] in {"have", "own", "use"}:
-        return not words[action.end():].startswith(" a question")
+    if action:
+        # Determiners inside an adverbial ("at this point", "for that
+        # reason") don't introduce a new subject.
+        lead = re.sub(r"\b(?:at|in|for|on|by|during|from|with) (?:the|an?|that|this|my|our) ", "", action["lead"])
+        if REPORTED_CLAUSE.search(lead):
+            return True
+        if action["verb"] in {"have", "own", "use"}:
+            return not words[action.end():].startswith(" a question")
     return bool(NON_REQUEST.search(words))
 
 
