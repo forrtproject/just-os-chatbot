@@ -151,3 +151,104 @@ def test_export_sums_cost_and_counts_calls_without_one():
         trace.end(t)
     assert out["totals"] == {"ms": 1500, "cost": 0.001, "cost_missing": 1, "tokens_in": 20, "tokens_out": 4,
                              "tokens_cached": 0, "calls": 2}
+
+
+def test_search_starts_after_lazy_embedding_and_times_faiss(monkeypatch):
+    import faiss
+    from llama_index.core import StorageContext, VectorStoreIndex
+    from llama_index.core.embeddings import MockEmbedding
+    from llama_index.core.schema import TextNode
+    from just_os.rag_service import TracedFaissVectorStore
+    from just_os.reference_lookup import ReferenceLookup
+
+    embed = MockEmbedding(embed_dim=4)
+    store = TracedFaissVectorStore(faiss_index=faiss.IndexFlatL2(4))
+    index = VectorStoreIndex([TextNode(text="Example", metadata={"title": "Paper", "doi": "10.1234/example"})],
+                             storage_context=StorageContext.from_defaults(vector_store=store), embed_model=embed)
+    q = make_qualle(True, [], [], "Answer [0].")
+    q.config = {**q.config, "EVIDENCE_ROUTING": False, "RERANK": False, "MAX_CHUNKS": 7, "MIN_RELEVANCE": 0}
+    q._embed_model = embed
+    q.references = ReferenceLookup.from_index(index, embed)
+    q.document_retriever = qualle.DocumentRetriever(q.config, index.as_retriever())
+    clock = [0.]
+    fake_time = SimpleNamespace(perf_counter=lambda: clock[0], time=lambda: clock[0],
+                                monotonic=lambda: clock[0], thread_time=lambda: 0.)
+    monkeypatch.setattr(trace, "time", fake_time)
+    monkeypatch.setattr(qualle, "time", fake_time)
+
+    def delayed(self, query):
+        clock[0] += 10
+        return [0.5] * 4
+
+    monkeypatch.setattr(MockEmbedding, "_get_query_embedding", delayed)
+    final = list(q.get_response("What does 10.1234/example report?", "chat", debug=True))[-1]
+    names = [s["name"] for s in final["debug"]["steps"]]
+    assert names.index("sources") < names.index("query embedding") < names.index("search") < names.index("FAISS")
+    steps = {s["name"]: s for s in final["debug"]["steps"]}
+    assert steps["query embedding"]["ms"] == 10000
+    assert steps["search"]["start_ms"] == 10000 and steps["search"]["parent"] == "sources"
+    assert steps["FAISS"]["parent"] == "search"
+    assert steps["reference match"]["start_ms"] == 0
+    assert steps["reference chunks"]["start_ms"] == 10000
+    assert final["timings"]["total_s"] == 10 and final["timings"]["search_s"] == 0
+    assert final["outcome"] == "answered"
+
+
+def test_page_job_shares_embedding_and_times_fetch_without_copying_inputs(tmp_path):
+    from test_query_embeddings import CountingEmbed, full_turn_qualle
+
+    q = full_turn_qualle(tmp_path, CountingEmbed())
+    q.config.update(EVIDENCE_ROUTING=False)
+    final = list(q.get_response("Which teams can I join?", "chat", debug=True))[-1]
+    steps = final["debug"]["steps"]
+    assert [s["name"] for s in steps].count("query embedding") == 1
+    assert any(s["name"] == "router FAISS" and s["parent"] == "topic check" for s in steps)
+    fetch, = [s for s in steps if s["name"] == "page fetch"]
+    assert fetch["parent"] == "FORRT pages next to papers"
+    assert set(fetch) == {"name", "start_ms", "ms", "thread_cpu_ms", "parent"}
+    assert final["outcome"] == "answered"
+
+
+def test_wait_is_separate_from_embedding_and_span_does_not_record_exception_text(monkeypatch):
+    import pytest
+
+    clock = [0.]
+    fake_time = SimpleNamespace(perf_counter=lambda: clock[0], thread_time=lambda: 0.)
+    monkeypatch.setattr(trace, "time", fake_time)
+    monkeypatch.setattr(qualle, "time", fake_time)
+
+    class SlowLock:
+        def __enter__(self):
+            clock[0] += 2
+
+        def __exit__(self, *args):
+            pass
+
+    def fail(query):
+        clock[0] += 3
+        raise RuntimeError(query)
+
+    vectors = qualle.QueryEmbeddings(SimpleNamespace(get_query_embedding=fail))
+    vectors._lock = SlowLock()
+    token = trace.begin()
+    try:
+        with pytest.raises(RuntimeError):
+            vectors.get("private question")
+        assert trace.active().steps == [
+            {"name": "embedding wait", "start_ms": 0, "ms": 2000},
+            {"name": "query embedding", "start_ms": 2000, "ms": 3000, "thread_cpu_ms": 0},
+        ]
+    finally:
+        trace.end(token)
+
+
+def test_export_is_a_snapshot_even_if_a_page_job_finishes_later():
+    token = trace.begin()
+    try:
+        with trace.span("page fetch"):
+            snapshot = trace.active().export({})
+        trace.note(late=True)
+        assert snapshot["steps"] == [] and snapshot["info"] == {}
+        assert trace.active().export({})["steps"][0]["name"] == "page fetch"
+    finally:
+        trace.end(token)

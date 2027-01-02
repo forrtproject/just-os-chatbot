@@ -706,9 +706,12 @@ class QueryEmbeddings:
     def get(self, query: str) -> Optional[np.ndarray]:
         if self.embed_model is None:
             return None
+        start = time.perf_counter()
         with self._lock:
+            trace.wait_since("embedding wait", start)
             if query not in self._vectors:
-                self._vectors[query] = np.asarray(self.embed_model.get_query_embedding(query), dtype=np.float32)
+                with trace.span("query embedding"):
+                    self._vectors[query] = np.asarray(self.embed_model.get_query_embedding(query), dtype=np.float32)
             return self._vectors[query]
 
     def lazy(self, query: str) -> Optional[Callable[[], Optional[np.ndarray]]]:
@@ -1296,7 +1299,8 @@ class DocumentRetriever:
             query_vector = query_vector() if getattr(self, "search_mode", "vector") != "bm25" else None
         # Retrieve relevant nodes
         start = time.time()
-        nodes = self.without_excluded(retrieve_with_vector(self._retriever, query, query_vector))  # before the similarity floor and re-ranker
+        with trace.span("search"):
+            nodes = self.without_excluded(retrieve_with_vector(self._retriever, query, query_vector))
         retrieved = time.time()
         timings["search_s"] = retrieved - start
 
@@ -1313,9 +1317,10 @@ class DocumentRetriever:
             return ordered, nodes
 
         try:
-            scores = self.reranker.predict(
-                [(query, self.node_to_text(node)) for node in nodes]
-            )
+            with trace.span("rerank"):
+                scores = self.reranker.predict(
+                    [(query, self.node_to_text(node)) for node in nodes]
+                )
             timings["rerank_s"] = time.time() - retrieved
             logger.info(
                 f"Timing: retrieval {retrieved - start:.1f}s, re-rank {timings['rerank_s']:.1f}s "
@@ -2424,7 +2429,8 @@ class Qualle:
         q /= norm
         vector_retriever = getattr(self._retriever, "vector_retriever", self._retriever)  # bm25 and hybrid wrap it
         excluded_rows = self.excluded_rows(vector_retriever._index)
-        distance, rows = vector_retriever._index.vector_store._faiss_index.search(q, len(excluded_rows) + 1)
+        with trace.span("router FAISS"):
+            distance, rows = vector_retriever._index.vector_store._faiss_index.search(q, len(excluded_rows) + 1)
         # squared L2 of unit vectors → cosine; the nearest chunk that is not an excluded document
         best = next((float(d) for d, r in zip(distance[0], rows[0]) if int(r) >= 0 and int(r) not in excluded_rows), None)
         paper = -1.0 if best is None else 1 - best / 2
@@ -3407,6 +3413,7 @@ class Qualle:
             return None
         min_score = None if intent == "both" else self.config.get("FORRT_IN_PAPERS_MIN_SCORE", 0.6)
 
+        @trace.step("FORRT pages next to papers")
         def pages():
             vector = with_vector(resolve_vector(query_vector))
             if atlas_only:
@@ -3418,8 +3425,13 @@ class Qualle:
             return None
         try:
             # copy_context: the debug trace also sees the pages job
-            job = FORRT_IN_PAPERS_POOL.submit(contextvars.copy_context().run,
-                                              trace.step("FORRT pages next to papers")(pages))
+            submitted = time.perf_counter()
+
+            def run_pages():
+                trace.wait_since("page queue", submitted)
+                return pages()
+
+            job = FORRT_IN_PAPERS_POOL.submit(contextvars.copy_context().run, run_pages)
         except Exception:
             FORRT_IN_PAPERS_JOBS.release()
             raise

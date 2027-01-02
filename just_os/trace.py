@@ -5,8 +5,8 @@ here returns at once. One Trace per turn records:
   - steps: the pipeline steps that ran (rephrase, topic check, sources, answer, ...) with their start
     and duration, and a few facts per step (the rewritten question, the chosen route, ...)
   - calls: every model call (LLM or decision model) with tokens, cost (as the provider reports it)
-    and the step it belongs to
-  - info: scores the panel shows (router probabilities and thresholds, source scores and cut-offs)
+    and the step it belongs to, plus probabilities for decision questions
+  - info: scores the panel shows (router similarities and thresholds, source scores and cut-offs)
 
 The trace lives in a ContextVar, so code deep in the pipeline records into it without passing it
 around. A thread pool only sees it when the job is submitted with contextvars.copy_context().run.
@@ -17,6 +17,7 @@ import inspect
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, List, Optional
 
@@ -37,13 +38,23 @@ class Trace:
     def ms_since_start(self, t: float) -> int:
         return round((t - self.t0) * 1000)
 
+    def reserve_step(self) -> int:
+        """Preserve entry order for equal millisecond starts, even when children finish first."""
+        with self.lock:
+            self.steps.append({})
+            return len(self.steps) - 1
+
     def export(self, timings: Dict[str, float]) -> Dict[str, Any]:
-        calls = list(self.calls)
+        # A timed-out page job can still be running. Only publish completed steps.
+        with self.lock:
+            steps = [s for s in self.steps if s]
+            calls = list(self.calls)
+            info = dict(self.info)
         costs = [c["cost"] for c in calls if c.get("cost") is not None]
         return {
-            "steps": sorted(self.steps, key=lambda s: s["start_ms"]),
+            "steps": sorted(steps, key=lambda s: s["start_ms"]),
             "calls": calls,
-            "info": self.info,
+            "info": info,
             "timings": timings,
             "totals": {
                 "ms": round(timings.get("total_s", 0) * 1000) or self.ms_since_start(time.perf_counter()),
@@ -82,12 +93,51 @@ def note(**values: Any) -> None:
             t.info.update(values)
 
 
+@contextmanager
+def span(name: str):
+    """Time a synchronous operation without recording inputs, outputs or exception text.
+    Thread CPU excludes other threads (including native helpers). Wall time includes waits.
+    """
+    t = _active.get()
+    if t is None:
+        yield
+        return
+    parent = _step.get()
+    token = _step.set(name)
+    slot = t.reserve_step()
+    start, cpu = time.perf_counter(), time.thread_time()
+    try:
+        yield
+    finally:
+        entry = {"name": name, "start_ms": t.ms_since_start(start),
+                 "ms": round((time.perf_counter() - start) * 1000),
+                 "thread_cpu_ms": round((time.thread_time() - cpu) * 1000)}
+        _reset_step(token)
+        if parent:
+            entry["parent"] = parent
+        with t.lock:
+            t.steps[slot] = entry
+
+
+def wait_since(name: str, start: float) -> None:
+    """Include a wait only if it registers on the millisecond timeline."""
+    t = _active.get()
+    if t is not None:
+        ms = round((time.perf_counter() - start) * 1000)
+        if ms:
+            entry = {"name": name, "start_ms": t.ms_since_start(start), "ms": ms}
+            if parent := _step.get():
+                entry["parent"] = parent
+            with t.lock:
+                t.steps.append(entry)
+
+
 def step(name: str, summary: Optional[Callable[..., Dict[str, Any]]] = None):
     """Decorator: record a call of the function as step `name`. summary(result, *args, **kwargs)
     returns facts to keep with the step. A function that calls itself (Qualle.route) is one step.
     Generator functions are timed from the first value to the last."""
 
-    def record(t: Trace, start: float, parent: Optional[str], result: Any, args, kwargs, error: Optional[str]) -> None:
+    def record(t: Trace, slot: int, start: float, parent: Optional[str], result: Any, args, kwargs, error: Optional[str]) -> None:
         entry = {"name": name, "start_ms": t.ms_since_start(start), "ms": round((time.perf_counter() - start) * 1000)}
         if parent:  # a step inside another one (page search inside FORRT pages)
             entry["parent"] = parent
@@ -99,7 +149,7 @@ def step(name: str, summary: Optional[Callable[..., Dict[str, Any]]] = None):
             except Exception as exc:  # the panel must never break an answer
                 logger.debug(f"trace summary for {name} failed: {exc}")
         with t.lock:
-            t.steps.append(entry)
+            t.steps[slot] = entry
 
     def decorator(fn):
         if inspect.isgeneratorfunction(fn):
@@ -110,6 +160,7 @@ def step(name: str, summary: Optional[Callable[..., Dict[str, Any]]] = None):
                     yield from fn(*args, **kwargs)
                     return
                 parent = _step.get()
+                slot = t.reserve_step()
                 token, start, error = _step.set(name), time.perf_counter(), None
                 try:
                     yield from fn(*args, **kwargs)
@@ -118,7 +169,7 @@ def step(name: str, summary: Optional[Callable[..., Dict[str, Any]]] = None):
                     raise
                 finally:
                     _reset_step(token)
-                    record(t, start, parent, None, args, kwargs, error)
+                    record(t, slot, start, parent, None, args, kwargs, error)
             return gen_wrapper
 
         @functools.wraps(fn)
@@ -127,15 +178,16 @@ def step(name: str, summary: Optional[Callable[..., Dict[str, Any]]] = None):
             if t is None or _step.get() == name:
                 return fn(*args, **kwargs)
             parent = _step.get()
+            slot = t.reserve_step()
             token, start = _step.set(name), time.perf_counter()
             try:
                 result = fn(*args, **kwargs)
             except Exception as exc:
                 _reset_step(token)
-                record(t, start, parent, None, args, kwargs, f"{exc.__class__.__name__}: {exc}"[:200])
+                record(t, slot, start, parent, None, args, kwargs, f"{exc.__class__.__name__}: {exc}"[:200])
                 raise
             _reset_step(token)
-            record(t, start, parent, result, args, kwargs, None)
+            record(t, slot, start, parent, result, args, kwargs, None)
             return result
         return wrapper
 

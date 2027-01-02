@@ -14,6 +14,13 @@ const STEP_COLOURS = {
   "topic check": "#c98a12",
   sources: "#1f7a8c",
   search: "#1f7a8c",
+  FAISS: "#4fa3b5",
+  "router FAISS": "#c98a12",
+  "query embedding": "#7b5ea7",
+  "reference match": "#1f7a8c",
+  "reference chunks": "#1f7a8c",
+  "atlas fetch": "#7fbf95",
+  "page fetch": "#7fbf95",
   rerank: "#4fa3b5",
   "FORRT pages": "#3a8f5c",
   "FORRT pages next to papers": "#3a8f5c",
@@ -30,7 +37,7 @@ const STEP_LABELS = {
   search: "search",
   rerank: "re-rank",
   "FORRT pages": "FORRT pages",
-  "FORRT pages next to papers": "FORRT pages (next to papers)",
+  "FORRT pages next to papers": "Parallel FORRT pages",
   "page search": "page search",
   answer: "Answer",
   "citation check": "Citation check",
@@ -389,18 +396,9 @@ function stepsSection(t) {
   const seen = {};
   for (const s of d.steps) {
     seen[s.name] = (seen[s.name] || 0) + 1;
-    steps.push({ ...s, label: (STEP_LABELS[s.name] || s.name) + (seen[s.name] > 1 ? ` (try ${seen[s.name]})` : "") });
-    if (s.name === "sources") {
-      // the search / re-rank split the pipeline already measures
-      const tm = d.timings || {};
-      let at = s.start_ms;
-      for (const [k, key] of [["search", "search_s"], ["rerank", "rerank_s"]]) {
-        if (tm[key] == null) continue;
-        const ms = Math.round(tm[key] * 1000);
-        steps.push({ name: k, label: STEP_LABELS[k], start_ms: at, ms, parent: "sources", derived: true });
-        at += ms;
-      }
-    }
+    // Each bar starts at the measured offset, including searches after a lazy embedding.
+    const suffix = seen[s.name] > 1 ? ` (${seen[s.name]})` : "";
+    steps.push({ ...s, label: (STEP_LABELS[s.name] || s.name) + suffix });
   }
   // time no step covers: chat history, formatting the answer, the citation retry wait, ...
   const covered = mergeIntervals(steps.filter((s) => !s.parent).map((s) => [s.start_ms, s.start_ms + s.ms]));
@@ -409,7 +407,7 @@ function stepsSection(t) {
   const slowest = steps.filter((s) => !s.parent && s.name !== "other").sort((a, b) => b.ms - a.ms)[0];
 
   const rows = steps.map((s) => {
-    const cost = s.derived || s.name === "other" ? null : stepCost(d, s.name);
+    const cost = s.name === "other" ? null : stepCost(d, s.name);
     const calls = d.calls.filter((c) => c.step === s.name);
     const models = [...new Set(calls.map((c) => c.model))].join(", ");
     const colour = STEP_COLOURS[s.name] || "#999";
@@ -419,7 +417,7 @@ function stepsSection(t) {
     const tokens = calls.reduce((a, c) => a + (c.tokens_in || 0) + (c.tokens_out || 0), 0);
     return h("div", {
       class: `debug-wf-row${s.parent ? " child" : ""}${s === slowest ? " slowest" : ""}${s.error ? " failed" : ""}`,
-      title: [models && `models: ${models}`, tokens && `${fmtTokens(tokens)} tokens`, s.error].filter(Boolean).join("\n") || null,
+      title: [s.thread_cpu_ms != null && `Calling thread CPU: ${fmtTime(s.thread_cpu_ms)}`, models && `models: ${models}`, tokens && `${fmtTokens(tokens)} tokens`, s.error].filter(Boolean).join("\n") || null,
     },
       h("span", { class: "debug-wf-label" }, h("i", { style: `background:${colour}` }), s.label),
       h("span", { class: "debug-wf-track" }, bar),
