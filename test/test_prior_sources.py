@@ -1158,7 +1158,9 @@ def test_a_line_break_or_special_space_in_a_pair_changes_nothing(gap):
 
 
 def test_a_backslash_before_a_pair_does_not_stop_the_list():
-    assert qualle.source_markers("Plan [1]. Results \\[1, 2].", {"1"}, 1)[1] == ["1", "1", "2"]
+    # The entity becomes a plain backslash in the rendered text. An escaped bracket is never a source.
+    assert qualle.source_markers(qualle.source_prose("Plan [1]. Results &#92;[1, 2]."), {"1"}, 1)[1] == ["1", "1", "2"]
+    assert qualle.source_markers(qualle.source_prose("Plan [1]. Results \\[1, 2]."), {"1"}, 1)[1] == ["1"]
 
 
 def test_a_word_joiner_in_the_text_is_not_the_mark_of_a_source():
