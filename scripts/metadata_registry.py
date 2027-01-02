@@ -222,43 +222,45 @@ PLAIN = str.maketrans({"ø": "o", "ł": "l", "æ": "ae", "œ": "oe", "đ": "d", 
 
 def name_parts(name):
     """Words of a name without case, accents, punctuation, titles or suffixes. The last is the likely family name."""
+    name = re.sub(r"\b(?:Jr|Sr|II|III|IV|Dr|Prof|the)\b", " ", clean(name), flags=re.I) if " " in name.strip() else name
+    if not name.isupper():
+        name = re.sub(r"\b[A-Z]{2,3}\b", lambda m: " ".join(m[0]), name)  # "LM Bouter"
     text = unicodedata.normalize("NFKD", clean(name).casefold().translate(PLAIN))
-    words = re.findall(r"[^\W_]+", re.sub(r"['’ʼ]", "", "".join(c for c in text if not unicodedata.combining(c))))
-    return [w for w in words if w not in ("dr", "prof", "the", "jr", "sr", "ii", "iii", "iv")] or words
+    return re.findall(r"[^\W_]+", re.sub(r"['’ʼ]", "", "".join(c for c in text if not unicodedata.combining(c))))
 
 
-def close(a, b):
-    """Equal, or a typo apart in words of four letters or more."""
-    short, long = sorted((len(a), len(b)))
-    return a == b or (short > 3 and short / long >= 2 / 3 and SequenceMatcher(None, a, b).ratio() >= 0.8)
+def typo(a, b, shortest):
+    return min(len(a), len(b)) >= shortest and SequenceMatcher(None, a, b).ratio() >= 0.8
+
+
+def same_given(a, b):
+    """An initial, a short form such as Chris for Christopher, or a typo in a longer name."""
+    return a.startswith(b) or b.startswith(a) or (a[0] == b[0] and typo(a, b, 6))
 
 
 def same_person(left, right):
-    """A close family name and a compatible first given name. Initials fit a full name, two full names must agree."""
-    family, given = right[-1], right[:-1]
-    for match in left:
-        ours = [w for w in left if w != match]
-        # A family name listed twice means two people in one part.
-        if not ours or not given or len(left) - len(ours) != right.count(family) or not close(match, family):
-            continue
-        a, b = ours[0], given[0]
-        # One or two letters are initials ("LM Bouter"). Short forms such as Chris and Christopher share a start.
-        if (a[0] == b[0] if min(len(a), len(b)) < 3 else a.startswith(b) or b.startswith(a) or close(a, b)):
-            return True
-    return False
+    """First and family names must agree. Middle names may be missing on one side but never contradict."""
+    if min(len(left), len(right)) < 2 or not same_given(left[0], right[0]):
+        return False
+    if left[-1] != right[-1] and not typo(left[-1], right[-1], 4):
+        return False
+    short, long = sorted((left[1:-1], right[1:-1]), key=len)
+    rest = iter(long)
+    return all(any(same_given(word, other) for other in rest) for word in short)
 
 
 def same_authors(creators, authors):
     """The same people under different spellings, initials or order. Nobody missing, added or exchanged."""
-    text = clean(creators)
-    if re.search(r"\bet al\b", text, re.I):
-        return False
     groups = [[part for part in group.split(",") if name_parts(part)]
-              for group in re.split(r"[;&]|\band\b", text, flags=re.I)]
+              for group in re.split(r"[;&/|+\n]|\band\b", html.unescape(str(creators)), flags=re.I)]
     people = [part for group in groups for part in group]
     if len(people) == 2 * len(authors) and all(len(group) % 2 == 0 for group in groups):
         # "Smith, A. B., Nosek, Brian" has the family and given names in separate parts.
-        people = [f"{given} {family}" for group in groups for family, given in zip(group[::2], group[1::2])]
+        pairs = [pair for group in groups for pair in zip(group[::2], group[1::2])]
+        if any(len(name_parts(family)) > 1 and max(map(len, name_parts(given))) > 1 and len(name_parts(given)) > 1
+               for family, given in pairs):
+            return False  # Two full names, so two people.
+        people = [f"{given} {family}" for family, given in pairs]
     if len(people) != len(authors):
         return False
     # Exact names first, so a loose match cannot claim someone else's entry.

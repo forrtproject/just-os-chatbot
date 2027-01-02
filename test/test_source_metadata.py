@@ -404,11 +404,39 @@ def test_missing_added_or_different_authors_still_fail(tmp_path, capsys, creator
     ("Smith; A.", ["Ana Smith"]),
     ("Ana Smith, A. Smith", ["Ana Smith"]),
     ("Ana Smith et al.", ["Ana Smith"]),
+    ("Brian Nosek, Ana Smith", ["Ana Smith"]),                                 # added author, not "Family, Given"
+    ("Brian Nosek, Ana Smith, Eve Long, Carl Jones", ["Ana Smith", "Carl Jones"]),
+    ("Ana Jones, Brian Smith", ["Brian Jones"]),
+    ("Ana Smith / Brian Nosek", ["Ana Smith"]),                                # other separators
+    ("Ana Smith\nBrian Nosek", ["Ana Smith"]),
+    ("Carl Smith | Ana Jones", ["Carl Jones"]),
+    ("Ana Smith Bob Brown", ["Ana Smith"]),
+    ("Ana Smith et. al.", ["Ana Smith"]),
+    ("Thomas J. Smith", ["John Thomas"]),                                      # given name equal to a family name
+    ("Thomas Johnson", ["John Thomas"]),
+    ("John Paul Smith", ["John Paul"]),
+    ("Bo Wang", ["Ben Wang"]),                                                 # short names are not initials
+    ("AB Smith", ["AC Smith"]),
+    ("Maria Smith", ["Mario Smith"]),
+    ("Anna Smith", ["Hannah Smith"]),
+    ("Open Data Collaboration", ["Open Science Collaboration"]),               # contradicting middle words
+    ("American Heart Association", ["American Psychological Association"]),
+    ("Ana Brown-Jones", ["Ana Smith-Jones"]),
     ("李明", ["王芳"]),
     (", ;", ["Ana Smith"]),
 ])
 def test_other_people_are_never_a_spelling_difference(creators, authors):
     assert not reg.same_authors(creators, authors)
+
+
+@pytest.mark.parametrize("creators,author", [
+    ("LM Bouter", "Lex M. Bouter"), ("L.M. Bouter", "Lex Bouter"), ("Chris Hartgerink", "Christopher H. J. Hartgerink"),
+    ("Annayah MB Prosser", "Annayah Miranda Beatrice Prosser"), ("A. E. van ‘t Veer", "Anna Elisabeth van 't Veer"),
+    ("Jörg Peters", "Jörg Ankel-Peters"), ("Emmanual Zavalis", "Emmanuel A. Zavalis"), ("van Grootel, L.", "Leonie van Grootel"),
+    ("Reginald B. Adams", "Reginald B. Adams Jr."), ("the Reporting Bias Group", "Reporting Bias Group"),
+])
+def test_name_forms_of_one_person(creators, author):
+    assert reg.same_authors(creators, [author])
 
 
 def test_long_exact_bylines_do_not_need_fuzzy_matching(monkeypatch):

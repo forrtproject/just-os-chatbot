@@ -89,7 +89,8 @@ evaluation when titles or text changed. After reviewing the candidates, validate
 `--check` exits nonzero for pending changes, remaining citation-like titles or any `review:` decision.
 Author names that differ from the registry only in spelling, initials or order are warnings. They are
 counted in the output and listed in `review.csv` but do not fail the check. Missing, added or different
-authors still fail, and so do nicknames that do not start like the full name (Mike for Michael).
+authors still fail, and so do nicknames that do not start like the full name (Mike for Michael) and
+changed or shortened family names.
 A DOI absent from the cache fails this check, even for a clean title. A web page without a DOI can
 pass. Check the number of registry matches and review records without DOIs separately. Run
 `python3 -m scripts.release_data --data "$stage" > "$audit/release-data.json"` before evaluation.
