@@ -144,3 +144,5 @@ def test_a_long_line_of_dollars_finishes():
     assert len(mask_math_bars(row)) == len(row)
     line = "$x|y|$ " * 5000
     assert mask_math_bars(line) == line.replace("|", " ")
+    for line in ("| $ " + "word " * 3000 + "$ |", "| $" + "|" * 15000 + "a $ |", "a | b\n- | -\n" + "".join(f"$ {'| ' * i}a $ " for i in range(1, 190, 2))):
+        assert len(mask_math_bars(line)) == len(line)

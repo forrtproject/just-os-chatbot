@@ -1570,6 +1570,7 @@ def test_a_number_sign_does_not_cut_the_passage(passage):
     "Präregistrierung bzw. Registrierung reduziert Verzerrungen in empirischen Studien.", "Am 19. Dezember 2020 hieß es, dass Präregistrierung Verzerrungen reduziert.",
     "Wie Abb. 3 zeigt, reduziert Präregistrierung Verzerrungen in empirischen Studien.", "The results in Tab. 1 show that preregistration reduces reporting bias.",
     "The results in Sec. 2 show that preregistration reduces reporting bias.", "See App. A for evidence that preregistration reduces reporting bias.",
+    "Der Workshop (3. bis 5. Mai) zeigte, dass Präregistrierung Verzerrungen reduziert.", "As tab. A shows, preregistration reduces reporting bias.", "As Tbl. B shows, preregistration reduces reporting bias.", "The results (app. C) show that preregistration reduces reporting bias.",
     "The results in Tab. a show that preregistration reduces reporting bias.", "The results in Tab. a1 show that preregistration reduces reporting bias.",
     "As Suppl. Table 1 shows, preregistration reduces reporting bias in studies.", "Preregistration, open data etc. together reduce reporting bias in studies.",
     "Preregistration, e. g. Registered Reports, reduces reporting bias in studies.", "Preregistration (e. g., Registered Reports) reduces reporting bias.",
@@ -1585,14 +1586,38 @@ def test_an_abbreviation_or_an_ordinal_does_not_end_a_sentence(sentence):
     assert list(references.cited_claims(f"{sentence[:-1]} [0].")) == [(f"{sentence[:-1]} .", [0])]
 
 
-@pytest.mark.parametrize("first", ["We built an app.", "We ran one tab.", "This is their art.", "We shared data, code etc.", "Let us estimate x.", "It took place in May.", "I am 25.", "It took 5 sec."])
+@pytest.mark.parametrize("first", ["We built an app.", "We ran one tab.", "This is their art.", "We shared data, code etc.", "Let us estimate x.", "It took place in May.", "I am 25.", "It took 5 sec.", "Open the tab."])
 def test_a_sentence_still_ends_after_a_word_that_looks_like_an_abbreviation(first):
     second = "Preregistration reduces reporting bias in empirical studies."
     assert references.best_snippet("preregistration reduces reporting bias", f"{first} {second}") == second
     assert [claim for claim, _ in references.cited_claims(f"{first[:-1]} [0]. {second[:-1]} [1].")] == [f"{first[:-1]} .", f"{second[:-1]} ."]
 
 
+@pytest.mark.parametrize("answer", [
+    "Claim [0]. " + " ".join(f"[{i}]" for i in range(1, 400)) + " Next sentence.", "Claim [0]. [1]" + ")" * 400 + " next [2].",
+    "See Dr. " * 2000 + "Smith [0].", "We share data etc. " * 1000 + "Smith [0].",
+])
+def test_repetitive_answers_are_read_in_linear_time(answer):
+    assert list(references.cited_claims(answer))
+
+
+def test_a_long_paragraph_is_read_in_linear_time():
+    sentence = "Preregistration reduces reporting bias in empirical studies."
+    assert references.best_snippet("preregistration reduces reporting bias", f"{sentence} " * 2000) == sentence
+
+
+def test_an_article_after_a_lowercase_word_is_not_a_label():
+    assert [claim for claim, _ in references.cited_claims("Open the tab. A study found this [0].")] == ["A study found this ."]
+
+
 @pytest.mark.parametrize("answer,expected", [
+    ("Das gilt, d. h. [0] Studien zeigen Verzerrungen [1].", []),
+    ("Open practices (preregistration, open data, etc. [0]) reduce reporting bias [1].", []),
+    ("Open data, code, etc. [0] reduce bias, whereas small samples remain common [1].", []),
+    ("Open practices (data, code, etc.) reduce reporting bias [0].", [("Open practices (data, code, etc.) reduce reporting bias .", [0])]),
+    ("We share data, code, etc. [0] Replication matters [1].", [("We share data, code, etc.", [0]), ("Replication matters .", [1])]),
+    ("Sharing helps, e. g. [0] (2020), and reduces bias [1].", []), ("开放数据，e. g. [0]，提高可重复性 [1]。", []),
+    ("Wie in Abb. [0], reduziert Präregistrierung Verzerrungen [1].", []), ("Präregistrierung, bzw. [0] Registrierung reduziert Verzerrungen [1].", []),
     ("As shown in Ref. [0], preregistration reduces reporting bias; however, small samples remain common [1].", []),
     ("As shown in Ref. [0], preregistration reduces bias.", [("As shown in Ref. , preregistration reduces bias.", [0])]),
     ("See Refs. [0] and [1] for evidence on bias.", [("See Refs.  for evidence on bias.", [0, 1])]),

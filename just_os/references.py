@@ -9,7 +9,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Dict, Iterator, Optional, Union
 
-from just_os.claims import ABBREVIATION, NUMBER_LABEL, abbreviated, cited_claims as cited_claims, continues_label, unquoted
+from just_os.claims import ABBREVIATION, NUMBER_LABEL, abbreviated, cited_claims as cited_claims, continues_label, last_words, unquoted
 
 # A DOI is "10.<registrant>/<suffix>"; the suffix may contain almost anything
 DOI_PATTERN = re.compile(r"10\.\d{4,9}/[^\s\"'<>]+", re.IGNORECASE)
@@ -269,18 +269,22 @@ def _front_matter(line: str) -> bool:
     return bool(marker and all(len(field.split()) <= 5 for field in re.split("[,;]", line[marker.end():])))
 
 
+BRACKET_START = re.compile(r'\)\s+["“]?([^\W\d_])')
+
+
 def _sentence_ends(text: str) -> Iterator[re.Match]:
     """Do not strand the rest of a citation or a name as the next candidate."""
     for end in SENTENCE_END.finditer(text):
         period = end.start() + 1
-        start = re.match(r'\)\s+["“]?([^\W\d_])', text[period:])
+        recent = last_words(0, period)
+        start = BRACKET_START.match(text, period)
         if start and start[1].islower():
             continue  # "(Smith et al.) found" continues
         if end.end() < len(text) and (
-            ABBREVIATION.search(text, 0, period) or abbreviated(text, 0, period)
+            ABBREVIATION.search(text, recent, period) or abbreviated(text, 0, period)
             or (text[end.start()] in ".!?" and (following := CONTINUES.match(text, end.end())) and following[0][-1].islower())
             # "Study No. 4" continues, but "The answer is no. We found" does not.
-            or ((label := NUMBER_LABEL.search(text, 0, period)) and continues_label(label, text[period:].lstrip()))
+            or ((label := NUMBER_LABEL.search(text, recent, period)) and continues_label(label, text[period:].lstrip()))
         ):
             continue
         yield end
@@ -394,7 +398,7 @@ def clean_markdown(text: str) -> str:
     # Markdown links keep their words and images go. An address can contain nested parentheses.
     address = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
     image = rf"!\[[^\]]*\]{address}"
-    text = re.sub(rf"\s*(?:\[{image}\]{address}|{image})(?P<word>(?=[\w(]))?", lambda m: "" if m["word"] is None else " ", text)
+    text = re.sub(rf"\s*(?:\[{image}\]{address}|{image})(?P<word>(?=[\w(\[“‘«„]))?", lambda m: "" if m["word"] is None else " ", text)
     text = re.sub(rf"\[([^\]]*)\]{address}", r"\1", text)
     # A remaining <sup> is an exponent or broken markup. readable() rejects it.
     text = re.sub(r"</?(?:sub|i|em|b|strong|u|span)\b[^<>]*>", "", text, flags=re.I)

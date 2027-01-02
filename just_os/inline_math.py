@@ -84,9 +84,11 @@ def _formula_cost(line: str, left: int, body: str) -> float:
         name = (OPERATOR.match(body, word.end()) or AFTER_OPERATOR.search(body, 0, word.start())) and not (
             NEXT_WORD.match(body, word.end()) or PREVIOUS_WORD.search(body, 0, word.start()))
         words += 0.25 if name or len(word[0]) == 2 else 2
+        if words >= 4:
+            break
     cost += min(4, words)
     # A price, currency code or number that fills a cell.
-    if PRICED_CELL.match(body) or re.fullmatch(r"[\s\d.,|]*\|[\s\d.,|]*", body):
+    if PRICED_CELL.match(body) or "|" in body and not re.search(r"[^\s\d.,|]", body):
         cost += 2
     # Bars between formulas have spaces around them or cut across brackets.
     depth = 0
@@ -116,10 +118,10 @@ def _formulas(line: str, width: int | None, header: bool, style: tuple[bool, boo
     |$2|x|$-1|Paid in $|2025|$ per year|, and can be split in the wrong place.
     """
     dollars = list(DOLLAR.finditer(line))
-    if len(dollars) > 200:
-        width = None  # No real row needs this many. Counting cells takes quadratic time.
     row = line.strip(" \t>\r\n")
     separators = [m.end() - 1 for m in CELL_BREAK.finditer(line)]
+    if len(dollars) > 200 or len(dollars) * len(separators) > 10_000:
+        width = None  # No real row needs this many. Counting cells takes quadratic time.
     framed = row.startswith("|")
     closed = len(row) > 1 and bool(separators) and line[separators[-1]:].strip() == "|"
     cells = len(separators) + 1 - framed - closed
